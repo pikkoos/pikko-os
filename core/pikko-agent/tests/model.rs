@@ -349,3 +349,14 @@ async fn no_cloud_is_reported_when_no_cloud_request_is_made() {
     let c = chooser(&local, &cloud, Some("k"), 0.0);
     assert_eq!(observed(&c, Route::Cloud).await, (vec![Used::Local], Used::Local));
 }
+
+#[tokio::test]
+async fn cap_reached_never_reports_cloud() {
+    // Some budget is left, but less than this request is estimated to cost:
+    // the reservation fails, nothing is sent, and the cloud is never named.
+    let local = server_with(ResponseTemplate::new(200).set_body_json(text_reply("local"))).await;
+    let cloud = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(text_reply("cloud"))).expect(0).mount(&cloud).await;
+    let c = chooser(&local, &cloud, Some("k"), 1e-9);
+    assert_eq!(observed(&c, Route::Cloud).await, (vec![Used::Local], Used::Local));
+}

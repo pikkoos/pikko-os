@@ -64,10 +64,21 @@ impl HistoryEntry {
     }
 }
 
+/// How long a change that runs without asking waits to read the previous value.
+const SETTING_READ_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// Settings that just change a value which can be read back first. Only these
 /// get a restore point before a change that runs without asking.
 fn is_simple_setting(action: &str) -> bool {
     action.starts_with("display.") || action.starts_with("audio.")
+}
+
+/// True while a system restore point is being restored.
+fn system_restore_running(history: &[HistoryEntry], restoring: &HashSet<String>) -> bool {
+    history
+        .iter()
+        .filter_map(|h| h.snapshot.as_ref())
+        .any(|s| matches!(s.kind, SnapshotKind::System) && restoring.contains(&s.id))
 }
 
 /// What a change touched: its restore point says so when there is one;
@@ -221,7 +232,11 @@ impl Executor {
             // so it can be put back. If that can't be read the change still
             // happens, just without an undo.
             let snapshot = if is_simple_setting(tool.action()) && self.undo.can_undo(tool.action()) {
-                self.undo.before(&plan).await.ok()
+                // Only a short wait: a quick change is never held up for long.
+                tokio::time::timeout(SETTING_READ_TIMEOUT, self.undo.before(&plan))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
             } else {
                 None
             };
@@ -338,6 +353,11 @@ impl Executor {
             let undone = self.undone.lock().unwrap();
             let unusable = self.unrecoverable.lock().unwrap();
             let mut restoring = self.restoring.lock().unwrap();
+            // A system rollback changes everything after it, so nothing else is
+            // chosen while one runs (and snapper never runs twice at once).
+            if system_restore_running(&history, &restoring) {
+                return Err(ExecError::UndoInProgress);
+            }
             let (summary, snapshot) = history
                 .iter()
                 .rev()
@@ -384,6 +404,9 @@ impl Executor {
             }
             // A system restore point rolls back everything made after it, so an
             // older one is only used once the newer system changes are put back.
+            if matches!(snapshot.kind, SnapshotKind::System) && system_restore_running(&history, &restoring) {
+                return Err(ExecError::UndoInProgress);
+            }
             if matches!(snapshot.kind, SnapshotKind::System) {
                 let newer = history[pos + 1..].iter().filter_map(|h| h.snapshot.as_ref()).any(|s| {
                     matches!(s.kind, SnapshotKind::System)
@@ -407,7 +430,24 @@ impl Executor {
         // Record the outcome before letting go of the claim.
         let outcome = match result {
             Ok(()) => {
-                self.undone.lock().unwrap().insert(snapshot.id.clone());
+                let history = self.history.lock().unwrap();
+                let mut undone = self.undone.lock().unwrap();
+                undone.insert(snapshot.id.clone());
+                // A setting is put back to its value from before this change,
+                // which is also from before every newer change to the same
+                // setting: those are put back too, and are never restored
+                // afterwards to a value in between.
+                if let SnapshotKind::Setting { key, .. } = &snapshot.kind
+                    && let Some(pos) = history
+                        .iter()
+                        .position(|h| h.snapshot.as_ref().is_some_and(|s| s.id == snapshot.id))
+                {
+                    for s in history[pos + 1..].iter().filter_map(|h| h.snapshot.as_ref()) {
+                        if matches!(&s.kind, SnapshotKind::Setting { key: k, .. } if k == key) {
+                            undone.insert(s.id.clone());
+                        }
+                    }
+                }
                 Ok(())
             }
             Err(e) => {
@@ -424,6 +464,23 @@ impl Executor {
 
     pub fn history(&self) -> Vec<HistoryEntry> {
         self.history.lock().unwrap().clone()
+    }
+
+    /// The history, each entry with whether it can still be put back.
+    pub fn history_with_state(&self) -> Vec<(HistoryEntry, bool)> {
+        let history = self.history.lock().unwrap();
+        let undone = self.undone.lock().unwrap();
+        let unusable = self.unrecoverable.lock().unwrap();
+        history
+            .iter()
+            .map(|h| {
+                let undoable = h
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| !undone.contains(&s.id) && !unusable.contains(&s.id));
+                (h.clone(), undoable)
+            })
+            .collect()
     }
 
     /// Adds a change to the history. Returns its change id when it can be put back.

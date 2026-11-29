@@ -47,6 +47,8 @@ struct FakeUndo {
     restored: Arc<std::sync::Mutex<Vec<String>>>,
     /// Hand out system snapshots instead of file ones.
     system: Arc<AtomicBool>,
+    /// How long reading the previous state takes.
+    before_delay_ms: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl FakeUndo {
@@ -60,6 +62,7 @@ impl FakeUndo {
             restore_delay_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             restored: Arc::new(std::sync::Mutex::new(Vec::new())),
             system: Arc::new(AtomicBool::new(false)),
+            before_delay_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 }
@@ -68,6 +71,10 @@ impl FakeUndo {
 impl UndoStore for FakeUndo {
     fn can_undo(&self, _: &str) -> bool { self.can.load(SeqCst) }
     async fn before(&self, plan: &ActionPlan) -> Result<Snapshot, UndoError> {
+        let ms = self.before_delay_ms.load(SeqCst);
+        if ms > 0 {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
         if self.fail.load(SeqCst) {
             return Err(UndoError::Failed("disk full".into()));
         }
@@ -564,6 +571,8 @@ async fn undo_change_pressed_twice_at_once_restores_once() {
     f.undo.restore_delay_ms.store(150, SeqCst);
     let (x, y) = tokio::join!(f.exec.undo_change(a), f.exec.undo_change(a));
     assert_eq!([x.is_ok(), y.is_ok()].iter().filter(|ok| **ok).count(), 1, "{x:?} {y:?}");
+    let loser = if x.is_ok() { y } else { x };
+    assert!(matches!(loser, Err(ExecError::UndoInProgress)), "{loser:?}");
     assert_eq!(*f.undo.restored.lock().unwrap(), vec!["0".to_string()]);
 }
 
@@ -683,4 +692,53 @@ async fn just_does_it_takes_no_snapshot_for_non_setting_actions() {
     }
     assert_eq!(undo.before_count.load(SeqCst), 0);
     assert_eq!(applied.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_slow_read_of_the_previous_value_gives_up_quickly_and_still_changes() {
+    let f = fixture();
+    f.undo.before_delay_ms.store(5_000, SeqCst);
+    let started = std::time::Instant::now();
+    match f.exec.submit(call("audio.set_volume"), false).await {
+        Submit::Done { change_id, .. } => assert_eq!(change_id, None, "no undo without the old value"),
+        other => panic!("{other:?}"),
+    }
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(900) && took < Duration::from_millis(2_500), "{took:?}");
+    assert_eq!(f.applied.load(SeqCst), 1, "the change still happened");
+}
+
+#[tokio::test]
+async fn asks_first_keeps_waiting_for_a_slow_snapshot() {
+    let f = fixture();
+    let id = pending_id(&f).await;
+    f.undo.before_delay_ms.store(1_500, SeqCst);
+    let (_, change_id) = f.exec.approve(id).await.unwrap();
+    assert!(change_id.is_some(), "an approved change waits for its restore point");
+}
+
+#[tokio::test]
+async fn undo_last_waits_for_a_system_restore_in_flight() {
+    let f = fixture();
+    f.undo.system.store(true, SeqCst);
+    let _a = change(&f).await;
+    let _b = change(&f).await;
+    f.undo.restore_delay_ms.store(150, SeqCst);
+    let (x, y) = tokio::join!(f.exec.undo_last(), f.exec.undo_last());
+    assert_eq!([x.is_ok(), y.is_ok()].iter().filter(|ok| **ok).count(), 1, "{x:?} {y:?}");
+    let loser = if x.is_ok() { y } else { x };
+    assert!(matches!(loser, Err(ExecError::UndoInProgress)), "{loser:?}");
+    assert_eq!(*f.undo.restored.lock().unwrap(), vec!["1".to_string()], "snapper never runs twice at once");
+}
+
+#[tokio::test]
+async fn history_says_a_put_back_change_is_no_longer_undoable() {
+    let f = fixture();
+    let a = change(&f).await;
+    let _b = change(&f).await;
+    f.exec.undo_change(a).await.unwrap();
+    let states: Vec<(uuid::Uuid, bool)> =
+        f.exec.history_with_state().into_iter().map(|(h, undoable)| (h.change_id, undoable)).collect();
+    assert_eq!(states[0], (a, false));
+    assert!(states[1].1);
 }

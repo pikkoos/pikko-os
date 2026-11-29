@@ -570,3 +570,80 @@ async fn unreadable_previous_value_still_changes_without_undo() {
     // And plain undo doesn't pretend to put it back.
     assert!(matches!(svc.handle(Request::Undo { change_id: None }).await, Response::Error { .. }));
 }
+
+/// A model that asks for these tool calls.
+fn calls_model(calls: Vec<ToolCall>) -> Arc<dyn ChatClient> {
+    Arc::new(ScriptedModel(calls))
+}
+
+#[tokio::test]
+async fn undoing_an_older_setting_change_also_puts_back_newer_ones() {
+    let e = env(); // brightness reads as 50%
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    let change = |text: &'static str| {
+        let svc = &svc;
+        async move {
+            match svc.handle(ask(text, false)).await {
+                Response::Done { change_id, .. } => change_id.unwrap(),
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    let a = change("set brightness to 60").await; // 50 -> 60
+    let b = change("set brightness to 70").await; // 60 -> 70 (the fake still reads 50)
+    assert!(matches!(svc.handle(Request::Undo { change_id: Some(a) }).await, Response::Done { .. }));
+    assert_eq!(e.runner.calls().last().unwrap(), &vec!["brightnessctl", "set", "50%"]);
+    let runs = e.runner.calls().len();
+    match svc.handle(Request::Undo { change_id: Some(b) }).await {
+        Response::Error { message } => assert_eq!(message, "That was already put back."),
+        other => panic!("{other:?}"),
+    }
+    match svc.handle(Request::Undo { change_id: None }).await {
+        Response::Error { message } => assert_eq!(message, "There's nothing to put back."),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(e.runner.calls().len(), runs, "nothing ran after the first undo");
+}
+
+#[tokio::test]
+async fn a_reply_offers_a_change_id_only_when_every_change_has_one() {
+    let e = env();
+    let brightness = ToolCall { tool: "display.set_brightness".into(), args: json!({"percent": 70}) };
+    let volume = ToolCall { tool: "audio.set_volume".into(), args: json!({"percent": 30}) }; // can't be read here
+    let svc = real_service(&e, Policy::defaults(), calls_model(vec![brightness.clone()]));
+    assert!(matches!(svc.handle(ask("hello", false)).await, Response::Done { change_id: Some(_), .. }));
+    let svc = real_service(&e, Policy::defaults(), calls_model(vec![brightness, volume]));
+    match svc.handle(ask("hello", false)).await {
+        Response::Done { change_id, message, .. } => {
+            assert_eq!(change_id, None, "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_direct_ask_streams_only_working_then_the_reply() {
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    let (events, resp) = run(&svc, ask("brightness up", true)).await;
+    assert_eq!(events, vec![Response::Working { place: None }]);
+    assert!(matches!(resp, Response::Done { place: Some(Where::Device), .. }), "{resp:?}");
+}
+
+#[tokio::test]
+async fn history_keeps_the_id_of_a_change_already_put_back() {
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    let id = match svc.handle(ask("brightness up", false)).await {
+        Response::Done { change_id, .. } => change_id.unwrap(),
+        other => panic!("{other:?}"),
+    };
+    svc.handle(Request::Undo { change_id: Some(id) }).await;
+    match svc.handle(Request::History).await {
+        Response::History(items) => {
+            assert_eq!(items[0].change_id, Some(id));
+            assert!(!items[0].undoable);
+        }
+        other => panic!("{other:?}"),
+    }
+}

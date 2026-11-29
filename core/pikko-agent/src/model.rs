@@ -277,6 +277,20 @@ impl OpenAiCompatClient {
 #[async_trait]
 impl ChatClient for OpenAiCompatClient {
     async fn chat(&self, messages: &[Msg], tools: &[Value]) -> Result<Reply, ModelError> {
+        self.chat_observed(messages, tools, &|| {}).await
+    }
+}
+
+impl OpenAiCompatClient {
+    /// Like `chat`, and calls `before_send` once the request is ready and
+    /// paid for, right before it goes out. It isn't called when the request
+    /// is stopped first (for example by the spending cap).
+    pub async fn chat_observed(
+        &self,
+        messages: &[Msg],
+        tools: &[Value],
+        before_send: &(dyn Fn() + Send + Sync),
+    ) -> Result<Reply, ModelError> {
         let messages: Vec<Msg> = messages
             .iter()
             .map(|m| Msg {
@@ -306,6 +320,7 @@ impl ChatClient for OpenAiCompatClient {
         } else {
             None
         };
+        before_send();
         let resp = match req.send().await {
             Ok(r) => r,
             Err(e) => {
@@ -516,8 +531,8 @@ impl ModelChooser {
             self.spend.clone(),
         )
         .with_fallback_price(self.fallback_usd_per_token);
-        on_route(Used::Cloud);
-        match client.chat(msgs, tools).await {
+        // Reported only once the request is really about to go out.
+        match client.chat_observed(msgs, tools, &|| on_route(Used::Cloud)).await {
             Ok(r) => Ok((r, Used::Cloud, None)),
             Err(e) => local(Some(cloud_fallback_notice(&e).into())).await,
         }

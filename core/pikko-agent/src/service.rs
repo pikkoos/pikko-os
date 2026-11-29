@@ -127,11 +127,12 @@ impl Service {
             },
             Request::History => Response::History(
                 self.executor
-                    .history()
+                    .history_with_state()
                     .into_iter()
-                    .map(|h| HistoryItem {
+                    .map(|(h, undoable)| HistoryItem {
                         at_unix: h.at.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
-                        undoable: h.snapshot.is_some(),
+                        // A change already put back keeps its id for reference.
+                        undoable,
                         change_id: h.undo_id(),
                         kind: Some(h.kind),
                         summary: h.summary,
@@ -232,6 +233,7 @@ impl Service {
         let mut turn = Turn::default();
         let mut messages = Vec::new();
         let mut change_ids = Vec::new();
+        let mut changes = 0;
         let mut rest = calls.into_iter();
         while let Some(call) = rest.next() {
             let reads = self.executor.reads_untrusted(&call.tool);
@@ -241,6 +243,7 @@ impl Service {
                         turn.observe_untrusted();
                     }
                     messages.push(message);
+                    changes += 1;
                     change_ids.extend(change_id);
                 }
                 Response::Refused { message, .. } => messages.push(message),
@@ -267,8 +270,9 @@ impl Service {
                 over_cap.join(", ")
             ));
         }
-        // One Undo button can only stand for one change.
-        let change_id = if change_ids.len() == 1 { change_ids.pop() } else { None };
+        // One Undo button can only stand for one change, and only when that
+        // change is everything this reply did.
+        let change_id = if changes == 1 && change_ids.len() == 1 { change_ids.pop() } else { None };
         Response::Done { message: format!("{prefix}{}", messages.join("\n")), place: None, change_id }
     }
 }
