@@ -1,8 +1,17 @@
 [package]
 name = "pikko-auth"
-description = "Pikko sign-in work: auth (stub from the shared scaffolding; its task fills this in)."
+description = "Pikko sign-in work: PAM authentication and the greetd client."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
+
+# Linux only: the crate is empty elsewhere so the workspace still builds on macOS.
+[target.'cfg(target_os = "linux")'.dependencies]
+secrecy.workspace = true
+pam-client.workspace = true
+greetd_ipc = { workspace = true, features = ["sync-codec"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+serde_json.workspace = true
