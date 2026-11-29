@@ -10,7 +10,8 @@ pub fn translate_role(atspi_role: &str) -> &'static str {
         "popup menu" | "menu" => "AXMenu",
         "menu bar" => "AXMenuBar",
         "menu item" | "check menu item" | "radio menu item" => "AXMenuItem",
-        "push button" | "toggle button" => "AXButton",
+        // GTK 4 reports a plain button as "button", GTK 3 and Qt as "push button".
+        "push button" | "button" | "toggle button" => "AXButton",
         "check box" | "switch" => "AXCheckBox",
         "radio button" => "AXRadioButton",
         "combo box" => "AXComboBox",
@@ -68,7 +69,7 @@ mod tests {
             ("popup menu", "AXMenu"), ("menu", "AXMenu"),
             ("menu bar", "AXMenuBar"),
             ("menu item", "AXMenuItem"), ("check menu item", "AXMenuItem"), ("radio menu item", "AXMenuItem"),
-            ("push button", "AXButton"), ("toggle button", "AXButton"),
+            ("push button", "AXButton"), ("button", "AXButton"), ("toggle button", "AXButton"),
             ("check box", "AXCheckBox"), ("switch", "AXCheckBox"),
             ("radio button", "AXRadioButton"),
             ("combo box", "AXComboBox"),
