@@ -50,6 +50,7 @@ A person who never opens a terminal should never see anything that looks like GN
 | 29 Nov (answers) | A solid tint instead of blur where panels sit over windows (9.2.11) |
 | 29 Nov (answers) | **No Pikko server in v1.** Crash reports stay on the computer; "Send a report" opens a pre-filled GitHub issue the user reviews and submits; there is no anonymous hardware report; updates are phased with apt's `Phased-Update-Percentage`, without automatic pausing |
 | 29 Nov (answers) | **Mac is out of scope for now.** Nothing here depends on the Mac |
+| 30 Nov | **App Store sources:** Ubuntu archive + Snap Store + Flathub in one search, plus made and web apps. **snapd on demand:** installed with the first Snap app, not on every machine. The App Store stays in sub-project 7 |
 
 ## 3. What "Pikko replaces Ubuntu's desktop" means
 
@@ -697,7 +698,7 @@ Board names in brackets. "Web" means a `pikko-app` with a web UI; "native" means
 | **Music** [AppMusic] | Mixes, now playing (MPRIS) | Web | 7 |
 | **Camera** [AppCamera] | Photo, video, scan, call | Web + PipeWire camera portal | 7 |
 | **Messages** [AppMessages] | "AI drafts, you send" | Its own design first (which networks, phone link) | 7 |
-| **App store** | Flatpak (Flathub) apps, made apps, pinned web apps; installs ask first through agentd (`apps.install`) | Web + libflatpak + PackageKit | 7 |
+| **App store** | **One search across Ubuntu's archive (apt, via PackageKit + AppStream), the Snap Store (via snapd's API) and Flathub (libflatpak)**, plus made apps and pinned web apps. Each app shows its source; when an app exists in several, the best-maintained one is the default and the others are offered. **snapd is installed only when someone installs their first Snap app** ("This app needs the Snap service" step, asks first). Installs ask first through agentd (`apps.install`) | Web + PackageKit + snapd REST + libflatpak | 7 |
 | **Hardware check** | 9.6.2 | Web | 6 |
 
 ### 9.5 System moments: updates, power and when things go wrong
@@ -1078,7 +1079,7 @@ This is one of the larger sub-projects: a compositor package, a new helper backe
 | 21 | Clipboard and notification history in memory | my call |
 | 22 | No cloud while locked | my call |
 | 23 | Built-in apps in one `pikko-app` host; Terminal native VTE | my call |
-| 24 | Install image without snapd; Firefox from Mozilla's apt repository | my call |
+| 24 | Install image without snapd preinstalled; snapd is added on the first Snap install (founder decided 30 Nov); Firefox from Mozilla's apt repository | founder decided (snapd on demand), my call (Firefox) |
 | 25 | Windows assistant in Rust + WebView2 | my call |
 | 26 | agentd's moved files shown in the Bin as "Moved by Pikko" | founder decided |
 | 27 | No command-bar extensions until a sandbox design | founder decided |
