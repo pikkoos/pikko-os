@@ -98,8 +98,11 @@ do_disable() {
         say "Putting back the boot theme you had chosen."
         update-alternatives --set "$PLY_NAME" "$prev_value"
       else
-        say "Putting back the automatic boot theme choice."
-        update-alternatives --auto "$PLY_NAME"
+        # Nothing left to choose from (a bare system) is fine: --remove already cleaned up.
+        if update-alternatives --query "$PLY_NAME" >/dev/null 2>&1; then
+          say "Putting back the automatic boot theme choice."
+          update-alternatives --auto "$PLY_NAME"
+        fi
       fi
     else
       say "Would: put back the previous boot theme choice."

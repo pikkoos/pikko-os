@@ -71,6 +71,20 @@ check enable_twice_is_identical t_twice
 
 t_disable() {
   local before after
+  # Start 0: a bare system with no other boot theme registered.
+  before=$(tree_hash)
+  $BIN enable >/dev/null 2>&1 || return 1
+  $BIN disable >/tmp/dis0.out 2>&1 || { cat /tmp/dis0.out; return 1; }
+  after=$(tree_hash)
+  [ "$before" = "$after" ] || { echo "bare start: tree differs"; return 1; }
+  # Stand-ins for Ubuntu's own themes.
+  local t
+  for t in a:100 b:150; do
+    mkdir -p "/usr/share/plymouth/themes/fake-${t%%:*}"
+    : > "/usr/share/plymouth/themes/fake-${t%%:*}/fake.plymouth"
+    update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth \
+      "/usr/share/plymouth/themes/fake-${t%%:*}/fake.plymouth" "${t##*:}" >/dev/null 2>&1
+  done
   # Start 1: automatic mode (as installed).
   update-alternatives --auto default.plymouth >/dev/null 2>&1
   before=$(tree_hash)
