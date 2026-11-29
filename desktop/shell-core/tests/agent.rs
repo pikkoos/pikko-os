@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use pikko_bridge::AgentCard;
 use pikko_ipc::{Request, Response, StatusInfo, TierItem, Where};
-use pikko_shell_core::agent::{AgentClient, AgentDown, AgentSignal, Backoff, clean_ask_text};
+use pikko_shell_core::agent::{
+    AgentClient, AgentDown, AgentSignal, AskActivity, AskEvent, Backoff, clean_ask_text,
+};
 use pikko_shell_core::indicator::{IndicatorKind, IndicatorModel};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -152,6 +154,13 @@ async fn next_signal(
         .await
         .expect("a signal in time")
         .expect("the stream goes on")
+}
+
+async fn next_activity(rx: &mut mpsc::UnboundedReceiver<AskActivity>) -> AskActivity {
+    timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("ask activity in time")
+        .expect("the channel stays open")
 }
 
 // ------------------------------------------------------------- asking
@@ -528,7 +537,8 @@ async fn nothing_listening_is_down_once() {
 async fn event_stream_reconnects_and_indicator_recovers() {
     let path = sock_path();
     let l = bind(&path);
-    let client = AgentClient::new(&path);
+    let (atx, mut activity) = mpsc::unbounded_channel();
+    let client = AgentClient::new(&path).with_activity(atx);
     let mut model = IndicatorModel::new();
     let mut s = signals(&client);
 
@@ -554,7 +564,9 @@ async fn event_stream_reconnects_and_indicator_recovers() {
             place: Some(Where::Cloud),
         })
         .await;
-    model.on_working(Some(Where::Cloud), Instant::now());
+    let a = next_activity(&mut activity).await;
+    assert_eq!(a.event, AskEvent::Working(Some(Where::Cloud)));
+    model.on_ask(&a, Instant::now());
     assert_eq!(model.state(Instant::now()), IndicatorKind::UsingCloud);
 
     // agentd exits 75 (an update) with everything open.
@@ -568,7 +580,9 @@ async fn event_stream_reconnects_and_indicator_recovers() {
         Err(AgentDown),
         "the card says the assistant isn't running"
     );
-    model.on_reply(Instant::now());
+    let end = next_activity(&mut activity).await;
+    assert_eq!((end.ask, end.event), (a.ask, AskEvent::Ended));
+    model.on_ask(&end, Instant::now());
     let sig = next_signal(&mut s, Duration::from_secs(5)).await;
     assert_eq!(sig, AgentSignal::Down);
     model.on_signal(&sig, Instant::now());
@@ -733,4 +747,104 @@ fn the_session_socket_is_under_the_runtime_dir() {
         AgentClient::in_runtime_dir(Path::new("/run/user/1000")).socket(),
         Path::new("/run/user/1000/pikko/agentd.sock")
     );
+}
+
+#[tokio::test]
+async fn closing_the_card_mid_ask_never_leaves_the_indicator_working() {
+    // The caller's future is dropped mid-ask (the card closed); the exchange
+    // runs on, and its end still reaches the indicator.
+    let path = sock_path();
+    let l = bind(&path);
+    let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+    let fake = tokio::spawn(async move {
+        let mut c = Conn::accept(&l).await;
+        c.answer_status(2).await;
+        c.read().await.unwrap();
+        c.send(&Response::Working { place: None }).await;
+        c.send(&Response::Working {
+            place: Some(Where::Device),
+        })
+        .await;
+        go_rx.await.unwrap();
+        c.send(&done("ok")).await;
+        // A second ask whose agentd dies part way.
+        let mut c = Conn::accept(&l).await;
+        c.answer_status(2).await;
+        c.read().await.unwrap();
+        c.send(&Response::Working { place: None }).await;
+    });
+    let (atx, mut activity) = mpsc::unbounded_channel();
+    let client = AgentClient::new(&path).with_activity(atx);
+    let t0 = Instant::now();
+    let mut model = IndicatorModel::new();
+    model.on_signal(&AgentSignal::Up(status(2, false)), t0);
+
+    let _ = timeout(
+        Duration::from_millis(300),
+        client.ask("tidy my desktop", |_| {}),
+    )
+    .await;
+    for _ in 0..2 {
+        let a = next_activity(&mut activity).await;
+        model.on_ask(&a, Instant::now());
+    }
+    assert_eq!(model.state(Instant::now()), IndicatorKind::WorkingDevice);
+    go_tx.send(()).unwrap();
+    let end = next_activity(&mut activity).await;
+    assert_eq!(end.event, AskEvent::Ended);
+    model.on_ask(&end, Instant::now());
+    assert_eq!(model.state(Instant::now()), IndicatorKind::DeviceAndCloud);
+
+    // agentd going away mid-ask ends it too, though nobody awaits it.
+    let task = {
+        let client = client.clone();
+        tokio::spawn(async move { client.ask("again", |_| {}).await })
+    };
+    let a = next_activity(&mut activity).await;
+    assert_eq!(a.event, AskEvent::Working(None));
+    model.on_ask(&a, Instant::now());
+    task.abort();
+    fake.await.unwrap();
+    let end = next_activity(&mut activity).await;
+    assert_eq!((end.ask, end.event), (a.ask, AskEvent::Ended));
+    model.on_ask(&end, Instant::now());
+    assert_eq!(model.state(Instant::now()), IndicatorKind::DeviceAndCloud);
+}
+
+#[tokio::test]
+async fn an_answered_request_wakes_the_event_connection() {
+    // After a Down the retries back off to 5 s; when any request gets an
+    // answer, agentd is clearly back: resubscribe now.
+    let path = sock_path();
+    let client = AgentClient::new(&path);
+    let mut s = signals(&client);
+    assert_eq!(
+        next_signal(&mut s, Duration::from_secs(1)).await,
+        AgentSignal::Down
+    );
+    // Retries at 0.5 s and 1.5 s fail; the next would be at 3.5 s.
+    tokio::time::sleep(Duration::from_millis(1700)).await;
+    let l = bind(&path);
+    let fake = tokio::spawn(async move {
+        let mut c = Conn::accept(&l).await;
+        assert_eq!(c.read().await, Some(json!({"type": "tiers"})));
+        c.send(&Response::Tiers(vec![])).await;
+        let mut sub = Conn::accept(&l).await;
+        assert_eq!(sub.read().await, Some(json!({"type": "subscribe"})));
+        sub.send(&Response::Status(status(2, false))).await;
+        sub
+    });
+    let asked = Instant::now();
+    assert_eq!(
+        client.call(Request::Tiers).await,
+        Ok(Response::Tiers(vec![]))
+    );
+    let up = next_signal(&mut s, Duration::from_secs(5)).await;
+    assert!(matches!(up, AgentSignal::Up(_)), "{up:?}");
+    assert!(
+        asked.elapsed() < Duration::from_millis(1000),
+        "Up came {:?} after the answer",
+        asked.elapsed()
+    );
+    drop(fake.await.unwrap());
 }

@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use pikko_ipc::{Response, StatusInfo, Where};
-use pikko_shell_core::agent::AgentSignal;
+use pikko_shell_core::agent::{AgentSignal, AskActivity, AskEvent, AskId};
 use pikko_shell_core::indicator::{IndicatorKind, IndicatorModel};
 
 fn status(device_only: bool, cloud_configured: bool) -> StatusInfo {
@@ -63,10 +63,11 @@ fn nothing_reported_yet_is_assistant_off() {
 
 #[test]
 fn working_without_route_is_thinking() {
+    let a = AskId::next();
     let t0 = Instant::now();
     let mut m = connected(t0);
     assert_eq!(m.state(t0), IndicatorKind::DeviceAndCloud);
-    m.on_working(None, t0);
+    m.on_working(a, None, t0);
     // Neutral until agentd names the route: never sky, never coral.
     assert_eq!(m.state(t0), IndicatorKind::Thinking);
     assert_eq!(
@@ -77,12 +78,13 @@ fn working_without_route_is_thinking() {
 
 #[test]
 fn working_device_then_reply_returns_to_base() {
+    let a = AskId::next();
     let t0 = Instant::now();
     let mut m = connected(t0);
-    m.on_working(None, t0);
-    m.on_working(Some(Where::Device), t0 + ms(100));
+    m.on_working(a, None, t0);
+    m.on_working(a, Some(Where::Device), t0 + ms(100));
     assert_eq!(m.state(t0 + ms(100)), IndicatorKind::WorkingDevice);
-    m.on_reply(t0 + ms(500));
+    m.on_reply(a, t0 + ms(500));
     assert_eq!(m.state(t0 + ms(500)), IndicatorKind::DeviceAndCloud);
     assert_eq!(m.next_change(t0 + ms(500)), None);
 }
@@ -109,21 +111,23 @@ fn cloud_use_holds_coral_for_3s_after_end() {
 
 #[test]
 fn cloud_event_from_another_client_turns_coral() {
+    let a = AskId::next();
     // The shell asked nothing (no on_working); the `pikko` command did.
     let t0 = Instant::now();
     let mut m = connected(t0);
     m.on_signal(&cloud(true), t0);
     assert_eq!(m.state(t0), IndicatorKind::UsingCloud);
     // And even while our own ask is still deciding, the cloud shows.
-    m.on_working(None, t0 + ms(10));
+    m.on_working(a, None, t0 + ms(10));
     assert_eq!(m.state(t0 + ms(10)), IndicatorKind::UsingCloud);
 }
 
 #[test]
 fn agent_down_is_assistant_off_and_ignores_stale_working() {
+    let a = AskId::next();
     let t0 = Instant::now();
     let mut m = connected(t0);
-    m.on_working(Some(Where::Cloud), t0);
+    m.on_working(a, Some(Where::Cloud), t0);
     m.on_signal(&cloud(true), t0);
     assert_eq!(m.state(t0), IndicatorKind::UsingCloud);
 
@@ -136,14 +140,14 @@ fn agent_down_is_assistant_off_and_ignores_stale_working() {
     assert_eq!(m.next_change(t0 + ms(100)), None);
 
     // A late line from the dead ask, a reply, a cloud event: still off.
-    m.on_working(Some(Where::Cloud), t0 + ms(200));
-    m.on_working(None, t0 + ms(200));
+    m.on_working(a, Some(Where::Cloud), t0 + ms(200));
+    m.on_working(a, None, t0 + ms(200));
     m.on_signal(&cloud(true), t0 + ms(200));
     m.on_signal(
         &AgentSignal::Event(Response::DeviceOnly { on: false }),
         t0 + ms(200),
     );
-    m.on_reply(t0 + ms(300));
+    m.on_reply(a, t0 + ms(300));
     assert_eq!(m.state(t0 + ms(300)), IndicatorKind::Off);
 
     // Only an Up leaves Off, and it brings back the base state, not the old work.
@@ -154,11 +158,12 @@ fn agent_down_is_assistant_off_and_ignores_stale_working() {
 
 #[test]
 fn too_old_is_assistant_off_like_down() {
+    let a = AskId::next();
     let t0 = Instant::now();
     let mut m = connected(t0);
     m.on_signal(&AgentSignal::TooOld, t0);
     assert_eq!(m.state(t0), IndicatorKind::Off);
-    m.on_working(Some(Where::Device), t0);
+    m.on_working(a, Some(Where::Device), t0);
     assert_eq!(m.state(t0), IndicatorKind::Off);
 }
 
@@ -232,12 +237,13 @@ fn fresh_status_ends_a_cloud_use_whose_end_was_missed() {
 
 #[test]
 fn working_in_the_cloud_is_coral_and_held_after_the_reply() {
+    let a = AskId::next();
     let t0 = Instant::now();
     let mut m = connected(t0);
-    m.on_working(None, t0);
-    m.on_working(Some(Where::Cloud), t0 + ms(50));
+    m.on_working(a, None, t0);
+    m.on_working(a, Some(Where::Cloud), t0 + ms(50));
     assert_eq!(m.state(t0 + ms(50)), IndicatorKind::UsingCloud);
-    m.on_reply(t0 + ms(1000));
+    m.on_reply(a, t0 + ms(1000));
     assert_eq!(m.state(t0 + ms(3900)), IndicatorKind::UsingCloud);
     assert_eq!(m.next_change(t0 + ms(1000)), Some(t0 + ms(4000)));
     assert_eq!(m.state(t0 + ms(4100)), IndicatorKind::DeviceAndCloud);
@@ -245,9 +251,10 @@ fn working_in_the_cloud_is_coral_and_held_after_the_reply() {
 
 #[test]
 fn other_events_leave_the_indicator_alone() {
+    let a = AskId::next();
     let t0 = Instant::now();
     let mut m = connected(t0);
-    m.on_working(Some(Where::Device), t0);
+    m.on_working(a, Some(Where::Device), t0);
     m.on_signal(
         &AgentSignal::Event(Response::Changed {
             change_id: None,
@@ -280,4 +287,93 @@ fn every_kind_has_its_bridge_view() {
         assert_eq!(view.kind(), kind);
         assert_eq!(view.label(), kind.label());
     }
+}
+
+#[test]
+fn own_cloud_ask_ends_coral_when_agentd_says_cloud_stopped() {
+    // agentd ends the cloud use when the model request returns, then runs
+    // tools on this device before it replies: coral must not wait for that.
+    let t0 = Instant::now();
+    let a = AskId::next();
+    let mut m = connected(t0);
+    m.on_working(a, Some(Where::Cloud), t0);
+    m.on_signal(&cloud(true), t0);
+    let t = t0 + ms(800);
+    m.on_signal(&cloud(false), t);
+    assert_eq!(
+        m.state(t + ms(2900)),
+        IndicatorKind::UsingCloud,
+        "the usual 3 s hold"
+    );
+    assert_eq!(m.next_change(t), Some(t + ms(3000)));
+    // No reply yet: agentd names no new route, so neutral.
+    assert_eq!(m.state(t + ms(3100)), IndicatorKind::Thinking);
+    // The reply after that adds no second hold.
+    m.on_reply(a, t + ms(5000));
+    assert_eq!(m.state(t + ms(5000)), IndicatorKind::DeviceAndCloud);
+    // A new model request in the cloud turns it coral again.
+    let b = AskId::next();
+    m.on_working(b, Some(Where::Cloud), t + ms(6000));
+    assert_eq!(m.state(t + ms(6000)), IndicatorKind::UsingCloud);
+}
+
+#[test]
+fn fresh_status_saying_cloud_idle_ends_own_cloud_working() {
+    let t0 = Instant::now();
+    let a = AskId::next();
+    let mut m = connected(t0);
+    m.on_working(a, Some(Where::Cloud), t0);
+    m.on_signal(&up(false, true), t0 + ms(100));
+    assert_eq!(m.state(t0 + ms(3000)), IndicatorKind::UsingCloud);
+    assert_eq!(m.state(t0 + ms(3200)), IndicatorKind::Thinking);
+}
+
+#[test]
+fn asks_are_tracked_one_by_one() {
+    let t0 = Instant::now();
+    let (a, b) = (AskId::next(), AskId::next());
+    let mut m = connected(t0);
+    m.on_working(a, None, t0);
+    m.on_working(b, Some(Where::Device), t0);
+    assert_eq!(
+        m.state(t0),
+        IndicatorKind::WorkingDevice,
+        "the strongest state wins"
+    );
+    m.on_reply(b, t0 + ms(10));
+    assert_eq!(
+        m.state(t0 + ms(10)),
+        IndicatorKind::Thinking,
+        "a is still deciding"
+    );
+    m.on_working(a, Some(Where::Cloud), t0 + ms(20));
+    m.on_working(b, None, t0 + ms(20));
+    assert_eq!(m.state(t0 + ms(20)), IndicatorKind::UsingCloud);
+    m.on_reply(b, t0 + ms(30));
+    m.on_reply(a, t0 + ms(40));
+    assert_eq!(m.state(t0 + ms(40)), IndicatorKind::UsingCloud, "held");
+    assert_eq!(m.state(t0 + ms(3100)), IndicatorKind::DeviceAndCloud);
+}
+
+#[test]
+fn ask_activity_drives_the_same_slots() {
+    let t0 = Instant::now();
+    let a = AskId::next();
+    let mut m = connected(t0);
+    m.on_ask(
+        &AskActivity {
+            ask: a,
+            event: AskEvent::Working(Some(Where::Device)),
+        },
+        t0,
+    );
+    assert_eq!(m.state(t0), IndicatorKind::WorkingDevice);
+    m.on_ask(
+        &AskActivity {
+            ask: a,
+            event: AskEvent::Ended,
+        },
+        t0,
+    );
+    assert_eq!(m.state(t0), IndicatorKind::DeviceAndCloud);
 }

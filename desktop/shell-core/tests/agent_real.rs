@@ -10,7 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use pikko_ipc::{Request, Response, Where};
-use pikko_shell_core::agent::{AgentClient, AgentDown, AgentSignal};
+use pikko_shell_core::agent::{AgentClient, AgentDown, AgentSignal, AskEvent};
 use pikko_shell_core::indicator::{IndicatorKind, IndicatorModel};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -57,7 +57,8 @@ async fn next(s: &mut mpsc::UnboundedReceiver<AgentSignal>, within: Duration) ->
 async fn real_agentd_ask_crash_and_recovery() {
     let socket = socket_path();
     let mut daemon = agentd(&socket);
-    let client = AgentClient::new(&socket);
+    let (atx, mut activity) = mpsc::unbounded_channel();
+    let client = AgentClient::new(&socket).with_activity(atx);
 
     let (tx, mut sig) = mpsc::unbounded_channel();
     let stream = client.signals();
@@ -111,6 +112,23 @@ async fn real_agentd_ask_crash_and_recovery() {
         }
     }
     assert_eq!(cloud, vec![true, false]);
+    // The same ask, as the indicator heard it: ends however it ends.
+    let mut events = Vec::new();
+    while events.last() != Some(&AskEvent::Ended) {
+        let a = timeout(Duration::from_secs(5), activity.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        events.push(a.event);
+    }
+    assert_eq!(
+        events,
+        vec![
+            AskEvent::Working(None),
+            AskEvent::Working(Some(Where::Cloud)),
+            AskEvent::Ended
+        ]
+    );
 
     // A plain call on its own connection.
     assert!(matches!(

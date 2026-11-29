@@ -17,6 +17,8 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures_util::Stream;
@@ -25,7 +27,7 @@ use pikko_ipc::{Request, Response, StatusInfo, Where};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Take};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
 
 /// What an undo by id says when agentd is too old to undo that change.
@@ -138,16 +140,62 @@ impl Default for Backoff {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One ask, for the indicator: each of the shell's asks gets its own id,
+/// so one ending never clears another's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AskId(u64);
+
+impl AskId {
+    /// A new id, never handed out before in this process.
+    pub fn next() -> AskId {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        AskId(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// What one of the shell's asks is doing, reported by the exchange itself,
+/// so the indicator hears about it even when nobody awaits the ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AskActivity {
+    pub ask: AskId,
+    pub event: AskEvent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskEvent {
+    /// A `Working` line: `None` while agentd decides, then each route.
+    Working(Option<Where>),
+    /// The ask is over: answered, failed, or agentd went away. Always the
+    /// last event for an ask, and always sent.
+    Ended,
+}
+
+#[derive(Debug, Clone)]
 pub struct AgentClient {
     socket: PathBuf,
+    /// Every ask's activity, for the indicator (see `with_activity`).
+    activity: Option<mpsc::UnboundedSender<AskActivity>>,
+    /// Woken when a request gets an answer, so a waiting event connection
+    /// retries now rather than at the end of its backoff.
+    answered: Arc<Notify>,
 }
 
 impl AgentClient {
     pub fn new(socket: impl AsRef<Path>) -> Self {
         AgentClient {
             socket: socket.as_ref().to_path_buf(),
+            activity: None,
+            answered: Arc::new(Notify::new()),
         }
+    }
+
+    /// Reports every [`ask`](AgentClient::ask) made through this client (and
+    /// its clones) to `tx`: its `Working` lines, then `Ended`, which is sent
+    /// even if the caller dropped the ask. The shell feeds these to
+    /// [`IndicatorModel::on_ask`](crate::indicator::IndicatorModel::on_ask).
+    pub fn with_activity(mut self, tx: mpsc::UnboundedSender<AskActivity>) -> Self {
+        self.activity = Some(tx);
+        self
     }
 
     /// agentd's socket under a runtime directory: `<dir>/pikko/agentd.sock`.
@@ -174,9 +222,14 @@ impl AgentClient {
         text: &str,
         on_working: impl FnMut(Option<Where>),
     ) -> Result<Response, AgentDown> {
+        let report = self.activity.clone().map(|tx| AskReport {
+            ask: AskId::next(),
+            tx,
+        });
         self.run(
             Job::Ask {
                 text: clean_ask_text(text),
+                report,
             },
             on_working,
         )
@@ -228,7 +281,14 @@ impl AgentClient {
     ) -> Result<Response, AgentDown> {
         let (tx, mut rx) = mpsc::unbounded_channel();
         // Detached: dropping this future never cuts the exchange short.
-        tokio::spawn(exchange(self.socket.clone(), job, tx));
+        let socket = self.socket.clone();
+        let answered = self.answered.clone();
+        tokio::spawn(async move {
+            if exchange(socket, job, tx).await.is_ok() {
+                // agentd is up: an event connection in backoff retries now.
+                answered.notify_waiters();
+            }
+        });
         while let Some(p) = rx.recv().await {
             match p {
                 Progress::Working(w) => on_working(w),
@@ -250,6 +310,7 @@ impl AgentClient {
             backoff: Backoff::new(),
             wait: false,
             last: None,
+            answered: self.answered.clone(),
         };
         futures_util::stream::unfold(sub, |mut sub| async move {
             let s = sub.next().await;
@@ -261,12 +322,34 @@ impl AgentClient {
 enum Job {
     Ask {
         text: String,
+        report: Option<AskReport>,
     },
     Undo {
         change_id: Uuid,
         card_is_latest: bool,
     },
     Send(Request),
+}
+
+/// Where an ask reports its activity; sends `Ended` when dropped.
+struct AskReport {
+    ask: AskId,
+    tx: mpsc::UnboundedSender<AskActivity>,
+}
+
+impl AskReport {
+    fn send(&self, event: AskEvent) {
+        let _ = self.tx.send(AskActivity {
+            ask: self.ask,
+            event,
+        });
+    }
+}
+
+impl Drop for AskReport {
+    fn drop(&mut self) {
+        self.send(AskEvent::Ended);
+    }
 }
 
 enum Progress {
@@ -280,9 +363,12 @@ async fn exchange(
     job: Job,
     tx: mpsc::UnboundedSender<Progress>,
 ) -> Result<(), AgentDown> {
+    // Sends the ask's `Ended` however this returns (or if it is dropped).
+    let mut report = None;
     let mut c = Conn::open(&socket).await.map_err(|_| AgentDown)?;
     let req = match job {
-        Job::Ask { text } => {
+        Job::Ask { text, report: r } => {
+            report = r;
             let stream = c.protocol().await? >= 2;
             Request::Ask { text, stream }
         }
@@ -310,6 +396,9 @@ async fn exchange(
     loop {
         match c.next().await {
             Ok(Some(Ok(Response::Working { place }))) => {
+                if let Some(r) = &report {
+                    r.send(AskEvent::Working(place));
+                }
                 let _ = tx.send(Progress::Working(place));
             }
             Ok(Some(Ok(r))) => {
@@ -389,6 +478,7 @@ struct Subscription {
     /// Wait out the backoff before the next connect.
     wait: bool,
     last: Option<Reported>,
+    answered: Arc<Notify>,
 }
 
 enum SubscribeFailed {
@@ -421,7 +511,12 @@ impl Subscription {
                 continue;
             }
             if self.wait {
-                tokio::time::sleep(self.backoff.next_delay()).await;
+                let delay = self.backoff.next_delay();
+                tokio::select! {
+                    _ = tokio::time::sleep(delay) => {}
+                    // Some request just got an answer: agentd is back.
+                    _ = self.answered.notified() => self.backoff.reset(),
+                }
             }
             self.wait = true;
             match subscribe(&self.socket).await {
