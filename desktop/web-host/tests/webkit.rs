@@ -136,6 +136,20 @@ fn main() {
     unsafe {
         std::env::set_var("WEBKIT_INSPECTOR_SERVER", "127.0.0.1:9222");
         std::env::set_var("WEBKIT_INSPECTOR_HTTP_SERVER", "127.0.0.1:9223");
+    }
+    // A host that forgot to scrub gets no web views at all (the check comes
+    // before anything WebKit, so this is safe before gtk::init).
+    if !cfg!(feature = "test-hooks") {
+        assert!(
+            matches!(
+                ShellViews::new(),
+                Err(view::InspectorEnabled("WEBKIT_INSPECTOR_SERVER"))
+            ),
+            "ShellViews::new refuses to start with the inspector enabled"
+        );
+    }
+    // SAFETY: as above.
+    unsafe {
         view::scrub_inspector_env();
     }
     let kept = cfg!(feature = "test-hooks");
@@ -153,7 +167,7 @@ fn main() {
 
     gtk4::init().expect("gtk init");
 
-    let mut views = ShellViews::new();
+    let mut views = ShellViews::new().expect("no inspector variables are set");
     let dynamic_hits = Rc::new(RefCell::new(Vec::<String>::new()));
     let hits = dynamic_hits.clone();
     scheme::register(

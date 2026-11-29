@@ -27,7 +27,7 @@ pub fn surface_dir(s: Surface) -> &'static str {
         Surface::MenuBar => "menubar",
         Surface::Dock => "dock",
         Surface::ControlCentre => "control",
-        Surface::NotificationHistory => "notifications",
+        Surface::NotificationHistory => "history",
         Surface::Banners => "banners",
         Surface::Osd => "osd",
         Surface::CommandBar => "cmdbar",
@@ -197,6 +197,10 @@ mod tests {
         dirs.sort_unstable();
         dirs.dedup();
         assert_eq!(dirs.len(), all.len(), "no two surfaces share a folder");
+        // The plan's folders (desktop/ui/src/surfaces/<dir>).
+        assert_eq!(surface_dir(Surface::NotificationHistory), "history");
+        assert_eq!(surface_dir(Surface::Banners), "banners");
+        assert_eq!(surface_dir(Surface::Osd), "osd");
         // One folder is not a prefix of another's URL.
         assert!(!surface_prefix(Surface::Dock).starts_with(&surface_prefix(Surface::Dialog)));
     }

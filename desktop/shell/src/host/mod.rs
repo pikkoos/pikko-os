@@ -37,15 +37,19 @@ pub struct Host {
 }
 
 impl Host {
-    /// The host for `app`, serving `assets` on `pikko://`.
-    pub fn new(app: &gtk4::Application, assets: &'static [scheme::Asset]) -> Rc<Host> {
-        let views = ShellViews::new();
+    /// The host for `app`, serving `assets` on `pikko://`. Refused while a
+    /// WebKit inspector variable is set (builds without test hooks).
+    pub fn new(
+        app: &gtk4::Application,
+        assets: &'static [scheme::Asset],
+    ) -> Result<Rc<Host>, view::InspectorEnabled> {
+        let views = ShellViews::new()?;
         scheme::register(views.context(), assets, Rc::new(|_| None));
-        Rc::new(Host {
+        Ok(Rc::new(Host {
             app: app.clone(),
             views: RefCell::new(views),
             open: RefCell::new(Vec::new()),
-        })
+        }))
     }
 
     /// Opens `pikko://shell/<dir>/<query>` (the surface's own folder) on a new layer

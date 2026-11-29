@@ -30,7 +30,11 @@ fn main() -> glib::ExitCode {
 
     let h = host.clone();
     app.connect_startup(move |app| {
-        let shell = host::Host::new(app, assets::ASSETS);
+        let shell = match host::Host::new(app, assets::ASSETS) {
+            Ok(shell) => shell,
+            // pikko-web-host has logged why (an inspector variable is set).
+            Err(_) => std::process::exit(1),
+        };
         #[cfg(feature = "test-hooks")]
         match app.dbus_connection() {
             Some(conn) => {

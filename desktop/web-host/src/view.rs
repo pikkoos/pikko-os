@@ -36,7 +36,7 @@ pub unsafe fn scrub_inspector_env() {
     if cfg!(feature = "test-hooks") {
         return;
     }
-    for name in ["WEBKIT_INSPECTOR_SERVER", "WEBKIT_INSPECTOR_HTTP_SERVER"] {
+    for name in INSPECTOR_VARIABLES {
         // SAFETY: the caller guarantees no other thread runs yet.
         unsafe { std::env::remove_var(name) };
     }
@@ -53,17 +53,55 @@ pub struct ShellViews {
     live: Vec<glib::WeakRef<WebView>>,
 }
 
-impl Default for ShellViews {
-    fn default() -> Self {
-        Self::new()
+/// The inspector variables [`scrub_inspector_env`] removes.
+pub const INSPECTOR_VARIABLES: [&str; 2] =
+    ["WEBKIT_INSPECTOR_SERVER", "WEBKIT_INSPECTOR_HTTP_SERVER"];
+
+/// [`ShellViews::new`] refused to start: this inspector variable is set in a
+/// build without test hooks, so the process didn't call
+/// [`scrub_inspector_env`] first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InspectorEnabled(pub &'static str);
+
+impl std::fmt::Display for InspectorEnabled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} is set, which would open WebKit's remote inspector; not starting web views",
+            self.0
+        )
     }
+}
+
+impl std::error::Error for InspectorEnabled {}
+
+/// The first inspector variable `is_set` reports, in builds without test
+/// hooks; `None` in test-hooks builds.
+fn inspector_enabled(is_set: impl Fn(&str) -> bool) -> Option<InspectorEnabled> {
+    if cfg!(feature = "test-hooks") {
+        return None;
+    }
+    INSPECTOR_VARIABLES
+        .into_iter()
+        .find(|name| is_set(name))
+        .map(InspectorEnabled)
 }
 
 impl ShellViews {
     /// A context with the `DocumentViewer` cache model (no disk cache, small
     /// memory cache) and a 150 MB memory-pressure limit, and an ephemeral
     /// network session (nothing stored on disk).
-    pub fn new() -> ShellViews {
+    ///
+    /// In builds without test hooks it refuses to start (one warning, then
+    /// [`InspectorEnabled`]) while an inspector variable is set: removing it
+    /// here would not be safe (threads already run), so a host must call
+    /// [`scrub_inspector_env`] first thing in `main`. The check comes before
+    /// anything WebKit.
+    pub fn new() -> Result<ShellViews, InspectorEnabled> {
+        if let Some(refused) = inspector_enabled(|name| std::env::var_os(name).is_some()) {
+            glib::g_warning!("pikko-web-host", "{refused}");
+            return Err(refused);
+        }
         let mut pressure = MemoryPressureSettings::new();
         pressure.set_memory_limit(MEMORY_LIMIT_MB);
         let context = WebContext::builder()
@@ -81,11 +119,11 @@ impl ShellViews {
             stats::record_refused(&format!("download {uri}"));
             download.cancel();
         });
-        ShellViews {
+        Ok(ShellViews {
             context,
             session,
             live: Vec::new(),
-        }
+        })
     }
 
     pub fn context(&self) -> &WebContext {
@@ -302,4 +340,30 @@ pub fn emit(view: &WebView, ev: &Event) {
             }
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inspector_variables_are_refused_without_test_hooks() {
+        let none = |_: &str| false;
+        assert_eq!(inspector_enabled(none), None);
+        let http = |n: &str| n == "WEBKIT_INSPECTOR_HTTP_SERVER";
+        let both = |_: &str| true;
+        if cfg!(feature = "test-hooks") {
+            assert_eq!(inspector_enabled(http), None);
+            assert_eq!(inspector_enabled(both), None);
+        } else {
+            assert_eq!(
+                inspector_enabled(http),
+                Some(InspectorEnabled("WEBKIT_INSPECTOR_HTTP_SERVER"))
+            );
+            assert_eq!(
+                inspector_enabled(both),
+                Some(InspectorEnabled("WEBKIT_INSPECTOR_SERVER"))
+            );
+        }
+    }
 }
