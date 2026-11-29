@@ -1,13 +1,18 @@
 //! The Pikko backend of the input helper: Wayland to `pikko-labwc`, AT-SPI
-//! and the shell. Only the skeleton exists at this point. Every method
-//! answers "Not wired yet." and is replaced by its own task (18, 19, 22, 29,
-//! 30). `screens` already says whether the trusted display can be reached.
+//! and the shell. `screens` and `capture` are wired (Task 18); the other
+//! methods answer "Not wired yet." until their own tasks (19, 22, 29, 30).
 
 pub mod breakflag;
 pub mod config;
 
 #[cfg(target_os = "linux")]
+mod capture;
+#[cfg(target_os = "linux")]
 mod helper;
+#[cfg(target_os = "linux")]
+mod outputs;
+#[cfg(target_os = "linux")]
+mod wl;
 #[cfg(target_os = "linux")]
 pub use helper::PikkoHelper;
 

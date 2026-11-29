@@ -103,7 +103,8 @@ rig_assert_eq "$OX $OY $SC $W $H" "1440 0 1 1440 900" "origin, scale and size of
 grep -q 'capture: ext-image-copy-capture' "$TMP/drive.err" || { cat "$TMP/drive.err" >&2; echo "the ext-image-copy-capture path was not used" >&2; exit 1; }
 
 # the same window by title: a crop of its client area
-CROP="$("$DRIVE" '{"op":"capture","window":"ccblue"}' | python3 -c "$PYCHK" 1700 400)"
+# shellcheck disable=SC2046
+CROP="$("$DRIVE" '{"op":"capture","window":"ccblue"}' | python3 -c "$PYCHK" $(centre "$BLUE"))"
 echo "capture(Some(\"ccblue\")): $CROP"
 read -r _ OX OY SC W H <<<"$CROP"
 rig_assert_eq "${CROP%% *}" "#0000FF" "the window crop is blue"
@@ -132,7 +133,7 @@ listing() {
 }
 listing >"$TMP/before.list"
 for _ in 1 2 3 4 5; do
-  "$DRIVE" '{"op":"capture","window":null}' | head -c 100 >/dev/null
+  "$DRIVE" '{"op":"capture","window":null}' >/dev/null
 done
 listing >"$TMP/after.list"
 if ! diff "$TMP/before.list" "$TMP/after.list"; then
@@ -149,7 +150,7 @@ sleep 1
   "$DRIVE" '{"op":"capture","window":null}' >"$TMP/unplug.out" 2>"$TMP/unplug.err"
 ) &
 DRIVE_PID=$!
-rig_wait 'pgrep -x pikko-input-helper >/dev/null' 10 || { echo "the helper never started" >&2; exit 1; }
+rig_wait 'pgrep -f "pikko-input-helper --fd" >/dev/null' 10 || { echo "the helper never started" >&2; exit 1; }
 sleep 1
 rig_output_remove HEADLESS-2
 wait "$DRIVE_PID"

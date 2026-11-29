@@ -178,7 +178,7 @@ mod tests {
         // What the rig leaves after `rig_output_remove HEADLESS-1` (R26).
         let only = out("HEADLESS-2", 1440, 1440, 900, 1.0);
         assert_eq!(screens_from(std::slice::from_ref(&only)), vec![rect(1440.0, 0.0, 1440.0, 900.0)]);
-        assert_eq!(origin_most(&[only.clone()]), Some(&only));
+        assert_eq!(origin_most(std::slice::from_ref(&only)), Some(&only));
     }
 
     #[test]

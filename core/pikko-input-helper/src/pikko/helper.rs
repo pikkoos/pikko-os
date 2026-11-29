@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -6,7 +7,10 @@ use pikko_agent::computer::{
 };
 
 use super::breakflag::BreakFlag;
+use super::capture::{SnapshotSource, WindowSource};
 use super::config::PikkoConfig;
+use super::layout::RgbaFrame;
+use super::wl::WlHandle;
 
 const NOT_WIRED: &str = "Not wired yet.";
 
@@ -15,7 +19,7 @@ fn not_wired<T>() -> Result<T, HelperError> {
 }
 
 pub struct PikkoHelper {
-    config: PikkoConfig,
+    pub(super) config: PikkoConfig,
     #[allow(dead_code)] // tripped by the pause latch (Task 22), read by Tasks 29 and 30
     break_flag: BreakFlag,
     /// A JSON `GuardState` standing in for the shell, re-read on every call.
@@ -24,14 +28,24 @@ pub struct PikkoHelper {
     fake_guard: Option<std::path::PathBuf>,
     /// Wait between choosing the output and requesting the copy.
     #[cfg(feature = "test-hooks")]
-    #[allow(dead_code)] // read from Task 18
-    delay_before_copy: Option<std::time::Duration>,
+    pub(super) delay_before_copy: Option<std::time::Duration>,
+    /// The connection thread to the trusted display, started on first use.
+    pub(super) wl: tokio::sync::Mutex<Option<Arc<WlHandle>>>,
+    /// The latest screen picture, in memory only and overwritten by the next.
+    #[allow(dead_code)] // read by the look pipeline (Tasks 20 and 23)
+    pub(super) latest: tokio::sync::Mutex<Option<RgbaFrame>>,
+    /// The window list `capture` follows (Task 19 swaps in the live one).
+    pub(super) windows: Arc<dyn WindowSource>,
 }
 
 impl PikkoHelper {
     pub fn new(config: PikkoConfig) -> Self {
+        let windows: Arc<dyn WindowSource> = Arc::new(SnapshotSource(config.display.clone()));
         Self {
             config,
+            wl: tokio::sync::Mutex::new(None),
+            latest: tokio::sync::Mutex::new(None),
+            windows,
             break_flag: BreakFlag::new(),
             #[cfg(feature = "test-hooks")]
             fake_guard: None,
@@ -65,10 +79,13 @@ impl InputHelper for PikkoHelper {
         if !self.display_reachable() {
             return Err(HelperError::Unreachable);
         }
-        not_wired()
+        self.screens_now().await
     }
-    async fn capture(&self, _window: Option<&str>) -> Result<Capture, HelperError> {
-        not_wired()
+    async fn capture(&self, window: Option<&str>) -> Result<Capture, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        self.capture_now(window).await
     }
     async fn elements(&self) -> Result<Vec<Element>, HelperError> {
         not_wired()
