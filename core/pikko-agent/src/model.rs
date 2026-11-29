@@ -22,8 +22,18 @@ pub const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:11434/v1";
 pub const DEFAULT_FALLBACK_USD_PER_TOKEN: f64 = 0.00001;
 pub const OPENROUTER_KEY: &str = "openrouter-api-key";
 
-/// How long saving the cloud key may take before the reply says it failed.
+/// How long saving the cloud key may take by default. Generous: unlocking
+/// the keyring may ask the person first.
 const CLOUD_KEY_SAVE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How saving the cloud key went. Never carries the key or the store's error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySave {
+    Saved,
+    Failed,
+    /// No answer in time; the keyring may still finish saving it.
+    Unconfirmed,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Msg {
@@ -389,6 +399,7 @@ pub struct ModelChooser {
     device_only: AtomicBool,
     fallback_usd_per_token: f64,
     secret_timeout: Duration,
+    key_save_timeout: Duration,
     /// Answers cloud requests in place of the real cloud (pretend systems only).
     cloud_client: Option<Arc<dyn ChatClient>>,
 }
@@ -423,6 +434,7 @@ impl ModelChooser {
             device_only: AtomicBool::new(false),
             fallback_usd_per_token: DEFAULT_FALLBACK_USD_PER_TOKEN,
             secret_timeout: Duration::from_secs(5),
+            key_save_timeout: CLOUD_KEY_SAVE_TIMEOUT,
             cloud_client: None,
         }
     }
@@ -471,11 +483,21 @@ impl ModelChooser {
     /// thread. Returns only whether it was saved: the store's error is
     /// dropped unread, as it could quote what it was given. The key is
     /// dropped (and wiped) as soon as the store has it.
-    pub async fn store_cloud_key(&self, key: SecretString) -> bool {
+    pub async fn store_cloud_key(&self, key: SecretString) -> KeySave {
         let secrets = self.secrets.clone();
         let store = tokio::task::spawn_blocking(move || secrets.set(OPENROUTER_KEY, key.expose().trim()).is_ok());
-        // Generous: unlocking the keyring may ask the person first.
-        matches!(tokio::time::timeout(CLOUD_KEY_SAVE_TIMEOUT, store).await, Ok(Ok(true)))
+        match tokio::time::timeout(self.key_save_timeout, store).await {
+            Ok(Ok(true)) => KeySave::Saved,
+            Ok(_) => KeySave::Failed,
+            Err(_) => KeySave::Unconfirmed,
+        }
+    }
+
+    /// How long saving the cloud key may take before the reply says it
+    /// couldn't be confirmed.
+    pub fn with_key_save_timeout(mut self, timeout: Duration) -> Self {
+        self.key_save_timeout = timeout;
+        self
     }
 
     /// True when a cloud key is stored. The key itself never leaves here.

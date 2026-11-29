@@ -134,7 +134,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         executor.load_history(load_file_snapshots(&staging_for_history));
         // The pretend lock screen: locked while this file exists.
         let lock = Arc::new(FileLock::new(base.join("fake-locked")));
-        return Ok((Service { lock, ..Service::new(executor, chooser) }, None));
+        return Ok((Service::new(executor, chooser, lock), None));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -166,8 +166,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     let service = Service {
         policy_path: Some(policy_path),
         device_only_path: Some(device_only_path),
-        lock: system_lock(),
-        ..Service::new(executor, chooser)
+        ..Service::new(executor, chooser, system_lock())
     };
     Ok((service, Some(staging)))
 }

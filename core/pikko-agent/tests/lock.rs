@@ -118,7 +118,7 @@ fn env_with(policy: Policy) -> Env {
     )
     .with_cloud_client(Arc::new(CannedCloud));
     let lock = Arc::new(Switch::default());
-    let svc = Service { lock: lock.clone(), ..Service::new(Executor::new(policy, reg, Box::new(undo)), chooser) };
+    let svc = Service::new(Executor::new(policy, reg, Box::new(undo)), chooser, lock.clone());
     Env { _tmp: tmp, lock, media: music, store, svc }
 }
 
@@ -195,19 +195,17 @@ async fn locked_music_that_would_ask_first_is_refused_and_leaves_nothing_waiting
     let music = Arc::new(FakeMedia::default());
     media::register(&mut reg, music.clone());
     let lock = Arc::new(Switch::default());
-    let svc = Service {
-        lock: lock.clone(),
-        ..Service::new(
-            Executor::new(policy, reg, Box::new(AnyUndo)),
-            ModelChooser::new(
-                Arc::new(TextModel),
-                "http://127.0.0.1:1/v1".into(),
-                "m".into(),
-                Arc::new(MemoryStore::default()),
-                Arc::new(SpendTracker::new(0.0)),
-            ),
-        )
-    };
+    let svc = Service::new(
+        Executor::new(policy, reg, Box::new(AnyUndo)),
+        ModelChooser::new(
+            Arc::new(TextModel),
+            "http://127.0.0.1:1/v1".into(),
+            "m".into(),
+            Arc::new(MemoryStore::default()),
+            Arc::new(SpendTracker::new(0.0)),
+        ),
+        lock.clone(),
+    );
     // Unlocked, it would show an approval card.
     let Response::NeedsApproval { id, .. } = svc.handle(ask("play music")).await else { panic!("asks first") };
     svc.handle(Request::Decline { id }).await;
@@ -356,15 +354,37 @@ fn a_file_lock_holds_while_the_file_exists() {
     assert!(!NeverLocked.locked());
 }
 
-/// A pretend logind: the session's LockedHint values come from a channel; a
-/// closed channel is a read error.
-type Hints = tokio::sync::mpsc::UnboundedReceiver<Result<bool, String>>;
+type Hints = tokio::sync::mpsc::UnboundedSender<Result<bool, String>>;
+type HintsRx = tokio::sync::mpsc::UnboundedReceiver<Result<bool, String>>;
 
+/// A pretend logind. `display` is what reading `User.Display` gives right now
+/// (an error stands for any failure on the way: no bus, GetUser failing, the
+/// read failing). Each session's LockedHint values come from a channel; a
+/// closed channel is a read error, and a session without one can't be watched.
+#[derive(Default)]
 struct FakeLogind {
-    session: std::sync::Mutex<Option<Result<Option<Hints>, String>>>,
+    display: std::sync::Mutex<Option<Result<Option<String>, String>>>,
+    sessions: std::sync::Mutex<std::collections::HashMap<String, HintsRx>>,
 }
 
-struct FakeWatch(Hints);
+impl FakeLogind {
+    fn new(display: Result<Option<&str>, &str>) -> Arc<Self> {
+        let f = Arc::new(FakeLogind::default());
+        f.set_display(display);
+        f
+    }
+    fn set_display(&self, display: Result<Option<&str>, &str>) {
+        *self.display.lock().unwrap() = Some(display.map(|d| d.map(str::to_string)).map_err(str::to_string));
+    }
+    /// Makes `session` watchable; returns where its LockedHint values go.
+    fn session(&self, session: &str) -> Hints {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.sessions.lock().unwrap().insert(session.into(), rx);
+        tx
+    }
+}
+
+struct FakeWatch(HintsRx);
 
 #[async_trait]
 impl LockedHintWatch for FakeWatch {
@@ -375,13 +395,13 @@ impl LockedHintWatch for FakeWatch {
 
 #[async_trait]
 impl LogindSource for FakeLogind {
-    async fn display_session(&self) -> Result<Option<Box<dyn LockedHintWatch>>, String> {
-        // Answers once; afterwards the session can't be found again for now.
-        match self.session.lock().unwrap().take() {
-            Some(Ok(Some(rx))) => Ok(Some(Box::new(FakeWatch(rx)))),
-            Some(Ok(None)) => Ok(None),
-            Some(Err(e)) => Err(e),
-            None => Err("logind isn't answering".into()),
+    async fn display_session(&self) -> Result<Option<String>, String> {
+        self.display.lock().unwrap().clone().unwrap_or_else(|| Err("not set".into()))
+    }
+    async fn watch(&self, session: &str) -> Result<Box<dyn LockedHintWatch>, String> {
+        match self.sessions.lock().unwrap().remove(session) {
+            Some(rx) => Ok(Box::new(FakeWatch(rx))),
+            None => Err("couldn't build the session proxy".into()),
         }
     }
 }
@@ -394,11 +414,21 @@ async fn wait_until(what: &str, f: impl Fn() -> bool) {
     }
 }
 
+/// Asserts `lock` stays locked for a while (several retry periods).
+async fn stays_locked(lock: &LogindLock, what: &str) {
+    for _ in 0..20 {
+        assert!(lock.locked(), "{what}: must stay locked");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+const RETRY: Duration = Duration::from_millis(10);
+
 #[tokio::test]
 async fn logind_read_error_counts_as_locked() {
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    let source = Arc::new(FakeLogind { session: std::sync::Mutex::new(Some(Ok(Some(rx)))) });
-    let lock = LogindLock::spawn_with(source, Duration::from_millis(10));
+    let source = FakeLogind::new(Ok(Some("/s1")));
+    let tx = source.session("/s1");
+    let lock = LogindLock::spawn_with(source.clone(), RETRY);
     assert!(lock.locked(), "locked until the first read");
     tx.send(Ok(false)).unwrap();
     wait_until("unlocked", || !lock.locked()).await;
@@ -407,18 +437,17 @@ async fn logind_read_error_counts_as_locked() {
     tx.send(Ok(false)).unwrap();
     wait_until("unlocked again", || !lock.locked()).await;
     // A read error once the session was found: locked, and it stays locked
-    // while the session can't be found again.
+    // while the session can't be watched again.
     tx.send(Err("org.freedesktop.DBus.Error.Timeout".into())).unwrap();
     wait_until("locked after the error", || lock.locked()).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(lock.locked());
+    stays_locked(&lock, "session can't be watched again").await;
 }
 
 #[tokio::test]
 async fn logind_watch_ending_counts_as_locked() {
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    let source = Arc::new(FakeLogind { session: std::sync::Mutex::new(Some(Ok(Some(rx)))) });
-    let lock = LogindLock::spawn_with(source, Duration::from_millis(10));
+    let source = FakeLogind::new(Ok(Some("/s1")));
+    let tx = source.session("/s1");
+    let lock = LogindLock::spawn_with(source.clone(), RETRY);
     tx.send(Ok(false)).unwrap();
     wait_until("unlocked", || !lock.locked()).await;
     drop(tx);
@@ -426,10 +455,64 @@ async fn logind_watch_ending_counts_as_locked() {
 }
 
 #[tokio::test]
+async fn logind_error_before_session_counts_as_locked() {
+    // No system bus, GetUser failing, reading Display failing.
+    for err in [
+        "org.freedesktop.DBus.Error.FileNotFound: no system bus",
+        "org.freedesktop.login1.NoSuchUser",
+        "org.freedesktop.DBus.Error.UnknownProperty: Display",
+    ] {
+        let source = FakeLogind::new(Err(err));
+        let lock = LogindLock::spawn_with(source.clone(), RETRY);
+        stays_locked(&lock, err).await;
+        // Once logind answers that there's no display session, it unlocks.
+        source.set_display(Ok(None));
+        wait_until("unlocked once logind answers", || !lock.locked()).await;
+    }
+    // The session is found but can't be watched (its proxy can't be built).
+    let source = FakeLogind::new(Ok(Some("/s1")));
+    let lock = LogindLock::spawn_with(source.clone(), RETRY);
+    stays_locked(&lock, "session proxy failed").await;
+}
+
+#[tokio::test]
 async fn no_display_session_is_unlocked() {
-    let source = Arc::new(FakeLogind { session: std::sync::Mutex::new(Some(Ok(None))) });
-    let lock = LogindLock::spawn_with(source, Duration::from_secs(60));
+    let source = FakeLogind::new(Ok(None));
+    let lock = LogindLock::spawn_with(source, RETRY);
     wait_until("unlocked", || !lock.locked()).await;
+}
+
+#[tokio::test]
+async fn display_session_change_rechecks_and_counts_locked_meanwhile() {
+    let source = FakeLogind::new(Ok(Some("/s1")));
+    let s1 = source.session("/s1");
+    let lock = LogindLock::spawn_with(source.clone(), RETRY);
+    s1.send(Ok(false)).unwrap();
+    wait_until("unlocked on s1", || !lock.locked()).await;
+    // The display moves to a new session; the old one keeps saying unlocked.
+    let s2 = source.session("/s2");
+    source.set_display(Ok(Some("/s2")));
+    wait_until("locked while s2 is unknown", || lock.locked()).await;
+    let _ = s1.send(Ok(false));
+    stays_locked(&lock, "s2 hasn't been read yet").await;
+    s2.send(Ok(false)).unwrap();
+    wait_until("unlocked on s2", || !lock.locked()).await;
+    s2.send(Ok(true)).unwrap();
+    wait_until("s2 locks", || lock.locked()).await;
+}
+
+#[tokio::test]
+async fn removed_session_counts_as_locked() {
+    let source = FakeLogind::new(Ok(Some("/s1")));
+    let s1 = source.session("/s1");
+    let lock = LogindLock::spawn_with(source.clone(), RETRY);
+    s1.send(Ok(false)).unwrap();
+    wait_until("unlocked", || !lock.locked()).await;
+    // Logged out: the user (and so its Display) is gone, but the session's
+    // stream never ends and its last LockedHint was false.
+    source.set_display(Err("org.freedesktop.login1.NoSuchUser"));
+    wait_until("locked once the session is gone", || lock.locked()).await;
+    stays_locked(&lock, "the session is gone").await;
 }
 
 // ------------------------------------------------------------- the cloud key
@@ -481,6 +564,7 @@ async fn set_cloud_key_failure_never_echoes() {
     let svc = Service::new(
         Executor::new(Policy::defaults(), pikko_agent::Registry::new(), Box::new(FallbackUndo::new("/tmp/pikko-lock-test".into()))),
         chooser,
+        Arc::new(NeverLocked),
     );
     let resp = svc.handle(Request::SetCloudKey { key: SecretString::new("sk-or-v1-secretvalue") }).await;
     assert!(matches!(resp, Response::Error { .. }), "{resp:?}");
@@ -531,28 +615,90 @@ impl ChatClient for LocksWhileThinking {
 #[tokio::test]
 async fn actions_chosen_after_the_screen_locked_do_not_run() {
     let e = env();
-    let svc = Service {
-        lock: e.lock.clone(),
-        ..Service::new(
-            Executor::new(
-                Policy::defaults(),
-                pikko_agent::tools::registry_for(
-                    Platform::Linux,
-                    Arc::new(FakeRunner::new("Volume: 0.50")),
-                    e._tmp.path().join("staging2"),
-                    None,
-                ),
-                Box::new(FallbackUndo::new(e._tmp.path().join("staging2"))),
+    let svc = Service::new(
+        Executor::new(
+            Policy::defaults(),
+            pikko_agent::tools::registry_for(
+                Platform::Linux,
+                Arc::new(FakeRunner::new("Volume: 0.50")),
+                e._tmp.path().join("staging2"),
+                None,
             ),
-            ModelChooser::new(
-                Arc::new(LocksWhileThinking(e.lock.clone())),
-                "http://127.0.0.1:1/v1".into(),
-                "m".into(),
-                Arc::new(MemoryStore::default()),
-                Arc::new(SpendTracker::new(0.0)),
-            ),
-        )
-    };
-    assert_unlock_refusal(&svc.handle(ask("why is my laptop slow")).await);
+            Box::new(FallbackUndo::new(e._tmp.path().join("staging2"))),
+        ),
+        ModelChooser::new(
+            Arc::new(LocksWhileThinking(e.lock.clone())),
+            "http://127.0.0.1:1/v1".into(),
+            "m".into(),
+            Arc::new(MemoryStore::default()),
+            Arc::new(SpendTracker::new(0.0)),
+        ),
+        e.lock.clone(),
+    );
+    let resp = svc.handle(ask("why is my laptop slow")).await;
+    assert_unlock_refusal(&resp);
+    // Still says where the model that chose the actions ran.
+    assert!(matches!(resp, Response::Refused { place: Some(Where::Device), .. }), "{resp:?}");
     assert!(svc.executor.history().is_empty(), "nothing ran");
+}
+
+/// A service whose tools don't include music, answering from this device.
+fn service_without_media(store: Arc<dyn SecretStore>) -> Service {
+    Service::new(
+        Executor::new(Policy::defaults(), pikko_agent::Registry::new(), Box::new(FallbackUndo::new("/tmp/pikko-lock-test".into()))),
+        ModelChooser::new(
+            Arc::new(TextModel),
+            "http://127.0.0.1:1/v1".into(),
+            "m".into(),
+            store,
+            Arc::new(SpendTracker::new(0.0)),
+        ),
+        Arc::new(NeverLocked),
+    )
+}
+
+#[tokio::test]
+async fn music_words_go_to_the_model_when_there_are_no_music_tools() {
+    let svc = service_without_media(Arc::new(MemoryStore::default()));
+    for text in ["play music", "pause", "next song"] {
+        match svc.handle(ask(text)).await {
+            Response::Done { message, place, .. } => {
+                assert_eq!(message, "local answer", "{text}");
+                assert_eq!(place, Some(Where::Device));
+            }
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn locked_music_words_without_music_tools_are_refused() {
+    let lock = Arc::new(Switch::default());
+    lock.set(true);
+    let svc = Service { lock, ..service_without_media(Arc::new(MemoryStore::default())) };
+    assert_unlock_refusal(&svc.handle(ask("play music")).await);
+}
+
+/// A keyring that takes far too long to answer.
+struct SlowStore;
+
+impl SecretStore for SlowStore {
+    fn get(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn set(&self, _: &str, _: &str) -> Result<(), SecretError> {
+        std::thread::sleep(Duration::from_millis(500));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn set_cloud_key_timeout_says_it_is_unconfirmed() {
+    let mut svc = service_without_media(Arc::new(SlowStore));
+    svc.chooser = svc.chooser.with_key_save_timeout(Duration::from_millis(20));
+    let resp = svc.handle(Request::SetCloudKey { key: SecretString::new("sk-or-v1-slow") }).await;
+    assert_eq!(
+        resp,
+        Response::Error { message: "I couldn't confirm the key was saved. Check Settings, or try again.".into() }
+    );
 }

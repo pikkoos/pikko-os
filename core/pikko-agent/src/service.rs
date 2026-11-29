@@ -10,8 +10,8 @@ use crate::events::{CloudUse, EventHub};
 use crate::guard::Turn;
 use crate::executor::{Executor, Submit};
 use crate::ipc::{HistoryItem, PROTOCOL_VERSION, Request, Response, SecretString, StatusInfo, TierItem, Where};
-use crate::lock::{LOCKED_REFUSAL, LOCKED_SAFE_TOOLS, LockWatch, NeverLocked};
-use crate::model::{ModelChooser, Msg, Reply, Used};
+use crate::lock::{LOCKED_REFUSAL, LOCKED_SAFE_TOOLS, LockWatch};
+use crate::model::{KeySave, ModelChooser, Msg, Reply, Used};
 use crate::router::{Route, route};
 use crate::tool::{Outcome, ToolCall};
 
@@ -131,15 +131,21 @@ fn placed(resp: Response, at: Where) -> Response {
 
 impl Service {
     /// A service whose events include the executor's change announcements.
-    pub fn new(executor: Executor, chooser: ModelChooser) -> Service {
+    /// The lock source is required: there is no default to forget.
+    pub fn new(executor: Executor, chooser: ModelChooser, lock: Arc<dyn LockWatch>) -> Service {
         let events = executor.events();
-        Service {
-            executor,
-            chooser,
-            policy_path: None,
-            device_only_path: None,
-            events,
-            lock: Arc::new(NeverLocked),
+        Service { executor, chooser, policy_path: None, device_only_path: None, events, lock }
+    }
+
+    /// The fixed-pattern route for `text`. Music words only count as a
+    /// direct command when the music tools exist here; otherwise they go to
+    /// the model, as before there were any.
+    fn route_for(&self, text: &str, device_only: bool) -> Route {
+        match route(text, device_only) {
+            Route::Direct(call) if call.tool.starts_with("media.") && !self.executor.has_tool(&call.tool) => {
+                Route::Local
+            }
+            other => other,
         }
     }
 
@@ -282,12 +288,17 @@ impl Service {
         if key.expose().trim().is_empty() {
             return Response::Refused { message: "That key is empty.".into(), place: None };
         }
-        if self.chooser.store_cloud_key(key).await {
-            Response::Done { message: "Saved your OpenRouter key.".into(), place: None, change_id: None }
-        } else {
-            Response::Error {
-                message: "I couldn't save your OpenRouter key in the keyring. Please try again.".into(),
+        match self.chooser.store_cloud_key(key).await {
+            KeySave::Saved => {
+                Response::Done { message: "Saved your OpenRouter key.".into(), place: None, change_id: None }
             }
+            KeySave::Failed => Response::Error {
+                message: "I couldn't save your OpenRouter key in the keyring. Please try again.".into(),
+            },
+            // The keyring may still finish saving after this reply.
+            KeySave::Unconfirmed => Response::Error {
+                message: "I couldn't confirm the key was saved. Check Settings, or try again.".into(),
+            },
         }
     }
 
@@ -295,7 +306,7 @@ impl Service {
     /// safe tools runs, on this device, and only if it needs no yes. Never
     /// the model, never the cloud.
     async fn ask_locked(&self, text: &str, progress: &(dyn Fn(Response) + Send + Sync)) -> Response {
-        let Route::Direct(call) = route(text, true) else { return locked_refusal() };
+        let Route::Direct(call) = self.route_for(text, true) else { return locked_refusal() };
         if !LOCKED_SAFE_TOOLS.contains(&call.tool.as_str()) {
             return locked_refusal();
         }
@@ -323,7 +334,7 @@ impl Service {
 
     async fn ask(&self, text: &str, progress: &(dyn Fn(Response) + Send + Sync)) -> Response {
         progress(Response::Working { place: None });
-        let route = route(text, false);
+        let route = self.route_for(text, false);
         if let Route::Direct(call) = route {
             // Fixed patterns: no model, and the action runs on this device.
             return placed(submit_response(self.executor.submit(call, false).await), Where::Device);
@@ -356,7 +367,7 @@ impl Service {
         let resp = match reply {
             Reply::Text(t) => Response::Done { message: format!("{prefix}{t}"), place: None, change_id: None },
             // The screen was locked while the model worked: nothing it chose runs.
-            Reply::ToolCalls(_) if self.lock.locked() => return locked_refusal(),
+            Reply::ToolCalls(_) if self.lock.locked() => locked_refusal(),
             Reply::ToolCalls(calls) => self.run_calls(calls, &prefix).await,
         };
         placed(resp, place)
