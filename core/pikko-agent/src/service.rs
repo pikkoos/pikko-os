@@ -87,7 +87,10 @@ impl Service {
                 self.executor.decline(id).await;
                 Response::Done { message: "Okay, I won't do that.".into(), place: None, change_id: None }
             }
-            Request::Undo { .. } => match self.executor.undo_last().await {
+            Request::Undo { change_id: Some(_) } => Response::Error {
+                message: "This version of the assistant can't undo a specific change yet.".into(),
+            },
+            Request::Undo { change_id: None } => match self.executor.undo_last().await {
                 Ok(message) => Response::Done { message, place: None, change_id: None },
                 Err(e) => Response::Error { message: e.to_string() },
             },

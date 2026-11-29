@@ -28,6 +28,28 @@ pub enum Where {
     Cloud,
 }
 
+/// A secret that never shows up in `Debug` output. On the wire it is a plain string.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretString(String);
+
+impl SecretString {
+    pub fn new(s: impl Into<String>) -> Self {
+        SecretString(s.into())
+    }
+
+    /// The secret itself. Call only where it goes straight to its store.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretString {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[hidden]")
+    }
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -60,7 +82,7 @@ pub enum Request {
     /// Keep the connection open and receive events as they happen.
     Subscribe,
     /// Store the cloud key (goes straight to the secret store).
-    SetCloudKey { key: String },
+    SetCloudKey { key: SecretString },
 }
 
 /// What kind of thing a recorded change touched.

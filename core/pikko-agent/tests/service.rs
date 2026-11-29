@@ -248,3 +248,19 @@ async fn over_cap_calls_are_reported_even_when_approval_ends_the_loop() {
         other => panic!("{other:?}"),
     }
 }
+
+#[tokio::test]
+async fn targeted_undo_is_refused_until_supported() {
+    let ran = Arc::new(AtomicUsize::new(0));
+    let svc = service(vec![call("audio.set_volume")], &ran);
+    let r = svc.handle(Request::Undo { change_id: Some(uuid::Uuid::new_v4()) }).await;
+    match r {
+        Response::Error { message } => assert!(message.contains("can't undo a specific change yet"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    // The untargeted form keeps its old behaviour (here: nothing to undo, not the refusal).
+    match svc.handle(Request::Undo { change_id: None }).await {
+        Response::Error { message } => assert!(!message.contains("specific change"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+}

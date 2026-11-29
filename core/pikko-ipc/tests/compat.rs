@@ -205,7 +205,7 @@ fn status_round_trips() {
     });
     let back: Response = serde_json::from_str(&json(&s)).unwrap();
     assert_eq!(back, s);
-    for r in [Request::Status, Request::Subscribe, Request::SetCloudKey { key: "k".into() }] {
+    for r in [Request::Status, Request::Subscribe, Request::SetCloudKey { key: SecretString::new("k") }] {
         assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
     }
     for r in [
@@ -215,5 +215,41 @@ fn status_round_trips() {
         Response::Changed { change_id: None, summary: "x".into() },
     ] {
         assert_eq!(serde_json::from_str::<Response>(&json(&r)).unwrap(), r);
+    }
+}
+
+#[test]
+fn cloud_key_never_appears_in_debug() {
+    let r = Request::SetCloudKey { key: SecretString::new("sk-very-secret") };
+    assert!(!format!("{r:?}").contains("sk-very-secret"));
+    assert!(!format!("{r:#?}").contains("sk-very-secret"));
+    // Plain JSON string on the wire, both ways.
+    assert_eq!(json(&r), r#"{"type":"set_cloud_key","key":"sk-very-secret"}"#);
+    match serde_json::from_str::<Request>(&json(&r)).unwrap() {
+        Request::SetCloudKey { key } => assert_eq!(key.expose(), "sk-very-secret"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What a 0.3.0 daemon does with new request lines: `ask` with `stream` and `undo`
+/// with `change_id` still parse (unknown fields are ignored), so `stream` is silently
+/// dropped and a targeted undo becomes a plain undo-latest on an old daemon.
+#[test]
+fn old_daemon_ignores_new_fields_on_old_requests() {
+    let id = Uuid::new_v4();
+    let a = json(&Request::Ask { text: "hi".into(), stream: true });
+    assert_eq!(
+        serde_json::from_str::<v030::Request>(&a).unwrap(),
+        v030::Request::Ask { text: "hi".into() }
+    );
+    let u = json(&Request::Undo { change_id: Some(id) });
+    assert_eq!(serde_json::from_str::<v030::Request>(&u).unwrap(), v030::Request::Undo);
+}
+
+/// A 0.3.0 daemon cannot parse the new request types, so the shell can detect it.
+#[test]
+fn old_daemon_rejects_new_request_types() {
+    for r in [Request::Status, Request::Subscribe, Request::SetCloudKey { key: SecretString::new("k") }] {
+        assert!(serde_json::from_str::<v030::Request>(&json(&r)).is_err(), "{r:?}");
     }
 }
