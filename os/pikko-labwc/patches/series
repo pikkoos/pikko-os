@@ -1,2 +1,3 @@
 # Applied in order by build.sh.
 0001-trusted-socket-dir.patch
+0002-pikko-toplevel-info.patch
