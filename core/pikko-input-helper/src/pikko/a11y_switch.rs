@@ -47,8 +47,7 @@ pub use zbus_status::ZbusA11yStatus;
 mod zbus_status {
     use std::time::Duration;
 
-    use zbus::zvariant::{OwnedVariant, Value};
-    use zbus::Connection;
+    use zbus::{Connection, OwnedVariant, Variant};
 
     use super::A11yStatus;
 
@@ -92,12 +91,13 @@ mod zbus_status {
 
         fn set(&self, on: bool) -> bool {
             self.rt.block_on(async {
+                let args = (IFACE_STATUS, "IsEnabled", Variant::from(on));
                 let call = self.conn.call_method(
                     Some("org.a11y.Bus"),
                     "/org/a11y/bus",
                     Some(IFACE_PROPERTIES),
                     "Set",
-                    &(IFACE_STATUS, "IsEnabled", Value::from(on)),
+                    &args,
                 );
                 matches!(tokio::time::timeout(CALL_TIMEOUT, call).await, Ok(Ok(_)))
             })
