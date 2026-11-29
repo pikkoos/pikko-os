@@ -198,7 +198,11 @@ To check the desktop session, run: pikko-input-helper --selftest";
         let helper = helper(config, args);
         if helper.display_reachable() {
             println!("permissions: ok");
-            ExitCode::SUCCESS
+            if crate::pikko::selftest::run(&helper.config().display, &helper.config().never_show) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
         } else {
             println!("permissions: problem. I can't reach the Pikko desktop's screen socket, so I can't see or control anything.");
             ExitCode::from(1)

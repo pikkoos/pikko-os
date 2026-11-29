@@ -49,6 +49,10 @@ impl PikkoHelper {
         self
     }
 
+    pub fn config(&self) -> &PikkoConfig {
+        &self.config
+    }
+
     /// Whether the trusted display accepts a connection. Nothing is sent.
     pub fn display_reachable(&self) -> bool {
         std::os::unix::net::UnixStream::connect(&self.config.display).is_ok()

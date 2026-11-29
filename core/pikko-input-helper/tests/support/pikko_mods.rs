@@ -10,3 +10,5 @@ pub mod atspi_roles;
 pub mod frames;
 #[path = "../../src/pikko/windows.rs"]
 pub mod windows;
+#[path = "../../src/pikko/a11y_switch.rs"]
+pub mod a11y_switch;

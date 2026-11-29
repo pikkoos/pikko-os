@@ -11,7 +11,12 @@ mod helper;
 #[cfg(target_os = "linux")]
 pub use helper::PikkoHelper;
 
+pub mod a11y_switch;
 pub mod atspi;
 pub mod atspi_roles;
 pub mod frames;
 pub mod windows;
+#[cfg(target_os = "linux")]
+pub mod selftest;
+#[cfg(target_os = "linux")]
+pub mod toplevels;
