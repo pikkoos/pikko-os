@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Records the practice pages' AT-SPI trees with atspi_record.py (Task 15):
 #   desktop/docker/rig-run.sh desktop/docker/rig/atspi_record_all.sh OUT_DIR
-# Writes OUT_DIR/practice-{mail,login,injection}.json and
+# OUT_DIR [--print]. Writes OUT_DIR/practice-{mail,login,injection}.json and
 # OUT_DIR/extents-<page>.json (with --extents) for every page.
 # shellcheck disable=SC2034
 # shellcheck source-path=SCRIPTDIR
@@ -34,3 +34,11 @@ for page in mail login injection settings payment; do
   sleep 0.3
 done
 echo "recorded to $OUT"
+# --print: also put every file in the log (a remote run keeps only its log).
+if [ "${2:-}" = "--print" ]; then
+  for f in "$OUT"/*.json; do
+    echo "=====FILE ${f##*/}"
+    cat "$f"
+    echo "=====END"
+  done
+fi
