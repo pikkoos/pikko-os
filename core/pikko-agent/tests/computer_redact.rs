@@ -172,3 +172,51 @@ fn undecodable_png_fails_closed() {
     let cap = Capture { png: vec![1, 2, 3, 4], origin: Point { x: 0.0, y: 0.0 }, scale: 1.0 };
     assert!(redact(&cap, &[], &NeverShow::default()).is_empty());
 }
+
+#[test]
+fn negative_origin_frame_is_blacked_correctly() {
+    // A second screen to the left: the capture starts at x = -100.
+    let cap = capture(100, 80, Point { x: -100.0, y: -20.0 }, 1.0);
+    let field = el("f", "x", "t", true, rect(-90.0, -10.0, 30.0, 15.0));
+    let out = redact(&cap, &[field], &NeverShow::default());
+    check(&decode(&out), (10, 10, 40, 25));
+}
+
+#[test]
+fn fractional_frame_rounds_outwards() {
+    let cap = capture(100, 80, Point { x: 0.0, y: 0.0 }, 1.0);
+    let field = el("f", "x", "t", true, rect(10.4, 20.6, 10.2, 5.1));
+    let out = redact(&cap, &[field], &NeverShow::default());
+    // x 10.4..20.6 -> 10..21, y 20.6..25.7 -> 20..26
+    check(&decode(&out), (10, 20, 21, 26));
+}
+
+#[test]
+fn several_must_hide_elements_are_all_blacked() {
+    let cap = capture(100, 80, Point { x: 0.0, y: 0.0 }, 1.0);
+    let a = el("a", "x", "t", true, rect(0.0, 0.0, 10.0, 10.0));
+    let b = el("b", "org.keepassxc.KeePassXC", "Vault", false, rect(50.0, 0.0, 10.0, 10.0));
+    let c = el("c", "org.pikkoos.shell.banner", "", false, rect(0.0, 60.0, 10.0, 10.0));
+    let out = decode(&redact(&cap, &[a, b, c], &NeverShow::default()));
+    for (x, y) in [(5, 5), (55, 5), (5, 65)] {
+        assert_eq!(*out.get_pixel(x, y), Rgba([0, 0, 0, 255]), "{x},{y}");
+    }
+    assert_eq!(*out.get_pixel(30, 30), BG);
+}
+
+#[test]
+fn private_window_title_is_must_hide() {
+    let w = el("w", "org.mozilla.firefox", "Example - Private Browsing", false, rect(0.0, 0.0, 5.0, 5.0));
+    assert!(must_hide(&w, &NeverShow::default()));
+    let w = el("w", "org.mozilla.firefox", "Example", false, rect(0.0, 0.0, 5.0, 5.0));
+    assert!(!must_hide(&w, &NeverShow::default()));
+}
+
+#[test]
+fn banner_owner_is_must_hide() {
+    for owner in ["org.pikkoos.shell.banner", "com.apple.notificationcenterui", "ORG.PIKKOOS.SHELL.BANNER"] {
+        let b = el("n", owner, "", false, rect(0.0, 0.0, 5.0, 5.0));
+        assert!(must_hide(&b, &NeverShow::default()), "{owner}");
+    }
+    assert!(NOTIFICATION_OWNERS.contains(&"org.pikkoos.shell.banner"));
+}

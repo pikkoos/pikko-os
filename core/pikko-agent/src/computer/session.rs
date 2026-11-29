@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::action::{Button, ComputerAction, Dir, Element, Point, Rect, Target, parse_action};
 use super::helper::{BarState, HelperError, HelperEvent, InputHelper};
-use super::redact::{NOTIFICATION_CENTER, redact};
+use super::redact::{is_notification_owner, redact};
 use super::rules::{NeverShow, Verdict, judge};
 use crate::model::ModelError;
 
@@ -708,7 +708,7 @@ fn one_line(s: &str) -> String {
 fn outline(elements: &[Element], never_show: &NeverShow) -> String {
     elements
         .iter()
-        .filter(|e| !never_show.hides(e) && !e.app_bundle.eq_ignore_ascii_case(NOTIFICATION_CENTER))
+        .filter(|e| !never_show.hides(e) && !is_notification_owner(&e.app_bundle))
         .take(OUTLINE_CAP)
         .map(|e| {
             let mut notes = String::new();

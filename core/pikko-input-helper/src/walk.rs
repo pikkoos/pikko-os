@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use pikko_agent::computer::redact::NOTIFICATION_CENTER;
+use pikko_agent::computer::redact::is_notification_owner;
 use pikko_agent::computer::{Element, NeverShow, Rect};
 
 use crate::logic::{element_id, intersects_a_screen, visible, window_id, worth_listing};
@@ -330,7 +330,7 @@ pub const STAGE_MANAGER: &str = "com.apple.WindowManager";
 
 /// Apps whose windows are always hidden whole and never read.
 pub fn hidden_whole_app(bundle: &str, never_show: &NeverShow) -> bool {
-    bundle.eq_ignore_ascii_case(NOTIFICATION_CENTER)
+    is_notification_owner(bundle)
         || bundle.eq_ignore_ascii_case(STAGE_MANAGER)
         || never_show.bundle_ids.iter().any(|b| b.eq_ignore_ascii_case(bundle))
 }

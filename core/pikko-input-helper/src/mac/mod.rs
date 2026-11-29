@@ -231,6 +231,8 @@ impl InputHelper for MacHelper {
     async fn bar(&self, state: BarState) -> Result<(), HelperError> {
         Self::check(Op::Bar)?;
         // Shown on screen by the session bar (Task 6); kept here until then.
+        // There is no look dot on the Mac: Looking shows nothing, like Hidden.
+        let state = if state == BarState::Looking { BarState::Hidden } else { state };
         self.st().bar = Some(state);
         Ok(())
     }

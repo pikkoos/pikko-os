@@ -51,6 +51,8 @@ impl PermissionStatus {
             Permission::Accessibility => self.accessibility,
             Permission::ScreenRecording => self.screen_recording,
             Permission::InputMonitoring => self.input_monitoring,
+            // Pikko's own switch is not an OS permission; the agent checks it.
+            Permission::PikkoScreenAccess => true,
         }
     }
 
@@ -70,6 +72,7 @@ fn pane(p: Permission) -> &'static str {
             "Screen & System Audio Recording (called Screen Recording on older Macs)"
         }
         Permission::InputMonitoring => "Input Monitoring",
+        Permission::PikkoScreenAccess => "Pikko screen access",
     }
 }
 
@@ -78,6 +81,7 @@ fn label(p: Permission) -> &'static str {
         Permission::Accessibility => "Accessibility",
         Permission::ScreenRecording => "Screen Recording",
         Permission::InputMonitoring => "Input Monitoring",
+        Permission::PikkoScreenAccess => "Pikko screen access",
     }
 }
 

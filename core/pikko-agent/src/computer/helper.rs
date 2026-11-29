@@ -24,6 +24,8 @@ pub enum Permission {
     Accessibility,
     ScreenRecording,
     InputMonitoring,
+    /// Pikko's own screen-access switch (Settings, AI & privacy), not an OS prompt.
+    PikkoScreenAccess,
 }
 
 impl Permission {
@@ -40,11 +42,19 @@ impl Permission {
             Self::InputMonitoring => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
             }
+            // Nothing to open: the switch is in Pikko's own Settings.
+            Self::PikkoScreenAccess => "",
         }
     }
 
     /// What is missing and how to switch it on, in plain words.
     pub fn how_to_turn_on(&self) -> String {
+        if *self == Self::PikkoScreenAccess {
+            return "Pikko can't see or use the screen because screen access is off. To turn it on, \
+                    open Settings, choose AI & privacy, and switch on \"Let Pikko see and use the screen\". \
+                    From a terminal: pikko screen-access on. Then ask me again."
+                .into();
+        }
         let (what, pane) = match self {
             Self::Accessibility => ("use the mouse and keyboard", "Accessibility"),
             Self::ScreenRecording => (
@@ -52,6 +62,7 @@ impl Permission {
                 "Screen & System Audio Recording (called Screen Recording on older Macs)",
             ),
             Self::InputMonitoring => ("notice when you use the mouse or keyboard", "Input Monitoring"),
+            Self::PikkoScreenAccess => unreachable!("answered above"),
         };
         format!(
             "Pikko can't {what} because a permission is switched off. To switch it on: \
@@ -79,6 +90,9 @@ pub enum HelperError {
 #[serde(tag = "state", content = "text", rename_all = "snake_case")]
 pub enum BarState {
     Hidden,
+    /// The screen is being looked at (`pikko look`): a dot, no bar. A helper
+    /// with no such dot treats it as `Hidden`.
+    Looking,
     Working,
     Paused,
     NeedsYou(String),
