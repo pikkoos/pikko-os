@@ -53,6 +53,11 @@ dpkg-buildpackage -us -uc -b
 cp ../pikko-labwc_"${VERSION}"_*.deb "$PKG/out/"
 
 if [ "$TEST_HOOKS" -eq 1 ]; then
+  # dpkg-buildpackage unapplies the series after building; apply it again so
+  # the test binary carries the same patches as the .deb.
+  rc=0
+  QUILT_PATCHES=debian/patches quilt push -a -q || rc=$?
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ] || exit "$rc"
   OPTS=(--prefix=/usr --buildtype=release)
   if grep -q pikko_test_hooks meson_options.txt; then
     OPTS+=(-Dpikko_test_hooks=true)

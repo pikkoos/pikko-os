@@ -151,7 +151,13 @@ rig_up() {
     mkdir -p "$RIG_RUNTIME/pikko-wl" "$RIG_RUNTIME/pikko"
     chmod 700 "$RIG_RUNTIME/pikko-wl"
   fi
-  rig_spawn env "PIKKO_WL_DIR=$RIG_RUNTIME/pikko-wl" "$labwc" -C "$RIG_RUNTIME/labwc" >"$RIG_OUT/labwc.log" 2>&1
+  # PIKKO_WL_DIR only in the trusted layout: with it set, the patched labwc
+  # leaves the stock wayland-0 in XDG_RUNTIME_DIR.
+  local wl_env=()
+  if [ -n "$trusted" ]; then
+    wl_env=("PIKKO_WL_DIR=$RIG_RUNTIME/pikko-wl")
+  fi
+  rig_spawn env ${wl_env[@]+"${wl_env[@]}"} "$labwc" -C "$RIG_RUNTIME/labwc" >"$RIG_OUT/labwc.log" 2>&1
   # shellcheck disable=SC2034 # for tests (rig_mem "$RIG_LABWC_PID")
   RIG_LABWC_PID="$RIG_LAST_PID"
   if ! rig_wait "[ -S '$sock' ] && WAYLAND_DISPLAY='$display' wlr-randr" 15; then
