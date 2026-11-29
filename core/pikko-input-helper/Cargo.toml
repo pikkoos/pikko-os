@@ -27,3 +27,18 @@ objc2-application-services = { version = "~0.3", default-features = false, featu
 objc2-screen-capture-kit = { version = "~0.3", default-features = false, features = ["std", "block2", "SCShareableContent", "SCScreenshotManager", "SCStream", "objc2-core-foundation", "objc2-core-graphics"] }
 image = { version = "~0.25", default-features = false, features = ["png"] }
 
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "~0.2"
+async-trait = "~0.1"
+zbus = { version = "~6.5", default-features = false, features = ["tokio"] }
+wayland-client = "~0.31"
+wayland-protocols = { version = "~0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "~0.3", features = ["client"] }
+wayland-protocols-misc = { version = "~0.3", features = ["client"] }
+xkbcommon = "~0.9"
+pikko-wl-protocols = { path = "../pikko-wl-protocols" }
+
+[features]
+# Test seams (R25): never in a shipped build.
+test-hooks = []
