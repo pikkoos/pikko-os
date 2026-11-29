@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- Test-only key bindings. rig_up appends these to whatever labwc config a test loads.
+     The hot-plugged screen is always named HEADLESS-2: unnamed virtual outputs skip
+     numbers (labwc 0.9.3 starts them at HEADLESS-3), and an unnamed remove takes
+     HEADLESS-1 once it is the last output. -->
+<labwc_config>
+  <keyboard>
+    <keybind key="W-F11">
+      <action name="VirtualOutputAdd" output_name="HEADLESS-2" />
+    </keybind>
+    <keybind key="W-F12">
+      <action name="VirtualOutputRemove" output_name="HEADLESS-2" />
+    </keybind>
+  </keyboard>
+</labwc_config>

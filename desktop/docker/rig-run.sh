@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Runs a command inside the pikko-rig image (headless labwc, GTK 4, WebKitGTK 6).
+#   desktop/docker/rig-run.sh <cmd…>
+# The image is built once and rebuilt only when rig.Dockerfile changes. The
+# repository is mounted at /src; Linux build output lives in named volumes so
+# it never mixes with a macOS target/ directory.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+IMAGE="pikko-rig"
+DOCKERFILE="$HERE/rig.Dockerfile"
+
+if [ "$#" -eq 0 ]; then
+  echo "usage: desktop/docker/rig-run.sh <cmd…>" >&2
+  exit 2
+fi
+
+hash_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+WANT="$(hash_of "$DOCKERFILE")"
+HAVE="$(docker image inspect --format '{{ index .Config.Labels "org.pikkoos.rig.dockerfile" }}' "$IMAGE" 2>/dev/null || true)"
+if [ "$WANT" != "$HAVE" ]; then
+  echo "rig-run: building $IMAGE" >&2
+  # Empty build context: the image copies nothing in.
+  docker build --label "org.pikkoos.rig.dockerfile=$WANT" -t "$IMAGE" - <"$DOCKERFILE" >&2
+fi
+
+TTY=()
+if [ -t 0 ] && [ -t 1 ]; then
+  TTY=(-it)
+fi
+
+ENVS=()
+if [ -n "${RIG_OUT:-}" ]; then
+  ENVS=(-e "RIG_OUT=$RIG_OUT")
+fi
+
+# Commands run as the unprivileged `ubuntu` user, like a desktop session.
+# WebKit's bubblewrap sandbox stays on: an unprivileged user may create the
+# namespaces it needs once Docker's seccomp filter (seccomp=unconfined) and its
+# masked /proc paths (systempaths=unconfined, so bwrap can mount a fresh /proc
+# and use --disable-userns) are lifted. No capabilities are added.
+# The named volumes are handed to that user before dropping root.
+exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} \
+  --security-opt seccomp=unconfined \
+  --security-opt systempaths=unconfined \
+  --shm-size=512m \
+  -v "$REPO:/src" \
+  -v pikko-rig-desktop-target:/src/desktop/target \
+  -v pikko-rig-core-target:/src/core/target \
+  -v pikko-rig-cargo-registry:/usr/local/cargo/registry \
+  -w /src \
+  "$IMAGE" bash -c '
+    for d in /src/desktop/target /src/core/target /usr/local/cargo/registry; do
+      [ "$(stat -c %U "$d")" = ubuntu ] || chown -R ubuntu:ubuntu "$d"
+    done
+    export HOME=/home/ubuntu USER=ubuntu LOGNAME=ubuntu
+    exec setpriv --reuid=ubuntu --regid=ubuntu --init-groups -- "$@"
+  ' rig-run "$@"
