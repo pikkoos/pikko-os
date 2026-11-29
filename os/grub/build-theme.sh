@@ -12,7 +12,7 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 src=$here/pikko
 inter_dir=${INTER_DIR:-/usr/share/fonts/opentype/inter}
 sora_dir=${SORA_DIR:-/usr/share/fonts/opentype/sora}
-range=0x20-0x24F,0x2022,0x2026
+range=0x20-0x24F,0x2022-0x2022,0x2026-0x2026
 
 command -v grub-mkfont >/dev/null 2>&1 || { echo "grub-mkfont not found (install grub-common)" >&2; exit 1; }
 for f in "$inter_dir/Inter-Regular.otf" "$sora_dir/Sora-Regular.otf" "$sora_dir/Sora-SemiBold.otf"; do
