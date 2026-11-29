@@ -706,12 +706,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-shell"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "gtk4",
+ "gtk4-layer-shell",
+ "pikko-bridge",
+ "pikko-shell-core",
+ "pikko-web-host",
+ "serde_json",
+ "webkit6",
+]
+
+[[package]]
 name = "pikko-shell-core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "pikko-signin-core"
 version = "0.1.0"
+
+[[package]]
+name = "pikko-web-host"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "gtk4",
+ "gtk4-layer-shell",
+ "pikko-bridge",
+ "serde_json",
+ "webkit6",
+]
 
 [[package]]
 name = "pin-project-lite"

@@ -1,0 +1,126 @@
+# shellcheck shell=bash
+# rig_wait takes its command in single quotes on purpose; it is eval'd later.
+# shellcheck disable=SC2016
+# Helpers for session tests that drive pikko-shell through its test hooks
+# (org.pikkoos.ShellTest1, built only with --features test-hooks). Source
+# after rig.sh, from the repository root:
+#   . desktop/docker/rig/rig.sh
+#   . desktop/docker/session-tests/shell.sh
+#   trap rig_down EXIT
+#   rig_up
+#   shell_build && shell_start
+#
+# shell_build                  cargo build pikko-shell with test hooks. The rig
+#                              has no npm, so the UI comes prebuilt from
+#                              desktop/ui/dist (PIKKO_UI_DIST): build it first
+#                              with `desktop/docker/ui-run.sh npm run build`.
+# shell_start                  start it (rig_down stops it); SHELL_PID is set
+# shell_test METHOD [ARG…]     call a ShellTest1 method; prints its string reply
+# shell_state                  State() JSON
+# shell_json EXPR              a Python expression over the state `s`, e.g.
+#                              shell_json 'len(s["surfaces"])'
+# shell_call_as SURFACE JSON   CallAs(); prints the Reply JSON
+# json_get JSON EXPR           a Python expression over parsed JSON `j`
+# proc_tcp_sockets PID…        TCP sockets (local remote state) those processes
+#                              own, from /proc (what `ss -tnp` shows; the rig
+#                              has no iproute2)
+
+SHELL_BUS_NAME=org.pikkoos.Shell
+SHELL_BIN=""
+SHELL_PID=""
+
+shell_build() {
+  if ! command -v npm >/dev/null 2>&1; then
+    export PIKKO_UI_DIST="${PIKKO_UI_DIST:-$PWD/desktop/ui/dist}"
+    local stamp="$PIKKO_UI_DIST/inputs.sha256" want
+    if [ ! -f "$stamp" ]; then
+      echo "shell_build: no UI build at $PIKKO_UI_DIST; run desktop/docker/ui-run.sh npm run build" >&2
+      return 1
+    fi
+    # The inputs' content, hashed the way build.mjs does.
+    want="$(cd desktop/ui && find src build.mjs package-lock.json tsconfig.json -type f |
+      LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)"
+    if [ "$(cat "$stamp")" != "$want" ]; then
+      echo "shell_build: the UI build at $PIKKO_UI_DIST is stale; run desktop/docker/ui-run.sh npm run build" >&2
+      return 1
+    fi
+  fi
+  cargo build -q --manifest-path desktop/Cargo.toml -p pikko-shell --features test-hooks
+  SHELL_BIN="$PWD/desktop/target/debug/pikko-shell"
+}
+
+# Up once the test hooks answer (the name is owned a moment before).
+shell_bus_up() {
+  rig_bus_has session "$SHELL_BUS_NAME" && shell_test State >/dev/null 2>&1
+}
+
+shell_start() {
+  rig_spawn "$SHELL_BIN" >"$RIG_OUT/shell.log" 2>&1
+  # shellcheck disable=SC2034 # for tests (rig_mem "$SHELL_PID")
+  SHELL_PID="$RIG_LAST_PID"
+  if ! rig_wait 'shell_bus_up' 30; then
+    rig_log "pikko-shell did not start:"
+    cat "$RIG_OUT/shell.log" >&2
+    return 1
+  fi
+}
+
+shell_test() {
+  python3 - "$SHELL_BUS_NAME" "$@" <<'PY'
+import sys
+
+import dbus
+
+name, method, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+bus = dbus.SessionBus()
+iface = dbus.Interface(bus.get_object(name, "/org/pikkoos/ShellTest1"), "org.pikkoos.ShellTest1")
+out = getattr(iface, method)(*args)
+if out is not None:
+    print(str(out))
+PY
+}
+
+shell_state() {
+  shell_test State
+}
+
+shell_json() {
+  shell_state | python3 -c 'import json, sys; s = json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"
+}
+
+json_get() {
+  python3 -c 'import json, sys; j = json.loads(sys.argv[1]); print(eval(sys.argv[2]))' "$1" "$2"
+}
+
+shell_call_as() {
+  shell_test CallAs "$1" "$2"
+}
+
+proc_tcp_sockets() {
+  python3 - "$@" <<'PY'
+import os
+import sys
+
+inodes = set()
+for pid in sys.argv[1:]:
+    try:
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                link = os.readlink(f"/proc/{pid}/fd/{fd}")
+            except OSError:
+                continue
+            if link.startswith("socket:["):
+                inodes.add(link[8:-1])
+    except OSError:
+        pass
+for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+    try:
+        lines = open(table).read().splitlines()[1:]
+    except OSError:
+        continue
+    for line in lines:
+        f = line.split()
+        if f[9] in inodes:
+            print(f[1], f[2], f[3])
+PY
+}

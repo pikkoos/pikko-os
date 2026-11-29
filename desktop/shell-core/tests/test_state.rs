@@ -1,0 +1,58 @@
+use pikko_shell_core::test_state::{ShellTestState, SurfaceInfo};
+use serde_json::{Value, json};
+
+fn keys(v: &Value) -> Vec<&str> {
+    let mut k: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    k.sort_unstable();
+    k
+}
+
+/// Rig tests read `ShellTest1.State()` as JSON by these exact names.
+#[test]
+fn state_json_has_the_documented_fields() {
+    let state = ShellTestState {
+        surfaces: vec![SurfaceInfo {
+            kind: "test_page".into(),
+            output: "HEADLESS-1".into(),
+            visible: true,
+            has_view: true,
+        }],
+        indicator: String::new(),
+        web_process_pids: vec![42],
+        refused_loads: vec!["file:///etc/passwd".into()],
+        bridge_errors: 1,
+        banners: 0,
+        held: 0,
+    };
+    let v = serde_json::to_value(&state).unwrap();
+    assert_eq!(
+        keys(&v),
+        [
+            "banners",
+            "bridge_errors",
+            "held",
+            "indicator",
+            "refused_loads",
+            "surfaces",
+            "web_process_pids"
+        ]
+    );
+    assert_eq!(
+        v["surfaces"][0],
+        json!({"kind": "test_page", "output": "HEADLESS-1", "visible": true, "has_view": true})
+    );
+    let back: ShellTestState = serde_json::from_value(v).unwrap();
+    assert_eq!(back, state);
+}
+
+#[test]
+fn default_state_is_empty() {
+    let v = serde_json::to_value(ShellTestState::default()).unwrap();
+    assert_eq!(
+        v,
+        json!({
+            "surfaces": [], "indicator": "", "web_process_pids": [],
+            "refused_loads": [], "bridge_errors": 0, "banners": 0, "held": 0
+        })
+    );
+}

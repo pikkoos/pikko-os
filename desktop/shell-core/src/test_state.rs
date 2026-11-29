@@ -1,0 +1,37 @@
+//! What pikko-shell's test hooks report (`org.pikkoos.ShellTest1.State()`,
+//! built only with `--features test-hooks`). Rig tests read it as JSON.
+
+use serde::{Deserialize, Serialize};
+
+/// The shell as a test sees it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellTestState {
+    /// Every surface that exists now (surfaces exist only while open).
+    pub surfaces: Vec<SurfaceInfo>,
+    /// The AI indicator's label as shown ("" until the indicator exists).
+    pub indicator: String,
+    /// WebKit web processes serving the shell's views (one, or none before
+    /// the first view).
+    pub web_process_pids: Vec<u32>,
+    /// URIs a view tried to navigate to or open and was refused.
+    pub refused_loads: Vec<String>,
+    /// Bridge messages refused as too big, malformed or not allowed.
+    pub bridge_errors: u32,
+    /// Notification banners on screen.
+    pub banners: u32,
+    /// Banners held (pointer over them, or "Using the cloud" held 3 s).
+    pub held: u32,
+}
+
+/// One surface.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SurfaceInfo {
+    /// The bridge surface name, as serde writes it (`test_page`, `dock`…).
+    pub kind: String,
+    /// The output's connector name (`HEADLESS-1`), or "" while unknown.
+    pub output: String,
+    /// Mapped on screen.
+    pub visible: bool,
+    /// Has a web view (false for native surfaces).
+    pub has_view: bool,
+}

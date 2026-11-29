@@ -1,0 +1,262 @@
+//! Web views: one WebKit context, one ephemeral network session and one web
+//! process for all of them, the loading rules, the bridge and events.
+
+use std::rc::Rc;
+
+use futures_util::future::LocalBoxFuture;
+use gtk4::{gdk, gio, glib};
+use pikko_bridge::{BridgeError, Envelope, Event, MAX_MESSAGE_BYTES, Reply, Surface, decode};
+use serde_json::Value;
+use webkit6::prelude::*;
+use webkit6::{
+    CacheModel, MemoryPressureSettings, NavigationPolicyDecision, NetworkSession,
+    PolicyDecisionType, Settings, UserContentManager, WebContext, WebView, javascriptcore,
+};
+
+use crate::scheme::SHELL_PREFIX;
+use crate::stats;
+
+/// The web process's memory-pressure limit, in MB.
+pub const MEMORY_LIMIT_MB: u32 = 150;
+/// The script message handler pages post to:
+/// `window.webkit.messageHandlers.pikko.postMessage(JSON.stringify(envelope))`.
+pub const MESSAGE_HANDLER: &str = "pikko";
+/// Developer extras (the inspector) exist only in debug test-hooks builds.
+pub const DEVELOPER_EXTRAS: bool = cfg!(all(debug_assertions, feature = "test-hooks"));
+
+/// Answers one decoded call for one surface.
+pub type Handler = Rc<dyn Fn(Envelope) -> LocalBoxFuture<'static, Result<Value, String>>>;
+
+/// Owns the one WebKit context and network session; every view it creates
+/// shares the web process of the first live one.
+pub struct ShellViews {
+    context: WebContext,
+    session: NetworkSession,
+    live: Vec<glib::WeakRef<WebView>>,
+}
+
+impl Default for ShellViews {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ShellViews {
+    /// A context with the `DocumentViewer` cache model (no disk cache, small
+    /// memory cache) and a 150 MB memory-pressure limit, and an ephemeral
+    /// network session (nothing stored on disk).
+    pub fn new() -> ShellViews {
+        let mut pressure = MemoryPressureSettings::new();
+        pressure.set_memory_limit(MEMORY_LIMIT_MB);
+        let context = WebContext::builder()
+            .memory_pressure_settings(&pressure)
+            .build();
+        context.set_cache_model(CacheModel::DocumentViewer);
+        ShellViews {
+            context,
+            session: NetworkSession::new_ephemeral(),
+            live: Vec::new(),
+        }
+    }
+
+    pub fn context(&self) -> &WebContext {
+        &self.context
+    }
+
+    pub fn network_session(&self) -> &NetworkSession {
+        &self.session
+    }
+
+    /// A new view for `surface`, related to the first live view so it uses
+    /// the same web process. It has its own content manager, so the bridge
+    /// knows which view (and so which surface) a message came from. Nothing
+    /// is loaded yet; show its window only after `LoadEvent::Finished`
+    /// ([`present_when_loaded`]).
+    pub fn create(&mut self, _surface: Surface) -> WebView {
+        self.live.retain(|v| v.upgrade().is_some());
+        let builder = WebView::builder()
+            .user_content_manager(&UserContentManager::new())
+            .settings(&view_settings());
+        let builder = match self.live.iter().find_map(glib::WeakRef::upgrade) {
+            Some(first) => builder.related_view(&first),
+            None => builder
+                .web_context(&self.context)
+                .network_session(&self.session),
+        };
+        let view = builder.build();
+        apply_rules(&view);
+        self.live.push(view.downgrade());
+        view
+    }
+}
+
+/// The settings every view gets.
+pub fn view_settings() -> Settings {
+    let s = Settings::new();
+    s.set_enable_webgl(false);
+    s.set_enable_media(false);
+    s.set_enable_media_stream(false);
+    s.set_enable_mediasource(false);
+    s.set_enable_encrypted_media(false);
+    s.set_enable_webaudio(false);
+    s.set_enable_webrtc(false);
+    s.set_enable_page_cache(false);
+    s.set_enable_html5_local_storage(false);
+    s.set_enable_html5_database(false);
+    s.set_enable_developer_extras(DEVELOPER_EXTRAS);
+    s.set_enable_write_console_messages_to_stdout(cfg!(feature = "test-hooks"));
+    s.set_javascript_can_open_windows_automatically(false);
+    s.set_javascript_can_access_clipboard(false);
+    s.set_enable_dns_prefetching(false);
+    s.set_enable_back_forward_navigation_gestures(false);
+    s.set_enable_site_specific_quirks(false);
+    s
+}
+
+/// The loading rules: navigation stays under `pikko://shell/`, new windows
+/// are never opened, permission requests are denied, no context menu, and a
+/// transparent background (no white flash).
+fn apply_rules(view: &WebView) {
+    view.connect_decide_policy(|_, decision, kind| match kind {
+        PolicyDecisionType::NavigationAction | PolicyDecisionType::NewWindowAction => {
+            let uri = decision
+                .downcast_ref::<NavigationPolicyDecision>()
+                .and_then(|d| d.navigation_action())
+                .and_then(|a| a.request())
+                .and_then(|r| r.uri())
+                .map(|u| u.to_string())
+                .unwrap_or_default();
+            if kind == PolicyDecisionType::NewWindowAction || !uri.starts_with(SHELL_PREFIX) {
+                stats::record_refused(&uri);
+                decision.ignore();
+                true
+            } else {
+                false
+            }
+        }
+        // A response WebKit can't show would become a download: refuse it.
+        PolicyDecisionType::Response => {
+            let displayable = decision
+                .downcast_ref::<webkit6::ResponsePolicyDecision>()
+                .is_some_and(|d| d.is_mime_type_supported());
+            if displayable {
+                false
+            } else {
+                decision.ignore();
+                true
+            }
+        }
+        _ => false,
+    });
+    view.connect_create(|_, _| None);
+    view.connect_permission_request(|_, request| {
+        request.deny();
+        true
+    });
+    view.connect_context_menu(|_, _, _| true);
+    view.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+}
+
+/// Presents `window` once `view` has finished loading (never before, so
+/// there is no white flash).
+pub fn present_when_loaded(view: &WebView, window: &gtk4::Window) {
+    let window = window.downgrade();
+    view.connect_load_changed(move |_, event| {
+        if event == webkit6::LoadEvent::Finished
+            && let Some(w) = window.upgrade()
+        {
+            w.present();
+        }
+    });
+}
+
+/// The id of a message that failed to decode, when it can be read, so the
+/// page's reply still carries it; else 0.
+fn id_of(raw: &str) -> u32 {
+    if raw.len() > MAX_MESSAGE_BYTES {
+        return 0;
+    }
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|v| v.get("id").and_then(Value::as_u64))
+        .and_then(|id| u32::try_from(id).ok())
+        .unwrap_or(0)
+}
+
+/// One message from `surface` through decode, the surface's permissions and
+/// `handler`. A message that is refused is counted and replies `{err}`
+/// without reaching `handler`. The test hooks' `CallAs` uses this same path.
+pub async fn dispatch(surface: Surface, raw: &str, handler: &Handler) -> Reply {
+    match decode(surface, raw) {
+        Ok(envelope) => {
+            let id = envelope.id;
+            match handler(envelope).await {
+                Ok(value) => Reply::ok(id, value),
+                Err(message) => Reply::err(id, message),
+            }
+        }
+        Err(e) => refused(id_of(raw), e),
+    }
+}
+
+fn refused(id: u32, e: BridgeError) -> Reply {
+    stats::record_bridge_error();
+    Reply::err(id, e.to_string())
+}
+
+/// Attaches the bridge to `view`: a script message handler with replies,
+/// named `pikko`. Messages are JSON strings; the surface is the one given
+/// here, never anything the message says.
+pub fn bridge_attach(view: &WebView, surface: Surface, handler: Handler) {
+    let Some(ucm) = view.user_content_manager() else {
+        return;
+    };
+    ucm.register_script_message_handler_with_reply(MESSAGE_HANDLER, None);
+    ucm.connect_script_message_with_reply_received(
+        Some(MESSAGE_HANDLER),
+        move |_, value, reply| {
+            let raw = value.is_string().then(|| value.to_str().to_string());
+            let js_context = value.context();
+            let reply = reply.clone();
+            let handler = handler.clone();
+            glib::MainContext::default().spawn_local(async move {
+                let answer = match raw {
+                    Some(raw) => dispatch(surface, &raw, &handler).await,
+                    None => refused(0, BridgeError::Malformed),
+                };
+                let json = serde_json::to_string(&answer).unwrap_or_default();
+                match js_context {
+                    Some(ctx) => reply.return_value(&javascriptcore::Value::from_json(&ctx, &json)),
+                    None => reply.return_error_message("no reply"),
+                }
+            });
+            true
+        },
+    );
+}
+
+/// Sends `ev` to the page: `window.__pikko.onEvent(e)` through the
+/// call-function API, with `e` passed as data, never spliced into script
+/// text. `e` is the event's JSON text, which the page parses: WebKit turns
+/// GVariant arguments into JavaScript only for numbers, strings and `a{sv}`
+/// objects (booleans, arrays and null are refused), and events hold all
+/// three.
+pub fn emit(view: &WebView, ev: &Event) {
+    let Ok(json) = serde_json::to_string(ev) else {
+        return;
+    };
+    let args = glib::VariantDict::new(None);
+    args.insert_value("e", &json.to_variant());
+    view.call_async_javascript_function(
+        "window.__pikko.onEvent(e)",
+        Some(&args.end()),
+        None,
+        None,
+        gio::Cancellable::NONE,
+        |result| {
+            if let Err(e) = result {
+                glib::g_debug!("pikko-web-host", "event not delivered: {e}");
+            }
+        },
+    );
+}

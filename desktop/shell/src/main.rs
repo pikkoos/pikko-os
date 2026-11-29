@@ -1,0 +1,48 @@
+//! pikko-shell: the one host process that owns every Pikko shell surface.
+//! Surfaces are created only when opened; this skeleton opens none by
+//! itself (the menu bar, dock and the rest arrive in later tasks).
+
+// Until the first real surface (menu bar, dock) opens from here, only the
+// test hooks open surfaces, so a build without them leaves this unused.
+#[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+mod host;
+#[cfg(feature = "test-hooks")]
+mod test_hooks;
+
+mod assets {
+    include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+}
+
+use std::cell::OnceCell;
+use std::rc::Rc;
+
+use gtk4::glib;
+use gtk4::prelude::*;
+
+/// The application id, which is also the shell's D-Bus name.
+pub const APP_ID: &str = "org.pikkoos.Shell";
+
+fn main() -> glib::ExitCode {
+    let app = gtk4::Application::builder().application_id(APP_ID).build();
+    let host: Rc<OnceCell<Rc<host::Host>>> = Rc::new(OnceCell::new());
+
+    let h = host.clone();
+    app.connect_startup(move |app| {
+        let shell = host::Host::new(app, assets::ASSETS);
+        #[cfg(feature = "test-hooks")]
+        match app.dbus_connection() {
+            Some(conn) => {
+                if let Err(e) = test_hooks::register(&shell, &conn) {
+                    eprintln!("pikko-shell: test hooks not registered: {e}");
+                }
+            }
+            None => eprintln!("pikko-shell: no D-Bus connection for the test hooks"),
+        }
+        // The shell runs with no window open until something is opened.
+        std::mem::forget(app.hold());
+        let _ = h.set(shell);
+    });
+    app.connect_activate(|_| {});
+
+    app.run_with_args::<&str>(&[])
+}

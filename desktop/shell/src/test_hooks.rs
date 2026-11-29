@@ -1,0 +1,174 @@
+//! Test hooks (`--features test-hooks` only, never packaged):
+//! `org.pikkoos.ShellTest1` at `/org/pikkoos/ShellTest1` on the shell's
+//! D-Bus name. Rig tests read the shell's state and drive bridge calls
+//! without clicking. Served by GIO on the main loop, next to GTK.
+
+use std::collections::HashMap;
+use std::fs;
+use std::rc::Rc;
+
+use gtk4::prelude::*;
+use gtk4::{gio, glib};
+use gtk4_layer_shell::{KeyboardMode, Layer};
+use pikko_bridge::Surface;
+use pikko_shell_core::test_state::ShellTestState;
+
+use crate::host::layer::{Edges, LayerSpec};
+use crate::host::{Host, view};
+use pikko_web_host::stats;
+
+pub const PATH: &str = "/org/pikkoos/ShellTest1";
+pub const INTERFACE: &str = "org.pikkoos.ShellTest1";
+
+const XML: &str = r#"<node>
+  <interface name="org.pikkoos.ShellTest1">
+    <method name="State"><arg name="json" type="s" direction="out"/></method>
+    <method name="OpenTestPage"/>
+    <method name="CallAs">
+      <arg name="surface" type="s" direction="in"/>
+      <arg name="envelope" type="s" direction="in"/>
+      <arg name="reply" type="s" direction="out"/>
+    </method>
+  </interface>
+</node>"#;
+
+pub fn register(
+    host: &Rc<Host>,
+    conn: &gio::DBusConnection,
+) -> Result<gio::RegistrationId, glib::Error> {
+    let node = gio::DBusNodeInfo::for_xml(XML)?;
+    let iface = node
+        .lookup_interface(INTERFACE)
+        .expect("the interface is in XML");
+    let host = host.clone();
+    conn.register_object(PATH, &iface)
+        .method_call(move |_, _, _, _, method, params, invocation| match method {
+            "State" => {
+                let json = serde_json::to_string(&state(&host)).unwrap_or_default();
+                invocation.return_value(Some(&(json,).to_variant()));
+            }
+            "OpenTestPage" => {
+                open_test_page(&host);
+                invocation.return_value(None);
+            }
+            "CallAs" => call_as(&host, &params, invocation),
+            _ => invocation.return_dbus_error(
+                "org.freedesktop.DBus.Error.UnknownMethod",
+                &format!("no method {method}"),
+            ),
+        })
+        .build()
+}
+
+fn state(host: &Host) -> ShellTestState {
+    let s = stats::snapshot();
+    ShellTestState {
+        surfaces: host.surfaces(),
+        indicator: String::new(),
+        web_process_pids: web_process_pids(),
+        refused_loads: s.refused_loads,
+        bridge_errors: s.bridge_errors,
+        banners: 0,
+        held: 0,
+    }
+}
+
+/// The test page, centred on the focused output. With
+/// `PIKKO_TESTPAGE_PROBE=<word>` the page gets `?probe=<word>` and runs
+/// that probe (`noload`: tries to load things from outside pikko://).
+fn open_test_page(host: &Rc<Host>) {
+    let query = match std::env::var("PIKKO_TESTPAGE_PROBE") {
+        Ok(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase()) => {
+            format!("?probe={p}")
+        }
+        _ => String::new(),
+    };
+    let spec = LayerSpec {
+        layer: Layer::Top,
+        anchors: Edges::NONE,
+        exclusive: 0,
+        keyboard: KeyboardMode::OnDemand,
+        monitor: None,
+        namespace: "pikko-testpage",
+    };
+    host.open_web(Surface::TestPage, "testpage", &spec, (480, 320), &query);
+}
+
+/// Runs an envelope through the same decode + permission + handler path as
+/// that surface's web view and returns the Reply as JSON. The surface name
+/// is the bridge's (`test_page`, `dock`…); an unknown one is a D-Bus error.
+fn call_as(host: &Rc<Host>, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    let Some((surface, envelope)) = params.get::<(String, String)>() else {
+        invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "CallAs takes (surface, envelope)",
+        );
+        return;
+    };
+    let Ok(surface) = serde_json::from_value::<Surface>(serde_json::Value::String(surface.clone()))
+    else {
+        invocation.return_dbus_error(
+            "org.pikkoos.ShellTest1.Error.UnknownSurface",
+            &format!("no surface named {surface:?}"),
+        );
+        return;
+    };
+    let handler = host.handler_for(surface);
+    glib::MainContext::default().spawn_local(async move {
+        let reply = view::dispatch(surface, &envelope, &handler).await;
+        let json = serde_json::to_string(&reply).unwrap_or_default();
+        invocation.return_value(Some(&(json,).to_variant()));
+    });
+}
+
+/// PIDs of the WebKitWebProcess processes descended from this one (its
+/// comm is cut to 15 characters: "WebKitWebProces").
+fn web_process_pids() -> Vec<u32> {
+    let me = std::process::id();
+    let mut parent: HashMap<u32, u32> = HashMap::new();
+    let mut web = Vec::new();
+    let Ok(dir) = fs::read_dir("/proc") else {
+        return web;
+    };
+    for entry in dir.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        // "pid (comm) state ppid …"; comm may hold spaces and parentheses.
+        let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else {
+            continue;
+        };
+        let comm = &stat[open + 1..close];
+        let Some(ppid) = stat[close + 1..]
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        parent.insert(pid, ppid);
+        if comm.starts_with("WebKitWebProces") {
+            web.push(pid);
+        }
+    }
+    web.retain(|&pid| {
+        let mut p = pid;
+        for _ in 0..64 {
+            match parent.get(&p) {
+                Some(&pp) if pp == me => return true,
+                Some(&pp) if pp > 1 => p = pp,
+                _ => return false,
+            }
+        }
+        false
+    });
+    web.sort_unstable();
+    web
+}
