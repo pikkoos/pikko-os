@@ -4,6 +4,11 @@
   pikko-session starts labwc with -C /usr/share/pikko/labwc. The keyboard
   layout comes from GNOME's setting through XKB_DEFAULT_* (pikko-session),
   so it is not set here. Shell shortcuts are added by the shell's own tasks.
+
+  Keybinds are listed one by one, never labwc's <default /> set: those run
+  programs (a terminal, a free-form launcher, amixer, brightnessctl) that
+  would inherit labwc's real socket. No binding here runs a program; volume
+  and brightness keys come later through the shell.
 -->
 <labwc_config>
   <core>
@@ -23,7 +28,17 @@
     <dropShadows>yes</dropShadows>
   </theme>
   <keyboard>
-    <default />
+    <keybind key="A-Tab"><action name="NextWindow" /></keybind>
+    <keybind key="A-S-Tab"><action name="PreviousWindow" /></keybind>
+    <keybind key="A-F4"><action name="Close" /></keybind>
+    <keybind key="W-Left"><action name="SnapToEdge" direction="left" /></keybind>
+    <keybind key="W-Right"><action name="SnapToEdge" direction="right" /></keybind>
+    <keybind key="W-Up"><action name="ToggleMaximize" /></keybind>
+    <keybind key="W-S-Left"><action name="MoveToOutput" direction="left" /></keybind>
+    <keybind key="W-S-Right"><action name="MoveToOutput" direction="right" /></keybind>
+    <keybind key="W-h"><action name="Iconify" /></keybind>
+    <keybind key="W-plus"><action name="ZoomIn" /></keybind>
+    <keybind key="W-minus"><action name="ZoomOut" /></keybind>
   </keyboard>
   <mouse>
     <default />

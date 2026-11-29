@@ -2,7 +2,8 @@
 # Session test: pikko-session-start's real systemd path (D-Bus), against the
 # rig's systemd1 mock on the session bus. Environment import, the target,
 # an autostart entry started in its own transient scope with the apps'
-# socket, and the stop on SIGTERM.
+# socket (by name, as systemd and D-Bus activation get it), and the stop on
+# SIGTERM.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -23,7 +24,7 @@ gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
     ('StopUnit', 'ss', 'o', 'ret = \"/org/freedesktop/systemd1/job/2\"'),
     ('StartTransientUnit', 'ssa(sv)a(sa(sv))', 'o', 'ret = \"/org/freedesktop/systemd1/job/3\"')]" >/dev/null
 
-APPS="$XDG_RUNTIME_DIR/pikko/apps-wayland"
+APPS=wayland-1 # the first free wayland-<N>; the rig's labwc has wayland-0
 CFG="$XDG_RUNTIME_DIR/config"
 mkdir -p "$CFG/autostart"
 printf '[Desktop Entry]\nType=Application\nName=T\nExec=sleep 300\n' >"$CFG/autostart/pikko-test.desktop"
@@ -37,7 +38,7 @@ if ! rig_wait 'grep -q StartTransientUnit "$RIG_SYSTEMD_CALLS"' 15; then
 fi
 calls() { sed 's/^[0-9. ]*//' "$RIG_SYSTEMD_CALLS"; }
 
-grep -qF "SetEnvironment [\"WAYLAND_DISPLAY=$APPS\", \"XDG_CURRENT_DESKTOP=Pikko:wlroots\", \"XDG_SESSION_ID=$XDG_SESSION_ID\"]" \
+grep -qF "SetEnvironment [\"WAYLAND_DISPLAY=wayland-1\", \"XDG_CURRENT_DESKTOP=Pikko:wlroots\", \"XDG_SESSION_ID=$XDG_SESSION_ID\"]" \
   <(calls) || { calls; rig_assert_eq "no import" "import" "SetEnvironment with the apps socket and session id"; }
 order="$(calls | grep -oE '^(SetEnvironment|StartUnit|StartTransientUnit)' | tr '\n' ' ')"
 rig_assert_eq "$order" "SetEnvironment StartUnit StartTransientUnit " "import, then the target, then autostart"

@@ -7,7 +7,9 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use pikko_shell_core::autostart::{DesktopEntry, entry_from_desktop_file, exec_argv};
+use pikko_shell_core::autostart::{
+    DesktopEntry, SYSTEM_ALLOW, ShowIn, entry_from_desktop_file, exec_argv,
+};
 
 /// What the session needs from systemd. Production talks to the user
 /// manager over D-Bus ([`Systemd`]); the test rig records the calls
@@ -52,12 +54,23 @@ impl AutostartDirs {
         }
     }
 
-    pub fn user_entries(&self) -> Vec<DesktopEntry> {
-        read_entries(std::slice::from_ref(&self.user))
+    /// The user's entries; DESKTOPS are the current desktop names.
+    pub fn user_entries(&self, desktops: &[&str]) -> Vec<DesktopEntry> {
+        read_entries(std::slice::from_ref(&self.user), |_| {
+            ShowIn::Check(desktops)
+        })
     }
 
-    pub fn system_entries(&self) -> Vec<DesktopEntry> {
-        read_entries(&self.system)
+    /// The system's entries. The allow-listed ones ignore `OnlyShowIn=`
+    /// (Pikko runs them on purpose); `NotShowIn=` and the rest still count.
+    pub fn system_entries(&self, desktops: &[&str]) -> Vec<DesktopEntry> {
+        read_entries(&self.system, |id| {
+            if SYSTEM_ALLOW.contains(&id) {
+                ShowIn::IgnoreOnlyShowIn(desktops)
+            } else {
+                ShowIn::Check(desktops)
+            }
+        })
     }
 
     /// The file DESKTOP_ID comes from: the user's copy first.
@@ -73,7 +86,7 @@ impl AutostartDirs {
 }
 
 /// Every `*.desktop` in DIRS, the first folder winning for an id.
-fn read_entries(dirs: &[PathBuf]) -> Vec<DesktopEntry> {
+fn read_entries<'a>(dirs: &[PathBuf], show_in: impl Fn(&str) -> ShowIn<'a>) -> Vec<DesktopEntry> {
     let mut out: Vec<DesktopEntry> = Vec::new();
     for dir in dirs {
         let Ok(rd) = fs::read_dir(dir) else { continue };
@@ -93,7 +106,7 @@ fn read_entries(dirs: &[PathBuf]) -> Vec<DesktopEntry> {
             let Ok(text) = fs::read_to_string(&path) else {
                 continue;
             };
-            out.push(entry_from_desktop_file(id, &text));
+            out.push(entry_from_desktop_file(id, &text, show_in(id)));
         }
     }
     out
@@ -267,12 +280,14 @@ impl SessionManager for Systemd {
 #[cfg(feature = "test-hooks")]
 pub struct Recorder {
     path: PathBuf,
+    fail_import: bool,
 }
 
 #[cfg(feature = "test-hooks")]
 impl Recorder {
-    pub fn new(path: PathBuf) -> Self {
-        Recorder { path }
+    /// `fail_import` makes every `import_env` fail after it is recorded.
+    pub fn new(path: PathBuf, fail_import: bool) -> Self {
+        Recorder { path, fail_import }
     }
 
     fn record(&self, line: &str) -> io::Result<()> {
@@ -289,7 +304,11 @@ impl Recorder {
 impl SessionManager for Recorder {
     fn import_env(&self, vars: &[(String, String)]) -> io::Result<()> {
         let v: Vec<String> = vars.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        self.record(&format!("import_env {}", v.join(" ")))
+        self.record(&format!("import_env {}", v.join(" ")))?;
+        if self.fail_import {
+            return Err(io::Error::other("test hook: import refused"));
+        }
+        Ok(())
     }
 
     fn unset_env(&self, names: &[String]) -> io::Result<()> {
@@ -307,6 +326,31 @@ impl SessionManager for Recorder {
     fn launch_scope(&self, desktop_id: &str) -> io::Result<()> {
         self.record(&format!("launch_scope {desktop_id}"))
     }
+}
+
+/// The session's systemd side: the user manager over D-Bus, or, in a
+/// test-hooks build with `PIKKO_SESSION_NO_SYSTEMD=1`, a [`Recorder`]
+/// writing to `PIKKO_SESSION_RECORD` (default
+/// `$XDG_RUNTIME_DIR/pikko/systemd.calls`); there
+/// `PIKKO_SESSION_FAIL_IMPORT=1` makes the import fail.
+pub fn session_manager(
+    app_env: Vec<(String, String)>,
+    dirs: AutostartDirs,
+    runtime_dir: &Path,
+) -> io::Result<Box<dyn SessionManager>> {
+    #[cfg(feature = "test-hooks")]
+    {
+        let var = |k: &str| std::env::var(k).ok();
+        if var("PIKKO_SESSION_NO_SYSTEMD").as_deref() == Some("1") {
+            let path = var("PIKKO_SESSION_RECORD")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| crate::env::pikko_dir(runtime_dir).join("systemd.calls"));
+            let fail = var("PIKKO_SESSION_FAIL_IMPORT").as_deref() == Some("1");
+            return Ok(Box::new(Recorder::new(path, fail)));
+        }
+    }
+    let _ = runtime_dir;
+    Ok(Box::new(Systemd::connect(app_env, dirs)?))
 }
 
 /// A close-on-exec pipe: (read end, write end).

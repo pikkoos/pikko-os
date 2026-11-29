@@ -46,11 +46,45 @@ pub fn select(user: &[DesktopEntry], system: &[DesktopEntry], allow: &[&str]) ->
     out
 }
 
-/// Reads `Hidden=` from the `[Desktop Entry]` group of a `.desktop` file.
-pub fn entry_from_desktop_file(id: &str, text: &str) -> DesktopEntry {
+/// How an entry's `OnlyShowIn=`/`NotShowIn=` are read, given the current
+/// desktop names (`XDG_CURRENT_DESKTOP` split on `:`).
+#[derive(Debug, Clone, Copy)]
+pub enum ShowIn<'a> {
+    /// Both keys count (user entries, and any system entry).
+    Check(&'a [&'a str]),
+    /// `OnlyShowIn=` is ignored, `NotShowIn=` still counts: for the
+    /// allow-listed system entries, which Pikko runs on purpose although
+    /// Ubuntu's gnome-keyring files say `OnlyShowIn=GNOME;Unity;MATE;`.
+    IgnoreOnlyShowIn(&'a [&'a str]),
+}
+
+/// Reads a `.desktop` file's `[Desktop Entry]` group. The entry counts as
+/// hidden when it says `Hidden=true` or `X-GNOME-Autostart-enabled=false`,
+/// when `NotShowIn=` names a current desktop, or (unless ignored) when
+/// `OnlyShowIn=` names none of them.
+pub fn entry_from_desktop_file(id: &str, text: &str, show_in: ShowIn) -> DesktopEntry {
+    let is = |key: &str, want: &str| main_group_value(text, key).is_some_and(|v| v.trim() == want);
+    let names = |key: &str| -> Option<Vec<String>> {
+        main_group_value(text, key).map(|v| {
+            v.split(';')
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .collect()
+        })
+    };
+    let (desktops, check_only) = match show_in {
+        ShowIn::Check(d) => (d, true),
+        ShowIn::IgnoreOnlyShowIn(d) => (d, false),
+    };
+    let current = |list: &[String]| list.iter().any(|n| desktops.contains(&n.as_str()));
+    let not_here = names("NotShowIn").is_some_and(|l| current(&l));
+    let only_elsewhere = check_only && names("OnlyShowIn").is_some_and(|l| !current(&l));
     DesktopEntry {
         id: id.to_string(),
-        hidden: main_group_value(text, "Hidden").is_some_and(|v| v.trim() == "true"),
+        hidden: is("Hidden", "true")
+            || is("X-GNOME-Autostart-enabled", "false")
+            || not_here
+            || only_elsewhere,
     }
 }
 

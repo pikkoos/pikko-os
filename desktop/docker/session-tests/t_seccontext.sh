@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Session test: the apps' restricted Wayland socket (security-context-v1).
 # pikko-session-start (test hooks, no systemd) runs on the rig's labwc with
-# WAYLAND_DISPLAY first as the rig exported it, then as an absolute path. A
-# client on $XDG_RUNTIME_DIR/pikko/apps-wayland must not see the privileged
-# globals the real socket offers; trusted.env holds the real display and is
-# removed on SIGTERM, with the socket. The real socket is never assumed to be
+# WAYLAND_DISPLAY first as the rig exported it, then as an absolute path. The
+# apps' socket is $XDG_RUNTIME_DIR/wayland-<N> (first free N >= 1, the names
+# strictly confined snaps may open), and a client there must not see the
+# privileged globals the real socket offers; trusted.env holds the real
+# display and is removed on SIGTERM, with the socket and its lock. The real socket is never assumed to be
 # $XDG_RUNTIME_DIR/wayland-0 (rig_real_display), so this passes on the
 # trusted layout (RIG_TRUSTED=1, pikko-labwc) too.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
@@ -22,7 +23,6 @@ trap rig_down EXIT
 rig_up
 
 REAL="$(rig_real_display)"
-APPS="$XDG_RUNTIME_DIR/pikko/apps-wayland"
 TRUSTED="$XDG_RUNTIME_DIR/pikko/trusted.env"
 CALLS="$XDG_RUNTIME_DIR/pikko/systemd.calls"
 CFG="$XDG_RUNTIME_DIR/config"
@@ -43,18 +43,24 @@ for g in zwlr_screencopy_manager_v1 zwlr_layer_shell_v1 wp_security_context_mana
   has "$real_globals" "$g" || { echo "the real socket lacks $g (rig problem)"; exit 1; }
 done
 
-check_with() { # WAYLAND_DISPLAY value for pikko-session-start
-  local given="$1" pid rc apps_globals g
+check_with() { # WAYLAND_DISPLAY value for pikko-session-start, expected apps socket name
+  local given="$1" want="$2" pid rc apps_globals g name APPS
   rm -f "$TRUSTED" "$CALLS"
   rig_spawn env WAYLAND_DISPLAY="$given" XDG_CURRENT_DESKTOP=Pikko:wlroots \
     XDG_CONFIG_HOME="$CFG" PIKKO_SESSION_NO_SYSTEMD=1 \
     "$BIN/pikko-session-start" >"$RIG_OUT/session-start.log" 2>&1
   pid="$RIG_LAST_PID"
-  if ! rig_wait '[ -S "$APPS" ] && [ -f "$TRUSTED" ] && grep -q "^launch_scope" "$CALLS"' 15; then
+  if ! rig_wait '[ -f "$TRUSTED" ] && grep -q "^launch_scope" "$CALLS"' 15; then
     cat "$RIG_OUT/session-start.log"
     rig_assert_eq "not started" "started" "pikko-session-start ($given) makes the socket and trusted.env"
   fi
 
+  name="$(sed -n '1s/^import_env WAYLAND_DISPLAY=\([^ ]*\) .*/\1/p' "$CALLS")"
+  rig_assert_eq "$name" "$want" "the apps socket is the first free wayland-<N>, N >= 1, imported by name"
+  APPS="$XDG_RUNTIME_DIR/$name"
+  [ -S "$APPS" ] || rig_assert_eq "no socket" "socket" "$APPS exists"
+  [ "$APPS" != "$REAL" ] || rig_assert_eq "$APPS" "not $REAL" "the apps socket is not the real one"
+  [ -f "$APPS.lock" ] || rig_assert_eq "no lock" "lock" "the apps socket holds its lock file like libwayland"
   rig_assert_eq "$(cat "$TRUSTED")" "WAYLAND_DISPLAY=$given" "trusted.env holds the real display as given"
   rig_assert_eq "$(stat -c %a "$TRUSTED")" 600 "trusted.env is private"
   rig_assert_eq "$(stat -c %a "$XDG_RUNTIME_DIR/pikko")" 700 "the pikko folder is private"
@@ -78,7 +84,7 @@ check_with() { # WAYLAND_DISPLAY value for pikko-session-start
   # systemd side (recorded): the apps socket and the session id go in
   # before the target starts; autostart honours Hidden=.
   rig_assert_eq "$(sed -n 1p "$CALLS")" \
-    "import_env WAYLAND_DISPLAY=$APPS XDG_CURRENT_DESKTOP=Pikko:wlroots XDG_SESSION_ID=$XDG_SESSION_ID" \
+    "import_env WAYLAND_DISPLAY=$name XDG_CURRENT_DESKTOP=Pikko:wlroots XDG_SESSION_ID=$XDG_SESSION_ID" \
     "first call imports the apps socket and the session id"
   rig_assert_eq "$(sed -n 2p "$CALLS")" "start_target pikko-session.target" "then the target starts"
   rig_assert_eq "$(grep -cx 'launch_scope pikko-test' "$CALLS")" 1 "the user autostart entry starts"
@@ -90,6 +96,7 @@ check_with() { # WAYLAND_DISPLAY value for pikko-session-start
   rig_assert_eq "$rc" 0 "pikko-session-start exits 0 on SIGTERM"
   rig_assert_eq "$([ -e "$TRUSTED" ] && echo present || echo gone)" gone "trusted.env is removed after SIGTERM"
   rig_assert_eq "$([ -e "$APPS" ] && echo present || echo gone)" gone "the apps socket is removed after SIGTERM"
+  rig_assert_eq "$([ -e "$APPS.lock" ] && echo present || echo gone)" gone "its lock is removed after SIGTERM"
   rig_assert_eq "$(tail -n 2 "$CALLS" | head -n 1)" "stop_target pikko-session.target" "SIGTERM stops the target"
   rig_assert_eq "$(tail -n 1 "$CALLS")" "unset_env WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_ID" \
     "and unsets what it imported"
@@ -98,5 +105,12 @@ check_with() { # WAYLAND_DISPLAY value for pikko-session-start
   fi
 }
 
-check_with "$WAYLAND_DISPLAY" # as the rig exported it: a name on stock labwc
-check_with "$REAL"            # an absolute path (what pikko-labwc gives)
+check_with "$WAYLAND_DISPLAY" wayland-1 # as the rig exported it: a name on stock labwc
+check_with "$REAL" wayland-1             # an absolute path (what pikko-labwc gives)
+
+# A name another server holds (its lock is taken) is skipped; a stale
+# socket file whose lock is free is replaced, as libwayland does.
+rig_spawn flock "$XDG_RUNTIME_DIR/wayland-1.lock" sleep 600
+rig_wait '[ -f "$XDG_RUNTIME_DIR/wayland-1.lock" ]' 5
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/wayland-2"
+check_with "$REAL" wayland-2

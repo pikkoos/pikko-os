@@ -25,6 +25,11 @@ pub fn session_env(xkb: Option<&XkbLayout>) -> Vec<(String, String)> {
         ("MOZ_ENABLE_WAYLAND", "1"),
         ("QT_QPA_PLATFORM", "wayland;xcb"),
         ("ELECTRON_OZONE_PLATFORM_HINT", "auto"),
+        // labwc on DRM otherwise pushes its own environment (the real
+        // WAYLAND_DISPLAY) into systemd and D-Bus activation itself, racing
+        // pikko-session-start's import and handing every activated app the
+        // real socket. pikko-session-start does the import instead.
+        ("LABWC_UPDATE_ACTIVATION_ENV", "false"),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -67,10 +72,20 @@ pub fn wl_dir(runtime_dir: &Path) -> PathBuf {
     runtime_dir.join("pikko-wl")
 }
 
-/// The socket ordinary apps get: `$XDG_RUNTIME_DIR/pikko/apps-wayland`.
-pub fn apps_socket(runtime_dir: &Path) -> PathBuf {
-    pikko_dir(runtime_dir).join("apps-wayland")
+/// The names the apps' socket may take, in order: `wayland-1`,
+/// `wayland-2`, … in the runtime folder (strictly confined snaps may open
+/// only `$XDG_RUNTIME_DIR/wayland-[0-9]*`), skipping the real socket's path.
+pub fn apps_socket_candidates<'a>(
+    runtime_dir: &'a Path,
+    real_display: &'a Path,
+) -> impl Iterator<Item = String> + 'a {
+    (1..=MAX_APPS_SOCKET)
+        .map(|n| format!("wayland-{n}"))
+        .filter(move |name| runtime_dir.join(name) != real_display)
 }
+
+/// The highest `wayland-<N>` tried for the apps' socket.
+pub const MAX_APPS_SOCKET: u32 = 32;
 
 /// `$XDG_RUNTIME_DIR/pikko/trusted.env`: the real display, read only by
 /// trusted units through `EnvironmentFile=`.
@@ -107,19 +122,29 @@ pub fn trusted_env_contents(wayland_display: &str) -> Option<String> {
     ok.then(|| format!("WAYLAND_DISPLAY={wayland_display}\n"))
 }
 
-/// What `pikko-session-start` imports into systemd and D-Bus activation, in
-/// this order: `WAYLAND_DISPLAY` set to the apps' restricted socket, then
-/// `XDG_CURRENT_DESKTOP`, `XDG_SESSION_ID` and `DISPLAY` from `get` (each
-/// only when set and not empty).
+/// Every name `pikko-session-start` may import, in import order. The
+/// session's end (and pikko-session's backstop) unsets all of them.
+pub const IMPORTED_NAMES: [&str; 8] = [
+    "WAYLAND_DISPLAY",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_ID",
+    "DISPLAY",
+    "XDG_SESSION_TYPE",
+    "XDG_SESSION_DESKTOP",
+    "XCURSOR_THEME",
+    "XCURSOR_SIZE",
+];
+
+/// What `pikko-session-start` imports into systemd and D-Bus activation:
+/// `WAYLAND_DISPLAY` set to the apps' socket name, then the other
+/// [`IMPORTED_NAMES`] from `get`, each only when set and not empty. Nothing
+/// else from the session's environment goes in.
 pub fn imported_env(
-    apps_socket: &Path,
+    apps_socket_name: &str,
     get: impl Fn(&str) -> Option<String>,
 ) -> Vec<(String, String)> {
-    let mut env = vec![(
-        "WAYLAND_DISPLAY".to_string(),
-        apps_socket.display().to_string(),
-    )];
-    for key in ["XDG_CURRENT_DESKTOP", "XDG_SESSION_ID", "DISPLAY"] {
+    let mut env = vec![("WAYLAND_DISPLAY".to_string(), apps_socket_name.to_string())];
+    for key in &IMPORTED_NAMES[1..] {
         if let Some(v) = get(key).filter(|v| !v.is_empty()) {
             env.push((key.to_string(), v));
         }

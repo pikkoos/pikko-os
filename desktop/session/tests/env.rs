@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use pikko_session::env::{
-    imported_env, real_display_path, session_env, trusted_env_contents, wl_dir,
+    IMPORTED_NAMES, apps_socket_candidates, imported_env, real_display_path, session_env,
+    trusted_env_contents, wl_dir,
 };
 use pikko_shell_core::layout::XkbLayout;
 
@@ -19,6 +20,16 @@ fn session_env_has_pikko_desktop() {
     assert_eq!(get(&env, "ELECTRON_OZONE_PLATFORM_HINT"), Some("auto"));
     assert_eq!(get(&env, "XKB_DEFAULT_LAYOUT"), None);
     assert_eq!(get(&env, "XKB_DEFAULT_VARIANT"), None);
+}
+
+#[test]
+fn session_env_stops_labwc_exporting_the_real_socket() {
+    // labwc on DRM otherwise runs dbus-update-activation-environment and
+    // systemctl --user import-environment with its own WAYLAND_DISPLAY.
+    assert_eq!(
+        get(&session_env(None), "LABWC_UPDATE_ACTIVATION_ENV"),
+        Some("false")
+    );
 }
 
 #[test]
@@ -96,16 +107,14 @@ fn imported_env_points_apps_at_the_restricted_socket() {
         "XDG_CURRENT_DESKTOP" => Some("Pikko:wlroots".to_string()),
         "XDG_SESSION_ID" => Some("3".to_string()),
         "WAYLAND_DISPLAY" => Some("wayland-0".to_string()),
+        "LD_PRELOAD" => Some("/tmp/x.so".to_string()),
         _ => None,
     };
-    let env = imported_env(Path::new("/run/user/1000/pikko/apps-wayland"), vars);
+    let env = imported_env("wayland-1", vars);
     assert_eq!(
         env,
         vec![
-            (
-                "WAYLAND_DISPLAY".to_string(),
-                "/run/user/1000/pikko/apps-wayland".to_string()
-            ),
+            ("WAYLAND_DISPLAY".to_string(), "wayland-1".to_string()),
             (
                 "XDG_CURRENT_DESKTOP".to_string(),
                 "Pikko:wlroots".to_string()
@@ -116,12 +125,51 @@ fn imported_env_points_apps_at_the_restricted_socket() {
 }
 
 #[test]
-fn imported_env_includes_display_when_xwayland_set_it() {
+fn imported_env_carries_the_harmless_session_variables() {
     let vars = |k: &str| match k {
         "DISPLAY" => Some(":0".to_string()),
+        "XDG_SESSION_TYPE" => Some("wayland".to_string()),
+        "XDG_SESSION_DESKTOP" => Some("pikko".to_string()),
+        "XCURSOR_THEME" => Some("Yaru".to_string()),
+        "XCURSOR_SIZE" => Some("24".to_string()),
         _ => None,
     };
-    let env = imported_env(Path::new("/r/pikko/apps-wayland"), vars);
+    let env = imported_env("wayland-1", vars);
     assert_eq!(get(&env, "DISPLAY"), Some(":0"));
+    assert_eq!(get(&env, "XDG_SESSION_TYPE"), Some("wayland"));
+    assert_eq!(get(&env, "XDG_SESSION_DESKTOP"), Some("pikko"));
+    assert_eq!(get(&env, "XCURSOR_THEME"), Some("Yaru"));
+    assert_eq!(get(&env, "XCURSOR_SIZE"), Some("24"));
     assert_eq!(get(&env, "XDG_SESSION_ID"), None);
+}
+
+#[test]
+fn every_imported_name_is_unset_again() {
+    let all = |k: &str| Some(format!("v-{k}"));
+    let env = imported_env("wayland-1", all);
+    let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(names, IMPORTED_NAMES);
+}
+
+#[test]
+fn apps_socket_is_a_numbered_wayland_name_that_snaps_may_use() {
+    let runtime = Path::new("/run/user/1000");
+    let real = Path::new("/run/user/1000/wayland-0");
+    let c: Vec<String> = apps_socket_candidates(runtime, real).take(3).collect();
+    assert_eq!(c, vec!["wayland-1", "wayland-2", "wayland-3"]);
+}
+
+#[test]
+fn apps_socket_never_takes_the_real_sockets_name() {
+    let runtime = Path::new("/run/user/1000");
+    let c: Vec<String> = apps_socket_candidates(runtime, Path::new("/run/user/1000/wayland-1"))
+        .take(2)
+        .collect();
+    assert_eq!(c, vec!["wayland-2", "wayland-3"]);
+    // The real socket elsewhere (pikko-labwc's pikko-wl/) blocks no name.
+    let c: Vec<String> =
+        apps_socket_candidates(runtime, Path::new("/run/user/1000/pikko-wl/wayland-1"))
+            .take(1)
+            .collect();
+    assert_eq!(c, vec!["wayland-1"]);
 }

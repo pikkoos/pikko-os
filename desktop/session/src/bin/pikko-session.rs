@@ -2,15 +2,21 @@
 //!
 //! Sets the session's environment (desktop names, toolkit hints, keyboard
 //! layout from GNOME's setting, `PIKKO_WL_DIR`), then supervises labwc: it
-//! starts labwc as a child, forwards SIGTERM, SIGHUP and SIGINT to it, and
-//! exits with labwc's status (128 + signal when labwc was killed).
+//! starts labwc as a child (which dies with it, PR_SET_PDEATHSIG), forwards
+//! SIGTERM, SIGHUP and SIGINT to it, and exits with labwc's status (128 +
+//! signal when labwc was killed). After labwc ends it also stops
+//! `pikko-session.target`, unsets the session environment and removes
+//! trusted.env, in case pikko-session-start could not.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use pikko_session::env::{
-    LABWC_CONFIG_DIR, SESSION_START, ensure_private_dir, gnome_xkb_layout, session_env, wl_dir,
+    IMPORTED_NAMES, LABWC_CONFIG_DIR, SESSION_START, SESSION_TARGET, ensure_private_dir,
+    gnome_xkb_layout, session_env, trusted_env_path, wl_dir,
 };
+use pikko_session::systemd::{AutostartDirs, session_manager};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
@@ -48,6 +54,25 @@ fn launch_paths() -> (PathBuf, PathBuf, PathBuf) {
     paths
 }
 
+/// After labwc: what pikko-session-start does on a clean stop, done again
+/// in case it was killed. Each step is harmless when already done.
+fn backstop(runtime: &Path) {
+    let _ = std::fs::remove_file(trusted_env_path(runtime));
+    let dirs = AutostartDirs::from_env(|_| None);
+    match session_manager(Vec::new(), dirs, runtime) {
+        Ok(m) => {
+            if let Err(e) = m.stop_target(SESSION_TARGET) {
+                eprintln!("pikko-session: can't stop {SESSION_TARGET}: {e}");
+            }
+            let names: Vec<String> = IMPORTED_NAMES.iter().map(|n| n.to_string()).collect();
+            if let Err(e) = m.unset_env(&names) {
+                eprintln!("pikko-session: can't unset the session environment: {e}");
+            }
+        }
+        Err(e) => eprintln!("pikko-session: no systemd user manager to clean up: {e}"),
+    }
+}
+
 fn main() {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -66,18 +91,42 @@ fn main() {
         .unwrap_or_else(|e| fail(&format!("can't watch signals: {e}")));
 
     let (labwc, config, start) = launch_paths();
-    let mut child = Command::new(&labwc)
-        .arg("-C")
+    // SAFETY: getpid has no preconditions.
+    let supervisor = unsafe { libc::getpid() };
+    let mut cmd = Command::new(&labwc);
+    cmd.arg("-C")
         .arg(&config)
         .arg("-s")
         .arg(&start)
-        .envs(env.iter().map(|(k, v)| (k, v)))
+        .envs(env.iter().map(|(k, v)| (k, v)));
+    // SAFETY: the closure calls only prctl and getppid, both
+    // async-signal-safe, and allocates nothing.
+    unsafe {
+        cmd.pre_exec(move || {
+            // labwc gets SIGTERM if pikko-session dies (this main thread
+            // forks it and lives as long as the process).
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // pikko-session died before the prctl took effect.
+            if libc::getppid() != supervisor {
+                return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd
         .spawn()
         .unwrap_or_else(|e| fail(&format!("can't start {}: {e}", Path::new(&labwc).display())));
     let pid = child.id() as libc::pid_t;
 
+    let labwc_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done = labwc_done.clone();
     std::thread::spawn(move || {
         for sig in signals.forever() {
+            if done.load(std::sync::atomic::Ordering::SeqCst) {
+                continue; // labwc is reaped; its pid may belong to someone else now
+            }
             // SAFETY: kill has no memory-safety preconditions. labwc is not
             // reaped before the main thread's wait returns, so the pid is
             // still labwc's.
@@ -90,6 +139,8 @@ fn main() {
     let status = child
         .wait()
         .unwrap_or_else(|e| fail(&format!("lost labwc: {e}")));
+    labwc_done.store(true, std::sync::atomic::Ordering::SeqCst);
+    backstop(&runtime);
     let code = match status.code() {
         Some(c) => c,
         None => {

@@ -74,6 +74,29 @@ rig_assert_eq "$(key "$E" Type)" Application "session Type"
 
 python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.argv[1:]]' \
   "$D/labwc/rc.xml" "$D/labwc/menu.xml"
+# labwc's own keyboard defaults run programs (a terminal, a free-form
+# launcher, amixer) with the real socket: Pikko lists its bindings itself and
+# no labwc config runs a program.
+python3 - "$D/labwc/rc.xml" "$D/labwc/menu.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+local = lambda tag: tag.rsplit("}", 1)[-1]
+rc = ET.parse(sys.argv[1]).getroot()
+for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):
+    if any(local(c.tag) == "default" for c in kb):
+        sys.exit("rc.xml: <keyboard> loads labwc's <default /> bindings")
+for path in sys.argv[1:]:
+    for e in ET.parse(path).getroot().iter():
+        if local(e.tag) == "action" and e.get("name", "").lower() == "execute":
+            sys.exit(f"{path}: has an {e.get('name')} action")
+PY
+for b in A-Tab A-S-Tab A-F4 W-Left W-Right W-Up W-S-Left W-S-Right W-h W-plus W-minus; do
+  grep -q "<keybind key=\"$b\">" "$D/labwc/rc.xml" || rig_assert_eq "missing" "$b" "rc.xml lists the window keybinds"
+done
+if grep -q '^LABWC_UPDATE_ACTIVATION_ENV' "$D/labwc/environment"; then
+  rig_assert_eq "sets it" "leaves it to pikko-session" "labwc environment must not re-enable the activation update"
+fi
 if grep -q '^XKB_' "$D/labwc/environment"; then
   rig_assert_eq "sets XKB" "leaves XKB alone" "labwc environment (the layout comes from GNOME's setting)"
 fi
