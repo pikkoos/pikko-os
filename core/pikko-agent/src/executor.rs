@@ -81,6 +81,15 @@ fn system_restore_running(history: &[HistoryEntry], restoring: &HashSet<String>)
         .any(|s| matches!(s.kind, SnapshotKind::System) && restoring.contains(&s.id))
 }
 
+/// True when `snap` is a remembered setting and a restore point of the same
+/// setting is being restored right now.
+fn same_setting_restoring(history: &[HistoryEntry], restoring: &HashSet<String>, snap: &Snapshot) -> bool {
+    let SnapshotKind::Setting { key, .. } = &snap.kind else { return false };
+    history.iter().filter_map(|h| h.snapshot.as_ref()).any(|s| {
+        restoring.contains(&s.id) && matches!(&s.kind, SnapshotKind::Setting { key: k, .. } if k == key)
+    })
+}
+
 /// What a change touched: its restore point says so when there is one;
 /// otherwise the action does (files moved by cleanup, settings, or else the system).
 fn change_kind(action: &str, snapshot: Option<&Snapshot>) -> ChangeKind {
@@ -372,6 +381,11 @@ impl Executor {
                         .map(|s| (h.summary.clone(), s.clone()))
                 })
                 .ok_or(ExecError::NothingToUndo)?;
+            // Never reach past a restore in progress to an older value of the
+            // same setting.
+            if same_setting_restoring(&history, &restoring, &snapshot) {
+                return Err(ExecError::UndoInProgress);
+            }
             restoring.insert(snapshot.id.clone());
             (summary, snapshot)
         };
@@ -405,6 +419,10 @@ impl Executor {
             // A system restore point rolls back everything made after it, so an
             // older one is only used once the newer system changes are put back.
             if matches!(snapshot.kind, SnapshotKind::System) && system_restore_running(&history, &restoring) {
+                return Err(ExecError::UndoInProgress);
+            }
+            // One setting is only ever restored once at a time.
+            if same_setting_restoring(&history, &restoring, snapshot) {
                 return Err(ExecError::UndoInProgress);
             }
             if matches!(snapshot.kind, SnapshotKind::System) {

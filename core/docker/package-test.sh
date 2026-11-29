@@ -37,6 +37,12 @@ ID=$(as_tester 'pikko --socket /tmp/pk/a.sock ask "free up space"' | grep -o -E 
 [ -n "$ID" ] || fail "no approval id"
 as_tester "pikko --socket /tmp/pk/a.sock approve $ID" >/dev/null || fail "approve"
 PID=$(pgrep -u tester -x agentd)
+# The pretend cloud exists in test builds only: the packaged agentd refuses it.
+CODE=0
+as_tester 'mkdir -p /tmp/pf && agentd --socket /tmp/pf/a.sock --fake-system --fake-cloud' >/tmp/pf.log 2>&1 || CODE=$?
+[ "$CODE" = 2 ] || fail "the packaged agentd accepted --fake-cloud (exit $CODE): $(cat /tmp/pf.log)"
+grep -q "only available in test builds" /tmp/pf.log || fail "no plain refusal of --fake-cloud: $(cat /tmp/pf.log)"
+[ ! -e /tmp/pf/a.sock ] || fail "a refused agentd still opened its socket"
 
 # Upgrade/reinstall while running must not kill the daemon.
 apt-get install -y -qq --reinstall "$DEB" >/dev/null 2>&1 || fail "reinstall"

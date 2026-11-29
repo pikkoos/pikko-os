@@ -49,6 +49,8 @@ struct FakeUndo {
     system: Arc<AtomicBool>,
     /// How long reading the previous state takes.
     before_delay_ms: Arc<std::sync::atomic::AtomicU64>,
+    /// Hand out remembered settings (keyed by action) instead of file ones.
+    setting: Arc<AtomicBool>,
 }
 
 impl FakeUndo {
@@ -63,6 +65,7 @@ impl FakeUndo {
             restored: Arc::new(std::sync::Mutex::new(Vec::new())),
             system: Arc::new(AtomicBool::new(false)),
             before_delay_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            setting: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -85,6 +88,9 @@ impl UndoStore for FakeUndo {
             created: SystemTime::now(),
             kind: if self.system.load(SeqCst) {
                 SnapshotKind::System
+            } else if self.setting.load(SeqCst) {
+                // Snapshot n remembers the value n * 10 from before change n.
+                SnapshotKind::Setting { key: plan.action.clone(), previous: (n * 10).to_string() }
             } else {
                 SnapshotKind::Files { staged: vec![] }
             },
@@ -741,4 +747,76 @@ async fn history_says_a_put_back_change_is_no_longer_undoable() {
         f.exec.history_with_state().into_iter().map(|(h, undoable)| (h.change_id, undoable)).collect();
     assert_eq!(states[0], (a, false));
     assert!(states[1].1);
+}
+
+/// The value a remembered-setting fake was put back to last.
+fn last_restored_value(f: &Fixture) -> Option<usize> {
+    f.undo.restored.lock().unwrap().last().map(|id| id.parse::<usize>().unwrap() * 10)
+}
+
+#[tokio::test]
+async fn one_setting_is_never_restored_twice_at_once() {
+    // Plain undo, pressed twice: the second waits instead of reaching past
+    // the restore in progress to an older value of the same setting.
+    let f = fixture();
+    f.undo.setting.store(true, SeqCst);
+    let _a = change(&f).await; // remembers 0
+    let _b = change(&f).await; // remembers 10
+    f.undo.restore_delay_ms.store(150, SeqCst);
+    let (x, y) = tokio::join!(f.exec.undo_last(), f.exec.undo_last());
+    assert_eq!([x.is_ok(), y.is_ok()].iter().filter(|ok| **ok).count(), 1, "{x:?} {y:?}");
+    let loser = if x.is_ok() { y } else { x };
+    assert!(matches!(loser, Err(ExecError::UndoInProgress)), "{loser:?}");
+    assert_eq!(f.undo.restore_count.load(SeqCst), 1);
+    assert_eq!(last_restored_value(&f), Some(10), "B was put back, to the value between A and B");
+
+    // Undo by id, newer first then older, at the same moment.
+    let f = fixture();
+    f.undo.setting.store(true, SeqCst);
+    let a = change(&f).await;
+    let b = change(&f).await;
+    f.undo.restore_delay_ms.store(150, SeqCst);
+    let (x, y) = tokio::join!(f.exec.undo_change(b), f.exec.undo_change(a));
+    assert!(x.is_ok(), "{x:?}");
+    assert!(matches!(y, Err(ExecError::UndoInProgress)), "{y:?}");
+    assert_eq!(f.undo.restore_count.load(SeqCst), 1);
+    assert_eq!(last_restored_value(&f), Some(10));
+
+    // And older first: A's restore puts back the value from before both.
+    let f = fixture();
+    f.undo.setting.store(true, SeqCst);
+    let a = change(&f).await;
+    let b = change(&f).await;
+    f.undo.restore_delay_ms.store(150, SeqCst);
+    let (x, y) = tokio::join!(f.exec.undo_change(a), f.exec.undo_change(b));
+    assert!(x.is_ok(), "{x:?}");
+    assert!(matches!(y, Err(ExecError::UndoInProgress)), "{y:?}");
+    assert_eq!(f.undo.restore_count.load(SeqCst), 1);
+    assert_eq!(last_restored_value(&f), Some(0), "the value from before both changes");
+    assert!(matches!(f.exec.undo_change(b).await, Err(ExecError::AlreadyUndone)));
+    assert!(matches!(f.exec.undo_last().await, Err(ExecError::NothingToUndo)));
+}
+
+#[tokio::test]
+async fn different_settings_can_be_restored_together() {
+    let applied = Arc::new(AtomicUsize::new(0));
+    let mut reg = Registry::new();
+    for (name, action) in [("audio.set_volume", "audio.volume"), ("display.set_brightness", "display.brightness")] {
+        reg.register(Box::new(CountingTool { name, action, applied: applied.clone() }));
+    }
+    let undo = FakeUndo::new();
+    undo.setting.store(true, SeqCst);
+    let exec = Executor::new(Policy::defaults(), reg, Box::new(undo.clone()));
+    let mut ids = Vec::new();
+    for tool in ["audio.set_volume", "display.set_brightness"] {
+        match exec.submit(call(tool), false).await {
+            Submit::Done { change_id, .. } => ids.push(change_id.unwrap()),
+            Submit::NeedsApproval { id, .. } => ids.push(exec.approve(id).await.unwrap().1.unwrap()),
+            other => panic!("{other:?}"),
+        }
+    }
+    undo.restore_delay_ms.store(100, SeqCst);
+    let (x, y) = tokio::join!(exec.undo_change(ids[0]), exec.undo_change(ids[1]));
+    assert!(x.is_ok() && y.is_ok(), "{x:?} {y:?}");
+    assert_eq!(undo.restore_count.load(SeqCst), 2);
 }
