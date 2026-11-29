@@ -123,3 +123,26 @@ async fn undo_history_survives_a_restart() {
 fn default_registry_still_builds() {
     let _ = default_registry(Arc::new(FakeRunner::new("")), "/tmp/x".into());
 }
+
+#[tokio::test]
+async fn an_undo_id_from_before_a_restart_undoes_nothing() {
+    let e = env();
+    let exec = executor(&e, Policy::defaults());
+    let id = match exec.submit(ToolCall { tool: "storage.cleanup".into(), args: json!({}) }, false).await {
+        Submit::NeedsApproval { id, .. } => id,
+        other => panic!("{other:?}"),
+    };
+    let old_change = exec.approve(id).await.unwrap().1.unwrap();
+    drop(exec);
+
+    let again = executor(&e, Policy::defaults());
+    again.load_history(load_file_snapshots(&e.staging));
+    let err = again.undo_change(old_change).await.unwrap_err();
+    assert_eq!(err.to_string(), "That change can't be put back any more.");
+    assert!(!e.home.join("Downloads/old.deb").exists(), "nothing was put back");
+    // The change itself is still there to undo, under its new id.
+    let new_change = again.history()[0].change_id;
+    assert_ne!(new_change, old_change);
+    again.undo_change(new_change).await.unwrap();
+    assert!(e.home.join("Downloads/old.deb").exists());
+}

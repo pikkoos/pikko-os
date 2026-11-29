@@ -331,9 +331,10 @@ async fn direct_route_reply_is_on_device() {
     let e = env();
     let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
     match svc.handle(ask("brightness up", false)).await {
-        Response::Done { message, place, .. } => {
+        Response::Done { message, place, change_id } => {
             assert!(message.contains("brightness"), "{message}");
             assert_eq!(place, Some(Where::Device));
+            assert!(change_id.is_some(), "a simple setting change can be undone");
         }
         other => panic!("{other:?}"),
     }
@@ -507,7 +508,8 @@ async fn history_items_carry_their_kind() {
     };
     approve("set brightness to 80").await; // a remembered setting
     approve("free up space").await; // files moved to the safe folder
-    svc.handle(ask("set volume to 30", false)).await; // a setting, nothing to undo
+    // A setting whose previous value can't be read here, so nothing to undo with.
+    svc.handle(ask("set volume to 30", false)).await;
     match svc.handle(Request::EmptyStaging).await {
         Response::NeedsApproval { id, .. } => {
             svc.handle(Request::Approve { id }).await;
@@ -532,4 +534,39 @@ async fn history_items_carry_their_kind() {
     // Only changes that can be put back offer an id to put them back with.
     assert!(items[0].change_id.is_some() && items[0].undoable);
     assert!(items[2].change_id.is_none() && !items[2].undoable);
+}
+
+#[tokio::test]
+async fn brightness_up_is_put_back_by_its_change_id() {
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    let change_id = match svc.handle(ask("brightness up", false)).await {
+        Response::Done { change_id, .. } => change_id.unwrap(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(e.runner.calls().last().unwrap(), &vec!["brightnessctl", "set", "60%"]);
+    assert!(matches!(svc.handle(Request::Undo { change_id: Some(change_id) }).await, Response::Done { .. }));
+    assert_eq!(e.runner.calls().last().unwrap(), &vec!["brightnessctl", "set", "50%"]);
+}
+
+#[tokio::test]
+async fn unreadable_previous_value_still_changes_without_undo() {
+    // The pretend system answers every question in the brightness format, so
+    // the current volume can't be read.
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    match svc.handle(ask("set volume to 30", false)).await {
+        Response::Done { message, change_id, .. } => {
+            assert!(message.contains("30%"), "{message}");
+            assert_eq!(change_id, None);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        e.runner.calls().iter().any(|c| c.first().map(String::as_str) == Some("wpctl") && c.get(1).map(String::as_str) == Some("set-volume")),
+        "the change still happened: {:?}",
+        e.runner.calls()
+    );
+    // And plain undo doesn't pretend to put it back.
+    assert!(matches!(svc.handle(Request::Undo { change_id: None }).await, Response::Error { .. }));
 }

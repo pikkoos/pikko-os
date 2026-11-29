@@ -64,6 +64,12 @@ impl HistoryEntry {
     }
 }
 
+/// Settings that just change a value which can be read back first. Only these
+/// get a restore point before a change that runs without asking.
+fn is_simple_setting(action: &str) -> bool {
+    action.starts_with("display.") || action.starts_with("audio.")
+}
+
 /// What a change touched: its restore point says so when there is one;
 /// otherwise the action does (files moved by cleanup, settings, or else the system).
 fn change_kind(action: &str, snapshot: Option<&Snapshot>) -> ChangeKind {
@@ -211,9 +217,21 @@ impl Executor {
             tier = Tier::AsksFirst;
         }
         if tier == Tier::JustDoesIt {
+            // A simple setting remembers its previous value first when it can,
+            // so it can be put back. If that can't be read the change still
+            // happens, just without an undo.
+            let snapshot = if is_simple_setting(tool.action()) && self.undo.can_undo(tool.action()) {
+                self.undo.before(&plan).await.ok()
+            } else {
+                None
+            };
             return match tool.apply(&plan, &call.args).await {
+                Ok(Outcome::Refused { message }) => Submit::Done {
+                    outcome: Outcome::Refused { message },
+                    change_id: None,
+                },
                 Ok(outcome) => {
-                    let change_id = self.record(&plan, None);
+                    let change_id = self.record(&plan, snapshot);
                     Submit::Done { outcome, change_id }
                 }
                 Err(e) => Submit::Refused(e.to_string()),

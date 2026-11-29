@@ -146,6 +146,7 @@ fn socket_streams_working_lines() {
     let next = c.line();
     assert_eq!(next["type"], "done", "{next}");
     assert_eq!(next["data"]["where"], "device");
+    assert!(next["data"]["change_id"].is_string(), "{next}");
     assert!(next["data"]["message"].as_str().unwrap().contains("brightness"), "{next}");
 }
 

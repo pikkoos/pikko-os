@@ -518,6 +518,8 @@ async fn approved_changes_get_their_own_change_ids() {
 #[tokio::test]
 async fn a_change_without_a_snapshot_has_no_change_id_to_undo() {
     let f = fixture();
+    // The previous value can't be read, so there is nothing to undo with.
+    f.undo.fail.store(true, SeqCst);
     match f.exec.submit(call("audio.set_volume"), false).await {
         Submit::Done { change_id, .. } => assert_eq!(change_id, None),
         other => panic!("{other:?}"),
@@ -575,6 +577,7 @@ async fn undo_unknown_change_is_plain_words() {
     // Nothing was undone: never a fallback to the latest change.
     assert_eq!(f.undo.restore_count.load(SeqCst), 0);
     // A change that had nothing to undo is unknown too.
+    f.undo.fail.store(true, SeqCst);
     match f.exec.submit(call("audio.set_volume"), false).await {
         Submit::Done { .. } => {}
         other => panic!("{other:?}"),
@@ -637,4 +640,47 @@ async fn loaded_history_gets_fresh_change_ids() {
     assert!(!h[0].change_id.is_nil());
     f.exec.undo_change(h[0].change_id).await.unwrap();
     assert_eq!(*f.undo.restored.lock().unwrap(), vec!["p".to_string()]);
+}
+
+#[tokio::test]
+async fn a_simple_setting_change_takes_a_snapshot_and_can_be_undone() {
+    let f = fixture();
+    let change_id = match f.exec.submit(call("audio.set_volume"), false).await {
+        Submit::Done { change_id, .. } => change_id.expect("undoable"),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(f.undo.before_count.load(SeqCst), 1);
+    assert_eq!(f.applied.load(SeqCst), 1);
+    f.exec.undo_change(change_id).await.unwrap();
+    assert_eq!(f.undo.restore_count.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn just_does_it_takes_no_snapshot_for_non_setting_actions() {
+    // A system restore point is never taken for a quick change.
+    struct JoinWifi(Arc<AtomicUsize>);
+    #[async_trait]
+    impl Tool for JoinWifi {
+        fn name(&self) -> &'static str { "wifi.join" }
+        fn action(&self) -> &'static str { "network.wifi.join" }
+        fn schema(&self) -> Value { json!({"type":"object"}) }
+        async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
+            Ok(ActionPlan { action: "network.wifi.join".into(), summary: "Join".into(), details: vec![], needs_undo: false, approve_label: None })
+        }
+        async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
+            self.0.fetch_add(1, SeqCst);
+            Ok(Outcome::Done { message: "joined".into() })
+        }
+    }
+    let applied = Arc::new(AtomicUsize::new(0));
+    let mut reg = Registry::new();
+    reg.register(Box::new(JoinWifi(applied.clone())));
+    let undo = FakeUndo::new();
+    let exec = Executor::new(Policy::defaults(), reg, Box::new(undo.clone()));
+    match exec.submit(call("wifi.join"), false).await {
+        Submit::Done { change_id, .. } => assert_eq!(change_id, None),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(undo.before_count.load(SeqCst), 0);
+    assert_eq!(applied.load(SeqCst), 1);
 }
