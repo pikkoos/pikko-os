@@ -191,3 +191,137 @@ fn fake_cloud_needs_the_fake_system() {
     let out = spawn_with(&socket, &["--fake-cloud"]).wait_with_output().unwrap();
     assert!(!out.status.success());
 }
+
+#[test]
+fn status_over_the_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn(&socket));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    c.send(r#"{"type":"status"}"#);
+    let s = c.line();
+    assert_eq!(s["type"], "status", "{s}");
+    assert_eq!(s["data"]["protocol"], 2);
+    assert_eq!(s["data"]["version"], env!("CARGO_PKG_VERSION"));
+    // The same connection keeps answering requests.
+    c.send(r#"{"type":"history"}"#);
+    assert_eq!(c.line()["type"], "history");
+}
+
+#[test]
+fn subscriber_gets_status_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn(&socket));
+    wait_for(&socket);
+    let mut sub = Conn::open(&socket);
+    sub.send(r#"{"type":"subscribe"}"#);
+    let first = sub.line();
+    assert_eq!(first["type"], "status", "{first}");
+    assert_eq!(first["data"]["protocol"], 2);
+    assert_eq!(first["data"]["cloud_configured"], false);
+    // The pretend system never uses the cloud.
+    assert_eq!(first["data"]["device_only"], true);
+
+    // What another client does arrives as events, one line each.
+    let mut other = Conn::open(&socket);
+    other.send(r#"{"type":"set_device_only","on":false}"#);
+    assert_eq!(other.line()["type"], "done");
+    assert_eq!(sub.line(), serde_json::json!({"type":"device_only","data":{"on":false}}));
+
+    other.send(r#"{"type":"ask","text":"free up space"}"#);
+    let ask = other.line();
+    let id = ask["data"]["id"].as_str().expect("needs approval").to_string();
+    other.send(&format!(r#"{{"type":"approve","id":"{id}"}}"#));
+    let done = other.line();
+    let changed = sub.line();
+    assert_eq!(changed["type"], "changed", "{changed}");
+    assert_eq!(changed["data"]["change_id"], done["data"]["change_id"]);
+    let text = changed.to_string();
+    assert!(!text.contains("setup.deb") && !text.contains("fake-home"), "no file names: {text}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn subscriber_sees_cloud_use_from_another_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn_with(&socket, &["--fake-system", "--fake-cloud"]));
+    wait_for(&socket);
+    let mut sub = Conn::open(&socket);
+    sub.send(r#"{"type":"subscribe"}"#);
+    assert_eq!(sub.line()["type"], "status");
+    // A 0.3.0 client asks; the indicator still learns the cloud was used.
+    let mut other = Conn::open(&socket);
+    other.send(r#"{"type":"ask","text":"make 3 slides about my bakery"}"#);
+    assert_eq!(other.line()["data"]["where"], "cloud");
+    assert_eq!(sub.line(), serde_json::json!({"type":"cloud_use","data":{"active":true}}));
+    assert_eq!(sub.line(), serde_json::json!({"type":"cloud_use","data":{"active":false}}));
+}
+
+#[test]
+fn a_subscriber_hanging_up_leaves_the_daemon_answering() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn(&socket));
+    wait_for(&socket);
+    for _ in 0..20 {
+        let mut sub = Conn::open(&socket);
+        sub.send(r#"{"type":"subscribe"}"#);
+        assert_eq!(sub.line()["type"], "status");
+    }
+    let mut c = Conn::open(&socket);
+    c.send(r#"{"type":"set_device_only","on":true}"#);
+    assert_eq!(c.line()["type"], "done");
+}
+
+/// A private copy of agentd, so the test can replace it (as tests/restart.rs does).
+fn copy_of_agentd(dir: &std::path::Path) -> std::path::PathBuf {
+    let exe = dir.join("agentd");
+    std::fs::copy(env!("CARGO_BIN_EXE_agentd"), &exe).unwrap();
+    exe
+}
+
+/// Review focus 1: an update replaces agentd while the desktop's event
+/// connection is open. Subscribers are not requests, so agentd still restarts.
+#[test]
+fn a_subscriber_does_not_block_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = copy_of_agentd(dir.path());
+    let socket = dir.path().join("run/agentd.sock");
+    let mut d = Guard(
+        Command::new(&exe)
+            .arg("--socket")
+            .arg(&socket)
+            .arg("--fake-system")
+            .env("PIKKO_RESTART_CHECK_MS", "50")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for(&socket);
+    let mut sub = Conn::open(&socket);
+    sub.send(r#"{"type":"subscribe"}"#);
+    assert_eq!(sub.line()["type"], "status");
+
+    // What dpkg and brew do: a new file renamed into place.
+    let new = exe.with_file_name("agentd.new");
+    std::fs::copy(&exe, &new).unwrap();
+    std::fs::rename(&new, &exe).unwrap();
+
+    let end = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(s) = d.0.try_wait().unwrap() {
+            break s;
+        }
+        assert!(Instant::now() < end, "an open subscriber kept agentd from restarting");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(status.code(), Some(75), "{status}");
+    // The subscriber sees the connection end, so it can reconnect.
+    use std::io::BufRead;
+    let mut rest = String::new();
+    assert_eq!(sub.read.read_line(&mut rest).unwrap(), 0, "{rest:?}");
+}

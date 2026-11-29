@@ -120,6 +120,10 @@ pub struct StatusInfo {
     /// Set (with a plain-words reason) while the daemon is in safe mode.
     pub safe_mode: Option<String>,
     pub locked: bool,
+    /// True while a cloud request is out, so a client that connects (or
+    /// reconnects) mid-request shows the cloud from the start.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cloud_in_use: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

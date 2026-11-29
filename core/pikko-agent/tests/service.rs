@@ -52,18 +52,16 @@ fn service(calls: Vec<ToolCall>, ran: &Arc<AtomicUsize>) -> Service {
         reg.register(Box::new(Tool1 { name, action, reads, ran: ran.clone() }));
     }
     let undo = FallbackUndo::new("/tmp/pikko-service-test".into());
-    Service {
-        executor: Executor::new(Policy::defaults(), reg, Box::new(undo)),
-        chooser: ModelChooser::new(
+    Service::new(
+        Executor::new(Policy::defaults(), reg, Box::new(undo)),
+        ModelChooser::new(
             Arc::new(ScriptedModel(calls)),
             "http://127.0.0.1:1/v1".into(),
             "m".into(),
             Arc::new(MemoryStore::default()),
             Arc::new(SpendTracker::new(0.0)),
         ),
-        policy_path: None,
-        device_only_path: None,
-    }
+    )
 }
 
 fn call(tool: &str) -> ToolCall {
@@ -296,18 +294,16 @@ fn real_service(e: &Env, policy: Policy, local: Arc<dyn ChatClient>) -> Service 
         .with_platform(Platform::Linux)
         .with_runner(runner)
         .with_file_roots(pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &e.home));
-    Service {
-        executor: Executor::new(policy, reg, Box::new(undo)),
-        chooser: ModelChooser::new(
+    Service::new(
+        Executor::new(policy, reg, Box::new(undo)),
+        ModelChooser::new(
             local,
             "http://127.0.0.1:1/v1".into(),
             "m".into(),
             Arc::new(MemoryStore::default()),
             Arc::new(SpendTracker::new(0.0)),
         ),
-        policy_path: None,
-        device_only_path: None,
-    }
+    )
 }
 
 /// Runs a request and returns (progress events, final reply).

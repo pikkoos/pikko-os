@@ -1,13 +1,14 @@
 //! The one place actions run: policy, approval, snapshot, apply, history.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::ipc::ChangeKind;
+use crate::events::EventHub;
+use crate::ipc::{ChangeKind, Response};
 use crate::tier::{Policy, PolicyError, Tier};
 use crate::tool::{ActionPlan, Outcome, Registry, ToolCall};
 use crate::undo::{Snapshot, SnapshotKind, UndoStore};
@@ -103,6 +104,28 @@ fn change_kind(action: &str, snapshot: Option<&Snapshot>) -> ChangeKind {
     }
 }
 
+/// A restore point claimed in `restoring`. The claim goes when this value
+/// does, even if the undo that made it is dropped half way (a client hanging
+/// up, a timeout, a `select!`), so nothing is ever left blocked.
+struct Claim<'a> {
+    restoring: &'a Mutex<HashSet<String>>,
+    id: String,
+}
+
+impl<'a> Claim<'a> {
+    /// Call with the `restoring` lock held, as `held`.
+    fn take(restoring: &'a Mutex<HashSet<String>>, held: &mut HashSet<String>, id: &str) -> Self {
+        held.insert(id.to_string());
+        Claim { restoring, id: id.to_string() }
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.restoring.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
+    }
+}
+
 struct Pending {
     call: ToolCall,
     plan: ActionPlan,
@@ -121,6 +144,8 @@ pub struct Executor {
     /// Restore points being restored right now, so two undos can't pick the same one.
     restoring: Mutex<HashSet<String>>,
     ttl: Duration,
+    /// Where changes made and put back are announced.
+    events: Arc<EventHub>,
 }
 
 impl Executor {
@@ -135,7 +160,19 @@ impl Executor {
             unrecoverable: Mutex::new(HashSet::new()),
             restoring: Mutex::new(HashSet::new()),
             ttl: Duration::from_secs(10 * 60),
+            events: Arc::new(EventHub::new()),
         }
+    }
+
+    /// Where this executor announces changes. A `Service` publishes its own
+    /// events here too (see `Service::new`).
+    pub fn events(&self) -> Arc<EventHub> {
+        self.events.clone()
+    }
+
+    /// True while damaged settings make every action ask first.
+    pub fn is_safe_mode(&self) -> bool {
+        self.policy.lock().unwrap().is_safe_mode()
     }
 
     pub fn with_approval_ttl(mut self, ttl: Duration) -> Self {
@@ -357,7 +394,7 @@ impl Executor {
     pub async fn undo_last(&self) -> Result<String, ExecError> {
         // Choose and claim the entry under the locks, so a second undo that
         // arrives meanwhile moves on to the next one.
-        let (summary, snapshot) = {
+        let (summary, snapshot, claim) = {
             let history = self.history.lock().unwrap();
             let undone = self.undone.lock().unwrap();
             let unusable = self.unrecoverable.lock().unwrap();
@@ -386,17 +423,17 @@ impl Executor {
             if same_setting_restoring(&history, &restoring, &snapshot) {
                 return Err(ExecError::UndoInProgress);
             }
-            restoring.insert(snapshot.id.clone());
-            (summary, snapshot)
+            let claim = Claim::take(&self.restoring, &mut restoring, &snapshot.id);
+            (summary, snapshot, claim)
         };
-        self.restore_claimed(summary, snapshot).await
+        self.restore_claimed(summary, snapshot, claim).await
     }
 
     /// Puts back exactly the change with this id, never another one. An id
     /// that is unknown, already put back, or can't be used any more is refused
     /// in plain words and nothing is changed.
     pub async fn undo_change(&self, change_id: Uuid) -> Result<String, ExecError> {
-        let (summary, snapshot) = {
+        let (summary, snapshot, claim) = {
             let history = self.history.lock().unwrap();
             let undone = self.undone.lock().unwrap();
             let unusable = self.unrecoverable.lock().unwrap();
@@ -435,36 +472,51 @@ impl Executor {
                     return Err(ExecError::NewerSystemChanges);
                 }
             }
-            restoring.insert(snapshot.id.clone());
-            (entry.summary.clone(), snapshot.clone())
+            let claim = Claim::take(&self.restoring, &mut restoring, &snapshot.id);
+            (entry.summary.clone(), snapshot.clone(), claim)
         };
-        self.restore_claimed(summary, snapshot).await
+        self.restore_claimed(summary, snapshot, claim).await
     }
 
     /// Restores a restore point already claimed in `restoring`, records how it
-    /// went, then lets go of the claim.
-    async fn restore_claimed(&self, summary: String, snapshot: Snapshot) -> Result<String, ExecError> {
+    /// went, then lets go of the claim (also if this is dropped half way).
+    async fn restore_claimed(&self, summary: String, snapshot: Snapshot, claim: Claim<'_>) -> Result<String, ExecError> {
         let result = self.undo.restore(&snapshot).await;
+        let message = format!("Put back: {summary}");
         // Record the outcome before letting go of the claim.
         let outcome = match result {
             Ok(()) => {
-                let history = self.history.lock().unwrap();
-                let mut undone = self.undone.lock().unwrap();
-                undone.insert(snapshot.id.clone());
-                // A setting is put back to its value from before this change,
-                // which is also from before every newer change to the same
-                // setting: those are put back too, and are never restored
-                // afterwards to a value in between.
-                if let SnapshotKind::Setting { key, .. } = &snapshot.kind
-                    && let Some(pos) = history
-                        .iter()
-                        .position(|h| h.snapshot.as_ref().is_some_and(|s| s.id == snapshot.id))
+                // Each change put back by this, announced once it is recorded.
+                let mut put_back = Vec::new();
                 {
-                    for s in history[pos + 1..].iter().filter_map(|h| h.snapshot.as_ref()) {
-                        if matches!(&s.kind, SnapshotKind::Setting { key: k, .. } if k == key) {
-                            undone.insert(s.id.clone());
+                    let history = self.history.lock().unwrap();
+                    let mut undone = self.undone.lock().unwrap();
+                    undone.insert(snapshot.id.clone());
+                    let pos = history
+                        .iter()
+                        .position(|h| h.snapshot.as_ref().is_some_and(|s| s.id == snapshot.id));
+                    if let Some(pos) = pos {
+                        put_back.push((history[pos].change_id, message.clone()));
+                    }
+                    // A setting is put back to its value from before this change,
+                    // which is also from before every newer change to the same
+                    // setting: those are put back too, and are never restored
+                    // afterwards to a value in between.
+                    if let SnapshotKind::Setting { key, .. } = &snapshot.kind
+                        && let Some(pos) = pos
+                    {
+                        for h in &history[pos + 1..] {
+                            let Some(s) = h.snapshot.as_ref() else { continue };
+                            if matches!(&s.kind, SnapshotKind::Setting { key: k, .. } if k == key)
+                                && undone.insert(s.id.clone())
+                            {
+                                put_back.push((h.change_id, format!("Put back: {}", h.summary)));
+                            }
                         }
                     }
+                }
+                for (change_id, summary) in put_back {
+                    self.events.publish(Response::Changed { change_id: Some(change_id), summary });
                 }
                 Ok(())
             }
@@ -475,9 +527,9 @@ impl Executor {
                 Err(ExecError::UndoFailed(e.to_string()))
             }
         };
-        self.restoring.lock().unwrap().remove(&snapshot.id);
+        drop(claim);
         outcome?;
-        Ok(format!("Put back: {summary}"))
+        Ok(message)
     }
 
     pub fn history(&self) -> Vec<HistoryEntry> {
@@ -511,7 +563,11 @@ impl Executor {
             change_id: Uuid::new_v4(),
         };
         let undo_id = entry.undo_id();
+        let summary = entry.summary.clone();
         self.history.lock().unwrap().push(entry);
+        // The summary is the plan's short fixed sentence, never its details
+        // (which can hold file names).
+        self.events.publish(Response::Changed { change_id: undo_id, summary });
         undo_id
     }
 }

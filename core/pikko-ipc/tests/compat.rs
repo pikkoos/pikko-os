@@ -202,9 +202,20 @@ fn status_round_trips() {
         cloud_configured: false,
         safe_mode: Some("settings damaged".into()),
         locked: false,
+        cloud_in_use: true,
     });
     let back: Response = serde_json::from_str(&json(&s)).unwrap();
     assert_eq!(back, s);
+    // Added after the first protocol 2 build: left out when false, and
+    // missing means false.
+    let without = r#"{"type":"status","data":{"protocol":2,"version":"0.4.0","device_only":false,"cloud_configured":false,"safe_mode":null,"locked":false}}"#;
+    match serde_json::from_str::<Response>(without).unwrap() {
+        Response::Status(info) => {
+            assert!(!info.cloud_in_use);
+            assert_eq!(json(&Response::Status(info)), without);
+        }
+        other => panic!("{other:?}"),
+    }
     for r in [Request::Status, Request::Subscribe, Request::SetCloudKey { key: SecretString::new("k") }] {
         assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
     }

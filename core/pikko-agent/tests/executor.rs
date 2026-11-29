@@ -820,3 +820,42 @@ async fn different_settings_can_be_restored_together() {
     assert!(x.is_ok() && y.is_ok(), "{x:?} {y:?}");
     assert_eq!(undo.restore_count.load(SeqCst), 2);
 }
+
+/// A client that hangs up, a timeout or a `select!` can drop an Undo while the
+/// restore is running. The claim must go with it, so the change is never left
+/// blocked as "already putting that back".
+#[tokio::test]
+async fn dropped_undo_future_releases_its_claim() {
+    // A targeted undo of a file change, dropped mid-restore.
+    let f = fixture();
+    let a = change(&f).await;
+    f.undo.restore_delay_ms.store(10_000, SeqCst);
+    let cut = tokio::time::timeout(Duration::from_millis(50), f.exec.undo_change(a)).await;
+    assert!(cut.is_err(), "the undo was still running when it was dropped");
+    f.undo.restore_delay_ms.store(0, SeqCst);
+    let again = f.exec.undo_change(a).await;
+    assert!(again.is_ok(), "{again:?}");
+
+    // A plain undo of a setting, dropped mid-restore: the same setting is free again.
+    let f = fixture();
+    f.undo.setting.store(true, SeqCst);
+    let _ = change(&f).await;
+    f.undo.restore_delay_ms.store(10_000, SeqCst);
+    let cut = tokio::time::timeout(Duration::from_millis(50), f.exec.undo_last()).await;
+    assert!(cut.is_err());
+    f.undo.restore_delay_ms.store(0, SeqCst);
+    let again = f.exec.undo_last().await;
+    assert!(again.is_ok(), "{again:?}");
+
+    // A system restore point blocks every other undo while it runs, so a
+    // dropped one must not block them for ever.
+    let f = fixture();
+    f.undo.system.store(true, SeqCst);
+    let s = change(&f).await;
+    f.undo.restore_delay_ms.store(10_000, SeqCst);
+    let cut = tokio::time::timeout(Duration::from_millis(50), f.exec.undo_change(s)).await;
+    assert!(cut.is_err());
+    f.undo.restore_delay_ms.store(0, SeqCst);
+    let again = f.exec.undo_last().await;
+    assert!(again.is_ok(), "{again:?}");
+}

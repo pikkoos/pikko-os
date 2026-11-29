@@ -451,6 +451,23 @@ impl ModelChooser {
         self.device_only.load(Ordering::SeqCst)
     }
 
+    /// The cloud key, looked up off the async thread and given at most the
+    /// secret timeout. `Err` means the keyring didn't answer in time; a blank
+    /// key counts as no key.
+    async fn lookup_key(&self) -> Result<Option<String>, ()> {
+        let secrets = self.secrets.clone();
+        let lookup = tokio::task::spawn_blocking(move || secrets.get(OPENROUTER_KEY));
+        match tokio::time::timeout(self.secret_timeout, lookup).await {
+            Ok(joined) => Ok(joined.ok().flatten().filter(|k| !k.trim().is_empty())),
+            Err(_) => Err(()),
+        }
+    }
+
+    /// True when a cloud key is stored. The key itself never leaves here.
+    pub async fn cloud_configured(&self) -> bool {
+        matches!(self.lookup_key().await, Ok(Some(_)))
+    }
+
     async fn ask_local(&self, msgs: &[Msg], tools: &[Value]) -> Result<Reply, ModelError> {
         self.local.chat(msgs, tools).await.map_err(|_| ModelError::LocalUnavailable)
     }
@@ -494,11 +511,9 @@ impl ModelChooser {
             };
         }
 
-        let secrets = self.secrets.clone();
-        let lookup = tokio::task::spawn_blocking(move || secrets.get(OPENROUTER_KEY));
-        let key = match tokio::time::timeout(self.secret_timeout, lookup).await {
-            Ok(joined) => joined.ok().flatten().filter(|k| !k.trim().is_empty()),
-            Err(_) => {
+        let key = match self.lookup_key().await {
+            Ok(key) => key,
+            Err(()) => {
                 return local(Some(
                     "I couldn't get your OpenRouter key because the keyring is locked or not answering. Unlock it, or add your OpenRouter key in Settings again. I used this device instead.".into(),
                 ))

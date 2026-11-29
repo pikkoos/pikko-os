@@ -118,15 +118,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         };
         let executor = Executor::new(Policy::defaults(), registry, Box::new(undo));
         executor.load_history(load_file_snapshots(&staging_for_history));
-        return Ok((
-            Service {
-                executor,
-                chooser,
-                policy_path: None,
-                device_only_path: None,
-            },
-            None,
-        ));
+        return Ok((Service::new(executor, chooser), None));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -156,10 +148,9 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     let executor = Executor::new(policy, registry, undo);
     executor.load_history(load_file_snapshots(&staging));
     let service = Service {
-        executor,
-        chooser,
         policy_path: Some(policy_path),
         device_only_path: Some(device_only_path),
+        ..Service::new(executor, chooser)
     };
     Ok((service, Some(staging)))
 }
@@ -173,10 +164,19 @@ async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, st
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
+        let request = serde_json::from_str::<Request>(line.trim());
+        if let Ok(Request::Subscribe) = request {
+            // From here on the connection only carries events. It never
+            // counts as in flight: an open subscriber must not hold back a
+            // restart, and the client reconnects after one.
+            reader.get_mut().set_limit(64 * 1024);
+            serve_subscriber(&service, &mut reader, &mut write).await;
+            return;
+        }
         // In flight from the moment a full line arrives until the answer is
         // written, so a restart never cuts a reply short.
         let busy = InFlight::enter(&in_flight);
-        let response = match serde_json::from_str::<Request>(line.trim()) {
+        let response = match request {
             Ok(req @ Request::Ask { stream: true, .. }) => {
                 match handle_streaming(&service, req, &mut write).await {
                     Some(r) => r,
@@ -192,6 +192,38 @@ async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, st
         drop(busy);
         // Allow the next request on this connection its own byte budget.
         reader.get_mut().set_limit(64 * 1024);
+    }
+}
+
+/// Writes the current `Status`, then every event as it happens, until the
+/// client hangs up or a write fails. A subscriber that fell behind gets a
+/// fresh `Status` in place of the events it missed. Anything the client sends
+/// meanwhile is read only to notice when it goes away.
+async fn serve_subscriber<R, W>(service: &Service, reader: &mut R, write: &mut W)
+where
+    R: AsyncReadExt + Unpin,
+    W: AsyncWriteExt + Unpin,
+{
+    // Subscribe before reading the state, so nothing that happens in between is missed.
+    let mut rx = service.events.subscribe();
+    let first = Response::Status(service.status().await);
+    if write_line(write, &first).await.is_err() {
+        return;
+    }
+    let mut scratch = [0u8; 1024];
+    loop {
+        // Both branches are cancel-safe; the slower work happens after the select.
+        let next = tokio::select! {
+            next = rx.recv() => next,
+            read = reader.read(&mut scratch) => match read {
+                Ok(0) | Err(_) => return, // the client went away
+                Ok(_) => continue,
+            },
+        };
+        let Some(line) = service.event_line(next).await else { return };
+        if write_line(write, &line).await.is_err() {
+            return;
+        }
     }
 }
 
@@ -275,6 +307,9 @@ fn bind_private(socket: &Path) -> std::io::Result<UnixListener> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
+    // The program file as started, taken before anything else: an update that
+    // lands while agentd is still getting ready must count as a replacement.
+    let mut exe_watch = ExeWatch::current();
     let args = Args::parse();
     if args.fake_cloud && !cfg!(debug_assertions) {
         eprintln!("--fake-cloud is only available in test builds.");
@@ -313,7 +348,6 @@ async fn main() -> std::process::ExitCode {
         start_mac_updater(upgrading.clone());
     }
     let in_flight = Arc::new(AtomicUsize::new(0));
-    let mut exe_watch = ExeWatch::current();
     let check_ms: u64 = debug_env_or("PIKKO_RESTART_CHECK_MS", "")
         .parse()
         .unwrap_or(selfrestart::CHECK_EVERY.as_millis() as u64);
