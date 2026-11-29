@@ -4,8 +4,9 @@
   atspi_record.py PAGE OUT.json [--pid N] [--extents]
 
 Run it inside the rig (rig_up done, the practice app's PAGE running, GTK_A11Y=atspi).
-It dumps the app named org.pikkoos.CcPractice (or, with --pid, the app with
-that process id) as
+It dumps the practice app (with --pid, the app with that process id; else the
+app named org.pikkoos.CcPractice or practice_app.py, which is the name GTK 4
+gives it on the bus) as
 
   {"page": PAGE, "apps": [{"name": ..., "pid": N, "root": NODE}]}
   NODE = {"role", "name", "states": [...], "children": [NODE...],
@@ -94,7 +95,7 @@ def find_app(pid):
         if pid is not None:
             if app.get_process_id() == pid:
                 return app
-        elif name == APP_ID:
+        elif name in (APP_ID, "practice_app.py"):
             return app
     sys.exit("atspi_record: app not found; the bus has: " + ", ".join(seen))
 
