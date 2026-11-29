@@ -11,8 +11,10 @@ cd "$(dirname "$0")/../../.."
 # shellcheck source=rig.sh
 . desktop/docker/rig/rig.sh
 
-cargo build --manifest-path desktop/Cargo.toml -p rig-probe
-PROBE="$PWD/desktop/target/debug/rig-probe"
+# RIG_PROBE_PROFILE=release measures an optimised probe (default: debug).
+PROFILE="${RIG_PROBE_PROFILE:-debug}"
+cargo build --manifest-path desktop/Cargo.toml -p rig-probe --profile "${PROFILE/debug/dev}"
+PROBE="$PWD/desktop/target/$PROFILE/rig-probe"
 
 rig_up
 trap rig_down EXIT

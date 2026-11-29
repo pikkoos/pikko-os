@@ -18,6 +18,10 @@
 # rig_mock_start TEMPLATE…                     python3-dbusmock templates on a private system bus
 # rig_mock_systemd                             session-bus systemd1 mock; calls go to $RIG_SYSTEMD_CALLS
 # rig_assert_eq A B MSG                        exit 1 with MSG unless A = B
+#
+# Limits: only one extra screen exists, and it is always HEADLESS-2 (after
+# rig_up --outputs 2 or more it already exists, so rig_output_add fails).
+# rig_up holds one virtual keyboard for 50 minutes; a longer run loses it.
 
 RIG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RIG_OUT="${RIG_OUT:-/tmp/rig-out}"
