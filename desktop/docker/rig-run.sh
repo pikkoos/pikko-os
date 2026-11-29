@@ -42,6 +42,7 @@ if [ -n "${RIG_OUT:-}" ]; then
   ENVS=(-e "RIG_OUT=$RIG_OUT")
 fi
 
+# For local, trusted code only: the container's seccomp and /proc masks are lifted.
 # Commands run as the unprivileged `ubuntu` user, like a desktop session.
 # WebKit's bubblewrap sandbox stays on: an unprivileged user may create the
 # namespaces it needs once Docker's seccomp filter (seccomp=unconfined) and its
@@ -51,6 +52,7 @@ fi
 exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} \
   --security-opt seccomp=unconfined \
   --security-opt systempaths=unconfined \
+  --security-opt no-new-privileges \
   --shm-size=512m \
   -v "$REPO:/src" \
   -v pikko-rig-desktop-target:/src/desktop/target \

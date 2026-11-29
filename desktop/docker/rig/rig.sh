@@ -3,25 +3,30 @@
 # shellcheck disable=SC2016
 # Headless test-rig helpers. Source inside the pikko-rig image:
 #   . desktop/docker/rig/rig.sh
-#   rig_up; trap rig_down EXIT
+#   trap rig_down EXIT   # set before rig_up, so a failed rig_up is cleaned too
+#   rig_up
+# rig_down then rig_up again in one script starts from a clean state.
 #
 # rig_up [--outputs N] [--labwc-config DIR]   start dbus + labwc (1440x900 outputs)
 # rig_down                                     stop everything rig_* started
 # rig_shot NAME                                grim to $RIG_OUT/NAME.png
+# rig_shot_output NAME OUTPUT                  grim -o OUTPUT to $RIG_OUT/NAME.png
 # rig_pixel NAME X Y                           print #RRGGBB of that pixel
 # rig_type TEXT                                type TEXT (wtype)
 # rig_key KEYSPEC                              e.g. super, Return, super+F11, ctrl+shift+t
 # rig_wait CMD TIMEOUT_S                       poll CMD every 0.1 s until it succeeds
-# rig_output_add / rig_output_remove           plug / unplug HEADLESS-2 (W-F11 / W-F12)
-# rig_mem PID…                                 summed PSS in kB
+# rig_output_add [NAME] / rig_output_remove [NAME]
+#                                              plug / unplug HEADLESS-1..4 (default HEADLESS-2)
+# rig_mem PID…                                 summed PSS in kB (vanished PIDs count 0)
 # rig_atspi_dump                               AT-SPI tree as JSON on stdout
 # rig_mock_start TEMPLATE…                     python3-dbusmock templates on a private system bus
 # rig_mock_systemd                             session-bus systemd1 mock; calls go to $RIG_SYSTEMD_CALLS
 # rig_assert_eq A B MSG                        exit 1 with MSG unless A = B
 #
-# Limits: only one extra screen exists, and it is always HEADLESS-2 (after
-# rig_up --outputs 2 or more it already exists, so rig_output_add fails).
-# rig_up holds one virtual keyboard for 50 minutes; a longer run loses it.
+# Limits: outputs are plugged and unplugged by name, HEADLESS-1 to HEADLESS-4
+# only (labwc-test/rc.xml has one binding pair per name); adding a name that
+# exists fails. rig_up holds one virtual keyboard for 50 minutes; a longer run
+# loses it.
 
 RIG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RIG_OUT="${RIG_OUT:-/tmp/rig-out}"
@@ -157,10 +162,22 @@ rig_down() {
   if [ -n "${RIG_RUNTIME:-}" ]; then
     rm -rf "$RIG_RUNTIME"
   fi
+  # Forget everything rig_up and rig_mock_* set, so the next rig_up is clean.
+  local var
+  while IFS= read -r var; do
+    unset "$var"
+  done < <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$RIG_DIR/rig.env")
+  unset RIG_RUNTIME RIG_LAST_PID RIG_LABWC_PID RIG_SYSTEM_BUS RIG_SYSTEMD_CALLS \
+    XDG_RUNTIME_DIR WAYLAND_DISPLAY GDK_BACKEND \
+    DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS
 }
 
 rig_shot() {
   grim "$RIG_OUT/$1.png"
+}
+
+rig_shot_output() {
+  grim -o "$2" "$RIG_OUT/$1.png"
 }
 
 rig_pixel() {
@@ -204,24 +221,45 @@ rig_key() {
   wtype "${args[@]}"
 }
 
-# Plugs in HEADLESS-2 (W-F11) and places it right of HEADLESS-1. HEADLESS-2
-# already exists after rig_up --outputs 2 or more, so then this fails.
+# HEADLESS-<n> -> n, for n in 1..4 (the names labwc-test/rc.xml binds).
+rig_output_index() {
+  case "$1" in
+    HEADLESS-[1-4]) echo "${1#HEADLESS-}" ;;
+    *) rig_log "rig: only HEADLESS-1..HEADLESS-4 can be plugged, not '$1'"; return 2 ;;
+  esac
+}
+
+# Plugs in NAME (default HEADLESS-2) with W-A-F<n>, then lays every output
+# out again (1440x900, left to right). Fails if NAME already exists.
 rig_output_add() {
-  rig_key super+F11
-  rig_wait 'rig_output_names | grep -qx HEADLESS-2' 10 || return 1
+  local name="${1:-HEADLESS-2}" n
+  n="$(rig_output_index "$name")" || return 2
+  if rig_output_names | grep -qx "$name"; then
+    rig_log "rig_output_add: $name is already plugged in"
+    return 1
+  fi
+  rig_key "super+alt+F$n"
+  rig_wait "rig_output_names | grep -qx $name" 10 || return 1
   rig_output_place
 }
 
-# Unplugs HEADLESS-2 (W-F12).
+# Unplugs NAME (default HEADLESS-2) with W-A-S-F<n>. Any output can go,
+# including HEADLESS-1. The others stay where labwc leaves them.
 rig_output_remove() {
-  rig_key super+F12
-  rig_wait '! rig_output_names | grep -qx HEADLESS-2' 10
+  local name="${1:-HEADLESS-2}" n
+  n="$(rig_output_index "$name")" || return 2
+  rig_key "super+alt+shift+F$n"
+  rig_wait "! rig_output_names | grep -qx $name" 10
 }
 
 rig_mem() {
   local pid total=0 kb
   for pid in "$@"; do
-    kb="$(awk '/^Pss:/ {print $2}' "/proc/$pid/smaps_rollup")"
+    kb="$(awk '/^Pss:/ {print $2}' "/proc/$pid/smaps_rollup" 2>/dev/null || true)"
+    if [ -z "$kb" ]; then
+      rig_log "rig_mem: process $pid is gone, counted as 0"
+      kb=0
+    fi
     total=$((total + kb))
   done
   echo "$total"
