@@ -48,6 +48,33 @@ const STATE_NAMES: &[(u32, &str)] = &[
     (39, "default"),
 ];
 
+/// `AtspiRole` values to the names libatspi gives them (`atspi_role_get_name`),
+/// which are the role words the recordings and `translate_role` use. GTK 4's
+/// own `GetRoleName` answers differently ("window", "generic", "text box").
+const ROLE_NAMES: [&str; 131] = [
+    "invalid", "accelerator label", "alert", "animation", "arrow", "calendar", "canvas",
+    "check box", "check menu item", "color chooser", "column header", "combo box",
+    "date editor", "desktop icon", "desktop frame", "dial", "dialog", "directory pane",
+    "drawing area", "file chooser", "filler", "focus traversable", "font chooser", "frame",
+    "glass pane", "html container", "icon", "image", "internal frame", "label", "layered pane",
+    "list", "list item", "menu", "menu bar", "menu item", "option pane", "page tab",
+    "page tab list", "panel", "password text", "popup menu", "progress bar", "button",
+    "radio button", "radio menu item", "root pane", "row header", "scroll bar", "scroll pane",
+    "separator", "slider", "spin button", "split pane", "status bar", "table", "table cell",
+    "table column header", "table row header", "tearoff menu item", "terminal", "text",
+    "toggle button", "tool bar", "tool tip", "tree", "tree table", "unknown", "viewport",
+    "window", "extended", "header", "footer", "paragraph", "ruler", "application",
+    "autocomplete", "editbar", "embedded", "entry", "chart", "caption", "document frame",
+    "heading", "page", "section", "redundant object", "form", "link", "input method window",
+    "table row", "tree item", "document spreadsheet", "document presentation", "document text",
+    "document web", "document email", "comment", "list box", "grouping", "image map",
+    "notification", "info bar", "level bar", "title bar", "block quote", "audio", "video",
+    "definition", "article", "landmark", "log", "marquee", "math", "rating", "timer", "static",
+    "math fraction", "math root", "subscript", "superscript", "description list",
+    "description term", "description value", "footnote", "content deletion",
+    "content insertion", "mark", "suggestion", "push button menu", "switch",
+];
+
 /// Why a call gave nothing: it did not answer in time, or it answered with an
 /// error (no such interface, object gone).
 #[derive(Debug, PartialEq)]
@@ -154,12 +181,18 @@ fn state_names(bits: &[u32]) -> Vec<String> {
 
 async fn read_raw(conn: &Connection, n: &NodeRef) -> Option<Raw> {
     let name = property_string(conn, n, IFACE_ACCESSIBLE, "Name").await.ok()?;
-    let role: String = call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetRoleName", &())
-        .await
-        .ok()?
-        .body()
-        .deserialize()
-        .ok()?;
+    // The role comes from the enum (GetRole), named as libatspi names it; an
+    // enum value beyond the table falls back to the app's own role name.
+    let role_id: u32 = call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetRole", &()).await.ok()?.body().deserialize().ok()?;
+    let role: String = match ROLE_NAMES.get(role_id as usize) {
+        Some(name) => (*name).to_string(),
+        None => call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetRoleName", &())
+            .await
+            .ok()?
+            .body()
+            .deserialize()
+            .ok()?,
+    };
     let bits: Vec<u32> = call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetState", &())
         .await
         .ok()?
@@ -257,6 +290,16 @@ impl AtspiRead for ZbusAtspi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn role_table_names_the_roles_the_helper_translates() {
+        assert_eq!(ROLE_NAMES[23], "frame");
+        assert_eq!(ROLE_NAMES[40], "password text");
+        assert_eq!(ROLE_NAMES[43], "button");
+        assert_eq!(ROLE_NAMES[61], "text");
+        assert_eq!(ROLE_NAMES[95], "document web");
+        assert_eq!(ROLE_NAMES[130], "switch");
+    }
 
     #[test]
     fn state_bits_become_names() {
