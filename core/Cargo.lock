@@ -1190,6 +1190,7 @@ version = "0.3.0"
 dependencies = [
  "async-trait",
  "libc",
+ "pikko-ipc",
  "regex",
  "reqwest",
  "secret-service",
@@ -1213,6 +1214,15 @@ dependencies = [
  "pikko-agent",
  "serde_json",
  "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "pikko-ipc"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
  "uuid",
 ]
 

@@ -5,9 +5,9 @@ use uuid::Uuid;
 #[test]
 fn requests_round_trip_as_one_line_of_json() {
     let reqs = [
-        Request::Ask { text: "brightness up".into() },
+        Request::Ask { text: "brightness up".into(), stream: false },
         Request::Approve { id: Uuid::new_v4() },
-        Request::Undo,
+        Request::Undo { change_id: None },
         Request::SetTier { action: "audio.volume".into(), tier: Tier::AsksFirst },
     ];
     for r in reqs {
@@ -24,6 +24,8 @@ fn responses_round_trip() {
         summary: "Free up 1.0 GB (2 items)".into(),
         details: vec!["/home/a/x".into()],
         not_run: vec![],
+        approve_label: None,
+        place: None,
     };
     let line = serde_json::to_string(&r).unwrap();
     assert_eq!(serde_json::from_str::<Response>(&line).unwrap(), r);

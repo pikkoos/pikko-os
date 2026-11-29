@@ -74,7 +74,7 @@ fn call(tool: &str) -> ToolCall {
 async fn a_call_after_reading_untrusted_content_needs_approval() {
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(vec![call("page.read"), call("audio.set_volume")], &ran);
-    let resp = svc.handle(Request::Ask { text: "why is my laptop slow".into() }).await;
+    let resp = svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false }).await;
     assert!(matches!(resp, Response::NeedsApproval { .. }), "{resp:?}");
     assert_eq!(ran.load(SeqCst), 1, "only the page read ran");
 }
@@ -83,7 +83,7 @@ async fn a_call_after_reading_untrusted_content_needs_approval() {
 async fn without_a_reading_tool_the_same_call_runs_directly() {
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(vec![call("audio.set_volume")], &ran);
-    let resp = svc.handle(Request::Ask { text: "why is my laptop slow".into() }).await;
+    let resp = svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false }).await;
     assert!(matches!(resp, Response::Done { .. }), "{resp:?}");
 }
 
@@ -91,7 +91,7 @@ async fn without_a_reading_tool_the_same_call_runs_directly() {
 async fn calls_after_one_that_needs_approval_are_reported_not_dropped() {
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(vec![call("page.read"), call("audio.set_volume"), call("audio.mute")], &ran);
-    match svc.handle(Request::Ask { text: "why is my laptop slow".into() }).await {
+    match svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false }).await {
         Response::NeedsApproval { not_run, .. } => {
             assert_eq!(not_run, vec!["audio.mute".to_string()]);
         }
@@ -134,7 +134,7 @@ async fn safe_mode_is_only_cleared_by_the_users_confirmation() {
         Executor::new(policy, reg, Box::new(FallbackUndo::new(dir.path().join("staging"))))
     };
     svc.policy_path = Some(path.clone());
-    let ask = || Request::Ask { text: "set volume to 30%".into() };
+    let ask = || Request::Ask { text: "set volume to 30%".into(), stream: false };
     assert!(matches!(svc.handle(ask()).await, Response::NeedsApproval { .. }));
     // Changing a setting does not end safe mode.
     svc.handle(Request::SetTier { action: "audio.volume".into(), tier: pikko_agent::Tier::JustDoesIt }).await;
@@ -175,7 +175,7 @@ async fn device_only_survives_a_restart() {
     );
     reborn.chooser.set_device_only(load_device_only(&file));
     assert!(reborn.chooser.is_device_only());
-    let resp = reborn.handle(Request::Ask { text: "make 3 slides about my bakery".into() }).await;
+    let resp = reborn.handle(Request::Ask { text: "make 3 slides about my bakery".into(), stream: false }).await;
     assert!(!matches!(resp, Response::Error { .. }), "{resp:?}");
 
     // Turning it off is remembered too.
@@ -188,8 +188,8 @@ async fn at_most_five_calls_run_per_reply_and_the_rest_are_reported() {
     let ran = Arc::new(AtomicUsize::new(0));
     let calls: Vec<ToolCall> = (0..7).map(|_| call("audio.set_volume")).collect();
     let svc = service(calls, &ran);
-    match svc.handle(Request::Ask { text: "why is my laptop slow".into() }).await {
-        Response::Done { message } => {
+    match svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false }).await {
+        Response::Done { message, .. } => {
             assert!(message.to_lowercase().contains("not run"), "{message}");
             assert!(message.contains('2'), "{message}");
         }
@@ -231,7 +231,7 @@ async fn a_garbled_device_only_file_fails_closed() {
         Arc::new(SpendTracker::new(5.0)),
     );
     svc.chooser.set_device_only(load_device_only(&file));
-    svc.handle(Request::Ask { text: "make 3 slides about my bakery".into() }).await;
+    svc.handle(Request::Ask { text: "make 3 slides about my bakery".into(), stream: false }).await;
 }
 
 #[tokio::test]
@@ -240,7 +240,7 @@ async fn over_cap_calls_are_reported_even_when_approval_ends_the_loop() {
     let mut calls = vec![call("page.read")];
     calls.extend((0..6).map(|_| call("audio.set_volume")));
     let svc = service(calls, &ran);
-    match svc.handle(Request::Ask { text: "why is my laptop slow".into() }).await {
+    match svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false }).await {
         Response::NeedsApproval { not_run, .. } => {
             // 7 calls: 5 considered, 1 asked about, 4 held back + 2 over the cap... all 5 others listed.
             assert_eq!(not_run.len(), 5, "{not_run:?}");

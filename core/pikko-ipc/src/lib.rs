@@ -1,0 +1,149 @@
+//! The wire protocol between agentd and its clients (the `pikko` command and the
+//! desktop shell): one JSON object per line.
+//!
+//! Compatibility rule: Pikko 0.3.0 is in the field, so changes are additive only.
+//! Every new field is optional with a default and is left out of the JSON when it
+//! holds its default, so unchanged messages are byte-identical to 0.3.0.
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Bumped whenever the protocol gains something a client may want to detect.
+pub const PROTOCOL_VERSION: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    JustDoesIt,
+    AsksFirst,
+    Off,
+    UserOnly,
+}
+
+/// Where a piece of work runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Where {
+    Device,
+    Cloud,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Request {
+    Ask {
+        text: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        stream: bool,
+    },
+    Approve { id: Uuid },
+    Decline { id: Uuid },
+    Undo {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change_id: Option<Uuid>,
+    },
+    History,
+    Tiers,
+    SetTier { action: String, tier: Tier },
+    /// The user confirms their settings after damage was found.
+    ClearSafeMode,
+    /// Ask to permanently empty the recoverable area (goes through approval).
+    EmptyStaging,
+    /// The "This device only" switch.
+    SetDeviceOnly { on: bool },
+    /// Ask for the daemon's current state.
+    Status,
+    /// Keep the connection open and receive events as they happen.
+    Subscribe,
+    /// Store the cloud key (goes straight to the secret store).
+    SetCloudKey { key: String },
+}
+
+/// What kind of thing a recorded change touched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    Files,
+    Setting,
+    System,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub at_unix: u64,
+    pub summary: String,
+    pub undoable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ChangeKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TierItem {
+    pub action: String,
+    pub tier: Tier,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusInfo {
+    pub protocol: u32,
+    pub version: String,
+    pub device_only: bool,
+    pub cloud_configured: bool,
+    /// Set (with a plain-words reason) while the daemon is in safe mode.
+    pub safe_mode: Option<String>,
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Response {
+    Done {
+        message: String,
+        #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+        place: Option<Where>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change_id: Option<Uuid>,
+    },
+    NeedsApproval {
+        id: Uuid,
+        summary: String,
+        details: Vec<String>,
+        /// Other things asked for in the same request that haven't been run yet.
+        #[serde(default)]
+        not_run: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approve_label: Option<String>,
+        #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+        place: Option<Where>,
+    },
+    Refused {
+        message: String,
+        #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+        place: Option<Where>,
+    },
+    History(Vec<HistoryItem>),
+    Tiers(Vec<TierItem>),
+    Error { message: String },
+    /// Event: work has started, and where it runs once that is known.
+    Working {
+        #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+        place: Option<Where>,
+    },
+    Status(StatusInfo),
+    /// Event: the cloud is (or has stopped being) in use.
+    CloudUse { active: bool },
+    /// Event: the "This device only" switch changed.
+    DeviceOnly { on: bool },
+    /// Event: something was changed (or undone).
+    Changed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change_id: Option<Uuid>,
+        summary: String,
+    },
+}

@@ -53,8 +53,8 @@ pub fn save_device_only(path: &std::path::Path, on: bool) -> std::io::Result<()>
 
 fn outcome_response(o: Outcome) -> Response {
     match o {
-        Outcome::Done { message } => Response::Done { message },
-        Outcome::Refused { message } => Response::Refused { message },
+        Outcome::Done { message } => Response::Done { message, place: None, change_id: None },
+        Outcome::Refused { message } => Response::Refused { message, place: None },
     }
 }
 
@@ -62,26 +62,33 @@ fn submit_response(s: Submit) -> Response {
     match s {
         Submit::Done(o) => outcome_response(o),
         Submit::NeedsApproval { id, plan } => {
-            Response::NeedsApproval { id, summary: plan.summary, details: plan.details, not_run: vec![] }
+            Response::NeedsApproval {
+                id,
+                summary: plan.summary,
+                details: plan.details,
+                not_run: vec![],
+                approve_label: None,
+                place: None,
+            }
         }
-        Submit::Refused(message) => Response::Refused { message },
+        Submit::Refused(message) => Response::Refused { message, place: None },
     }
 }
 
 impl Service {
     pub async fn handle(&self, req: Request) -> Response {
         match req {
-            Request::Ask { text } => self.ask(&text).await,
+            Request::Ask { text, .. } => self.ask(&text).await,
             Request::Approve { id } => match self.executor.approve(id).await {
                 Ok(o) => outcome_response(o),
                 Err(e) => Response::Error { message: e.to_string() },
             },
             Request::Decline { id } => {
                 self.executor.decline(id).await;
-                Response::Done { message: "Okay, I won't do that.".into() }
+                Response::Done { message: "Okay, I won't do that.".into(), place: None, change_id: None }
             }
-            Request::Undo => match self.executor.undo_last().await {
-                Ok(message) => Response::Done { message },
+            Request::Undo { .. } => match self.executor.undo_last().await {
+                Ok(message) => Response::Done { message, place: None, change_id: None },
                 Err(e) => Response::Error { message: e.to_string() },
             },
             Request::History => Response::History(
@@ -92,6 +99,8 @@ impl Service {
                         at_unix: h.at.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
                         summary: h.summary,
                         undoable: h.snapshot.is_some(),
+                        change_id: None,
+                        kind: None,
                     })
                     .collect(),
             ),
@@ -114,6 +123,8 @@ impl Service {
                     } else {
                         "Okay, I may use the cloud again when it helps.".into()
                     },
+                    place: None,
+                    change_id: None,
                 }
             }
             Request::Tiers => Response::Tiers(
@@ -125,12 +136,16 @@ impl Service {
             ),
             Request::SetTier { action, tier } => match self.executor.set_tier(&action, tier) {
                 Ok(toml) => self.save_settings(&toml, "Saved."),
-                Err(e) => Response::Refused { message: e.to_string() },
+                Err(e) => Response::Refused { message: e.to_string(), place: None },
             },
             Request::ClearSafeMode => {
                 let toml = self.executor.clear_safe_mode();
                 self.save_settings(&toml, "Thanks. I'll go back to your usual settings.")
             }
+            // Defined in pikko-ipc; the daemon starts answering these in a later change.
+            Request::Status | Request::Subscribe | Request::SetCloudKey { .. } => Response::Error {
+                message: "This version of the assistant doesn't do that yet.".into(),
+            },
         }
     }
 
@@ -142,7 +157,7 @@ impl Service {
                 message: "I changed that, but couldn't save it for next time.".into(),
             };
         }
-        Response::Done { message: ok.into() }
+        Response::Done { message: ok.into(), place: None, change_id: None }
     }
 
     async fn ask(&self, text: &str) -> Response {
@@ -158,7 +173,7 @@ impl Service {
         };
         let prefix = notice.map(|n| format!("{n}\n")).unwrap_or_default();
         match reply {
-            Reply::Text(t) => Response::Done { message: format!("{prefix}{t}") },
+            Reply::Text(t) => Response::Done { message: format!("{prefix}{t}"), place: None, change_id: None },
             Reply::ToolCalls(calls) => self.run_calls(calls, &prefix).await,
         }
     }
@@ -178,17 +193,17 @@ impl Service {
         while let Some(call) = rest.next() {
             let reads = self.executor.reads_untrusted(&call.tool);
             match submit_response(self.executor.submit(call, turn.tainted).await) {
-                Response::Done { message } => {
+                Response::Done { message, .. } => {
                     if reads {
                         turn.observe_untrusted();
                     }
                     messages.push(message);
                 }
-                Response::Refused { message } => messages.push(message),
+                Response::Refused { message, .. } => messages.push(message),
                 Response::NeedsApproval { id, summary, details, .. } => {
                     let mut not_run: Vec<String> = rest.map(|c| c.tool).collect();
                     not_run.extend(over_cap);
-                    return Response::NeedsApproval { id, summary, details, not_run };
+                    return Response::NeedsApproval { id, summary, details, not_run, approve_label: None, place: None };
                 }
                 Response::Error { message } => {
                     let tail = if over_cap.is_empty() {
@@ -208,6 +223,6 @@ impl Service {
                 over_cap.join(", ")
             ));
         }
-        Response::Done { message: format!("{prefix}{}", messages.join("\n")) }
+        Response::Done { message: format!("{prefix}{}", messages.join("\n")), place: None, change_id: None }
     }
 }

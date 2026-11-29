@@ -120,11 +120,11 @@ fn show(resp: Response) -> u8 {
     let line = |s: &str| strip_control(s, false);
     let block = |s: &str| strip_control(s, true);
     match resp {
-        Response::Done { message } => {
+        Response::Done { message, .. } => {
             println!("{}", block(&message));
             0
         }
-        Response::NeedsApproval { id, summary, details, not_run } => {
+        Response::NeedsApproval { id, summary, details, not_run, .. } => {
             println!("{}", line(&summary));
             for d in details.iter().take(8) {
                 println!("  {}", line(d));
@@ -139,7 +139,7 @@ fn show(resp: Response) -> u8 {
             println!("To go ahead, run: pikko approve {id}");
             0
         }
-        Response::Refused { message } => {
+        Response::Refused { message, .. } => {
             println!("{}", block(&message));
             2
         }
@@ -161,6 +161,15 @@ fn show(resp: Response) -> u8 {
         }
         Response::Error { message } => {
             eprintln!("{}", block(&message));
+            1
+        }
+        // Replies this command never asks for.
+        Response::Working { .. }
+        | Response::Status(_)
+        | Response::CloudUse { .. }
+        | Response::DeviceOnly { .. }
+        | Response::Changed { .. } => {
+            eprintln!("I got an answer I wasn't expecting.");
             1
         }
     }
@@ -189,10 +198,10 @@ fn main() -> ExitCode {
         }
     };
     let req = match cli.command {
-        Cmd::Ask { text } => Request::Ask { text: text.join(" ") },
+        Cmd::Ask { text } => Request::Ask { text: text.join(" "), stream: false },
         Cmd::Approve { id } => Request::Approve { id },
         Cmd::Decline { id } => Request::Decline { id },
-        Cmd::Undo => Request::Undo,
+        Cmd::Undo => Request::Undo { change_id: None },
         Cmd::EmptyStaging => Request::EmptyStaging,
         Cmd::DeviceOnly { state } => Request::SetDeviceOnly { on: matches!(state, OnOff::On) },
         Cmd::History => Request::History,
