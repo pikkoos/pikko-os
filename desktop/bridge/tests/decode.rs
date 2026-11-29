@@ -91,6 +91,52 @@ fn unknown_field_rejected() {
     assert!(decode(Surface::Dock, &ask("hi")).is_ok());
 }
 
+/// serde would also accept structs written as arrays, `null` args and
+/// duplicate keys; the bridge accepts only the shape the TypeScript types
+/// describe.
+#[test]
+fn array_forms_rejected() {
+    let id = Uuid::nil();
+    let cases = [
+        r#"[7,{"call":"surface_ready"}]"#.to_owned(),
+        r#"{"id":7,"body":["agent_ask",{"text":"hi"}]}"#.to_owned(),
+        r#"{"id":7,"body":["surface_ready"]}"#.to_owned(),
+        r#"{"id":7,"body":{"call":"agent_ask","args":["hi"]}}"#.to_owned(),
+        // Args before call makes serde buffer them; still no arrays.
+        r#"{"id":7,"body":{"args":["hi"],"call":"agent_ask"}}"#.to_owned(),
+        r#"{"id":7,"body":{"call":"surface_set_input_rects","args":{"rects":[[0,0,1,1]]}}}"#
+            .to_owned(),
+        // `null` args on a call that takes none.
+        r#"{"id":7,"body":{"call":"surface_ready","args":null}}"#.to_owned(),
+        r#"{"id":7,"body":{"call":"agent_tiers","args":null}}"#.to_owned(),
+        // Duplicate keys, at each level.
+        r#"{"id":7,"id":8,"body":{"call":"surface_ready"}}"#.to_owned(),
+        r#"{"id":7,"body":{"call":"agent_ask","args":{"text":"a","text":"b"}}}"#.to_owned(),
+        // Ids exactly as the host wrote them (lowercase, hyphenated).
+        format!(
+            r#"{{"id":7,"body":{{"call":"agent_approve","args":{{"id":"{}"}}}}}}"#,
+            id.simple()
+        ),
+        r#"{"id":7,"body":{"call":"agent_approve","args":{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF"}}}"#.to_owned(),
+    ];
+    for raw in &cases {
+        assert_eq!(
+            decode(Surface::CommandBar, raw),
+            Err(BridgeError::Malformed),
+            "{raw}"
+        );
+    }
+    // Key order is free, and whitespace and escapes are fine.
+    let ok = [
+        r#"{"body":{"args":{"text":"hi"},"call":"agent_ask"},"id":7}"#,
+        "{ \"id\" : 7 ,\n \"body\" : { \"call\" : \"agent_ask\", \"args\": {\"text\":\"\\u0068i\"} } }",
+        r#"{"id":7,"body":{"call":"agent_approve","args":{"id":"6f9619ff-8b86-d011-b42d-00c04fc964ff"}}}"#,
+    ];
+    for raw in ok {
+        assert!(decode(Surface::CommandBar, raw).is_ok(), "{raw}");
+    }
+}
+
 #[test]
 fn message_over_64k_rejected_before_parsing() {
     assert_eq!(MAX_MESSAGE_BYTES, 65_536);
@@ -392,6 +438,59 @@ fn no_call_takes_a_path_or_command() {
             seen_fields.iter().any(|f| f == expected),
             "{expected}: {seen_fields:?}"
         );
+    }
+}
+
+/// Secrets are typed into native fields, never into web code, so no call
+/// may have a field that looks like it carries one. (`token` is fine: it
+/// names something the host issued, not a credential.)
+fn secret_named(name: &str) -> bool {
+    const NAMES: [&str; 5] = ["password", "passphrase", "psk", "secret", "key"];
+    const SUFFIXES: [&str; 3] = ["_key", "_secret", "_password"];
+    let n = name.to_ascii_lowercase();
+    NAMES.contains(&n.as_str()) || SUFFIXES.iter().any(|s| n.ends_with(s))
+}
+
+#[test]
+fn no_call_carries_a_secret() {
+    let types = call_and_dependencies_inline();
+    let mut seen = 0;
+    for (ty, inline) in &types {
+        for f in field_names(inline) {
+            assert!(
+                !secret_named(&f),
+                "{ty} has a secret-named field `{f}`: {inline}"
+            );
+            seen += 1;
+        }
+    }
+    assert!(seen > 0);
+}
+
+#[test]
+fn the_secret_scanner_catches_a_key() {
+    #[derive(TS)]
+    #[allow(dead_code)]
+    struct Bad {
+        cloud_key: String,
+        psk: String,
+        ap_token: String,
+    }
+    let names = field_names(&Bad::inline(&Config::new()));
+    let flagged: Vec<&String> = names.iter().filter(|n| secret_named(n)).collect();
+    assert_eq!(flagged, ["cloud_key", "psk"], "{names:?}");
+    for bad in [
+        "password",
+        "Passphrase",
+        "secret",
+        "key",
+        "wifi_password",
+        "api_secret",
+    ] {
+        assert!(secret_named(bad), "{bad}");
+    }
+    for fine in ["token", "ap_token", "keyboard", "monkey_business", "text"] {
+        assert!(!secret_named(fine), "{fine}");
     }
 }
 

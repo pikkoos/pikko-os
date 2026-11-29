@@ -41,11 +41,24 @@ impl std::error::Error for BridgeError {}
 
 /// Decodes one message from surface `s`: size first, then the exact shape,
 /// then the surface's permission for the call's namespace.
+///
+/// "Exact shape" means the message is the canonical JSON the generated
+/// TypeScript types describe. serde alone would also take structs written
+/// as arrays (`[7, {...}]`), `"args": null` on calls without arguments and
+/// other spellings; so after a strict decode (unknown fields and duplicate
+/// keys rejected) the result is written back out and must equal the
+/// message as parsed. Key order and whitespace stay free.
 pub fn decode(s: Surface, raw: &str) -> Result<Envelope, BridgeError> {
     if raw.len() > MAX_MESSAGE_BYTES {
         return Err(BridgeError::TooBig);
     }
     let env: Envelope = serde_json::from_str(raw).map_err(|_| BridgeError::Malformed)?;
+    let as_sent: serde_json::Value =
+        serde_json::from_str(raw).map_err(|_| BridgeError::Malformed)?;
+    let canonical = serde_json::to_value(&env).map_err(|_| BridgeError::Malformed)?;
+    if canonical != as_sent {
+        return Err(BridgeError::Malformed);
+    }
     let ns = env.body.namespace();
     if !allowed(s, ns) {
         return Err(BridgeError::NotAllowed(ns));

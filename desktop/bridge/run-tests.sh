@@ -8,6 +8,13 @@ cd "$root"
 
 gen=desktop/ui/src/gen
 
+# ts-rs resolves `export_to` against TS_RS_EXPORT_DIR; set, it would write
+# the generated files somewhere other than $gen.
+if [ -n "${TS_RS_EXPORT_DIR+x}" ]; then
+    echo "FAIL: TS_RS_EXPORT_DIR is set; unset it so the TypeScript types go to $gen" >&2
+    exit 1
+fi
+
 # First, before anything regenerates them: are the files on disk current?
 cargo test --manifest-path desktop/Cargo.toml -p pikko-bridge --test decode bindings_are_current
 
