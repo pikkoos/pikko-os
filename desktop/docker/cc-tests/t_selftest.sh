@@ -24,7 +24,7 @@ sleep 1
 # IsEnabled as the accessibility bus's owner says it (empty if it can't be asked).
 switch_state() {
   dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus \
-    org.freedesktop.DBus.Properties.Get string:org.a11y.Status string:IsEnabled 2>/dev/null | awk '/boolean/ {print $2}'
+    org.freedesktop.DBus.Properties.Get string:org.a11y.Status string:IsEnabled 2>/dev/null | awk '/boolean/ {print $3}'
 }
 BEFORE="$(switch_state)"
 echo "accessibility switch before: ${BEFORE:-unknown}"
