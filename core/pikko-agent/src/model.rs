@@ -370,6 +370,21 @@ pub struct ModelChooser {
     device_only: AtomicBool,
     fallback_usd_per_token: f64,
     secret_timeout: Duration,
+    /// Answers cloud requests in place of the real cloud (pretend systems only).
+    cloud_client: Option<Arc<dyn ChatClient>>,
+}
+
+/// What to tell the person when the cloud couldn't answer and this device did.
+fn cloud_fallback_notice(e: &ModelError) -> &'static str {
+    match e {
+        ModelError::Status(401 | 403) => {
+            "The cloud didn't accept your OpenRouter key, so I used this device instead. You can check the key in Settings."
+        }
+        ModelError::CapReached => {
+            "You've reached your monthly limit for cloud AI, so I used this device instead."
+        }
+        _ => "I couldn't reach the cloud, so I used this device instead.",
+    }
 }
 
 impl ModelChooser {
@@ -389,7 +404,16 @@ impl ModelChooser {
             device_only: AtomicBool::new(false),
             fallback_usd_per_token: DEFAULT_FALLBACK_USD_PER_TOKEN,
             secret_timeout: Duration::from_secs(5),
+            cloud_client: None,
         }
+    }
+
+    /// Sends cloud requests to this client instead of the real cloud: no key,
+    /// no spending, no network. For pretend systems and tests only. The
+    /// "This device only" switch still applies.
+    pub fn with_cloud_client(mut self, client: Arc<dyn ChatClient>) -> Self {
+        self.cloud_client = Some(client);
+        self
     }
 
     /// How long to wait for the keyring before giving up.
@@ -424,11 +448,35 @@ impl ModelChooser {
         msgs: &[Msg],
         tools: &[Value],
     ) -> Result<(Reply, Used, Option<String>), ModelError> {
+        self.chat_routed_observed(route, msgs, tools, &|_| {}).await
+    }
+
+    /// Like [`chat_routed`](Self::chat_routed), and calls `on_route` right
+    /// before each real model request with where it goes: `Cloud` before the
+    /// cloud request, `Local` before the request on this device (again after a
+    /// cloud attempt that fell back). Nothing is reported for a request that
+    /// is never made, so the report is never a guess.
+    pub async fn chat_routed_observed(
+        &self,
+        route: Route,
+        msgs: &[Msg],
+        tools: &[Value],
+        on_route: &(dyn Fn(Used) + Send + Sync),
+    ) -> Result<(Reply, Used, Option<String>), ModelError> {
         let local = |notice: Option<String>| async move {
+            on_route(Used::Local);
             self.ask_local(msgs, tools).await.map(|r| (r, Used::Local, notice))
         };
         if route != Route::Cloud || self.device_only.load(Ordering::SeqCst) {
             return local(None).await;
+        }
+
+        if let Some(client) = &self.cloud_client {
+            on_route(Used::Cloud);
+            return match client.chat(msgs, tools).await {
+                Ok(r) => Ok((r, Used::Cloud, None)),
+                Err(e) => local(Some(cloud_fallback_notice(&e).into())).await,
+            };
         }
 
         let secrets = self.secrets.clone();
@@ -468,26 +516,10 @@ impl ModelChooser {
             self.spend.clone(),
         )
         .with_fallback_price(self.fallback_usd_per_token);
+        on_route(Used::Cloud);
         match client.chat(msgs, tools).await {
             Ok(r) => Ok((r, Used::Cloud, None)),
-            Err(ModelError::Status(401 | 403)) => {
-                local(Some(
-                    "The cloud didn't accept your OpenRouter key, so I used this device instead. You can check the key in Settings.".into(),
-                ))
-                .await
-            }
-            Err(ModelError::CapReached) => {
-                local(Some(
-                    "You've reached your monthly limit for cloud AI, so I used this device instead.".into(),
-                ))
-                .await
-            }
-            Err(_) => {
-                local(Some(
-                    "I couldn't reach the cloud, so I used this device instead.".into(),
-                ))
-                .await
-            }
+            Err(e) => local(Some(cloud_fallback_notice(&e).into())).await,
         }
     }
 }

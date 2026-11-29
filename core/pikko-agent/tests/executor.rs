@@ -26,6 +26,7 @@ impl Tool for CountingTool {
             summary: format!("Run {}", self.name),
             details: vec![],
             needs_undo: self.action != "audio.volume",
+            approve_label: None,
         })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
@@ -42,6 +43,10 @@ struct FakeUndo {
     restore_count: Arc<AtomicUsize>,
     restore_fail: Arc<AtomicBool>,
     restore_delay_ms: Arc<std::sync::atomic::AtomicU64>,
+    /// Snapshot ids in the order they were restored.
+    restored: Arc<std::sync::Mutex<Vec<String>>>,
+    /// Hand out system snapshots instead of file ones.
+    system: Arc<AtomicBool>,
 }
 
 impl FakeUndo {
@@ -53,6 +58,8 @@ impl FakeUndo {
             restore_count: Arc::new(AtomicUsize::new(0)),
             restore_fail: Arc::new(AtomicBool::new(false)),
             restore_delay_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            restored: Arc::new(std::sync::Mutex::new(Vec::new())),
+            system: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -69,11 +76,16 @@ impl UndoStore for FakeUndo {
             id: n.to_string(),
             label: plan.summary.clone(),
             created: SystemTime::now(),
-            kind: SnapshotKind::Files { staged: vec![] },
+            kind: if self.system.load(SeqCst) {
+                SnapshotKind::System
+            } else {
+                SnapshotKind::Files { staged: vec![] }
+            },
         })
     }
-    async fn restore(&self, _: &Snapshot) -> Result<(), UndoError> {
+    async fn restore(&self, snap: &Snapshot) -> Result<(), UndoError> {
         self.restore_count.fetch_add(1, SeqCst);
+        self.restored.lock().unwrap().push(snap.id.clone());
         let ms = self.restore_delay_ms.load(SeqCst);
         if ms > 0 {
             tokio::time::sleep(Duration::from_millis(ms)).await;
@@ -124,7 +136,7 @@ async fn pending_id(f: &Fixture) -> uuid::Uuid {
 #[tokio::test]
 async fn just_does_it_runs_immediately() {
     let f = fixture();
-    assert!(matches!(f.exec.submit(call("audio.set_volume"), false).await, Submit::Done(_)));
+    assert!(matches!(f.exec.submit(call("audio.set_volume"), false).await, Submit::Done { .. }));
     assert_eq!(f.applied.load(SeqCst), 1);
 }
 
@@ -264,7 +276,7 @@ impl Tool for NeedsUndoTool {
     fn action(&self) -> &'static str { "audio.volume" }
     fn schema(&self) -> Value { json!({"type":"object"}) }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "audio.volume".into(), summary: "Risky".into(), details: vec![], needs_undo: true })
+        Ok(ActionPlan { action: "audio.volume".into(), summary: "Risky".into(), details: vec![], needs_undo: true, approve_label: None })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.0.fetch_add(1, SeqCst);
@@ -290,7 +302,7 @@ impl Tool for FailingTool {
     fn action(&self) -> &'static str { "storage.delete" }
     fn schema(&self) -> Value { json!({"type":"object"}) }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "storage.delete".into(), summary: "Fail".into(), details: vec![], needs_undo: true })
+        Ok(ActionPlan { action: "storage.delete".into(), summary: "Fail".into(), details: vec![], needs_undo: true, approve_label: None })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         Err(ToolError::Failed("it broke".into()))
@@ -336,7 +348,7 @@ impl Tool for PurgeTool {
     fn schema(&self) -> Value { json!({"type":"object"}) }
     fn irreversible(&self) -> bool { true }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "storage.purge".into(), summary: "Permanently delete it. This can't be undone.".into(), details: vec![], needs_undo: false })
+        Ok(ActionPlan { action: "storage.purge".into(), summary: "Permanently delete it. This can't be undone.".into(), details: vec![], needs_undo: false, approve_label: None })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.0.fetch_add(1, SeqCst);
@@ -374,7 +386,7 @@ impl Tool for RefusingTool {
     fn action(&self) -> &'static str { "storage.delete" }
     fn schema(&self) -> Value { json!({"type":"object"}) }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "storage.delete".into(), summary: "Refuse".into(), details: vec![], needs_undo: true })
+        Ok(ActionPlan { action: "storage.delete".into(), summary: "Refuse".into(), details: vec![], needs_undo: true, approve_label: None })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         Ok(Outcome::Refused { message: "not allowed".into() })
@@ -391,7 +403,7 @@ async fn a_refusal_after_a_snapshot_restores_it_and_is_not_recorded() {
         Submit::NeedsApproval { id, .. } => id,
         _ => panic!(),
     };
-    let out = exec.approve(id).await.unwrap();
+    let (out, _) = exec.approve(id).await.unwrap();
     assert!(matches!(out, Outcome::Refused { .. }));
     assert_eq!(undo.restore_count.load(SeqCst), 1);
     assert!(exec.history().is_empty(), "a refusal is not a change");
@@ -440,7 +452,7 @@ impl Tool for RefusingInstall {
     fn action(&self) -> &'static str { "apps.install" }
     fn schema(&self) -> Value { json!({"type":"object"}) }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "apps.install".into(), summary: "Install X".into(), details: vec![], needs_undo: true })
+        Ok(ActionPlan { action: "apps.install".into(), summary: "Install X".into(), details: vec![], needs_undo: true, approve_label: None })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         Ok(Outcome::Refused { message: "stopped half way".into() })
@@ -461,7 +473,7 @@ async fn a_refusal_after_a_system_snapshot_is_not_rolled_back_automatically() {
         Submit::NeedsApproval { id, .. } => id,
         other => panic!("{other:?}"),
     };
-    match exec.approve(id).await.unwrap() {
+    match exec.approve(id).await.unwrap().0 {
         Outcome::Refused { message } => {
             assert!(message.contains("partly"), "{message}");
             assert!(message.contains("pikko undo"), "{message}");
@@ -481,4 +493,148 @@ async fn expired_requests_do_not_count_as_pending() {
     assert_eq!(exec.pending_count(), 1);
     tokio::time::sleep(Duration::from_millis(40)).await;
     assert_eq!(exec.pending_count(), 0, "a restart need not wait for an expired approval");
+}
+
+// ------------------------------------------------- change ids and targeted undo
+
+/// Approves one cleanup and returns the change id it was given.
+async fn change(f: &Fixture) -> uuid::Uuid {
+    let id = pending_id(f).await;
+    let (_, change_id) = f.exec.approve(id).await.unwrap();
+    change_id.expect("an undoable change gets a change id")
+}
+
+#[tokio::test]
+async fn approved_changes_get_their_own_change_ids() {
+    let f = fixture();
+    let a = change(&f).await;
+    let b = change(&f).await;
+    assert_ne!(a, b);
+    let h = f.exec.history();
+    assert_eq!(h[0].change_id, a);
+    assert_eq!(h[1].change_id, b);
+}
+
+#[tokio::test]
+async fn a_change_without_a_snapshot_has_no_change_id_to_undo() {
+    let f = fixture();
+    match f.exec.submit(call("audio.set_volume"), false).await {
+        Submit::Done { change_id, .. } => assert_eq!(change_id, None),
+        other => panic!("{other:?}"),
+    }
+    // It is still recorded, with an id of its own.
+    let h = f.exec.history();
+    assert_eq!(h.len(), 1);
+    assert!(!h[0].change_id.is_nil());
+}
+
+#[tokio::test]
+async fn undo_change_targets_that_change_only() {
+    let f = fixture();
+    let a = change(&f).await; // snapshot "0"
+    let _b = change(&f).await; // snapshot "1"
+    let msg = f.exec.undo_change(a).await.unwrap();
+    assert!(msg.starts_with("Put back"), "{msg}");
+    assert_eq!(*f.undo.restored.lock().unwrap(), vec!["0".to_string()], "only A was restored");
+    // B stays, and is what a plain undo puts back next.
+    f.exec.undo_last().await.unwrap();
+    assert_eq!(*f.undo.restored.lock().unwrap(), vec!["0".to_string(), "1".to_string()]);
+    assert!(matches!(f.exec.undo_last().await, Err(ExecError::NothingToUndo)));
+}
+
+#[tokio::test]
+async fn undo_change_twice_is_already_undone() {
+    let f = fixture();
+    let a = change(&f).await;
+    let _b = change(&f).await;
+    f.exec.undo_change(a).await.unwrap();
+    let err = f.exec.undo_change(a).await.unwrap_err();
+    assert!(matches!(err, ExecError::AlreadyUndone), "{err:?}");
+    assert_eq!(err.to_string(), "That was already put back.");
+    assert_eq!(f.undo.restore_count.load(SeqCst), 1, "undone once, B untouched");
+}
+
+#[tokio::test]
+async fn undo_change_pressed_twice_at_once_restores_once() {
+    let f = fixture();
+    let a = change(&f).await;
+    let _b = change(&f).await;
+    f.undo.restore_delay_ms.store(150, SeqCst);
+    let (x, y) = tokio::join!(f.exec.undo_change(a), f.exec.undo_change(a));
+    assert_eq!([x.is_ok(), y.is_ok()].iter().filter(|ok| **ok).count(), 1, "{x:?} {y:?}");
+    assert_eq!(*f.undo.restored.lock().unwrap(), vec!["0".to_string()]);
+}
+
+#[tokio::test]
+async fn undo_unknown_change_is_plain_words() {
+    let f = fixture();
+    let _a = change(&f).await;
+    let err = f.exec.undo_change(uuid::Uuid::new_v4()).await.unwrap_err();
+    assert!(matches!(err, ExecError::UnknownChange), "{err:?}");
+    assert_eq!(err.to_string(), "That change can't be put back any more.");
+    // Nothing was undone: never a fallback to the latest change.
+    assert_eq!(f.undo.restore_count.load(SeqCst), 0);
+    // A change that had nothing to undo is unknown too.
+    match f.exec.submit(call("audio.set_volume"), false).await {
+        Submit::Done { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    let plain = f.exec.history().last().unwrap().change_id;
+    assert!(matches!(f.exec.undo_change(plain).await, Err(ExecError::UnknownChange)));
+    assert_eq!(f.undo.restore_count.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn old_undo_still_undoes_latest() {
+    let f = fixture();
+    let _a = change(&f).await;
+    let _b = change(&f).await;
+    f.exec.undo_last().await.unwrap();
+    assert_eq!(*f.undo.restored.lock().unwrap(), vec!["1".to_string()]);
+}
+
+#[tokio::test]
+async fn a_change_put_back_by_plain_undo_is_already_undone_by_id() {
+    let f = fixture();
+    let a = change(&f).await;
+    f.exec.undo_last().await.unwrap();
+    assert!(matches!(f.exec.undo_change(a).await, Err(ExecError::AlreadyUndone)));
+    assert_eq!(f.undo.restore_count.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn an_older_system_change_is_not_rolled_back_past_newer_ones() {
+    let f = fixture();
+    f.undo.system.store(true, SeqCst);
+    let a = change(&f).await;
+    let b = change(&f).await;
+    // A system snapshot rolls back everything after it, so A alone can't be undone.
+    let err = f.exec.undo_change(a).await.unwrap_err();
+    assert!(matches!(err, ExecError::NewerSystemChanges), "{err:?}");
+    assert_eq!(f.undo.restore_count.load(SeqCst), 0);
+    // The newest one can, and then A can too.
+    f.exec.undo_change(b).await.unwrap();
+    f.exec.undo_change(a).await.unwrap();
+    assert_eq!(*f.undo.restored.lock().unwrap(), vec!["1".to_string(), "0".to_string()]);
+}
+
+#[tokio::test]
+async fn loaded_history_gets_fresh_change_ids() {
+    let f = fixture();
+    let snap = |id: &str| Snapshot {
+        id: id.into(),
+        label: "Before: x".into(),
+        created: SystemTime::now(),
+        kind: SnapshotKind::Files { staged: vec![] },
+    };
+    f.exec.load_history(vec![
+        ("one".into(), SystemTime::now() - Duration::from_secs(60), snap("p")),
+        ("two".into(), SystemTime::now() - Duration::from_secs(30), snap("q")),
+    ]);
+    let h = f.exec.history();
+    assert_eq!(h.len(), 2);
+    assert_ne!(h[0].change_id, h[1].change_id);
+    assert!(!h[0].change_id.is_nil());
+    f.exec.undo_change(h[0].change_id).await.unwrap();
+    assert_eq!(*f.undo.restored.lock().unwrap(), vec!["p".to_string()]);
 }

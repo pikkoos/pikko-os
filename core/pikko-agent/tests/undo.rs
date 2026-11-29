@@ -5,7 +5,7 @@ use pikko_agent::tool::ActionPlan;
 use pikko_agent::undo::*;
 
 fn plan(action: &str, summary: &str, details: Vec<String>) -> ActionPlan {
-    ActionPlan { action: action.into(), summary: summary.into(), details, needs_undo: true }
+    ActionPlan { action: action.into(), summary: summary.into(), details, needs_undo: true, approve_label: None }
 }
 
 #[tokio::test]

@@ -17,6 +17,7 @@ dependencies = [
 name = "agentd"
 version = "0.3.0"
 dependencies = [
+ "async-trait",
  "clap",
  "libc",
  "pikko-agent",

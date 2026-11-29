@@ -174,6 +174,7 @@ impl StorageCleanup {
             ),
             details: items.iter().map(|p| p.display().to_string()).collect(),
             needs_undo: true,
+            approve_label: Some(format!("Free up {}", human_size(total))),
         })
     }
 
@@ -331,6 +332,7 @@ impl Tool for StorageEmptyStaging {
                 .map(|(p, n)| format!("{} ({})", p.display(), human_size(*n)))
                 .collect(),
             needs_undo: false,
+            approve_label: None,
         })
     }
 

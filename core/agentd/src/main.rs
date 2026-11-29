@@ -38,6 +38,10 @@ struct Args {
     /// Never use the cloud.
     #[arg(long)]
     device_only: bool,
+    /// With --fake-system: cloud requests get a canned answer from a pretend
+    /// cloud in this process (test builds only; nothing goes over the network).
+    #[arg(long, requires = "fake_system", hide = !cfg!(debug_assertions))]
+    fake_cloud: bool,
 }
 
 /// Settings that could redirect where requests go are honoured in debug builds only.
@@ -106,7 +110,12 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             Arc::new(MemoryStore::default()),
             Arc::new(SpendTracker::new(0.0)),
         );
-        chooser.set_device_only(true);
+        let chooser = if args.fake_cloud && cfg!(debug_assertions) {
+            chooser.with_cloud_client(Arc::new(fake::FakeCloud))
+        } else {
+            chooser.set_device_only(true);
+            chooser
+        };
         let executor = Executor::new(Policy::defaults(), registry, Box::new(undo));
         executor.load_history(load_file_snapshots(&staging_for_history));
         return Ok((
@@ -168,18 +177,63 @@ async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, st
         // written, so a restart never cuts a reply short.
         let busy = InFlight::enter(&in_flight);
         let response = match serde_json::from_str::<Request>(line.trim()) {
+            Ok(req @ Request::Ask { stream: true, .. }) => {
+                match handle_streaming(&service, req, &mut write).await {
+                    Some(r) => r,
+                    None => return, // the client went away
+                }
+            }
             Ok(req) => service.handle(req).await,
             Err(_) => Response::Error { message: "I didn't understand that request.".into() },
         };
-        let Ok(mut out) = serde_json::to_string(&response) else { return };
-        out.push('\n');
-        if write.write_all(out.as_bytes()).await.is_err() {
+        if write_line(&mut write, &response).await.is_err() {
             return;
         }
         drop(busy);
         // Allow the next request on this connection its own byte budget.
         reader.get_mut().set_limit(64 * 1024);
     }
+}
+
+async fn write_line<W: AsyncWriteExt + Unpin>(write: &mut W, resp: &Response) -> std::io::Result<()> {
+    let mut out = serde_json::to_string(resp).map_err(std::io::Error::other)?;
+    out.push('\n');
+    write.write_all(out.as_bytes()).await
+}
+
+/// Handles a streamed ask: progress lines are written as they happen, always
+/// before the final reply, which is returned for the caller to write. The ask
+/// always runs to the end, even if the client stops reading, so a change is
+/// never cut off half way; `None` means the client went away.
+async fn handle_streaming<W: AsyncWriteExt + Unpin>(
+    service: &Service,
+    req: Request,
+    write: &mut W,
+) -> Option<Response> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Response>();
+    let progress = move |r: Response| {
+        let _ = tx.send(r);
+    };
+    let handling = service.handle_with(req, &progress);
+    tokio::pin!(handling);
+    let mut gone = false;
+    let response = loop {
+        tokio::select! {
+            biased;
+            Some(event) = rx.recv() => {
+                if !gone && write_line(write, &event).await.is_err() {
+                    gone = true;
+                }
+            }
+            response = &mut handling => break response,
+        }
+    };
+    while let Ok(event) = rx.try_recv() {
+        if !gone && write_line(write, &event).await.is_err() {
+            gone = true;
+        }
+    }
+    (!gone).then_some(response)
 }
 
 fn bind(socket: &Path) -> std::io::Result<UnixListener> {
@@ -222,6 +276,10 @@ fn bind_private(socket: &Path) -> std::io::Result<UnixListener> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
     let args = Args::parse();
+    if args.fake_cloud && !cfg!(debug_assertions) {
+        eprintln!("--fake-cloud is only available in test builds.");
+        return std::process::ExitCode::from(2);
+    }
     let socket = match args.socket.clone().map(Ok).unwrap_or_else(default_socket) {
         Ok(s) => s,
         Err(SocketPathError::NotFound) => {

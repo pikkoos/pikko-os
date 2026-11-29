@@ -5,8 +5,8 @@ use std::time::UNIX_EPOCH;
 
 use crate::guard::Turn;
 use crate::executor::{Executor, Submit};
-use crate::ipc::{HistoryItem, Request, Response, TierItem};
-use crate::model::{ModelChooser, Msg, Reply};
+use crate::ipc::{HistoryItem, Request, Response, TierItem, Where};
+use crate::model::{ModelChooser, Msg, Reply, Used};
 use crate::router::{Route, route};
 use crate::tool::{Outcome, ToolCall};
 
@@ -51,23 +51,23 @@ pub fn save_device_only(path: &std::path::Path, on: bool) -> std::io::Result<()>
     crate::text::write_atomic(path, if on { b"on\n" } else { b"off\n" })
 }
 
-fn outcome_response(o: Outcome) -> Response {
+fn outcome_response(o: Outcome, change_id: Option<uuid::Uuid>) -> Response {
     match o {
-        Outcome::Done { message } => Response::Done { message, place: None, change_id: None },
+        Outcome::Done { message } => Response::Done { message, place: None, change_id },
         Outcome::Refused { message } => Response::Refused { message, place: None },
     }
 }
 
 fn submit_response(s: Submit) -> Response {
     match s {
-        Submit::Done(o) => outcome_response(o),
+        Submit::Done { outcome, change_id } => outcome_response(outcome, change_id),
         Submit::NeedsApproval { id, plan } => {
             Response::NeedsApproval {
                 id,
                 summary: plan.summary,
                 details: plan.details,
                 not_run: vec![],
-                approve_label: None,
+                approve_label: plan.approve_label,
                 place: None,
             }
         }
@@ -75,20 +75,51 @@ fn submit_response(s: Submit) -> Response {
     }
 }
 
+fn where_of(used: Used) -> Where {
+    match used {
+        Used::Local => Where::Device,
+        Used::Cloud => Where::Cloud,
+    }
+}
+
+/// Says where the work behind a reply ran.
+fn placed(resp: Response, at: Where) -> Response {
+    match resp {
+        Response::Done { message, change_id, .. } => Response::Done { message, place: Some(at), change_id },
+        Response::Refused { message, .. } => Response::Refused { message, place: Some(at) },
+        Response::NeedsApproval { id, summary, details, not_run, approve_label, .. } => {
+            Response::NeedsApproval { id, summary, details, not_run, approve_label, place: Some(at) }
+        }
+        other => other,
+    }
+}
+
 impl Service {
     pub async fn handle(&self, req: Request) -> Response {
+        self.handle_with(req, &|_| {}).await
+    }
+
+    /// Like [`handle`](Self::handle), and for `Ask { stream: true }` reports
+    /// progress through `progress` before the reply: `Working` with no place
+    /// as soon as work starts, then `Working` with the place of each model
+    /// request as it is made. Nothing else ever reports progress.
+    pub async fn handle_with(&self, req: Request, progress: &(dyn Fn(Response) + Send + Sync)) -> Response {
         match req {
-            Request::Ask { text, .. } => self.ask(&text).await,
+            Request::Ask { text, stream } => {
+                let silent = |_: Response| {};
+                self.ask(&text, if stream { progress } else { &silent }).await
+            }
             Request::Approve { id } => match self.executor.approve(id).await {
-                Ok(o) => outcome_response(o),
+                Ok((o, change_id)) => outcome_response(o, change_id),
                 Err(e) => Response::Error { message: e.to_string() },
             },
             Request::Decline { id } => {
                 self.executor.decline(id).await;
                 Response::Done { message: "Okay, I won't do that.".into(), place: None, change_id: None }
             }
-            Request::Undo { change_id: Some(_) } => Response::Error {
-                message: "This version of the assistant can't undo a specific change yet.".into(),
+            Request::Undo { change_id: Some(change_id) } => match self.executor.undo_change(change_id).await {
+                Ok(message) => Response::Done { message, place: None, change_id: None },
+                Err(e) => Response::Error { message: e.to_string() },
             },
             Request::Undo { change_id: None } => match self.executor.undo_last().await {
                 Ok(message) => Response::Done { message, place: None, change_id: None },
@@ -100,10 +131,10 @@ impl Service {
                     .into_iter()
                     .map(|h| HistoryItem {
                         at_unix: h.at.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
-                        summary: h.summary,
                         undoable: h.snapshot.is_some(),
-                        change_id: None,
-                        kind: None,
+                        change_id: h.undo_id(),
+                        kind: Some(h.kind),
+                        summary: h.summary,
                     })
                     .collect(),
             ),
@@ -163,22 +194,30 @@ impl Service {
         Response::Done { message: ok.into(), place: None, change_id: None }
     }
 
-    async fn ask(&self, text: &str) -> Response {
+    async fn ask(&self, text: &str, progress: &(dyn Fn(Response) + Send + Sync)) -> Response {
+        progress(Response::Working { place: None });
         let route = route(text, false);
         if let Route::Direct(call) = route {
-            return submit_response(self.executor.submit(call, false).await);
+            // Fixed patterns: no model, and the action runs on this device.
+            return placed(submit_response(self.executor.submit(call, false).await), Where::Device);
         }
         let msgs = [Msg::system(SYSTEM_PROMPT), Msg::user(text)];
         let tools = self.executor.tool_schemas();
-        let (reply, _used, notice) = match self.chooser.chat_routed(route, &msgs, &tools).await {
-            Ok(r) => r,
-            Err(e) => return Response::Error { message: e.to_string() },
-        };
+        let on_route = |used: Used| progress(Response::Working { place: Some(where_of(used)) });
+        let (reply, used, notice) =
+            match self.chooser.chat_routed_observed(route, &msgs, &tools, &on_route).await {
+                Ok(r) => r,
+                Err(e) => return Response::Error { message: e.to_string() },
+            };
+        // The model that answered decides the place: when the cloud chose
+        // actions that then ran here, the reply used both and says cloud.
+        let place = where_of(used);
         let prefix = notice.map(|n| format!("{n}\n")).unwrap_or_default();
-        match reply {
+        let resp = match reply {
             Reply::Text(t) => Response::Done { message: format!("{prefix}{t}"), place: None, change_id: None },
             Reply::ToolCalls(calls) => self.run_calls(calls, &prefix).await,
-        }
+        };
+        placed(resp, place)
     }
 
     /// Runs what the model asked for, stopping at the first thing that needs a yes.
@@ -192,21 +231,23 @@ impl Service {
         };
         let mut turn = Turn::default();
         let mut messages = Vec::new();
+        let mut change_ids = Vec::new();
         let mut rest = calls.into_iter();
         while let Some(call) = rest.next() {
             let reads = self.executor.reads_untrusted(&call.tool);
             match submit_response(self.executor.submit(call, turn.tainted).await) {
-                Response::Done { message, .. } => {
+                Response::Done { message, change_id, .. } => {
                     if reads {
                         turn.observe_untrusted();
                     }
                     messages.push(message);
+                    change_ids.extend(change_id);
                 }
                 Response::Refused { message, .. } => messages.push(message),
-                Response::NeedsApproval { id, summary, details, .. } => {
+                Response::NeedsApproval { id, summary, details, approve_label, .. } => {
                     let mut not_run: Vec<String> = rest.map(|c| c.tool).collect();
                     not_run.extend(over_cap);
-                    return Response::NeedsApproval { id, summary, details, not_run, approve_label: None, place: None };
+                    return Response::NeedsApproval { id, summary, details, not_run, approve_label, place: None };
                 }
                 Response::Error { message } => {
                     let tail = if over_cap.is_empty() {
@@ -226,6 +267,8 @@ impl Service {
                 over_cap.join(", ")
             ));
         }
-        Response::Done { message: format!("{prefix}{}", messages.join("\n")), place: None, change_id: None }
+        // One Undo button can only stand for one change.
+        let change_id = if change_ids.len() == 1 { change_ids.pop() } else { None };
+        Response::Done { message: format!("{prefix}{}", messages.join("\n")), place: None, change_id }
     }
 }

@@ -7,13 +7,15 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::ipc::ChangeKind;
 use crate::tier::{Policy, PolicyError, Tier};
 use crate::tool::{ActionPlan, Outcome, Registry, ToolCall};
 use crate::undo::{Snapshot, SnapshotKind, UndoStore};
 
 #[derive(Debug, Clone)]
 pub enum Submit {
-    Done(Outcome),
+    /// Ran straight away. `change_id` is set when the change can be put back.
+    Done { outcome: Outcome, change_id: Option<Uuid> },
     NeedsApproval { id: Uuid, plan: ActionPlan },
     Refused(String),
 }
@@ -34,6 +36,14 @@ pub enum ExecError {
     NothingToUndo,
     #[error("I couldn't put that back: {0}")]
     UndoFailed(String),
+    #[error("That was already put back.")]
+    AlreadyUndone,
+    #[error("That change can't be put back any more.")]
+    UnknownChange,
+    #[error("I'm already putting that back.")]
+    UndoInProgress,
+    #[error("That change can't be put back on its own, because newer system changes were made after it. Put those back first.")]
+    NewerSystemChanges,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +51,30 @@ pub struct HistoryEntry {
     pub at: SystemTime,
     pub summary: String,
     pub snapshot: Option<Snapshot>,
+    /// Names this change, so Undo can target it. Every recorded change has one;
+    /// entries rebuilt from disk get a fresh one at load.
+    pub change_id: Uuid,
+    pub kind: ChangeKind,
+}
+
+impl HistoryEntry {
+    /// The change id a client may use to put this back, if it can be.
+    pub fn undo_id(&self) -> Option<Uuid> {
+        self.snapshot.as_ref().map(|_| self.change_id)
+    }
+}
+
+/// What a change touched: its restore point says so when there is one;
+/// otherwise the action does (files moved by cleanup, settings, or else the system).
+fn change_kind(action: &str, snapshot: Option<&Snapshot>) -> ChangeKind {
+    match snapshot.map(|s| &s.kind) {
+        Some(SnapshotKind::Files { .. }) => ChangeKind::Files,
+        Some(SnapshotKind::Setting { .. }) => ChangeKind::Setting,
+        Some(SnapshotKind::System) => ChangeKind::System,
+        None if action == "storage.delete" => ChangeKind::Files,
+        None if action.starts_with("display.") || action.starts_with("audio.") => ChangeKind::Setting,
+        None => ChangeKind::System,
+    }
 }
 
 struct Pending {
@@ -92,7 +126,13 @@ impl Executor {
         let mut history = self.history.lock().unwrap();
         let mut loaded: Vec<HistoryEntry> = entries
             .into_iter()
-            .map(|(summary, at, snap)| HistoryEntry { at, summary, snapshot: Some(snap) })
+            .map(|(summary, at, snap)| HistoryEntry {
+                at,
+                summary,
+                kind: change_kind("", Some(&snap)),
+                snapshot: Some(snap),
+                change_id: Uuid::new_v4(),
+            })
             .collect();
         loaded.append(&mut history);
         loaded.sort_by_key(|h| h.at);
@@ -173,8 +213,8 @@ impl Executor {
         if tier == Tier::JustDoesIt {
             return match tool.apply(&plan, &call.args).await {
                 Ok(outcome) => {
-                    self.record(&plan, None);
-                    Submit::Done(outcome)
+                    let change_id = self.record(&plan, None);
+                    Submit::Done { outcome, change_id }
                 }
                 Err(e) => Submit::Refused(e.to_string()),
             };
@@ -193,7 +233,9 @@ impl Executor {
         Submit::NeedsApproval { id, plan }
     }
 
-    pub async fn approve(&self, id: Uuid) -> Result<Outcome, ExecError> {
+    /// Runs an approved request. Returns what happened and, when the change can
+    /// be put back, its change id.
+    pub async fn approve(&self, id: Uuid) -> Result<(Outcome, Option<Uuid>), ExecError> {
         // Remove first so a second approve can never run it again.
         let pending = self
             .pending
@@ -215,9 +257,9 @@ impl Executor {
                 .apply(&pending.plan, &pending.call.args)
                 .await
                 .map_err(|e| ExecError::Tool(e.to_string()))?;
-            self.record(&pending.plan, None);
+            let change_id = self.record(&pending.plan, None);
             self.mark_gone_snapshots();
-            return Ok(outcome);
+            return Ok((outcome, change_id));
         }
         let snapshot = self
             .undo
@@ -231,25 +273,28 @@ impl Executor {
             Ok(Outcome::Refused { message }) if matches!(snapshot.kind, SnapshotKind::System) => {
                 // A system snapshot rolls back everything since it was taken, so it
                 // is never applied on its own. Keep it for the user to decide.
-                self.record(&pending.plan, Some(snapshot));
-                Ok(Outcome::Refused {
-                    message: format!(
-                        "{message} This was only partly done. Running `pikko undo` can put things back the way they were."
-                    ),
-                })
+                let change_id = self.record(&pending.plan, Some(snapshot));
+                Ok((
+                    Outcome::Refused {
+                        message: format!(
+                            "{message} This was only partly done. Running `pikko undo` can put things back the way they were."
+                        ),
+                    },
+                    change_id,
+                ))
             }
             Ok(Outcome::Refused { message }) => {
                 // The tool changed its mind: nothing happened, so undo the snapshot work.
                 match self.undo.restore(&snapshot).await {
-                    Ok(()) => Ok(Outcome::Refused { message }),
+                    Ok(()) => Ok((Outcome::Refused { message }, None)),
                     Err(r) => Err(ExecError::Tool(format!(
                         "{message} I also couldn't put things back the way they were: {r}"
                     ))),
                 }
             }
             Ok(outcome) => {
-                self.record(&pending.plan, Some(snapshot));
-                Ok(outcome)
+                let change_id = self.record(&pending.plan, Some(snapshot));
+                Ok((outcome, change_id))
             }
             Err(e) => {
                 // Put things back as they were; the change didn't finish.
@@ -292,6 +337,54 @@ impl Executor {
             restoring.insert(snapshot.id.clone());
             (summary, snapshot)
         };
+        self.restore_claimed(summary, snapshot).await
+    }
+
+    /// Puts back exactly the change with this id, never another one. An id
+    /// that is unknown, already put back, or can't be used any more is refused
+    /// in plain words and nothing is changed.
+    pub async fn undo_change(&self, change_id: Uuid) -> Result<String, ExecError> {
+        let (summary, snapshot) = {
+            let history = self.history.lock().unwrap();
+            let undone = self.undone.lock().unwrap();
+            let unusable = self.unrecoverable.lock().unwrap();
+            let mut restoring = self.restoring.lock().unwrap();
+            let pos = history
+                .iter()
+                .position(|h| h.change_id == change_id)
+                .ok_or(ExecError::UnknownChange)?;
+            let entry = &history[pos];
+            let snapshot = entry.snapshot.as_ref().ok_or(ExecError::UnknownChange)?;
+            if undone.contains(&snapshot.id) {
+                return Err(ExecError::AlreadyUndone);
+            }
+            if restoring.contains(&snapshot.id) {
+                return Err(ExecError::UndoInProgress);
+            }
+            if unusable.contains(&snapshot.id) {
+                return Err(ExecError::UnknownChange);
+            }
+            // A system restore point rolls back everything made after it, so an
+            // older one is only used once the newer system changes are put back.
+            if matches!(snapshot.kind, SnapshotKind::System) {
+                let newer = history[pos + 1..].iter().filter_map(|h| h.snapshot.as_ref()).any(|s| {
+                    matches!(s.kind, SnapshotKind::System)
+                        && !undone.contains(&s.id)
+                        && !unusable.contains(&s.id)
+                });
+                if newer {
+                    return Err(ExecError::NewerSystemChanges);
+                }
+            }
+            restoring.insert(snapshot.id.clone());
+            (entry.summary.clone(), snapshot.clone())
+        };
+        self.restore_claimed(summary, snapshot).await
+    }
+
+    /// Restores a restore point already claimed in `restoring`, records how it
+    /// went, then lets go of the claim.
+    async fn restore_claimed(&self, summary: String, snapshot: Snapshot) -> Result<String, ExecError> {
         let result = self.undo.restore(&snapshot).await;
         // Record the outcome before letting go of the claim.
         let outcome = match result {
@@ -315,11 +408,17 @@ impl Executor {
         self.history.lock().unwrap().clone()
     }
 
-    fn record(&self, plan: &ActionPlan, snapshot: Option<Snapshot>) {
-        self.history.lock().unwrap().push(HistoryEntry {
+    /// Adds a change to the history. Returns its change id when it can be put back.
+    fn record(&self, plan: &ActionPlan, snapshot: Option<Snapshot>) -> Option<Uuid> {
+        let entry = HistoryEntry {
             at: SystemTime::now(),
             summary: plan.summary.clone(),
+            kind: change_kind(&plan.action, snapshot.as_ref()),
             snapshot,
-        });
+            change_id: Uuid::new_v4(),
+        };
+        let undo_id = entry.undo_id();
+        self.history.lock().unwrap().push(entry);
+        undo_id
     }
 }
