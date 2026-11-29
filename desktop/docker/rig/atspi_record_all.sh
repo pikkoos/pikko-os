@@ -15,6 +15,9 @@ mkdir -p "$OUT"
 TMP="$(mktemp -d /tmp/atspi-rec.XXXXXX)"
 trap 'rig_down; rm -rf "$TMP"' EXIT
 export GTK_A11Y=atspi
+# GitHub runners (Ubuntu 24.04 AppArmor) refuse bwrap inside the container, so
+# WebKit cannot start its sandbox. The page is our own file; recording only.
+export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 rig_up
 
 for page in mail login injection settings payment; do
