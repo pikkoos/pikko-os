@@ -1,7 +1,7 @@
 //! The bridge is a security boundary: these tests pin what web code may send.
 
 use std::any::TypeId;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
@@ -378,6 +378,11 @@ fn field_names(ts: &str) -> Vec<String> {
 /// Every TypeScript type a `Call` reaches: its own variants and every
 /// exported type they use (rects and so on), each by `TS::inline()`.
 fn call_and_dependencies_inline() -> Vec<(String, String)> {
+    inline_types_from::<Call>()
+}
+
+/// Every exported type `T` reaches (itself first), each by `TS::inline()`.
+fn inline_types_from<T: TS + 'static>() -> Vec<(String, String)> {
     struct Collect<'a> {
         cfg: &'a Config,
         seen: HashSet<TypeId>,
@@ -398,8 +403,48 @@ fn call_and_dependencies_inline() -> Vec<(String, String)> {
         seen: HashSet::new(),
         out: Vec::new(),
     };
-    c.visit::<Call>();
+    c.visit::<T>();
     c.out
+}
+
+/// The Rust type of every field reachable from `T`, at any depth (inside
+/// `Option`, `Vec`, nested structs), by name. A field the bridge overrides
+/// with `#[ts(type = "...")]` is not seen, so Call and Event use none.
+fn field_rust_types_from<T: TS + 'static>() -> Vec<&'static str> {
+    struct Collect {
+        seen: HashSet<TypeId>,
+        out: Vec<&'static str>,
+    }
+    impl TypeVisitor for Collect {
+        fn visit<T: TS + 'static + ?Sized>(&mut self) {
+            self.out.push(std::any::type_name::<T>());
+            if self.seen.insert(TypeId::of::<T>()) {
+                T::visit_dependencies(self);
+                T::visit_generics(self);
+            }
+        }
+    }
+    let mut c = Collect {
+        seen: HashSet::new(),
+        out: Vec::new(),
+    };
+    T::visit_dependencies(&mut c);
+    c.out
+}
+
+/// The float types (f32, f64) reachable from `T`'s fields, each named once.
+fn floats_from<T: TS + 'static>() -> BTreeSet<&'static str> {
+    field_rust_types_from::<T>()
+        .into_iter()
+        .filter(|t| matches!(*t, "f32" | "f64"))
+        .collect()
+}
+
+/// Whether TypeScript text uses `bigint` (as a word), which ts-rs writes
+/// for u64/i64/u128/i128 and which JSON.stringify cannot send.
+fn mentions_bigint(ts: &str) -> bool {
+    ts.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|w| w == "bigint")
 }
 
 fn forbidden(name: &str) -> bool {
@@ -507,6 +552,96 @@ fn the_field_scanner_catches_a_path() {
     assert!(names.contains(&"path".to_owned()), "{names:?}");
     assert!(names.iter().any(|n| forbidden(n)));
     assert!(forbidden("open_url") && forbidden("Command") && !forbidden("text"));
+}
+
+/// Browsers send 10.0 as 10, so a float in a call would decode one way
+/// and re-serialize another; calls take integers only.
+#[test]
+fn no_call_takes_a_float() {
+    let types = field_rust_types_from::<Call>();
+    assert!(
+        types.contains(&"u32") && types.contains(&"i32"),
+        "{types:?}"
+    );
+    let floats = floats_from::<Call>();
+    assert!(floats.is_empty(), "Call reaches float fields: {floats:?}");
+}
+
+/// Host-to-UI floats are fine (JSON.parse keeps 1.25), but each one is
+/// deliberate: today only `A11y.text_scale`, which the brief defines as f32.
+#[test]
+fn events_have_only_the_briefed_float() {
+    assert!(floats_from::<AgentCard>().is_empty());
+    assert!(floats_from::<IndicatorView>().is_empty());
+    assert_eq!(
+        floats_from::<Event>(),
+        BTreeSet::from(["f32"]),
+        "update this test when adding a float to Event"
+    );
+}
+
+#[test]
+fn the_float_scanner_catches_a_nested_float() {
+    #[derive(TS)]
+    #[allow(dead_code)]
+    struct Inner {
+        ratio: Option<f64>,
+    }
+    #[derive(TS)]
+    #[allow(dead_code)]
+    struct Bad {
+        n: u32,
+        inner: Vec<Inner>,
+        scale: Option<f32>,
+    }
+    #[derive(TS)]
+    #[allow(dead_code)]
+    struct Good {
+        n: u32,
+        list: Vec<Option<i32>>,
+    }
+    assert_eq!(floats_from::<Bad>(), BTreeSet::from(["f32", "f64"]));
+    assert!(floats_from::<Good>().is_empty());
+}
+
+/// JSON.stringify throws on a bigint, and the host can't send one to
+/// JSON.parse either: no type crossing the bridge may use it.
+#[test]
+fn no_bridge_type_uses_bigint() {
+    let mut all = inline_types_from::<Envelope>();
+    all.extend(inline_types_from::<Event>());
+    all.extend(inline_types_from::<Reply>());
+    all.extend(inline_types_from::<BridgeError>());
+    let names: Vec<&str> = all.iter().map(|(n, _)| n.as_str()).collect();
+    for expected in ["Call", "Rect", "AgentCard", "IndicatorView", "Reply"] {
+        assert!(names.contains(&expected), "{names:?}");
+    }
+    for (ty, inline) in &all {
+        assert!(!mentions_bigint(inline), "{ty} uses bigint: {inline}");
+    }
+    // And the committed files, which are what the UI actually imports.
+    for (name, text) in read_dir_files(&committed_gen_dir()) {
+        assert!(
+            !mentions_bigint(&text),
+            "desktop/ui/src/gen/{name} uses bigint"
+        );
+    }
+}
+
+#[test]
+fn the_bigint_scanner_catches_a_u64() {
+    #[derive(TS)]
+    #[allow(dead_code)]
+    struct Bad {
+        id: u64,
+        ok: u32,
+    }
+    let inline = Bad::inline(&Config::new());
+    assert!(mentions_bigint(&inline), "{inline}");
+    assert!(!mentions_bigint(
+        "{ id: number, bigints: string, my_bigint: number }"
+    ));
+    assert!(mentions_bigint("Array<bigint> | null"));
 }
 
 // ------------------------------------------------------- events, replies
