@@ -148,7 +148,8 @@ fn handle(_surface: Surface, call: Call, window: Option<gtk4::Window>) -> Result
             w.close();
             Ok(json!(true))
         }
-        // The assistant's calls arrive with the agentd client (Task 9).
+        // The agentd client is pikko_shell_core::agent (Task 9); the dock wires
+        // these calls to it (Task 13).
         Call::AgentAsk { .. }
         | Call::AgentApprove { .. }
         | Call::AgentDecline { .. }

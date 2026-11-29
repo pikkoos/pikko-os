@@ -19,5 +19,8 @@ mod surface;
 
 pub use call::{Call, Envelope, Rect};
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
-pub use event::{AgentCard, DEFAULT_APPROVE_LABEL, Event, IndicatorView, Reply, WhereTs};
+pub use event::{
+    AgentCard, DEFAULT_APPROVE_LABEL, Event, IndicatorKind, IndicatorView, Reply, TextScale,
+    WhereTs,
+};
 pub use surface::{Namespace, Surface, allowed};

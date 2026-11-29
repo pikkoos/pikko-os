@@ -36,12 +36,110 @@ impl Reply {
     }
 }
 
-/// The AI indicator as agentd last reported it (kind for the colour, label as shown).
+/// Which AI indicator state to draw. The UI switches on it exhaustively
+/// for the colour; the label always comes with it (see [`IndicatorView`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum IndicatorKind {
+    /// Dim sky.
+    Device,
+    /// Half sky, half coral.
+    DeviceAndCloud,
+    /// Pulsing sky.
+    WorkingDevice,
+    /// Pulsing coral (held 3 s after it ends).
+    UsingCloud,
+    /// Grey, before agentd names the route.
+    Thinking,
+    /// Hollow: agentd is down or too old.
+    Off,
+}
+
+impl IndicatorKind {
+    /// The exact words shown (and read out) for this state.
+    pub fn label(&self) -> &'static str {
+        match self {
+            IndicatorKind::Device => "AI on device",
+            IndicatorKind::DeviceAndCloud => "AI: device + cloud",
+            IndicatorKind::WorkingDevice => "Working on this device",
+            IndicatorKind::UsingCloud => "Using the cloud",
+            IndicatorKind::Thinking => "Thinking…",
+            IndicatorKind::Off => "Assistant off",
+        }
+    }
+
+    /// This state as the `Indicator` event carries it.
+    pub fn view(&self) -> IndicatorView {
+        IndicatorView::of(*self)
+    }
+}
+
+/// The AI indicator as agentd last reported it (kind for the colour, label as
+/// shown). Built only from a kind, so the label always matches it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../ui/src/gen/")]
 pub struct IndicatorView {
-    pub kind: String,
-    pub label: String,
+    kind: IndicatorKind,
+    label: String,
+}
+
+impl IndicatorView {
+    pub fn of(kind: IndicatorKind) -> Self {
+        IndicatorView {
+            kind,
+            label: kind.label().to_owned(),
+        }
+    }
+
+    pub fn kind(&self) -> IndicatorKind {
+        self.kind
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+}
+
+impl From<IndicatorKind> for IndicatorView {
+    fn from(kind: IndicatorKind) -> Self {
+        IndicatorView::of(kind)
+    }
+}
+
+/// The text scale sent to surfaces: always a number from 0.5 to 3.0 (GNOME's
+/// `text-scaling-factor` range). NaN becomes 1.0; JSON can't carry NaN, and
+/// serde_json would send `null`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(from = "f32", into = "f32")]
+pub struct TextScale(f32);
+
+impl TextScale {
+    pub const MIN: f32 = 0.5;
+    pub const MAX: f32 = 3.0;
+
+    pub fn new(scale: f64) -> Self {
+        if scale.is_nan() {
+            return TextScale(1.0);
+        }
+        TextScale(scale.clamp(f64::from(Self::MIN), f64::from(Self::MAX)) as f32)
+    }
+
+    pub fn get(&self) -> f32 {
+        self.0
+    }
+}
+
+impl From<f32> for TextScale {
+    fn from(scale: f32) -> Self {
+        TextScale::new(f64::from(scale))
+    }
+}
+
+impl From<TextScale> for f32 {
+    fn from(scale: TextScale) -> Self {
+        scale.0
+    }
 }
 
 /// The button text on an approval card when agentd gives none.
@@ -127,6 +225,7 @@ pub enum Event {
     A11y {
         high_contrast: bool,
         reduce_motion: bool,
-        text_scale: f32,
+        #[ts(inline)]
+        text_scale: TextScale,
     },
 }

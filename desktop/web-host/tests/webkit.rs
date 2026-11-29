@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use futures_util::FutureExt;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
-use pikko_bridge::{AgentCard, Event, IndicatorView, Surface};
+use pikko_bridge::{AgentCard, Event, IndicatorKind, IndicatorView, Surface, TextScale};
 use pikko_web_host::scheme::{self, Asset, CSP};
 use pikko_web_host::view::{self, Handler, ShellViews};
 use pikko_web_host::{layer, stats};
@@ -493,10 +493,7 @@ fn main() {
     // --- events: arguments as data; nulls, booleans and numbers intact ----
     let events = [
         Event::Indicator {
-            state: IndicatorView {
-                kind: "device".into(),
-                label: "AI on device".into(),
-            },
+            state: IndicatorView::of(IndicatorKind::Device),
         },
         Event::AgentCard(AgentCard::Working { place: None }),
         Event::AgentCard(AgentCard::Done {
@@ -507,7 +504,7 @@ fn main() {
         Event::A11y {
             high_contrast: true,
             reduce_motion: false,
-            text_scale: 1.25,
+            text_scale: TextScale::new(1.25),
         },
     ];
     for ev in &events {

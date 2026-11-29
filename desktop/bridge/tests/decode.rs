@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AgentCard, BridgeError, Call, DEFAULT_APPROVE_LABEL, Envelope, Event, IndicatorView,
-    MAX_MESSAGE_BYTES, Namespace, Rect, Reply, Surface, allowed, decode,
+    AgentCard, BridgeError, Call, DEFAULT_APPROVE_LABEL, Envelope, Event, IndicatorKind,
+    IndicatorView, MAX_MESSAGE_BYTES, Namespace, Rect, Reply, Surface, TextScale, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -660,10 +660,7 @@ fn events_have_the_documented_shape() {
             "change_id":"00000000-0000-0000-0000-000000000000"}})
     );
     let ind = Event::Indicator {
-        state: IndicatorView {
-            kind: "device".into(),
-            label: "AI on device".into(),
-        },
+        state: IndicatorView::of(IndicatorKind::Device),
     };
     assert_eq!(
         serde_json::to_value(&ind).unwrap(),
@@ -672,7 +669,7 @@ fn events_have_the_documented_shape() {
     let a11y = Event::A11y {
         high_contrast: true,
         reduce_motion: false,
-        text_scale: 1.25,
+        text_scale: TextScale::new(1.25),
     };
     assert_eq!(
         serde_json::to_value(&a11y).unwrap(),
@@ -682,6 +679,65 @@ fn events_have_the_documented_shape() {
     assert_eq!(
         serde_json::to_value(&off).unwrap(),
         serde_json::json!({"event":"agent_card","data":{"kind":"assistant_too_old"}})
+    );
+}
+
+/// The UI switches on the indicator's kind exhaustively, so it is a closed
+/// set of strings, each with its exact label.
+#[test]
+fn indicator_kind_is_a_closed_set_with_exact_labels() {
+    use IndicatorKind::*;
+    let all = [
+        (Device, "device", "AI on device"),
+        (DeviceAndCloud, "device_and_cloud", "AI: device + cloud"),
+        (WorkingDevice, "working_device", "Working on this device"),
+        (UsingCloud, "using_cloud", "Using the cloud"),
+        (Thinking, "thinking", "Thinking…"),
+        (Off, "off", "Assistant off"),
+    ];
+    let ts = IndicatorKind::inline(&Config::new());
+    let mut ts_names: Vec<&str> = ts.split(" | ").map(|s| s.trim_matches('"')).collect();
+    ts_names.sort_unstable();
+    let mut wire: Vec<&str> = all.iter().map(|(_, w, _)| *w).collect();
+    wire.sort_unstable();
+    assert_eq!(ts_names, wire, "TypeScript sees exactly the six kinds");
+    for (kind, wire, label) in all {
+        assert_eq!(kind.label(), label);
+        let view = IndicatorView::of(kind);
+        assert_eq!((view.kind(), view.label()), (kind, label));
+        assert_eq!(
+            serde_json::to_value(&view).unwrap(),
+            serde_json::json!({"kind": wire, "label": label})
+        );
+    }
+    assert!(
+        IndicatorView::inline(&Config::new()).contains("kind: IndicatorKind"),
+        "{}",
+        IndicatorView::inline(&Config::new())
+    );
+}
+
+/// JSON has no NaN (serde_json writes null), and a huge scale would break
+/// every surface: the host clamps before sending.
+#[test]
+fn text_scale_is_clamped_and_never_nan() {
+    assert_eq!(TextScale::new(1.25).get(), 1.25);
+    assert_eq!(TextScale::new(f64::NAN).get(), 1.0);
+    assert_eq!(TextScale::new(f64::INFINITY).get(), 3.0);
+    assert_eq!(TextScale::new(f64::NEG_INFINITY).get(), 0.5);
+    assert_eq!(TextScale::new(40.0).get(), 3.0);
+    assert_eq!(TextScale::new(0.0).get(), 0.5);
+    assert_eq!(TextScale::new(-2.0).get(), 0.5);
+    let read: TextScale = serde_json::from_str("9.5").unwrap();
+    assert_eq!(read.get(), 3.0);
+    assert_eq!(
+        serde_json::to_string(&TextScale::new(f64::NAN)).unwrap(),
+        "1.0"
+    );
+    assert!(
+        Event::inline(&Config::new()).contains("text_scale: number"),
+        "{}",
+        Event::inline(&Config::new())
     );
 }
 
