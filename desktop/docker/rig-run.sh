@@ -8,7 +8,10 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-IMAGE="pikko-rig"
+# RIG_IMAGE and RIG_VOLUME_PREFIX let parallel work use its own image and
+# build volumes (e.g. RIG_IMAGE=pikko-rig-sp3 RIG_VOLUME_PREFIX=pikko-rig-sp3).
+IMAGE="${RIG_IMAGE:-pikko-rig}"
+VOLP="${RIG_VOLUME_PREFIX:-pikko-rig}"
 DOCKERFILE="$HERE/rig.Dockerfile"
 
 if [ "$#" -eq 0 ]; then
@@ -55,9 +58,9 @@ exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} \
   --security-opt no-new-privileges \
   --shm-size=512m \
   -v "$REPO:/src" \
-  -v pikko-rig-desktop-target:/src/desktop/target \
-  -v pikko-rig-core-target:/src/core/target \
-  -v pikko-rig-cargo-registry:/usr/local/cargo/registry \
+  -v "$VOLP-desktop-target":/src/desktop/target \
+  -v "$VOLP-core-target":/src/core/target \
+  -v "$VOLP-cargo-registry":/usr/local/cargo/registry \
   -w /src \
   "$IMAGE" bash -c '
     for d in /src/desktop/target /src/core/target /usr/local/cargo/registry; do
