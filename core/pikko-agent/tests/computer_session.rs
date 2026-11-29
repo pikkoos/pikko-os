@@ -920,7 +920,7 @@ fn start_question_ends_the_goal_sentence_cleanly() {
     assert_eq!(preview("Turn on Bluetooth."), format!("Turn on Bluetooth. {note}"));
     assert_eq!(preview("Can you do it?"), format!("Can you do it? {note}"));
     assert_eq!(preview("Do it now!  "), format!("Do it now! {note}"));
-    assert_eq!(preview("   "), note);
+    assert_eq!(preview("   "), "I'll do what you asked.");
 }
 
 // ------------------------------------------------ session loop fixes (task 2)
@@ -1121,7 +1121,7 @@ fn preview_punctuation_when_goal_ends_with_question_or_bang_or_is_empty() {
         assert!(!p.contains(".."), "{p}");
         assert!(!p.starts_with(['.', ' ']), "{p}");
     }
-    assert!(preview("").starts_with("I'll "), "an empty goal reads as a sentence: {}", preview(""));
+    assert_eq!(preview(""), "I'll do what you asked.");
 }
 
 #[tokio::test]

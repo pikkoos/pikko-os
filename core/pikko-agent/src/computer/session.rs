@@ -596,6 +596,7 @@ const MOVED: &str = "What I meant to click moved, so I looked again.";
 const CANT_HIDE: &str = "I couldn't hide private parts of the screen, so I stopped.";
 const START_NOTE: &str =
     "I'll look at your screen, then work towards this step by step. You can stop me any time.";
+const EMPTY_GOAL_NOTE: &str = "I'll do what you asked.";
 const UNKNOWN_FIELD: &str = "I can't tell where this will be typed.";
 static DROP_DELETES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:trash|bin)\b").expect("fixed pattern"));
@@ -641,7 +642,7 @@ fn judge_spot(at: Point, el: Option<&Element>, screens: &[Rect], never_show: &Ne
 fn start_preview(goal: &str) -> String {
     let goal = goal.trim();
     if goal.is_empty() {
-        START_NOTE.to_string()
+        EMPTY_GOAL_NOTE.to_string()
     } else if goal.ends_with(['.', '?', '!']) {
         format!("{goal} {START_NOTE}")
     } else {
