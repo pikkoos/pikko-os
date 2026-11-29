@@ -14,8 +14,7 @@
 use std::time::{Duration, Instant};
 
 use pikko_agent::computer::{HelperError, Rect};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
-use zbus::{Connection, Message};
+use zbus::{Connection, Message, OwnedObjectPath, OwnedVariant};
 
 use super::{AtspiApp, AtspiRead, NodeRef, Raw};
 
@@ -100,7 +99,7 @@ async fn call(
     path: &str,
     iface: &str,
     member: &str,
-    body: &(impl serde_like::Body),
+    body: &impl serde_like::Body,
 ) -> Result<Message, Miss> {
     match tokio::time::timeout(CALL_TIMEOUT, body.send(conn, bus, path, iface, member)).await {
         Err(_) => Err(Miss::Timeout),
@@ -144,7 +143,7 @@ mod serde_like {
 
 async fn property_string(conn: &Connection, n: &NodeRef, iface: &str, name: &str) -> Result<String, Miss> {
     let m = call(conn, &n.bus, &n.path, IFACE_PROPERTIES, "Get", &(iface, name)).await?;
-    let v: OwnedValue = m.body().deserialize().map_err(|_| Miss::Error)?;
+    let v: OwnedVariant = m.body().deserialize().map_err(|_| Miss::Error)?;
     String::try_from(v).map_err(|_| Miss::Error)
 }
 
@@ -238,7 +237,7 @@ impl AtspiRead for ZbusAtspi {
                 let m = call(&conn, &n.bus, &n.path, IFACE_PROPERTIES, "Get", &(IFACE_TEXT, "CaretOffset"))
                     .await
                     .map_err(|_| "caret position not known".to_string())?;
-                let v: OwnedValue = m.body().deserialize().map_err(|_| "caret position not known".to_string())?;
+                let v: OwnedVariant = m.body().deserialize().map_err(|_| "caret position not known".to_string())?;
                 i32::try_from(v).map_err(|_| "caret position not known".to_string())?
             };
             let chars = i32::try_from(text.chars().count()).map_err(|_| "text too long".to_string())?;

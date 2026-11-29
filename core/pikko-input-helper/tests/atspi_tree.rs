@@ -381,7 +381,8 @@ fn zbus_reader_matches_recorded_shape() {
 
     let mut recorded = FixtureAtspi::from_json(&fixture("practice-login.json")).unwrap();
     let mut want = Vec::new();
-    shape(&mut recorded, &recorded_root(&recorded), &mut want);
+    let root = recorded_root(&recorded);
+    shape(&mut recorded, &root, &mut want);
     assert_eq!(live, want);
 }
 
