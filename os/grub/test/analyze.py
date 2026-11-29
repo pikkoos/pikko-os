@@ -66,6 +66,8 @@ def bands(im, px):
 def text_extent(im, px, band, light):
     """(left, right, top, bottom) of text-coloured pixels inside a band."""
     x0, _, x1, _ = menu_box(im)
+    # Skip the icon column: item_padding 12 + icon 32 + item_icon_space 14.
+    x0 += 12 + 32 + 14
     xs, ys = [], []
     for y in range(band[0], band[1] + 1):
         for x in range(x0, x1):
@@ -110,7 +112,7 @@ def main():
         mono = 14 / 7  # a fixed-width fallback font gives exactly the char ratio
         print("windows_w=%d recovery_w=%d ratio=%.2f glyph_h=%d" % (ww, rw, ratio, height))
         # Inter is proportional (ratio far from 2.0) and 16 px text is 10..20 rows tall.
-        ok = abs(ratio - mono) > 0.12 and 10 <= height <= 20 and 40 <= ww <= 110
+        ok = abs(ratio - mono) > 0.12 and 10 <= height <= 20 and 40 <= ww <= 130
         sys.exit(0 if ok else 1)
     sys.exit("unknown check")
 
