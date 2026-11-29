@@ -26,6 +26,30 @@ pub mod toplevel_info {
     }
 }
 
+/// `pikko_input_activity_v1`: when a person last used a physical device
+/// (never the virtual keyboard or pointer). Served by pikko-labwc on the
+/// trusted socket only.
+pub mod input_activity {
+    /// Client side of the protocol.
+    pub mod client {
+        use wayland_client;
+        #[allow(unused_imports)]
+        use wayland_client::protocol::*;
+
+        pub mod __interfaces {
+            use wayland_client::backend as wayland_backend;
+            wayland_scanner::generate_interfaces!(
+                "../../os/pikko-labwc/protocols/pikko-input-activity-v1.xml"
+            );
+        }
+        use self::__interfaces::*;
+
+        wayland_scanner::generate_client_code!(
+            "../../os/pikko-labwc/protocols/pikko-input-activity-v1.xml"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::toplevel_info::client::pikko_toplevel_info_v1::Event;
@@ -75,5 +99,32 @@ mod tests {
                 "id", "app_id", "title", "geometry", "pid", "stacking", "state", "done", "closed"
             ]
         );
+    }
+
+    /// An exhaustive match again: adding or removing an event breaks the build here.
+    #[test]
+    fn activity_events_are_the_ones_the_compositor_sends() {
+        use super::input_activity::client::pikko_input_activity_v1::Event as A;
+        let all = [
+            A::Last {
+                time_hi: 0,
+                time_lo: 0,
+                now_hi: 0,
+                now_lo: 0,
+            },
+            A::HardwareInput {
+                kind: 1,
+                time_hi: 0,
+                time_lo: 0,
+            },
+        ];
+        let names: Vec<&str> = all
+            .iter()
+            .map(|e| match e {
+                A::Last { .. } => "last",
+                A::HardwareInput { .. } => "hardware_input",
+            })
+            .collect();
+        assert_eq!(names, ["last", "hardware_input"]);
     }
 }
