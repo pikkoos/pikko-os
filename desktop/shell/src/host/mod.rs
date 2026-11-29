@@ -48,13 +48,12 @@ impl Host {
         })
     }
 
-    /// Opens `pikko://shell/<dir>/<query>` for `surface` on a new layer
+    /// Opens `pikko://shell/<dir>/<query>` (the surface's own folder) on a new layer
     /// window of `size`. The window is shown once the page has loaded and is
     /// forgotten when it closes.
     pub fn open_web(
         self: &Rc<Self>,
         surface: Surface,
-        dir: &str,
         spec: &LayerSpec,
         size: (i32, i32),
         query: &str,
@@ -78,7 +77,7 @@ impl Host {
             window: window.clone(),
             view: Some(view.clone()),
         });
-        view.load_uri(&format!("{}{dir}/{query}", scheme::SHELL_PREFIX));
+        view.load_uri(&format!("{}{query}", scheme::surface_prefix(surface)));
         window
     }
 

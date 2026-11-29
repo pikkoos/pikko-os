@@ -23,6 +23,8 @@ use gtk4::prelude::*;
 pub const APP_ID: &str = "org.pikkoos.Shell";
 
 fn main() -> glib::ExitCode {
+    // SAFETY: first thing in main, before GTK, WebKit or any other thread.
+    unsafe { pikko_web_host::view::scrub_inspector_env() };
     let app = gtk4::Application::builder().application_id(APP_ID).build();
     let host: Rc<OnceCell<Rc<host::Host>>> = Rc::new(OnceCell::new());
 

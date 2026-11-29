@@ -68,6 +68,22 @@ fn js(view: &webkit6::WebView, body: &str, arg: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// Like [`js`], but fails instead of hanging if the page is blocked (a modal
+/// dialog would block it).
+fn js_within(view: &webkit6::WebView, secs: u64, body: &str) -> Value {
+    let fut = view.call_async_javascript_function_future(body, None, None, None);
+    let v = glib::MainContext::default()
+        .block_on(glib::future_with_timeout(Duration::from_secs(secs), fut))
+        .unwrap_or_else(|_| panic!("{body}: the page was blocked for {secs} s"))
+        .unwrap_or_else(|e| panic!("{body}: {e}"));
+    serde_json::from_str(&v.to_json(0).map(|s| s.to_string()).unwrap_or_default())
+        .unwrap_or(Value::Null)
+}
+
+fn toplevels() -> u32 {
+    gtk4::Window::toplevels().n_items()
+}
+
 fn post(view: &webkit6::WebView, message: &str) -> Value {
     js(
         view,
@@ -115,6 +131,26 @@ fn main() {
         eprintln!("webkit test: no WAYLAND_DISPLAY; run it inside the rig after rig_up");
         std::process::exit(1);
     }
+    // --- no inspector server from the environment (release rule) -------
+    // SAFETY: single-threaded here, before GTK or WebKit start.
+    unsafe {
+        std::env::set_var("WEBKIT_INSPECTOR_SERVER", "127.0.0.1:9222");
+        std::env::set_var("WEBKIT_INSPECTOR_HTTP_SERVER", "127.0.0.1:9223");
+        view::scrub_inspector_env();
+    }
+    let kept = cfg!(feature = "test-hooks");
+    assert_eq!(std::env::var_os("WEBKIT_INSPECTOR_SERVER").is_some(), kept);
+    assert_eq!(
+        std::env::var_os("WEBKIT_INSPECTOR_HTTP_SERVER").is_some(),
+        kept
+    );
+    // SAFETY: as above.
+    unsafe {
+        std::env::remove_var("WEBKIT_INSPECTOR_SERVER");
+        std::env::remove_var("WEBKIT_INSPECTOR_HTTP_SERVER");
+    }
+    println!("ok inspector env");
+
     gtk4::init().expect("gtk init");
 
     let mut views = ShellViews::new();
@@ -178,8 +214,7 @@ fn main() {
     assert_eq!(csp(&view_a).as_deref(), Some(VIOLATION));
     for uri in [
         "pikko://shell/testpage/missing.js",
-        "pikko://shell/nosuch/index.html",
-        "pikko://shell/testpage/%2e%2e/%2e%2e/%2e%2e/etc/passwd",
+        "pikko://shell/testpage/%2e%2e/testpage/missing.js",
     ] {
         load(&view_a, uri);
         assert_eq!(status(&view_a), 404, "{uri}");
@@ -190,6 +225,12 @@ fn main() {
         "no traversal reaches the dynamic callback: {:?}",
         dynamic_hits.borrow()
     );
+    // Another surface's folder is served to that surface's own view only.
+    let view_d = views.create(Surface::Dock);
+    let _win_d = window_with(&view_d);
+    load(&view_d, "pikko://shell/dock/index.html");
+    assert_eq!(status(&view_d), 404, "no dock assets in this test");
+    assert_eq!(csp(&view_d).as_deref(), Some(VIOLATION));
     println!("ok scheme");
 
     // --- navigation policy ---------------------------------------------
@@ -258,7 +299,125 @@ fn main() {
         Some("pikko://shell/testpage/index.html"),
         "the view stays on its page"
     );
+    // Navigation stays inside the view's own surface folder.
+    let refused = stats::snapshot().refused_loads.len();
+    view_a.load_uri("pikko://shell/dock/index.html");
+    wait_until("refused other-surface load", 10, || {
+        stats::snapshot().refused_loads.len() > refused
+    });
+    js(
+        &view_a,
+        "location.href = 'pikko://shell/control/'; return 1;",
+        "",
+    );
+    wait_until("refused other-surface navigation from the page", 10, || {
+        stats::snapshot().refused_loads.len() > refused + 1
+    });
+    // A climb out of the folder is normalised by WebKit, then refused.
+    view_a.load_uri("pikko://shell/testpage/%2e%2e/%2e%2e/%2e%2e/etc/passwd");
+    wait_until("refused climb out of the folder", 10, || {
+        stats::snapshot().refused_loads.len() > refused + 2
+    });
+    let log = stats::snapshot().refused_loads;
+    assert_eq!(
+        log[log.len() - 3..],
+        [
+            "pikko://shell/dock/index.html",
+            "pikko://shell/control/",
+            "pikko://shell/etc/passwd"
+        ]
+    );
+    assert_eq!(
+        view_a.uri().as_deref(),
+        Some("pikko://shell/testpage/index.html")
+    );
     println!("ok policy");
+
+    // --- no downloads ------------------------------------------------------
+    let started = Rc::new(Cell::new(0u32));
+    let finished = Rc::new(Cell::new(false));
+    let (st, fi) = (started.clone(), finished.clone());
+    views
+        .network_session()
+        .connect_download_started(move |_, dl| {
+            st.set(st.get() + 1);
+            let fi = fi.clone();
+            dl.connect_finished(move |d| {
+                // A cancelled download also emits finished, after failed; only a
+                // completed one has a destination.
+                if d.destination().is_some() {
+                    fi.set(true);
+                }
+            });
+        });
+    js(
+        &view_a,
+        "const a = document.createElement('a'); a.href = 'index.js'; a.download = 'x.js';
+         document.body.append(a); a.click(); return 1;",
+        "",
+    );
+    wait_until("the download is refused", 10, || {
+        stats::snapshot()
+            .refused_loads
+            .last()
+            .is_some_and(|u| u == "download pikko://shell/testpage/index.js")
+    });
+    // WebKit can't download pikko:// at all ("The URL can't be shown"), and
+    // every other scheme is refused before a page gets that far, so the
+    // cancel itself is checked on a download WebKit would complete: a data:
+    // URI asked for directly on the session.
+    views
+        .network_session()
+        .download_uri("data:text/plain,hello");
+    wait_until("the data: download is refused", 10, || {
+        stats::snapshot()
+            .refused_loads
+            .last()
+            .is_some_and(|u| u == "download data:text/plain,hello")
+    });
+    let spin = Instant::now() + Duration::from_secs(2);
+    wait_until("two seconds", 5, || Instant::now() > spin);
+    assert_eq!(started.get(), 2, "WebKit started two downloads");
+    assert!(!finished.get(), "and neither completed");
+    println!("ok downloads");
+
+    // --- no browser UI: dialogs, print, fullscreen, file chooser -----------
+    let windows = toplevels();
+    let r = js_within(
+        &view_a,
+        5,
+        "alert('x'); const c = confirm('y'); const p = prompt('z', 'default');
+         return [c, p];",
+    );
+    assert_eq!(
+        r,
+        json!([false, null]),
+        "dialogs answer at once, as cancelled"
+    );
+    js_within(&view_a, 5, "window.print(); return 1;");
+    let r = js_within(
+        &view_a,
+        5,
+        "try { await document.documentElement.requestFullscreen(); return 'full'; }
+         catch (e) { return document.fullscreenElement === null ? 'refused' : 'odd'; }",
+    );
+    assert_eq!(r, json!("refused"));
+    js_within(
+        &view_a,
+        5,
+        "const i = document.createElement('input'); i.type = 'file';
+         document.body.append(i); i.click(); return 1;",
+    );
+    let spin = Instant::now() + Duration::from_millis(500);
+    wait_until("half a second", 5, || Instant::now() > spin);
+    assert_eq!(
+        toplevels(),
+        windows,
+        "no dialog, print or chooser window opened"
+    );
+    let s = WebViewExt::settings(&view_a).expect("settings");
+    assert!(!s.enables_fullscreen(), "fullscreen off");
+    println!("ok browser ui");
 
     // --- bridge ----------------------------------------------------------
     let seen = Rc::new(RefCell::new(Vec::new()));

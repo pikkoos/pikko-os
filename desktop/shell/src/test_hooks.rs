@@ -91,7 +91,7 @@ fn open_test_page(host: &Rc<Host>) {
         monitor: None,
         namespace: "pikko-testpage",
     };
-    host.open_web(Surface::TestPage, "testpage", &spec, (480, 320), &query);
+    host.open_web(Surface::TestPage, &spec, (480, 320), &query);
 }
 
 /// Runs an envelope through the same decode + permission + handler path as

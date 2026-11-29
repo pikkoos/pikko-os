@@ -9,6 +9,7 @@
 use std::rc::Rc;
 
 use gtk4::{gio, glib};
+use pikko_bridge::Surface;
 use webkit6::soup;
 
 /// The scheme's name.
@@ -18,6 +19,29 @@ pub const SHELL_PREFIX: &str = "pikko://shell/";
 /// The policy every response carries: everything from `pikko:` only, and no
 /// fetch, XHR, WebSocket or EventSource at all.
 pub const CSP: &str = "default-src pikko:; connect-src 'none'";
+
+/// The folder a surface's UI lives in: its page is
+/// `pikko://shell/<dir>/index.html`, built from `desktop/ui/src/surfaces/<dir>/`.
+pub fn surface_dir(s: Surface) -> &'static str {
+    match s {
+        Surface::MenuBar => "menubar",
+        Surface::Dock => "dock",
+        Surface::ControlCentre => "control",
+        Surface::NotificationHistory => "notifications",
+        Surface::Banners => "banners",
+        Surface::Osd => "osd",
+        Surface::CommandBar => "cmdbar",
+        Surface::BinWindow => "bin",
+        Surface::Dialog => "dialog",
+        Surface::WallpaperPicker => "wallpaper",
+        Surface::TestPage => "testpage",
+    }
+}
+
+/// `pikko://shell/<dir>/`: the only place `s`'s view may navigate.
+pub fn surface_prefix(s: Surface) -> String {
+    format!("{SHELL_PREFIX}{}/", surface_dir(s))
+}
 
 /// `(key, bytes, mime)`, key `<surface>/<path>` (e.g. `dock/index.js`).
 pub type Asset = (&'static str, &'static [u8], &'static str);
@@ -148,6 +172,33 @@ mod tests {
         ] {
             assert_eq!(asset_key(uri), None, "{uri}");
         }
+    }
+
+    #[test]
+    fn every_surface_has_its_own_plain_folder() {
+        let all = [
+            Surface::MenuBar,
+            Surface::Dock,
+            Surface::ControlCentre,
+            Surface::NotificationHistory,
+            Surface::Banners,
+            Surface::Osd,
+            Surface::CommandBar,
+            Surface::BinWindow,
+            Surface::Dialog,
+            Surface::WallpaperPicker,
+            Surface::TestPage,
+        ];
+        let mut dirs: Vec<&str> = all.iter().map(|s| surface_dir(*s)).collect();
+        for (s, dir) in all.iter().zip(&dirs) {
+            let index = format!("{}index.html", surface_prefix(*s));
+            assert_eq!(asset_key(&index), Some(format!("{dir}/index.html")));
+        }
+        dirs.sort_unstable();
+        dirs.dedup();
+        assert_eq!(dirs.len(), all.len(), "no two surfaces share a folder");
+        // One folder is not a prefix of another's URL.
+        assert!(!surface_prefix(Surface::Dock).starts_with(&surface_prefix(Surface::Dialog)));
     }
 
     #[test]

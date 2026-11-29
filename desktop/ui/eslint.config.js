@@ -6,6 +6,8 @@ import tseslint from "typescript-eslint";
 
 const markupProps = ["innerHTML", "outerHTML", "insertAdjacentHTML", "setHTMLUnsafe", "createContextualFragment"];
 const markupRe = `/^(${markupProps.join("|")})$/`;
+// As JSX attributes or props objects (dangerouslySetInnerHTML is Preact's own).
+const jsxRe = `/^(${[...markupProps, "dangerouslySetInnerHTML"].join("|")})$/`;
 const message = "Insert outside text as text (textContent, text nodes or JSX children), never as markup.";
 
 export default [
@@ -25,11 +27,19 @@ export default [
       ],
       "no-restricted-syntax": [
         "error",
+        // el["innerHTML"], el[`innerHTML`]
         { selector: `MemberExpression[computed=true][property.value=${markupRe}]`, message },
-        { selector: `Property[key.name=${markupRe}]`, message },
-        { selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']", message },
-        { selector: "Property[key.name='dangerouslySetInnerHTML']", message },
-        { selector: "Property[key.value='dangerouslySetInnerHTML']", message },
+        {
+          selector: `MemberExpression[computed=true] > TemplateLiteral.property > TemplateElement[value.cooked=${markupRe}]`,
+          message,
+        },
+        // Preact sets a prop the element has as a DOM property, so
+        // <div innerHTML={x}> parses x as markup like dangerouslySetInnerHTML;
+        // the same names as object keys ({ innerHTML: x }, { "innerHTML": x },
+        // h("div", props), Object.assign) and in destructuring.
+        { selector: `JSXAttribute[name.name=${jsxRe}]`, message },
+        { selector: `Property[key.name=${jsxRe}]`, message },
+        { selector: `Property[key.value=${jsxRe}]`, message },
       ],
       "no-eval": "error",
       "no-implied-eval": "error",

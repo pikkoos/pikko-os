@@ -14,6 +14,14 @@ el.setHTMLUnsafe(text); // banned
 document.createRange().createContextualFragment(text); // banned
 export const a = <div dangerouslySetInnerHTML={{ __html: text }} />; // banned
 export const b = { dangerouslySetInnerHTML: { __html: text } }; // banned
+// Preact sets a prop the element has as a DOM property: innerHTML={x} parses x.
+export const d = <div innerHTML={text} />; // banned
+export const e = <div outerHTML={text} />; // banned
+Object.assign(el, { "innerHTML": text }); // banned
+Object.assign(el, { "outerHTML": text }); // banned
+export const f = { "dangerouslySetInnerHTML": { __html: text } }; // banned
+el[`innerHTML`] = text; // banned
+el[`insertAdjacentHTML`]("beforeend", text); // banned
 
 // Allowed: text goes in as text.
 el.textContent = text;

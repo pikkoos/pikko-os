@@ -13,7 +13,7 @@ use webkit6::{
     PolicyDecisionType, Settings, UserContentManager, WebContext, WebView, javascriptcore,
 };
 
-use crate::scheme::SHELL_PREFIX;
+use crate::scheme::surface_prefix;
 use crate::stats;
 
 /// The web process's memory-pressure limit, in MB.
@@ -23,6 +23,24 @@ pub const MEMORY_LIMIT_MB: u32 = 150;
 pub const MESSAGE_HANDLER: &str = "pikko";
 /// Developer extras (the inspector) exist only in debug test-hooks builds.
 pub const DEVELOPER_EXTRAS: bool = cfg!(all(debug_assertions, feature = "test-hooks"));
+
+/// Removes `WEBKIT_INSPECTOR_SERVER` and `WEBKIT_INSPECTOR_HTTP_SERVER` from
+/// the environment (builds without test-hooks), so no remote inspector can
+/// be switched on from the session's environment. Does nothing in test-hooks
+/// builds.
+///
+/// # Safety
+/// Changes the process environment: call it first thing in `main`, before
+/// any other thread exists (so before GTK or WebKit start).
+pub unsafe fn scrub_inspector_env() {
+    if cfg!(feature = "test-hooks") {
+        return;
+    }
+    for name in ["WEBKIT_INSPECTOR_SERVER", "WEBKIT_INSPECTOR_HTTP_SERVER"] {
+        // SAFETY: the caller guarantees no other thread runs yet.
+        unsafe { std::env::remove_var(name) };
+    }
+}
 
 /// Answers one decoded call for one surface.
 pub type Handler = Rc<dyn Fn(Envelope) -> LocalBoxFuture<'static, Result<Value, String>>>;
@@ -52,9 +70,20 @@ impl ShellViews {
             .memory_pressure_settings(&pressure)
             .build();
         context.set_cache_model(CacheModel::DocumentViewer);
+        let session = NetworkSession::new_ephemeral();
+        // Nothing is ever downloaded.
+        session.connect_download_started(|_, download| {
+            let uri = download
+                .request()
+                .and_then(|r| r.uri())
+                .map(|u| u.to_string())
+                .unwrap_or_default();
+            stats::record_refused(&format!("download {uri}"));
+            download.cancel();
+        });
         ShellViews {
             context,
-            session: NetworkSession::new_ephemeral(),
+            session,
             live: Vec::new(),
         }
     }
@@ -72,7 +101,7 @@ impl ShellViews {
     /// knows which view (and so which surface) a message came from. Nothing
     /// is loaded yet; show its window only after `LoadEvent::Finished`
     /// ([`present_when_loaded`]).
-    pub fn create(&mut self, _surface: Surface) -> WebView {
+    pub fn create(&mut self, surface: Surface) -> WebView {
         self.live.retain(|v| v.upgrade().is_some());
         let builder = WebView::builder()
             .user_content_manager(&UserContentManager::new())
@@ -84,7 +113,7 @@ impl ShellViews {
                 .network_session(&self.session),
         };
         let view = builder.build();
-        apply_rules(&view);
+        apply_rules(&view, surface_prefix(surface));
         self.live.push(view.downgrade());
         view
     }
@@ -109,15 +138,21 @@ pub fn view_settings() -> Settings {
     s.set_javascript_can_access_clipboard(false);
     s.set_enable_dns_prefetching(false);
     s.set_enable_back_forward_navigation_gestures(false);
+    s.set_enable_fullscreen(false);
+    // Hyperlink auditing (<a ping>) needs no switch: the setting is a
+    // deprecated no-op in WebKitGTK 2.52 (it only logs a warning), and pings
+    // are requests that `connect-src 'none'` refuses.
     s.set_enable_site_specific_quirks(false);
     s
 }
 
-/// The loading rules: navigation stays under `pikko://shell/`, new windows
-/// are never opened, permission requests are denied, no context menu, and a
-/// transparent background (no white flash).
-fn apply_rules(view: &WebView) {
-    view.connect_decide_policy(|_, decision, kind| match kind {
+/// The loading rules: navigation stays inside the view's own surface folder
+/// (`prefix`, `pikko://shell/<dir>/`), new windows are never opened,
+/// permission requests are denied, and none of a browser's own UI appears:
+/// no context menu, file chooser, script dialog, print dialog or
+/// fullscreen. The background is transparent (no white flash).
+fn apply_rules(view: &WebView, prefix: String) {
+    view.connect_decide_policy(move |_, decision, kind| match kind {
         PolicyDecisionType::NavigationAction | PolicyDecisionType::NewWindowAction => {
             let uri = decision
                 .downcast_ref::<NavigationPolicyDecision>()
@@ -126,7 +161,7 @@ fn apply_rules(view: &WebView) {
                 .and_then(|r| r.uri())
                 .map(|u| u.to_string())
                 .unwrap_or_default();
-            if kind == PolicyDecisionType::NewWindowAction || !uri.starts_with(SHELL_PREFIX) {
+            if kind == PolicyDecisionType::NewWindowAction || !uri.starts_with(&prefix) {
                 stats::record_refused(&uri);
                 decision.ignore();
                 true
@@ -154,6 +189,14 @@ fn apply_rules(view: &WebView) {
         true
     });
     view.connect_context_menu(|_, _, _| true);
+    view.connect_run_file_chooser(|_, request| {
+        request.cancel();
+        true
+    });
+    // Handled: nothing is shown; alert returns, confirm is false, prompt null.
+    view.connect_script_dialog(|_, _| true);
+    view.connect_print(|_, _| true);
+    view.connect_enter_fullscreen(|_| true);
     view.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
 }
 
