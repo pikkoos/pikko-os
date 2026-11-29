@@ -58,10 +58,11 @@ last_win() { jq -c --arg a "$1" 'select(.app_id == $a)' "$TMP/probe.out" 2>/dev/
 field() { last_win "$1" | jq -r ".$2"; }
 
 start_win() { # APP COLOUR TITLE OUTPUT
-  rig_spawn python3 desktop/docker/rig/ccwin.py --app-id "$1" --title "$3" --colour "$2" --size 400x300 >"$TMP/$1.out"
-  rig_wait 'grep -q "^ready pid=" "$TMP/$1.out"' 20 || { cat "$TMP/$1.out" >&2; echo "$1 did not start" >&2; exit 1; }
-  rig_wait '[ -n "$(last_win "$1")" ] && [ "$(field "$1" output)" = "$4" ] && [ "$(( $(field "$1" state) & 1 ))" -eq 1 ]' 20 \
-    || { echo "$1 never showed up focused on $4" >&2; cat "$TMP/probe.out" "$TMP/probe.err" >&2; exit 1; }
+  local app="$1" colour="$2" title="$3" output="$4"
+  rig_spawn python3 desktop/docker/rig/ccwin.py --app-id "$app" --title "$title" --colour "$colour" --size 400x300 >"$TMP/$app.out"
+  rig_wait 'grep -q "^ready pid=" "$TMP/$app.out"' 20 || { cat "$TMP/$app.out" >&2; echo "$app did not start" >&2; exit 1; }
+  rig_wait '[ -n "$(last_win "$app")" ] && [ "$(field "$app" output)" = "$output" ] && [ "$(( $(field "$app" state) & 1 ))" -eq 1 ]' 20 \
+    || { echo "$app never showed up focused on $output" >&2; cat "$TMP/probe.out" "$TMP/probe.err" >&2; exit 1; }
 }
 
 # stdin: one drive answer. args: layout point X Y. Prints: #RRGGBB origin_x origin_y scale width height
