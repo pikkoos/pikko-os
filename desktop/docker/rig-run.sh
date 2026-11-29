@@ -8,7 +8,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-IMAGE="pikko-rig"
+IMAGE="${RIG_IMAGE:-pikko-rig}"
 DOCKERFILE="$HERE/rig.Dockerfile"
 
 if [ "$#" -eq 0 ]; then
@@ -40,6 +40,12 @@ fi
 ENVS=()
 if [ -n "${RIG_OUT:-}" ]; then
   ENVS=(-e "RIG_OUT=$RIG_OUT")
+fi
+if [ -n "${RIG_LABWC:-}" ]; then
+  ENVS+=(-e "RIG_LABWC=$RIG_LABWC")
+fi
+if [ -n "${RIG_TRUSTED:-}" ]; then
+  ENVS+=(-e "RIG_TRUSTED=$RIG_TRUSTED")
 fi
 
 # For local, trusted code only: the container's seccomp and /proc masks are lifted.

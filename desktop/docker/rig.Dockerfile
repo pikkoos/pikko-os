@@ -17,6 +17,7 @@ RUN apt-get update \
       python3-gi python3-pil libnotify-bin \
       mesa-libgallium libgl1-mesa-dri libegl1 \
       shellcheck \
+      wayland-utils xkb-data libxkbcommon-dev libglib2.0-bin gir1.2-gtk-4.0 gir1.2-webkit-6.0 jq \
  && rm -rf /var/lib/apt/lists/*
 
 # Tests run as the image's unprivileged `ubuntu` user (rig-run.sh), so the
