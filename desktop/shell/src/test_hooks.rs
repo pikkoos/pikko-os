@@ -16,6 +16,7 @@ use pikko_shell_core::test_state::ShellTestState;
 use crate::host::layer::{Edges, LayerSpec};
 use crate::host::{Host, view};
 use crate::native::wallpaper::Wallpapers;
+use crate::wl::WlCommand;
 use pikko_web_host::stats;
 
 pub const PATH: &str = "/org/pikkoos/ShellTest1";
@@ -28,6 +29,10 @@ const XML: &str = r#"<node>
     <method name="GlassSlice">
       <arg name="key" type="s" direction="in"/>
       <arg name="png" type="ay" direction="out"/>
+    </method>
+    <method name="Window">
+      <arg name="action" type="s" direction="in"/>
+      <arg name="id" type="u" direction="in"/>
     </method>
     <method name="CallAs">
       <arg name="surface" type="s" direction="in"/>
@@ -58,6 +63,7 @@ pub fn register(
             }
             "GlassSlice" => glass_slice(&params, invocation),
             "CallAs" => call_as(&host, &params, invocation),
+            "Window" => window(&host, &params, invocation),
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
                 &format!("no method {method}"),
@@ -76,7 +82,38 @@ fn state(host: &Host) -> ShellTestState {
         bridge_errors: s.bridge_errors,
         banners: 0,
         held: 0,
+        toplevels: host.toplevels(),
     }
+}
+
+/// `Window(action, id)`: a window command through the Wayland worker, as
+/// the dock will send it. Actions are the `WlCommand` names (`Activate`,
+/// `Minimise`, `Unminimise`, `Maximise`, `Unmaximise`, `Close`).
+fn window(host: &Host, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    let Some((action, id)) = params.get::<(String, u32)>() else {
+        invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "Window takes (action, id)",
+        );
+        return;
+    };
+    let cmd = match action.as_str() {
+        "Activate" => WlCommand::Activate(id),
+        "Minimise" => WlCommand::Minimise(id),
+        "Unminimise" => WlCommand::Unminimise(id),
+        "Maximise" => WlCommand::Maximise(id),
+        "Unmaximise" => WlCommand::Unmaximise(id),
+        "Close" => WlCommand::Close(id),
+        _ => {
+            invocation.return_dbus_error(
+                "org.pikkoos.ShellTest1.Error.UnknownAction",
+                &format!("no window action {action:?}"),
+            );
+            return;
+        }
+    };
+    host.window_command(cmd);
+    invocation.return_value(None);
 }
 
 /// The test page, centred on the focused output. With

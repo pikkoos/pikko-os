@@ -17,8 +17,12 @@ test-hooks = ["pikko-web-host/test-hooks"]
 pikko-bridge = { path = "../bridge" }
 pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }
+async-channel = "2"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 gtk4.workspace = true
 gtk4-layer-shell.workspace = true
 serde_json = "1"
+rustix = { version = "1", features = ["event"] }
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 webkit6.workspace = true

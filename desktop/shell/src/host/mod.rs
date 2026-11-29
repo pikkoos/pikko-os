@@ -14,6 +14,7 @@ use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use pikko_bridge::{Call, Surface};
 use pikko_shell_core::test_state::SurfaceInfo;
+use pikko_shell_core::toplevel::Toplevels;
 use serde_json::{Value, json};
 use webkit6::WebView;
 use webkit6::prelude::*;
@@ -21,6 +22,7 @@ use webkit6::prelude::*;
 pub use pikko_web_host::{layer, scheme, view};
 
 use crate::native::wallpaper::{WallpaperSurface, Wallpapers};
+use crate::wl::{Toplevel, WlCommand, WlEvent, Worker, WorkerHandle};
 use layer::LayerSpec;
 use view::{Handler, ShellViews};
 
@@ -36,6 +38,9 @@ pub struct Host {
     views: RefCell<ShellViews>,
     open: RefCell<Vec<OpenSurface>>,
     wallpapers: RefCell<Vec<WallpaperSurface>>,
+    /// App windows, as the Wayland worker reports them.
+    windows: RefCell<Toplevels>,
+    wl: RefCell<Option<WorkerHandle>>,
 }
 
 impl Host {
@@ -52,6 +57,8 @@ impl Host {
             views: RefCell::new(views),
             open: RefCell::new(Vec::new()),
             wallpapers: RefCell::new(Vec::new()),
+            windows: RefCell::new(Toplevels::default()),
+            wl: RefCell::new(None),
         }))
     }
 
@@ -126,6 +133,47 @@ impl Host {
                 let w = Wallpapers::attach(&self.app, &monitor);
                 self.wallpapers.borrow_mut().push(w);
             }
+        }
+    }
+
+    /// Starts the Wayland worker on the shell's own display (the session's
+    /// trusted socket, from trusted.env) and keeps [`Host::toplevels`]
+    /// up to date from its events.
+    pub fn start_wayland_worker(self: &Rc<Self>) {
+        let display = match std::env::var("WAYLAND_DISPLAY") {
+            Ok(d) if !d.is_empty() => d,
+            _ => {
+                eprintln!("pikko-shell: WAYLAND_DISPLAY is not set; windows are not tracked");
+                return;
+            }
+        };
+        let (handle, events) = Worker::spawn(&display);
+        *self.wl.borrow_mut() = Some(handle);
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            while let Ok(event) = events.recv().await {
+                let Some(host) = host.upgrade() else {
+                    return;
+                };
+                match event {
+                    WlEvent::Toplevel(ev) => host.windows.borrow_mut().apply(ev),
+                }
+            }
+        });
+    }
+
+    /// The app windows open now, in the order they were first seen.
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn toplevels(&self) -> Vec<Toplevel> {
+        self.windows.borrow().all().to_vec()
+    }
+
+    /// Asks the compositor to act on a window (ignored while there is no
+    /// worker, or for a window that is gone).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn window_command(&self, cmd: WlCommand) {
+        if let Some(wl) = self.wl.borrow().as_ref() {
+            wl.send(cmd);
         }
     }
 

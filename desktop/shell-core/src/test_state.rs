@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::toplevel::Toplevel;
+
 /// The shell as a test sees it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShellTestState {
@@ -21,6 +23,8 @@ pub struct ShellTestState {
     pub banners: u32,
     /// Banners held (pointer over them, or "Using the cloud" held 3 s).
     pub held: u32,
+    /// App windows the Wayland worker reports, in the order first seen.
+    pub toplevels: Vec<Toplevel>,
 }
 
 /// One surface.

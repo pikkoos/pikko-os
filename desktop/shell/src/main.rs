@@ -9,6 +9,7 @@ mod host;
 mod native;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
+mod wl;
 
 mod assets {
     include!(concat!(env!("OUT_DIR"), "/assets.rs"));
@@ -53,6 +54,7 @@ fn main() -> glib::ExitCode {
         if wallpapers {
             shell.watch_outputs();
         }
+        shell.start_wayland_worker();
         // The shell runs with no window open until something is opened.
         std::mem::forget(app.hold());
         let _ = h.set(shell);
