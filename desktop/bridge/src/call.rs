@@ -5,7 +5,12 @@
 //!   referred to only by tokens or desktop ids the host issued;
 //! - no field carries a secret (passwords and keys are typed into native
 //!   fields that never touch web code);
-//! - the variant name starts with its namespace, and `namespace()` maps it.
+//! - the variant name starts with its namespace, and `namespace()` maps it;
+//! - integers only: no f32/f64 in Call (browsers send 10.0 as 10);
+//! - no u64 in Call or Event (ts-rs maps it to bigint, which JSON.stringify
+//!   cannot send); ids are u32 or host-issued string tokens;
+//! - an `Option` field may be sent as `null` or left out (JSON.stringify
+//!   drops `undefined`); every other field must be present.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
