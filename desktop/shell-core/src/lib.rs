@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod autostart;
+pub mod glass;
 pub mod indicator;
 pub mod layout;
 pub mod test_state;

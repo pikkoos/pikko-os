@@ -6,6 +6,7 @@
 // test hooks open surfaces, so a build without them leaves this unused.
 #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
 mod host;
+mod native;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 
@@ -43,6 +44,14 @@ fn main() -> glib::ExitCode {
                 }
             }
             None => eprintln!("pikko-shell: no D-Bus connection for the test hooks"),
+        }
+        // Test hooks only: PIKKO_TEST_NO_WALLPAPER=1 leaves the screens bare.
+        #[cfg(feature = "test-hooks")]
+        let wallpapers = std::env::var("PIKKO_TEST_NO_WALLPAPER").as_deref() != Ok("1");
+        #[cfg(not(feature = "test-hooks"))]
+        let wallpapers = true;
+        if wallpapers {
+            shell.watch_outputs();
         }
         // The shell runs with no window open until something is opened.
         std::mem::forget(app.hold());

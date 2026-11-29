@@ -10,8 +10,8 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use futures_util::FutureExt;
-use gtk4::glib;
 use gtk4::prelude::*;
+use gtk4::{gio, glib};
 use pikko_bridge::{Call, Surface};
 use pikko_shell_core::test_state::SurfaceInfo;
 use serde_json::{Value, json};
@@ -20,6 +20,7 @@ use webkit6::prelude::*;
 
 pub use pikko_web_host::{layer, scheme, view};
 
+use crate::native::wallpaper::{WallpaperSurface, Wallpapers};
 use layer::LayerSpec;
 use view::{Handler, ShellViews};
 
@@ -34,6 +35,7 @@ pub struct Host {
     app: gtk4::Application,
     views: RefCell<ShellViews>,
     open: RefCell<Vec<OpenSurface>>,
+    wallpapers: RefCell<Vec<WallpaperSurface>>,
 }
 
 impl Host {
@@ -44,11 +46,12 @@ impl Host {
         assets: &'static [scheme::Asset],
     ) -> Result<Rc<Host>, view::InspectorEnabled> {
         let views = ShellViews::new()?;
-        scheme::register(views.context(), assets, Rc::new(|_| None));
+        scheme::register(views.context(), assets, Rc::new(Wallpapers::serve));
         Ok(Rc::new(Host {
             app: app.clone(),
             views: RefCell::new(views),
             open: RefCell::new(Vec::new()),
+            wallpapers: RefCell::new(Vec::new()),
         }))
     }
 
@@ -85,6 +88,47 @@ impl Host {
         window
     }
 
+    /// Keeps one wallpaper on every screen: attaches the screens there are
+    /// now, then follows plugging and unplugging.
+    pub fn watch_outputs(self: &Rc<Self>) {
+        let Some(display) = gtk4::gdk::Display::default() else {
+            return;
+        };
+        let monitors = display.monitors();
+        self.sync_wallpapers(&monitors);
+        let host = Rc::downgrade(self);
+        monitors.connect_items_changed(move |list, _, _, _| {
+            if let Some(host) = host.upgrade() {
+                host.sync_wallpapers(list);
+            }
+        });
+    }
+
+    fn sync_wallpapers(&self, monitors: &gio::ListModel) {
+        let current: Vec<gtk4::gdk::Monitor> = monitors
+            .iter::<gtk4::gdk::Monitor>()
+            .filter_map(Result::ok)
+            .collect();
+        self.wallpapers.borrow_mut().retain(|w| {
+            let here = current.contains(w.monitor());
+            if !here {
+                w.close();
+            }
+            here
+        });
+        for monitor in current {
+            if !self
+                .wallpapers
+                .borrow()
+                .iter()
+                .any(|w| w.monitor() == &monitor)
+            {
+                let w = Wallpapers::attach(&self.app, &monitor);
+                self.wallpapers.borrow_mut().push(w);
+            }
+        }
+    }
+
     /// The bridge handler of the first open surface of this kind, or one
     /// with no window when none is open (the test hooks' `CallAs`).
     pub fn handler_for(&self, surface: Surface) -> Handler {
@@ -99,6 +143,13 @@ impl Host {
 
     /// What is open, for the test hooks.
     pub fn surfaces(&self) -> Vec<SurfaceInfo> {
+        let wallpapers = self.wallpapers.borrow();
+        let wallpapers = wallpapers.iter().map(|w| SurfaceInfo {
+            kind: "wallpaper".to_owned(),
+            output: w.output(),
+            visible: w.window().is_mapped(),
+            has_view: false,
+        });
         self.open
             .borrow()
             .iter()
@@ -114,6 +165,7 @@ impl Host {
                 visible: o.window.is_mapped(),
                 has_view: o.view.is_some(),
             })
+            .chain(wallpapers)
             .collect()
     }
 }

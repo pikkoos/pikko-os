@@ -15,6 +15,7 @@ use pikko_shell_core::test_state::ShellTestState;
 
 use crate::host::layer::{Edges, LayerSpec};
 use crate::host::{Host, view};
+use crate::native::wallpaper::Wallpapers;
 use pikko_web_host::stats;
 
 pub const PATH: &str = "/org/pikkoos/ShellTest1";
@@ -24,6 +25,10 @@ const XML: &str = r#"<node>
   <interface name="org.pikkoos.ShellTest1">
     <method name="State"><arg name="json" type="s" direction="out"/></method>
     <method name="OpenTestPage"/>
+    <method name="GlassSlice">
+      <arg name="key" type="s" direction="in"/>
+      <arg name="png" type="ay" direction="out"/>
+    </method>
     <method name="CallAs">
       <arg name="surface" type="s" direction="in"/>
       <arg name="envelope" type="s" direction="in"/>
@@ -51,6 +56,7 @@ pub fn register(
                 open_test_page(&host);
                 invocation.return_value(None);
             }
+            "GlassSlice" => glass_slice(&params, invocation),
             "CallAs" => call_as(&host, &params, invocation),
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
@@ -92,6 +98,19 @@ fn open_test_page(host: &Rc<Host>) {
         namespace: "pikko-testpage",
     };
     host.open_web(Surface::TestPage, &spec, (480, 320), &query);
+}
+
+/// The glass slice `pikko://shell/<key>` would serve (`glass/<output>/menubar.png`),
+/// as PNG bytes; a D-Bus error where the scheme would answer 404.
+fn glass_slice(params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    let key = params.get::<(String,)>().map(|(k,)| k).unwrap_or_default();
+    match Wallpapers::serve(&key) {
+        Some((png, _)) => invocation.return_value(Some(&(png.to_vec(),).to_variant())),
+        None => invocation.return_dbus_error(
+            "org.pikkoos.ShellTest1.Error.NotFound",
+            &format!("no glass slice {key:?}"),
+        ),
+    }
 }
 
 /// Runs an envelope through the same decode + permission + handler path as
