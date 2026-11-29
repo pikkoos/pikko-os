@@ -1,0 +1,565 @@
+//! The bridge is a security boundary: these tests pin what web code may send.
+
+use std::any::TypeId;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use pikko_bridge::{
+    AgentCard, BridgeError, Call, DEFAULT_APPROVE_LABEL, Envelope, Event, IndicatorView,
+    MAX_MESSAGE_BYTES, Namespace, Rect, Reply, Surface, allowed, decode,
+};
+use ts_rs::{Config, TS, TypeVisitor};
+use uuid::Uuid;
+
+const ALL_SURFACES: [Surface; 11] = [
+    Surface::MenuBar,
+    Surface::Dock,
+    Surface::ControlCentre,
+    Surface::NotificationHistory,
+    Surface::Banners,
+    Surface::Osd,
+    Surface::CommandBar,
+    Surface::BinWindow,
+    Surface::Dialog,
+    Surface::WallpaperPicker,
+    Surface::TestPage,
+];
+
+const ALL_NAMESPACES: [Namespace; 18] = [
+    Namespace::Surface,
+    Namespace::Shell,
+    Namespace::Agent,
+    Namespace::Apps,
+    Namespace::Windows,
+    Namespace::Net,
+    Namespace::Bt,
+    Namespace::Sound,
+    Namespace::Display,
+    Namespace::Focus,
+    Namespace::Notify,
+    Namespace::Search,
+    Namespace::Clip,
+    Namespace::Snippets,
+    Namespace::Power,
+    Namespace::Bin,
+    Namespace::Displays,
+    Namespace::Wallpaper,
+];
+
+fn ask(text: &str) -> String {
+    serde_json::json!({ "id": 7, "body": { "call": "agent_ask", "args": { "text": text } } })
+        .to_string()
+}
+
+// ---------------------------------------------------------------- decoding
+
+#[test]
+fn unknown_field_rejected() {
+    let cases = [
+        // An extra key next to the envelope's id and body.
+        r#"{"id":1,"body":{"call":"surface_ready"},"x":1}"#,
+        // An extra key next to call and args.
+        r#"{"id":1,"body":{"call":"agent_ask","args":{"text":"hi"},"x":1}}"#,
+        // An extra key inside a variant's args.
+        r#"{"id":1,"body":{"call":"agent_ask","args":{"text":"hi","stream":true}}}"#,
+        r#"{"id":1,"body":{"call":"surface_set_input_rects","args":{"rects":[{"x":0,"y":0,"width":1,"height":1,"z":0}]}}}"#,
+        // A call nobody defined.
+        r#"{"id":1,"body":{"call":"shell_run","args":{"command":"rm -rf ~"}}}"#,
+        // Args given to a call that takes none.
+        r#"{"id":1,"body":{"call":"surface_ready","args":{"path":"/etc"}}}"#,
+        // The namespace form, which is not the wire format.
+        r#"{"id":1,"body":{"call":"agent.ask","args":{"text":"hi"}}}"#,
+        // Wrong types and missing parts.
+        r#"{"id":"1","body":{"call":"surface_ready"}}"#,
+        r#"{"id":1}"#,
+        r#"{"id":1,"body":{"call":"agent_ask"}}"#,
+        r#"{"id":1,"body":{"call":"agent_approve","args":{"id":"not-a-uuid"}}}"#,
+        // Not JSON, or JSON with trailing junk.
+        r#"surface_ready"#,
+        r#"{"id":1,"body":{"call":"surface_ready"}} {"#,
+        "",
+    ];
+    for raw in cases {
+        assert_eq!(
+            decode(Surface::Dock, raw),
+            Err(BridgeError::Malformed),
+            "{raw}"
+        );
+    }
+    // The same messages without the extras are fine.
+    assert!(decode(Surface::Dock, r#"{"id":1,"body":{"call":"surface_ready"}}"#).is_ok());
+    assert!(decode(Surface::Dock, &ask("hi")).is_ok());
+}
+
+#[test]
+fn message_over_64k_rejected_before_parsing() {
+    assert_eq!(MAX_MESSAGE_BYTES, 65_536);
+
+    // Not even JSON: the size check comes first, so it is TooBig, not Malformed.
+    let junk = "{".repeat(MAX_MESSAGE_BYTES + 1);
+    assert_eq!(decode(Surface::Dock, &junk), Err(BridgeError::TooBig));
+
+    // A well-formed, allowed call that is one byte over.
+    let overhead = ask("").len();
+    let over = ask(&"a".repeat(MAX_MESSAGE_BYTES + 1 - overhead));
+    assert_eq!(over.len(), MAX_MESSAGE_BYTES + 1);
+    assert_eq!(decode(Surface::Dock, &over), Err(BridgeError::TooBig));
+
+    // Exactly at the cap is accepted.
+    let at = ask(&"a".repeat(MAX_MESSAGE_BYTES - overhead));
+    assert_eq!(at.len(), MAX_MESSAGE_BYTES);
+    assert!(decode(Surface::Dock, &at).is_ok());
+
+    // The cap counts bytes, not characters.
+    let tamil = "த"; // 3 bytes in UTF-8
+    let text = tamil.repeat((MAX_MESSAGE_BYTES - overhead) / 3 + 1);
+    assert!(text.chars().count() + overhead <= MAX_MESSAGE_BYTES);
+    assert_eq!(decode(Surface::Dock, &ask(&text)), Err(BridgeError::TooBig));
+
+    // Size is checked before permissions too: a surface never learns more.
+    assert_eq!(decode(Surface::MenuBar, &over), Err(BridgeError::TooBig));
+}
+
+#[test]
+fn dock_may_ask_menubar_may_not() {
+    let env = decode(Surface::Dock, &ask("make the text bigger")).unwrap();
+    assert_eq!(
+        env,
+        Envelope {
+            id: 7,
+            body: Call::AgentAsk {
+                text: "make the text bigger".into()
+            }
+        }
+    );
+    assert_eq!(
+        decode(Surface::MenuBar, &ask("make the text bigger")),
+        Err(BridgeError::NotAllowed(Namespace::Agent))
+    );
+    // Everyone may manage their own surface.
+    for s in ALL_SURFACES {
+        assert!(
+            decode(s, r#"{"id":2,"body":{"call":"surface_close"}}"#).is_ok(),
+            "{s:?}"
+        );
+    }
+}
+
+#[test]
+fn banners_cannot_touch_net() {
+    assert!(!allowed(Surface::Banners, Namespace::Net));
+    assert!(!allowed(Surface::NotificationHistory, Namespace::Net));
+    assert!(!allowed(Surface::Banners, Namespace::Agent));
+    assert_eq!(
+        decode(Surface::Banners, &ask("what does this say?")),
+        Err(BridgeError::NotAllowed(Namespace::Agent))
+    );
+    assert!(allowed(Surface::ControlCentre, Namespace::Net));
+}
+
+#[test]
+fn permission_table_matches_spec_7_4() {
+    use Namespace as N;
+    let table: [(Surface, &[Namespace]); 11] = [
+        (Surface::MenuBar, &[N::Surface, N::Shell, N::Power]),
+        (
+            Surface::Dock,
+            &[N::Surface, N::Shell, N::Agent, N::Apps, N::Windows],
+        ),
+        (
+            Surface::ControlCentre,
+            &[
+                N::Surface,
+                N::Shell,
+                N::Agent,
+                N::Net,
+                N::Bt,
+                N::Sound,
+                N::Display,
+                N::Focus,
+            ],
+        ),
+        (Surface::NotificationHistory, &[N::Surface, N::Notify]),
+        (Surface::Banners, &[N::Surface, N::Notify]),
+        (Surface::Osd, &[N::Surface]),
+        (
+            Surface::CommandBar,
+            &[
+                N::Surface,
+                N::Shell,
+                N::Agent,
+                N::Apps,
+                N::Windows,
+                N::Search,
+                N::Clip,
+                N::Snippets,
+                N::Power,
+                N::Bin,
+            ],
+        ),
+        (Surface::BinWindow, &[N::Surface, N::Bin, N::Agent]),
+        (Surface::Dialog, &[N::Surface, N::Power, N::Displays]),
+        (Surface::WallpaperPicker, &[N::Surface, N::Wallpaper]),
+        (Surface::TestPage, &[N::Surface]),
+    ];
+    for (s, list) in table {
+        for ns in ALL_NAMESPACES {
+            assert_eq!(allowed(s, ns), list.contains(&ns), "{s:?} / {ns:?}");
+        }
+    }
+}
+
+#[test]
+fn every_call_decodes_and_names_its_namespace() {
+    let id = Uuid::nil();
+    let cases: Vec<(serde_json::Value, Call, Namespace)> = vec![
+        (
+            serde_json::json!({"call":"surface_ready"}),
+            Call::SurfaceReady,
+            Namespace::Surface,
+        ),
+        (
+            serde_json::json!({"call":"surface_set_input_rects","args":{"rects":[{"x":-4,"y":0,"width":40,"height":32}]}}),
+            Call::SurfaceSetInputRects {
+                rects: vec![Rect {
+                    x: -4,
+                    y: 0,
+                    width: 40,
+                    height: 32,
+                }],
+            },
+            Namespace::Surface,
+        ),
+        (
+            serde_json::json!({"call":"surface_request_height","args":{"px":120}}),
+            Call::SurfaceRequestHeight { px: 120 },
+            Namespace::Surface,
+        ),
+        (
+            serde_json::json!({"call":"surface_close"}),
+            Call::SurfaceClose,
+            Namespace::Surface,
+        ),
+        (
+            serde_json::json!({"call":"agent_ask","args":{"text":"hi"}}),
+            Call::AgentAsk { text: "hi".into() },
+            Namespace::Agent,
+        ),
+        (
+            serde_json::json!({"call":"agent_approve","args":{"id":id}}),
+            Call::AgentApprove { id },
+            Namespace::Agent,
+        ),
+        (
+            serde_json::json!({"call":"agent_decline","args":{"id":id}}),
+            Call::AgentDecline { id },
+            Namespace::Agent,
+        ),
+        (
+            serde_json::json!({"call":"agent_undo","args":{"change_id":id}}),
+            Call::AgentUndo { change_id: id },
+            Namespace::Agent,
+        ),
+        (
+            serde_json::json!({"call":"agent_start_assistant"}),
+            Call::AgentStartAssistant,
+            Namespace::Agent,
+        ),
+        (
+            serde_json::json!({"call":"agent_set_device_only","args":{"on":true}}),
+            Call::AgentSetDeviceOnly { on: true },
+            Namespace::Agent,
+        ),
+        (
+            serde_json::json!({"call":"agent_tiers"}),
+            Call::AgentTiers,
+            Namespace::Agent,
+        ),
+        (
+            serde_json::json!({"call":"agent_history"}),
+            Call::AgentHistory,
+            Namespace::Agent,
+        ),
+    ];
+    for (body, call, ns) in cases {
+        let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
+        let env = decode(Surface::CommandBar, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        assert_eq!(env.body, call);
+        assert_eq!(env.body.namespace(), ns);
+        // What the host would send back to a mock bridge round-trips exactly.
+        assert_eq!(serde_json::to_value(&env).unwrap()["body"], body);
+    }
+}
+
+// ---------------------------------------------------- the shape of calls
+
+/// Field names found in a TypeScript type: an identifier (quoted or not),
+/// an optional `?`, then a `:`.
+fn field_names(ts: &str) -> Vec<String> {
+    let bytes = ts.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i] as char;
+        if c.is_ascii_alphanumeric() || c == '_' {
+            let start = i;
+            while i < bytes.len()
+                && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] == b'_')
+            {
+                i += 1;
+            }
+            let word = &ts[start..i];
+            let mut j = i;
+            if j < bytes.len() && bytes[j] == b'"' {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'?' {
+                j += 1;
+            }
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b':' {
+                out.push(word.to_owned());
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Every TypeScript type a `Call` reaches: its own variants and every
+/// exported type they use (rects and so on), each by `TS::inline()`.
+fn call_and_dependencies_inline() -> Vec<(String, String)> {
+    struct Collect<'a> {
+        cfg: &'a Config,
+        seen: HashSet<TypeId>,
+        out: Vec<(String, String)>,
+    }
+    impl TypeVisitor for Collect<'_> {
+        fn visit<T: TS + 'static + ?Sized>(&mut self) {
+            if T::output_path().is_none() || !self.seen.insert(TypeId::of::<T>()) {
+                return;
+            }
+            self.out.push((T::name(self.cfg), T::inline(self.cfg)));
+            T::visit_dependencies(self);
+        }
+    }
+    let cfg = Config::new();
+    let mut c = Collect {
+        cfg: &cfg,
+        seen: HashSet::new(),
+        out: Vec::new(),
+    };
+    c.visit::<Call>();
+    c.out
+}
+
+fn forbidden(name: &str) -> bool {
+    const NAMES: [&str; 9] = [
+        "path", "cmd", "command", "url", "argv", "uri", "exec", "program", "script",
+    ];
+    const SUFFIXES: [&str; 5] = ["_path", "_cmd", "_command", "_url", "_uri"];
+    let n = name.to_ascii_lowercase();
+    NAMES.contains(&n.as_str()) || SUFFIXES.iter().any(|s| n.ends_with(s))
+}
+
+#[test]
+fn no_call_takes_a_path_or_command() {
+    let types = call_and_dependencies_inline();
+    let names: Vec<&str> = types.iter().map(|(n, _)| n.as_str()).collect();
+    assert!(
+        names.contains(&"Call") && names.contains(&"Rect"),
+        "{names:?}"
+    );
+
+    // Each variant is one arm of Call's union.
+    let call_inline = &types[0].1;
+    let variants: Vec<&str> = call_inline.split(" | ").collect();
+    assert_eq!(variants.len(), 12, "{call_inline}");
+
+    let mut seen_fields = Vec::new();
+    for (ty, inline) in &types {
+        for f in field_names(inline) {
+            assert!(!forbidden(&f), "{ty} has a field named `{f}`: {inline}");
+            seen_fields.push(f);
+        }
+    }
+    // The scanner really sees fields (so a silent pass means something).
+    for expected in ["call", "args", "text", "change_id", "rects", "width"] {
+        assert!(
+            seen_fields.iter().any(|f| f == expected),
+            "{expected}: {seen_fields:?}"
+        );
+    }
+}
+
+#[test]
+fn the_field_scanner_catches_a_path() {
+    #[derive(TS)]
+    #[allow(dead_code)]
+    struct Bad {
+        path: String,
+        r#type: u8,
+        open_url: Option<String>,
+    }
+    let names = field_names(&Bad::inline(&Config::new()));
+    assert!(names.contains(&"path".to_owned()), "{names:?}");
+    assert!(names.iter().any(|n| forbidden(n)));
+    assert!(forbidden("open_url") && forbidden("Command") && !forbidden("text"));
+}
+
+// ------------------------------------------------------- events, replies
+
+#[test]
+fn events_have_the_documented_shape() {
+    let card = Event::AgentCard(AgentCard::Done {
+        message: "Made the text bigger.".into(),
+        place: Some(pikko_ipc::Where::Device),
+        change_id: Some(Uuid::nil()),
+    });
+    assert_eq!(
+        serde_json::to_value(&card).unwrap(),
+        serde_json::json!({"event":"agent_card","data":{
+            "kind":"done","message":"Made the text bigger.","place":"device",
+            "change_id":"00000000-0000-0000-0000-000000000000"}})
+    );
+    let ind = Event::Indicator {
+        state: IndicatorView {
+            kind: "device".into(),
+            label: "AI on device".into(),
+        },
+    };
+    assert_eq!(
+        serde_json::to_value(&ind).unwrap(),
+        serde_json::json!({"event":"indicator","data":{"state":{"kind":"device","label":"AI on device"}}})
+    );
+    let a11y = Event::A11y {
+        high_contrast: true,
+        reduce_motion: false,
+        text_scale: 1.25,
+    };
+    assert_eq!(
+        serde_json::to_value(&a11y).unwrap(),
+        serde_json::json!({"event":"a11y","data":{"high_contrast":true,"reduce_motion":false,"text_scale":1.25}})
+    );
+    let off = Event::AgentCard(AgentCard::AssistantTooOld);
+    assert_eq!(
+        serde_json::to_value(&off).unwrap(),
+        serde_json::json!({"event":"agent_card","data":{"kind":"assistant_too_old"}})
+    );
+}
+
+#[test]
+fn approve_label_defaults_to_go_ahead() {
+    assert_eq!(DEFAULT_APPROVE_LABEL, "Go ahead");
+    let id = Uuid::nil();
+    let card: AgentCard = serde_json::from_value(serde_json::json!({
+        "kind": "needs_approval", "id": id, "summary": "Empty the Bin",
+        "details": ["3 files"], "not_run": [], "place": null
+    }))
+    .unwrap();
+    match card {
+        AgentCard::NeedsApproval {
+            approve_label,
+            details,
+            ..
+        } => {
+            assert_eq!(approve_label, "Go ahead");
+            assert_eq!(details, vec!["3 files".to_owned()]);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn replies_carry_ok_or_err() {
+    let ok = Reply::ok(4, serde_json::json!({"done": true}));
+    assert_eq!(
+        serde_json::to_value(&ok).unwrap(),
+        serde_json::json!({"id":4,"ok":{"done":true},"err":null})
+    );
+    let err = Reply::err(5, BridgeError::NotAllowed(Namespace::Agent).to_string());
+    assert_eq!(err.ok, None);
+    assert_eq!(err.err.as_deref(), Some("not allowed: agent"));
+    assert_eq!(BridgeError::TooBig.to_string(), "message too big");
+    assert_eq!(BridgeError::Malformed.to_string(), "malformed message");
+}
+
+#[test]
+fn where_in_typescript_matches_pikko_ipc() {
+    // pikko-ipc stays free of ts-rs, so the bridge declares `Where` for
+    // TypeScript itself; it must list exactly the strings serde writes.
+    use pikko_ipc::Where;
+    let ts = pikko_bridge::WhereTs::inline(&Config::new());
+    let mut ts_names: Vec<&str> = ts.split(" | ").map(|s| s.trim_matches('"')).collect();
+    ts_names.sort();
+    let mut wire: Vec<String> = [Where::Device, Where::Cloud]
+        .iter()
+        .map(|w| {
+            serde_json::to_value(w)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    wire.sort();
+    assert_eq!(ts_names, wire);
+    assert_eq!(pikko_bridge::WhereTs::name(&Config::new()), "Where");
+}
+
+// ------------------------------------------------------ generated types
+
+fn committed_gen_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/src/gen")
+}
+
+fn read_dir_files(dir: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for e in entries {
+        let p = e.unwrap().path();
+        if p.is_file() {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            out.insert(name, std::fs::read_to_string(&p).unwrap());
+        }
+    }
+    out
+}
+
+/// The committed TypeScript in `desktop/ui/src/gen` is exactly what the Rust
+/// types generate now: no stale file, no missing file, no drifted content.
+/// `bridge/run-tests.sh` additionally runs `git diff --exit-code` on it.
+#[test]
+fn bindings_are_current() {
+    // `export_to` is "../../ui/src/gen/" relative to the export base, so a
+    // base two levels below `<tmp>` puts the files at `<tmp>/ui/src/gen`.
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bindings_are_current");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let cfg = Config::new().with_out_dir(tmp.join("a/bindings"));
+    Envelope::export_all(&cfg).unwrap();
+    Reply::export_all(&cfg).unwrap();
+    Event::export_all(&cfg).unwrap();
+    Surface::export_all(&cfg).unwrap();
+    Namespace::export_all(&cfg).unwrap();
+    BridgeError::export_all(&cfg).unwrap();
+
+    let fresh = read_dir_files(&tmp.join("ui/src/gen"));
+    let committed = read_dir_files(&committed_gen_dir());
+    assert!(!fresh.is_empty());
+    assert_eq!(
+        fresh.keys().collect::<Vec<_>>(),
+        committed.keys().collect::<Vec<_>>(),
+        "desktop/ui/src/gen is out of date: run `cargo test -p pikko-bridge` and commit it"
+    );
+    for (name, text) in &fresh {
+        assert_eq!(
+            text, &committed[name],
+            "desktop/ui/src/gen/{name} is out of date: run `cargo test -p pikko-bridge` and commit it"
+        );
+    }
+}
