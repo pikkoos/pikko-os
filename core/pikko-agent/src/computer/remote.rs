@@ -243,7 +243,7 @@ impl InputHelper for RemoteHelper {
     async fn capture(&self, window: Option<&str>) -> Result<Capture, HelperError> {
         let req = Request::Capture { window: window.map(str::to_string) };
         self.ask(&req, |r| match r {
-            Response::Capture(c) => c.into_capture(),
+            Response::Capture(c) => Some(c.into_capture()),
             _ => None,
         })
         .await

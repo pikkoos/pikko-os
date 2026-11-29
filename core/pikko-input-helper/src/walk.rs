@@ -98,7 +98,7 @@ pub fn read_app<T: Tree>(tree: &mut T, roots: &[T::Node], ctx: &AppCtx, budget: 
     for (i, root) in roots.iter().enumerate() {
         let mut w = Walker { tree: &mut *tree, ctx, budget: &mut *budget, found: Vec::new(), surfaces: Vec::new() };
         let mut path = vec![i];
-        let (complete, frame) = w.node(root, &mut path, None);
+        let (complete, frame) = w.node(root, &mut path, None, false);
         let (found, surfaces) = (w.found, w.surfaces);
         let window = tree.window_number(root);
         out.surfaces.push(Surface { frame, complete, window });
@@ -149,15 +149,22 @@ impl<T: Tree> Walker<'_, '_, T> {
         node: &T::Node,
         path: &mut Vec<usize>,
         window: Option<&WindowCtx<T::Node>>,
+        glancing: bool,
     ) -> (bool, Option<Rect>) {
         if self.budget.spent() {
             return (false, None);
         }
         self.budget.nodes_left -= 1;
-        let Some((info, kids)) = self.tree.read(node) else { return (false, None) };
+        let Some((info, kids)) = self.tree.read(node) else {
+            // A child of a container that says it is off screen, glanced at
+            // only in case it is on screen after all: if it won't answer,
+            // it is taken to be off screen with its parent.
+            return (glancing, None);
+        };
         let frame = info.frame;
 
         let own;
+        let sheet_own;
         let mut window = window;
         if info.role == "AXWindow" {
             let probe = Element { window_title: info.title.clone(), ..self.element(&info, path, "", false) };
@@ -172,6 +179,12 @@ impl<T: Tree> Walker<'_, '_, T> {
             }
             own = WindowCtx { title: info.title.clone(), default_button: self.tree.default_button(node) };
             window = Some(&own);
+        } else if info.role == "AXSheet" {
+            // O-b: a sheet has a default button of its own, which Enter
+            // presses while the sheet is up, not the window's.
+            let title = window.map_or_else(|| info.title.clone(), |w| w.title.clone());
+            sheet_own = WindowCtx { title, default_button: self.tree.default_button(node) };
+            window = Some(&sheet_own);
         }
         if info.secure && frame.is_none() {
             return (false, None);
@@ -183,20 +196,27 @@ impl<T: Tree> Walker<'_, '_, T> {
         }
 
         let seen = frame.is_some_and(|f| visible(&f, self.ctx.screens));
-        if info.secure || (seen && worth_listing(&info.role, &info.name)) {
+        let default_button = window
+            .and_then(|w| match &w.default_button {
+                DefaultButton::Known(b) => b.as_ref(),
+                DefaultButton::Unknown => None,
+            })
+            .is_some_and(|b| b == node);
+        // N1: the default button is always listed, however it looks or
+        // wherever it is: Enter presses it, so it has to be judged.
+        if info.secure || default_button || (seen && worth_listing(&info.role, &info.name)) {
             let title = window.map(|w| w.title.as_str()).unwrap_or("");
-            let default_button = window
-                .and_then(|w| match &w.default_button {
-                    DefaultButton::Known(b) => b.as_ref(),
-                    DefaultButton::Unknown => None,
-                })
-                .is_some_and(|b| b == node);
             let unknown = window.is_some_and(|w| matches!(w.default_button, DefaultButton::Unknown));
             let e = Element { default_button_unknown: unknown, ..self.element(&info, path, title, default_button) };
             self.found.push(e);
         }
-        // Children of something wholly off screen are off screen too.
-        if frame.is_some_and(|f| !intersects_a_screen(&f, self.ctx.screens)) {
+        // Something wholly off screen has its children glanced at, one level
+        // down: apps give containers frames that don't say where the parts
+        // are, so a child on screen is read in full. Children that are off
+        // screen themselves (or won't answer) are skipped, and so is
+        // everything deeper under them.
+        let off_screen = frame.is_some_and(|f| !intersects_a_screen(&f, self.ctx.screens));
+        if off_screen && glancing {
             return (true, frame);
         }
         if !kids.is_empty() && path.len() >= self.ctx.max_depth {
@@ -204,7 +224,7 @@ impl<T: Tree> Walker<'_, '_, T> {
         }
         for (i, kid) in kids.iter().enumerate() {
             path.push(i);
-            let (ok, _) = self.node(kid, path, window);
+            let (ok, _) = self.node(kid, path, window, off_screen);
             path.pop();
             if !ok {
                 // The rest isn't read: the window will be hidden whole anyway.
@@ -599,6 +619,98 @@ mod tests {
         t.info[4] = None;
         let read = read_app(&mut t, &[0], &ctx(&ns), &mut plenty());
         assert!(read.surfaces[0].complete);
+    }
+
+    #[test]
+    fn off_screen_container_does_not_skip_on_screen_children() {
+        let ns = NeverShow::default();
+        let mut t = window_tree();
+        // A group whose own frame says "far off screen", holding a text that is on screen
+        // (apps give containers odd frames) and a secure box that is too.
+        t.info[3].as_mut().unwrap().frame = Some(r(5000.0, 5000.0, 200.0, 50.0));
+        t.info[4] = node("AXStaticText", "Hello", r(115.0, 175.0, 50.0, 20.0));
+        t.info.push(node("AXSecureTextField", "", r(115.0, 200.0, 100.0, 20.0)));
+        t.kids.push(vec![]);
+        t.kids[3] = vec![4, 5];
+        let read = read_app(&mut t, &[0], &ctx(&ns), &mut plenty());
+        let ids: Vec<&str> = read.elements.iter().map(|e| e.id.0.as_str()).collect();
+        assert!(ids.contains(&"7:0.2.0"), "the on-screen text under it is listed: {ids:?}");
+        assert!(ids.contains(&"7:0.2.1"), "and so is the password box: {ids:?}");
+        assert!(read.surfaces[0].complete);
+        // Children that are themselves off screen are still skipped.
+        t.info[4].as_mut().unwrap().frame = Some(r(6000.0, 6000.0, 50.0, 20.0));
+        let read = read_app(&mut t, &[0], &ctx(&ns), &mut plenty());
+        assert!(!read.elements.iter().any(|e| e.id.0 == "7:0.2.0"));
+    }
+
+    /// Window 0 holding a sheet 1 that holds an OK button 2 and a Delete button 3.
+    fn sheet_tree() -> Fake {
+        let frame = r(120.0, 120.0, 300.0, 150.0);
+        Fake {
+            info: vec![
+                node("AXWindow", "Files", r(100.0, 100.0, 400.0, 300.0)),
+                node("AXSheet", "", frame),
+                node("AXButton", "Cancel", r(130.0, 230.0, 50.0, 20.0)),
+                node("AXButton", "Delete", r(200.0, 230.0, 50.0, 20.0)),
+                node("AXButton", "Help", r(110.0, 110.0, 50.0, 20.0)),
+            ],
+            kids: vec![vec![1, 4], vec![2, 3], vec![], vec![], vec![]],
+            default_buttons: vec![(0, 4)],
+            unknown_defaults: vec![],
+            window_ids: vec![],
+        }
+    }
+
+    #[test]
+    fn sheet_without_readable_default_button_asks() {
+        let ns = NeverShow::default();
+        let by_name = |read: &AppRead, name: &str| read.elements.iter().find(|e| e.name == name).unwrap().clone();
+
+        // O-b: the sheet's own default button couldn't be read; Enter's effect inside it is unknown,
+        // even though the window under it answered.
+        let mut t = sheet_tree();
+        t.unknown_defaults = vec![1];
+        let read = read_app(&mut t, &[0], &ctx(&ns), &mut plenty());
+        for name in ["Cancel", "Delete"] {
+            let e = by_name(&read, name);
+            assert!(e.default_button_unknown, "{name} is in a sheet whose default is unknown");
+            assert!(!e.default_button);
+        }
+        let help = by_name(&read, "Help");
+        assert!(!help.default_button_unknown, "the window's own parts are not affected");
+        assert!(help.default_button, "the window's default is still the window's");
+
+        // A sheet that answers is trusted for itself: its Delete is its default, not the window's Help.
+        let mut t = sheet_tree();
+        t.default_buttons = vec![(0, 4), (1, 3)];
+        let read = read_app(&mut t, &[0], &ctx(&ns), &mut plenty());
+        assert!(by_name(&read, "Delete").default_button);
+        assert!(by_name(&read, "Help").default_button, "the window keeps its own");
+        assert!(!by_name(&read, "Cancel").default_button && !by_name(&read, "Cancel").default_button_unknown);
+        // The sheet keeps the window's title, so the title rules still see it.
+        assert_eq!(by_name(&read, "Delete").window_title, "Files");
+    }
+
+    #[test]
+    fn enter_or_space_with_focus_none_asks_first() {
+        // N1: with nothing focused Enter or Space lands on the window's default button, so that
+        // button must be in the list however it looks, or the session can't judge it.
+        let ns = NeverShow::default();
+        let mut t = window_tree();
+        // A default button with no name and no useful size, which `worth_listing` would pass over
+        // for being nameless, and one scrolled off screen.
+        t.info.push(node("AXButton", "", r(110.0, 400.0, 0.0, 0.0)));
+        t.kids.push(vec![]);
+        t.kids[0] = vec![1, 2, 3, 5];
+        t.default_buttons = vec![(0, 5)];
+        let read = read_app(&mut t, &[0], &ctx(&ns), &mut plenty());
+        let defaults: Vec<&str> = read.elements.iter().filter(|e| e.default_button).map(|e| e.id.0.as_str()).collect();
+        assert_eq!(defaults, ["7:0.3"], "the default button is always listed");
+
+        // And one off screen entirely is listed too.
+        t.info[5] = node("AXButton", "Delete", r(9000.0, 9000.0, 50.0, 20.0));
+        let read = read_app(&mut t, &[0], &ctx(&ns), &mut plenty());
+        assert!(read.elements.iter().any(|e| e.default_button && e.name == "Delete"));
     }
 
     #[test]

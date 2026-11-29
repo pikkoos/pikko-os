@@ -19,9 +19,9 @@ use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
     SCWindow,
 };
-use pikko_agent::computer::{Capture, HelperError, Rect};
+use pikko_agent::computer::{Capture, Element, HelperError, NeverShow, Rect};
 
-use crate::logic::CaptureFrame;
+use crate::logic::{CaptureFrame, refuse_hidden_target, window_named};
 
 const WAIT: Duration = Duration::from_secs(5);
 const NO_SCREEN: &str = "I couldn't take a picture of the screen.";
@@ -146,7 +146,7 @@ fn display_for(displays: &[Display], r: &Rect) -> Option<Display> {
 /// Takes one screenshot: the main display, or the on-screen window whose
 /// title contains `window` (any capitals). Call only with Screen Recording
 /// granted, or macOS would ask the person.
-pub fn capture(window: Option<&str>) -> Result<Capture, HelperError> {
+pub fn capture(window: Option<&str>, never_show: &NeverShow) -> Result<Capture, HelperError> {
     let displays = displays();
     let content = shareable_content()?;
     let (filter, frame) = match window {
@@ -176,6 +176,18 @@ pub fn capture(window: Option<&str>) -> Result<Capture, HelperError> {
                         && w.title().is_some_and(|t| t.to_string().to_lowercase().contains(&want))
                 })
                 .ok_or_else(|| HelperError::Failed(NO_WINDOW.into()))?;
+            // M3: the window found, by its own title and owner, may be one that must stay
+            // hidden even though the words asked for didn't say so.
+            // SAFETY: as above.
+            let found = Element {
+                app_bundle: unsafe { w.owningApplication() }
+                    .map(|a| unsafe { a.bundleIdentifier() }.to_string())
+                    .unwrap_or_default(),
+                ..window_named(&unsafe { w.title() }.map(|t| t.to_string()).unwrap_or_default())
+            };
+            if let Some(refused) = refuse_hidden_target(&found, never_show) {
+                return Err(refused);
+            }
             // SAFETY: as above.
             let bounds = rect(unsafe { w.frame() });
             let d = display_for(&displays, &bounds).ok_or_else(|| HelperError::Failed(NO_WINDOW.into()))?;
