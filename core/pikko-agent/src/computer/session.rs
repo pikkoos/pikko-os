@@ -143,6 +143,9 @@ pub struct Session {
     /// What the bar was last told to show.
     bar: Option<BarState>,
     limit_note: String,
+    /// A Pause that arrived while a question or hand-over was open; it takes
+    /// effect as soon as the session would carry on.
+    pause_held: bool,
 }
 
 impl Session {
@@ -165,6 +168,7 @@ impl Session {
             window: None,
             bar: None,
             limit_note: String::new(),
+            pause_held: false,
         }
     }
 
@@ -198,12 +202,18 @@ impl Session {
         }
         self.pending = None;
         self.approved = None;
+        self.pause_held = false;
     }
 
     /// Carries on after a pause or a hand-over. It looks again before acting.
+    /// A Pause that came in during the hand-over is honoured here.
     pub fn resume(&mut self) {
         if matches!(self.state, SessionState::Paused { .. } | SessionState::HandedOver { .. }) {
-            self.state = SessionState::Running;
+            if std::mem::take(&mut self.pause_held) {
+                self.state = SessionState::Paused { why: PAUSED_BY_YOU.into() };
+            } else {
+                self.state = SessionState::Running;
+            }
             self.since = None;
         }
     }
@@ -256,7 +266,7 @@ impl Session {
         if self.is_over() {
             return Ok(());
         }
-        self.drain_events(deps).await?;
+        self.drain_events(deps, false).await?;
         if self.state != SessionState::Running {
             return Ok(());
         }
@@ -269,8 +279,7 @@ impl Session {
         if let Some(t) = self.since
             && deps.helper.user_active_since(t).await?
         {
-            self.pause(MOUSE_MOVED);
-            return Ok(());
+            return self.pause_for_activity(deps).await;
         }
 
         if let Some(yes) = self.approved.take() {
@@ -298,7 +307,9 @@ impl Session {
         }
 
         // Look. The picture stays in memory and is dropped at the end of the step.
-        let capture = deps.helper.capture(self.window.as_deref()).await?;
+        // A window the model asked for applies to this one look only.
+        let window = self.window.take();
+        let capture = deps.helper.capture(window.as_deref()).await?;
         let elements = deps.helper.elements().await?;
         // Redaction gets every element; only the outline is capped.
         let png = redact(&capture, &elements, &deps.never_show);
@@ -322,6 +333,15 @@ impl Session {
                 return Ok(());
             }
         };
+        // The person may have moved the mouse, pressed Stop or Pause while the
+        // model thought: that is read before anything is checked, asked or done.
+        if deps.helper.user_active_since(now).await? {
+            return self.pause_for_activity(deps).await;
+        }
+        self.drain_events(deps, false).await?;
+        if self.state != SessionState::Running {
+            return Ok(());
+        }
         match parse_action(&name, &args) {
             Ok(action) => self.check_and_act(deps, action, &elements, &[], now).await?,
             Err(reason) => self.log(format!("Skipped: {reason}")),
@@ -343,17 +363,17 @@ impl Session {
     ) -> Result<(), HelperError> {
         match &action {
             ComputerAction::Done { summary } => {
-                self.log(format!("Finished: {summary}"));
+                self.log(format!("Finished: {}", capped(summary)));
                 self.end(SessionState::Done { summary: summary.clone() });
                 return Ok(());
             }
             ComputerAction::GiveUp { reason } => {
-                self.log(format!("Gave up: {reason}"));
+                self.log(format!("Gave up: {}", capped(reason)));
                 self.end(SessionState::GaveUp { reason: reason.clone() });
                 return Ok(());
             }
             ComputerAction::AskUser { question } => {
-                self.log(format!("Asked you: {question}"));
+                self.log(format!("Asked you: {}", capped(question)));
                 self.state = SessionState::Paused { why: question.clone() };
                 return Ok(());
             }
@@ -387,7 +407,8 @@ impl Session {
                 }
             }
             ComputerAction::Scroll { element: Some(id), .. } => {
-                target = elements.iter().find(|e| &e.id == id).cloned();
+                // Read live: the area may have changed since the look.
+                target = h.elements().await?.into_iter().find(|e| &e.id == id);
             }
             ComputerAction::Drag { from, to } => {
                 // Both ends are judged like click targets: pressing down on an unknown
@@ -411,6 +432,12 @@ impl Session {
                 let is_button = now_focused.as_ref().is_some_and(is_button);
                 // Enter presses the window's default button even when another button
                 // has focus; space presses the focused button.
+                // Delete, backspace and select-all act on whatever has focus.
+                if now_focused.is_none() && matches!(combo.as_str(), "delete" | "backspace" | "cmd+a") {
+                    extra.push(Verdict::AskFirst {
+                        preview: format!("I can't tell what pressing {combo} will do."),
+                    });
+                }
                 let add_default = combo == "enter" || (combo == "space" && !is_button);
                 if add_default {
                     // Read the screen again: a dialog may have opened while the model thought.
@@ -463,10 +490,9 @@ impl Session {
         // Last checks. Stop and Pause are read last, right before acting, so one
         // that arrives during the other checks is never missed.
         if h.user_active_since(step_start).await? {
-            self.pause(MOUSE_MOVED);
-            return Ok(());
+            return self.pause_for_activity(deps).await;
         }
-        self.drain_events(deps).await?;
+        self.drain_events(deps, false).await?;
         if self.state != SessionState::Running {
             return Ok(());
         }
@@ -484,34 +510,52 @@ impl Session {
         Ok(())
     }
 
-    /// Handles Stop, Pause and Resume from the bar or keyboard.
-    async fn drain_events(&mut self, deps: &SessionDeps) -> Result<(), HelperError> {
-        let events = deps.helper.events().await?;
-        if events.contains(&HelperEvent::Stop) {
-            self.stop();
-            return Ok(());
-        }
-        match self.state {
-            SessionState::Running if events.contains(&HelperEvent::Pause) => self.pause(PAUSED_BY_YOU),
-            SessionState::Paused { .. } | SessionState::HandedOver { .. }
-                if events.contains(&HelperEvent::Resume) =>
-            {
-                self.resume()
+    /// Handles Stop, Pause and Resume from the bar or keyboard, in the order
+    /// they came. With `stop_only`, only a Stop counts. A Pause that arrives
+    /// while a question or hand-over is open is kept, not dropped.
+    async fn drain_events(&mut self, deps: &SessionDeps, stop_only: bool) -> Result<(), HelperError> {
+        for event in deps.helper.events().await? {
+            match event {
+                HelperEvent::Stop => {
+                    self.stop();
+                    return Ok(());
+                }
+                _ if stop_only => {}
+                HelperEvent::Pause => match self.state {
+                    SessionState::Running => self.pause(PAUSED_BY_YOU),
+                    SessionState::WaitingApproval { .. } | SessionState::HandedOver { .. } => {
+                        self.pause_held = true;
+                    }
+                    _ => {}
+                },
+                HelperEvent::Resume => self.resume(),
             }
-            _ => {}
+        }
+        if self.state == SessionState::Running && std::mem::take(&mut self.pause_held) {
+            self.pause(PAUSED_BY_YOU);
         }
         Ok(())
     }
 
+    /// The person used the mouse or keyboard: pause, but a Stop that came with
+    /// it is honoured in this same step.
+    async fn pause_for_activity(&mut self, deps: &SessionDeps) -> Result<(), HelperError> {
+        self.pause(MOUSE_MOVED);
+        self.drain_events(deps, true).await
+    }
+
     fn pause(&mut self, why: &str) {
         self.state = SessionState::Paused { why: why.into() };
+        self.pending = None;
         self.approved = None;
+        self.pause_held = false;
     }
 
     fn end(&mut self, state: SessionState) {
         self.state = state;
         self.pending = None;
         self.approved = None;
+        self.pause_held = false;
     }
 
     /// Ends the session at a limit. Returns Ok so callers can `return` it.
@@ -545,6 +589,7 @@ impl Session {
 }
 
 const OUTLINE_CAP: usize = 400;
+const LOG_TEXT_CAP: usize = 200;
 const MOUSE_MOVED: &str = "You moved the mouse, so I paused.";
 const PAUSED_BY_YOU: &str = "You paused me.";
 const MOVED: &str = "What I meant to click moved, so I looked again.";
@@ -577,7 +622,13 @@ fn judge_spot(at: Point, el: Option<&Element>, screens: &[Rect], never_show: &Ne
         Verdict::AskFirst { preview }
     };
     match judge(&as_click, el, None, screens, never_show) {
-        Verdict::AskFirst { preview } => named.map_or(Verdict::AskFirst { preview }, ask),
+        Verdict::AskFirst { preview } => match (named, el) {
+            (Some(e), _) => ask(e),
+            (None, None) if drop => Verdict::AskFirst {
+                preview: format!("Drop at ({:.0}, {:.0}), I can't tell what is there.", at.x, at.y),
+            },
+            _ => Verdict::AskFirst { preview },
+        },
         Verdict::Allow => match named {
             Some(e) if drop && DROP_DELETES.is_match(&e.name) => ask(e),
             _ => Verdict::Allow,
@@ -596,6 +647,16 @@ fn start_preview(goal: &str) -> String {
     } else {
         format!("{goal}. {START_NOTE}")
     }
+}
+
+/// Model text as it goes in the log: one line, at most 200 characters.
+fn capped(text: &str) -> String {
+    let line = one_line(text);
+    if line.chars().count() <= LOG_TEXT_CAP {
+        return line;
+    }
+    let cut: String = line.chars().take(LOG_TEXT_CAP - 1).collect();
+    format!("{cut}…")
 }
 
 fn centre(r: &Rect) -> Point {

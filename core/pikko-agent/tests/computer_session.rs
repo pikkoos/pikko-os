@@ -1,8 +1,10 @@
 use std::io::Cursor;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use std::time::{Duration, SystemTime};
 
+use async_trait::async_trait;
 use image::{ImageFormat, Rgba, RgbaImage};
 use pikko_agent::computer::*;
 use pikko_agent::model::ModelError;
@@ -414,7 +416,7 @@ async fn ten_minute_limit() {
         r.model.push(SCROLL, scroll());
     }
     let mut s = approved("Scroll for a while");
-    // Time spent waiting for the first yes doesn't count.
+    // The hour spent waiting for the first yes doesn't count; the 10 minutes start at the yes.
     r.clock.advance(Duration::from_secs(3600));
     assert_eq!(s.step(&r.deps).await, SessionState::Running);
     r.clock.advance(Duration::from_secs(599));
@@ -919,4 +921,313 @@ fn start_question_ends_the_goal_sentence_cleanly() {
     assert_eq!(preview("Can you do it?"), format!("Can you do it? {note}"));
     assert_eq!(preview("Do it now!  "), format!("Do it now! {note}"));
     assert_eq!(preview("   "), note);
+}
+
+// ------------------------------------------------ session loop fixes (task 2)
+
+/// Wraps the fake helper and notes which window each capture asked for.
+struct Watching {
+    inner: Arc<FakeHelper>,
+    windows: Mutex<Vec<Option<String>>>,
+}
+
+#[async_trait]
+impl InputHelper for Watching {
+    async fn screens(&self) -> Result<Vec<Rect>, HelperError> {
+        self.inner.screens().await
+    }
+    async fn capture(&self, window: Option<&str>) -> Result<Capture, HelperError> {
+        self.windows.lock().unwrap().push(window.map(String::from));
+        self.inner.capture(window).await
+    }
+    async fn elements(&self) -> Result<Vec<Element>, HelperError> {
+        self.inner.elements().await
+    }
+    async fn element_at(&self, p: Point) -> Result<Option<Element>, HelperError> {
+        self.inner.element_at(p).await
+    }
+    async fn focused(&self) -> Result<Option<Element>, HelperError> {
+        self.inner.focused().await
+    }
+    async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
+        self.inner.perform(a).await
+    }
+    async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
+        self.inner.user_active_since(t).await
+    }
+    async fn bar(&self, state: BarState) -> Result<(), HelperError> {
+        self.inner.bar(state).await
+    }
+    async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
+        self.inner.events().await
+    }
+}
+
+fn send_button() -> Element {
+    el("send", "AXButton", "Send", rect(150.0, 10.0, 40.0, 20.0), MAIL, "New Message")
+}
+
+#[tokio::test]
+async fn scroll_target_is_read_live_not_from_the_look_list() {
+    let r = rig();
+    let calm = el("area", "AXScrollArea", "Results", rect(10.0, 10.0, 180.0, 100.0), "com.apple.Safari", "Shop");
+    r.helper.push_step(vec![calm.clone()], cap());
+    // While the model thinks, the area is replaced by a password box with the same id.
+    let mut now_secret = el("area", "AXSecureTextField", "Password", calm.frame, "com.apple.Safari", "Sign in");
+    now_secret.secure = true;
+    let h = r.helper.clone();
+    r.model.on_call(move |_| {
+        h.push_step(vec![now_secret.clone()], cap());
+        h.advance();
+    });
+    r.model.push(SCROLL, json!({ "direction": "down", "amount": 3, "element": "area" }));
+    let mut s = approved("Read the results");
+    let st = s.step(&r.deps).await;
+    assert!(matches!(st, SessionState::HandedOver { .. }), "judge must see the live element: {st:?}");
+    assert!(r.helper.performed().is_empty());
+}
+
+#[tokio::test]
+async fn looked_at_window_does_not_stick_across_steps() {
+    let r = rig();
+    r.helper.push_step(vec![], cap());
+    let watching = Arc::new(Watching { inner: r.helper.clone(), windows: Mutex::new(vec![]) });
+    let mut deps = SessionDeps::new(watching.clone(), r.model.clone());
+    deps.clock = r.clock.clone();
+    r.model.push("computer__screen__look", json!({ "window": "A" }));
+    r.model.push(SCROLL, scroll());
+    r.model.push(SCROLL, scroll());
+    let mut s = approved("Read window A");
+    for _ in 0..3 {
+        assert_eq!(s.step(&deps).await, SessionState::Running);
+    }
+    let seen = watching.windows.lock().unwrap().clone();
+    assert_eq!(seen, vec![None, Some("A".to_string()), None], "the window applies to one capture only");
+}
+
+#[tokio::test]
+async fn pause_event_in_waiting_approval_and_handed_over_is_kept() {
+    // While a question waits: the Pause is not dropped, it takes effect after the yes.
+    let r = rig();
+    let send = send_button();
+    r.helper.push_step(vec![send.clone()], cap());
+    r.helper.set_element_at(Some(send));
+    r.model.push(CLICK, click("send"));
+    r.model.push(SCROLL, scroll());
+    let mut s = approved("Send the draft");
+    let SessionState::WaitingApproval { id, .. } = s.step(&r.deps).await else { panic!() };
+    r.helper.push_events(vec![HelperEvent::Pause]);
+    assert!(matches!(s.step(&r.deps).await, SessionState::WaitingApproval { .. }));
+    s.approve(id);
+    let st = s.step(&r.deps).await;
+    assert!(matches!(st, SessionState::Paused { .. }), "{st:?}");
+    assert!(r.helper.performed().is_empty(), "paused before the approved click");
+
+    // While handed over: the Pause is kept; after resume the state is Paused.
+    let r = rig();
+    let pw = el("pw", "AXSecureTextField", "Password", rect(20.0, 60.0, 100.0, 20.0), "com.apple.Safari", "Bank");
+    r.helper.push_step(vec![pw.clone()], cap());
+    r.helper.set_element_at(Some(pw));
+    r.model.push(CLICK, click("pw"));
+    let mut s = approved("Pay the bill");
+    assert!(matches!(s.step(&r.deps).await, SessionState::HandedOver { .. }));
+    r.helper.push_events(vec![HelperEvent::Pause]);
+    assert!(matches!(s.step(&r.deps).await, SessionState::HandedOver { .. }));
+    s.resume();
+    assert!(matches!(s.state(), SessionState::Paused { .. }), "{:?}", s.state());
+}
+
+#[tokio::test]
+async fn model_text_is_capped_at_200_chars_in_the_log() {
+    let long = "x".repeat(500);
+    let capped = format!("{}…", "x".repeat(199));
+    for (tool, key, prefix) in [
+        (DONE, "summary", "Finished: "),
+        ("computer__session__give_up", "reason", "Gave up: "),
+        ("computer__session__ask_user", "question", "Asked you: "),
+    ] {
+        let r = rig();
+        r.helper.push_step(vec![], cap());
+        r.model.push(tool, json!({ key: long }));
+        let mut s = approved("Do a thing");
+        s.step(&r.deps).await;
+        assert_eq!(s.steps().last().unwrap().text, format!("{prefix}{capped}"), "{tool}");
+    }
+    // A short text is left alone.
+    let r = rig();
+    r.helper.push_step(vec![], cap());
+    r.model.push(DONE, json!({ "summary": "Short." }));
+    let mut s = approved("Do a thing");
+    s.step(&r.deps).await;
+    assert_eq!(s.steps().last().unwrap().text, "Finished: Short.");
+}
+
+#[tokio::test]
+async fn reject_counts_toward_the_40_steps() {
+    let r = rig();
+    r.helper.push_step(vec![], cap());
+    for _ in 0..45 {
+        r.model.push("computer__keyboard__press", json!({ "combo": "f13" }));
+    }
+    let mut s = approved("Press odd keys");
+    let mut last = SessionState::Running;
+    for _ in 0..45 {
+        last = s.step(&r.deps).await;
+    }
+    assert_eq!(last, SessionState::LimitReached { which: Limit::Steps });
+    assert_eq!(r.model.calls().len(), 40);
+    assert!(r.helper.performed().is_empty());
+}
+
+#[tokio::test]
+async fn click_element_id_missing_is_rejected_in_words() {
+    let r = rig();
+    r.helper.push_step(vec![], cap());
+    r.model.push(CLICK, click("ghost"));
+    let mut s = approved("Click the ghost");
+    assert_eq!(s.step(&r.deps).await, SessionState::Running);
+    assert!(r.helper.performed().is_empty());
+    assert_eq!(s.steps().last().unwrap().text, "Skipped: I can't find that on screen.");
+}
+
+#[tokio::test]
+async fn approved_action_whose_target_moved_is_judged_again() {
+    let r = rig();
+    let send = send_button();
+    r.helper.push_step(vec![send.clone()], cap());
+    r.helper.set_element_at(Some(send));
+    r.model.push(CLICK, click("send"));
+    let mut s = approved("Send the draft");
+    let SessionState::WaitingApproval { id, .. } = s.step(&r.deps).await else { panic!() };
+    // After the question, something else sits where Send was.
+    let other = el("other", "AXButton", "Cancel", rect(150.0, 10.0, 40.0, 20.0), MAIL, "New Message");
+    r.helper.set_element_at(Some(other));
+    s.approve(id);
+    assert_eq!(s.step(&r.deps).await, SessionState::Running);
+    assert!(r.helper.performed().is_empty(), "never click what moved, even after a yes");
+    assert!(s.steps().last().unwrap().text.contains("again"), "{:?}", s.steps().last());
+}
+
+#[test]
+fn preview_punctuation_when_goal_ends_with_question_or_bang_or_is_empty() {
+    let preview = |goal: &str| match Session::new(goal).state().clone() {
+        SessionState::WaitingApproval { preview, .. } => preview,
+        other => panic!("{other:?}"),
+    };
+    for goal in ["Can you do it?", "Do it now!", "Do it.", "Do it", ""] {
+        let p = preview(goal);
+        assert!(!p.contains("?."), "{p}");
+        assert!(!p.contains("!."), "{p}");
+        assert!(!p.contains(".."), "{p}");
+        assert!(!p.starts_with(['.', ' ']), "{p}");
+    }
+    assert!(preview("").starts_with("I'll "), "an empty goal reads as a sentence: {}", preview(""));
+}
+
+#[tokio::test]
+async fn unknown_drop_spot_preview_names_the_drop() {
+    let r = rig();
+    let file = el("f", "AXImage", "report.pdf", rect(20.0, 20.0, 30.0, 30.0), "com.apple.finder", "Desktop");
+    r.helper.push_step(vec![file.clone()], cap());
+    r.helper.set_element_at(Some(file));
+    r.helper.put_at(rect(100.0, 100.0, 100.0, 50.0), None);
+    r.model.push("computer__pointer__drag", json!({ "from": { "x": 30, "y": 30 }, "to": { "x": 150, "y": 130 } }));
+    let mut s = approved("Tidy my desktop");
+    let SessionState::WaitingApproval { preview, .. } = s.step(&r.deps).await else { panic!() };
+    assert_eq!(preview, "Drop at (150, 130), I can't tell what is there.");
+}
+
+#[tokio::test]
+async fn delete_backspace_and_select_all_with_unknown_focus_ask_first() {
+    for combo in ["delete", "backspace", "cmd+a"] {
+        let r = rig();
+        r.helper.push_step(vec![], cap());
+        r.helper.set_focused(None);
+        r.model.push("computer__keyboard__press", json!({ "combo": combo }));
+        let mut s = approved("Clear the field");
+        let st = s.step(&r.deps).await;
+        assert!(matches!(st, SessionState::WaitingApproval { .. }), "{combo}: {st:?}");
+        assert!(r.helper.performed().is_empty(), "{combo}");
+    }
+    // With a known, harmless focus they go straight through.
+    let r = rig();
+    let name = el("name", "AXTextField", "Name", rect(20.0, 20.0, 100.0, 20.0), "com.apple.Safari", "Shop");
+    r.helper.push_step(vec![name.clone()], cap());
+    r.helper.set_focused(Some(name));
+    r.model.push("computer__keyboard__press", json!({ "combo": "backspace" }));
+    let mut s = approved("Clear the field");
+    assert_eq!(s.step(&r.deps).await, SessionState::Running);
+    assert_eq!(r.helper.performed().len(), 1);
+}
+
+#[tokio::test]
+async fn stop_queued_while_user_activity_pauses_is_drained_that_step() {
+    let r = rig();
+    r.helper.push_step(vec![], cap());
+    r.model.push(SCROLL, scroll());
+    r.model.push(SCROLL, scroll());
+    let mut s = approved("Read the news");
+    assert_eq!(s.step(&r.deps).await, SessionState::Running);
+    // The person moves the mouse and presses Stop at once.
+    r.helper.set_user_active(true);
+    r.helper.push_events_on_activity_check(vec![HelperEvent::Stop]);
+    assert_eq!(s.step(&r.deps).await, SessionState::Stopped);
+    assert_eq!(r.helper.performed().len(), 1);
+}
+
+#[tokio::test]
+async fn pause_clears_the_stale_pending_question() {
+    let r = rig();
+    let send = send_button();
+    r.helper.push_step(vec![send.clone()], cap());
+    r.helper.set_element_at(Some(send));
+    r.model.push(CLICK, click("send"));
+    r.model.push(SCROLL, scroll());
+    let mut s = approved("Send the draft");
+    let SessionState::WaitingApproval { id, .. } = s.step(&r.deps).await else { panic!() };
+    r.helper.push_events(vec![HelperEvent::Pause]);
+    s.step(&r.deps).await;
+    s.approve(id);
+    assert!(matches!(s.step(&r.deps).await, SessionState::Paused { .. }));
+    // The old question is gone: its id does nothing, and after resume the model decides afresh.
+    s.approve(id);
+    assert!(matches!(s.state(), SessionState::Paused { .. }));
+    s.resume();
+    assert_eq!(s.step(&r.deps).await, SessionState::Running);
+    assert_eq!(r.model.calls().len(), 2, "the old click was not carried over");
+    assert!(!r.helper.performed().contains(&click_action("send")));
+}
+
+#[tokio::test]
+async fn activity_during_model_wait_pauses_before_acting() {
+    // The model answers with a risky click while the person is using the mouse:
+    // the session pauses; it must not ask a question about a screen being driven by someone else.
+    let r = rig();
+    let send = send_button();
+    r.helper.push_step(vec![send.clone()], cap());
+    r.helper.set_element_at(Some(send));
+    let h = r.helper.clone();
+    r.model.on_call(move |_| h.set_user_active(true));
+    r.model.push(CLICK, click("send"));
+    let mut s = approved("Send the draft");
+    let st = s.step(&r.deps).await;
+    assert!(matches!(st, SessionState::Paused { .. }), "{st:?}");
+    assert!(r.helper.performed().is_empty());
+}
+
+#[tokio::test]
+async fn events_are_drained_before_acting() {
+    // A Stop that arrives during the model call ends the session before anything
+    // is checked or asked, whatever the model chose.
+    let r = rig();
+    let send = send_button();
+    r.helper.push_step(vec![send.clone()], cap());
+    r.helper.set_element_at(Some(send));
+    let h = r.helper.clone();
+    r.model.on_call(move |_| h.push_events(vec![HelperEvent::Stop]));
+    r.model.push(CLICK, click("send"));
+    let mut s = approved("Send the draft");
+    assert_eq!(s.step(&r.deps).await, SessionState::Stopped);
+    assert!(r.helper.performed().is_empty());
+    assert!(s.steps().is_empty(), "nothing was asked or done");
 }
