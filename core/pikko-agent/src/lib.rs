@@ -2,6 +2,7 @@ pub mod events;
 pub mod executor;
 pub mod guard;
 pub mod ipc;
+pub mod lock;
 pub mod model;
 pub mod paths;
 pub mod platform;

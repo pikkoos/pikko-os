@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::guard::mask_secrets;
+use crate::ipc::SecretString;
 use crate::router::Route;
 use crate::secrets::SecretStore;
 use crate::tool::ToolCall;
@@ -20,6 +21,9 @@ pub const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:11434/v1";
 /// Assumed price when a reply doesn't say what it cost: deliberately on the high side.
 pub const DEFAULT_FALLBACK_USD_PER_TOKEN: f64 = 0.00001;
 pub const OPENROUTER_KEY: &str = "openrouter-api-key";
+
+/// How long saving the cloud key may take before the reply says it failed.
+const CLOUD_KEY_SAVE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Msg {
@@ -461,6 +465,17 @@ impl ModelChooser {
             Ok(joined) => Ok(joined.ok().flatten().filter(|k| !k.trim().is_empty())),
             Err(_) => Err(()),
         }
+    }
+
+    /// Stores the cloud key (trimmed) in the secret store, off the async
+    /// thread. Returns only whether it was saved: the store's error is
+    /// dropped unread, as it could quote what it was given. The key is
+    /// dropped (and wiped) as soon as the store has it.
+    pub async fn store_cloud_key(&self, key: SecretString) -> bool {
+        let secrets = self.secrets.clone();
+        let store = tokio::task::spawn_blocking(move || secrets.set(OPENROUTER_KEY, key.expose().trim()).is_ok());
+        // Generous: unlocking the keyring may ask the person first.
+        matches!(tokio::time::timeout(CLOUD_KEY_SAVE_TIMEOUT, store).await, Ok(Ok(true)))
     }
 
     /// True when a cloud key is stored. The key itself never leaves here.

@@ -7,6 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use pikko_agent::model::{ChatClient, ModelError, Msg, Reply};
+use pikko_agent::tool::ToolError;
+use pikko_agent::tools::media::{MediaCmd, MediaControl};
 use pikko_agent::undo::{CommandRunner, UndoError};
 use serde_json::Value;
 
@@ -45,5 +47,15 @@ pub struct FakeCloud;
 impl ChatClient for FakeCloud {
     async fn chat(&self, _messages: &[Msg], _tools: &[Value]) -> Result<Reply, ModelError> {
         Ok(Reply::Text("(pretend cloud reply)".into()))
+    }
+}
+
+/// A pretend music player that always answers. Nothing is played.
+pub struct FakeMedia;
+
+#[async_trait]
+impl MediaControl for FakeMedia {
+    async fn send(&self, cmd: MediaCmd) -> Result<String, ToolError> {
+        Ok(cmd.done_message().into())
     }
 }

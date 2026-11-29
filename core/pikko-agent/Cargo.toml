@@ -25,6 +25,7 @@ wiremock = "~0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 secret-service = { version = "~6.0", features = ["crypto-rust"] }
+zbus = { version = "~6.5", default-features = false, features = ["tokio", "proxy"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "~3.7"
