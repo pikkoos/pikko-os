@@ -99,6 +99,19 @@ direct_case() { # NAME APPEND : kernel+initrd direct, ISO on USB, pull test (tor
   echo "PASS: $name (booted; pull record in $OUT/pull-$name.txt)"
 }
 
+# Everything RESULT.md is written from, printed so the CI log carries it.
+dump_results() {
+  local f
+  echo "=================== SPIKE A RESULTS ==================="
+  for f in "$WORK/build-results.txt" "$WORK/squash-table.txt" "$WORK/checks.txt" "$WORK/kernel-policy.txt" \
+    "$OUT/timings.txt" "$OUT"/ready-*.txt "$OUT"/pull-*.txt; do
+    [ -e "$f" ] || continue
+    echo "----- $f"
+    cat "$f"
+  done
+  ls -l "$WORK"/*.iso 2>/dev/null || true
+}
+
 phase_run() {
   [ "${OS_ROLE:-}" = run ] || die "run through os/docker/os-run.sh (run role)"
   # shellcheck source=/dev/null
@@ -107,6 +120,7 @@ phase_run() {
   rm -rf "$OUT"
   mkdir -p "$OUT"
   export QEMU_OUT="$OUT"
+  trap dump_results EXIT
   : >"$OUT/timings.txt"
   boot_case sb 1 --secureboot
   boot_case uefi 0 --uefi
