@@ -1,0 +1,16 @@
+# The Pikko shell. It is trusted: it gets labwc's real socket from
+# trusted.env (layer shell, screencopy), not the apps' restricted one.
+[Unit]
+Description=Pikko shell
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+EnvironmentFile=%t/pikko/trusted.env
+ExecStart=/usr/bin/pikko-shell
+Restart=on-failure
+RestartSec=1
+Slice=session.slice

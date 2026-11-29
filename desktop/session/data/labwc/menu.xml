@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  labwc menus for the Pikko (preview) session. The desktop's own right-click
+  menu belongs to the shell, so labwc's root menu is empty: it offers no
+  terminal and no "exit" of its own. The window menu keeps the usual actions.
+-->
+<openbox_menu>
+  <menu id="root-menu" label="" />
+  <menu id="client-menu" label="">
+    <item label="Minimize"><action name="Iconify" /></item>
+    <item label="Maximize"><action name="ToggleMaximize" /></item>
+    <item label="Full screen"><action name="ToggleFullscreen" /></item>
+    <item label="Always on top"><action name="ToggleAlwaysOnTop" /></item>
+    <item label="Move"><action name="Move" /></item>
+    <item label="Resize"><action name="Resize" /></item>
+    <separator />
+    <item label="Close"><action name="Close" /></item>
+  </menu>
+</openbox_menu>
