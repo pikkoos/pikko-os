@@ -1,3 +1,4 @@
+pub mod computer;
 pub mod events;
 pub mod executor;
 pub mod guard;
