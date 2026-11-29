@@ -474,6 +474,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "lock-probe"
+version = "0.1.0"
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -516,6 +520,22 @@ dependencies = [
  "libc",
  "system-deps 9.0.1",
 ]
+
+[[package]]
+name = "pikko-auth"
+version = "0.1.0"
+
+[[package]]
+name = "pikko-login"
+version = "0.1.0"
+
+[[package]]
+name = "pikko-polkit"
+version = "0.1.0"
+
+[[package]]
+name = "pikko-signin-core"
+version = "0.1.0"
 
 [[package]]
 name = "pin-project-lite"

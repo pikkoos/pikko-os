@@ -1,0 +1,8 @@
+[package]
+name = "lock-probe"
+description = "Test-rig probe for ext-session-lock (stub; Task 1 fills it in). Never packaged."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
