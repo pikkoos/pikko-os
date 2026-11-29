@@ -42,7 +42,7 @@ static RULES: LazyLock<RuleRegexes> = LazyLock::new(|| {
     REGEX_BUILDS.fetch_add(1, Ordering::SeqCst);
     RuleRegexes {
         risky: word_regex(RISKY_WORDS),
-        secret: word_regex(SECRET_NAMES),
+        secret: Regex::new(&format!("(?i){SECRET_NAMES}")).expect("fixed pattern"),
         sign_in: word_regex(SIGN_IN_TITLES),
     }
 });

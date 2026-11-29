@@ -235,6 +235,13 @@ fn design_in_figma_title_does_not_hand_over() {
 }
 
 #[test]
+fn plural_and_suffixed_secret_names_hand_over() {
+    for name in ["Passwords", "Passcodes", "Password1", "cvv2", "Enter your passwords"] {
+        assert!(matches!(judge_click(&el("AXTextField", name)), Verdict::HandOver { .. }), "{name}");
+    }
+}
+
+#[test]
 fn rule_regexes_are_built_once() {
     for _ in 0..100 {
         let _ = judge_click(&el("AXButton", "Send"));
