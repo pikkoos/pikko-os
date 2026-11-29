@@ -10,3 +10,7 @@ pub mod config;
 mod helper;
 #[cfg(target_os = "linux")]
 pub use helper::PikkoHelper;
+
+pub mod atspi_roles;
+pub mod frames;
+pub mod windows;
