@@ -68,6 +68,8 @@ def run():
     libcalamares.utils.debug("PROBE progress 0.8")
     ev["view_saw_fullname"] = gs.value("pikkoViewSaw")
     qf = "/tmp/pikko-qml-choice.json"
+    sf = "/tmp/pikko-qml-settings.ini"
+    ev["qml_settings_file"] = open(sf).read() if os.path.exists(sf) else None
     ev["qml_xhr_file"] = open(qf).read() if os.path.exists(qf) else None
     ev["mode"] = mode
     failure = None

@@ -41,6 +41,12 @@ Item {
         attempt("Global.insert", function () { Global.insert("pikkoViewSaw", name); return "" })
         attempt("ViewManager.nextEnabled=false", function () { ViewManager.nextEnabled = false; return ViewManager.nextEnabled })
         attempt("ViewManager.nextEnabled=true", function () { ViewManager.nextEnabled = true; return ViewManager.nextEnabled })
+        attempt("QtCore Settings file", function () {
+            var o = Qt.createQmlObject('import QtQuick; import QtCore; Settings { location: "file:///tmp/pikko-qml-settings.ini"; category: "pikko"; property string choice: "" }', root, "settingsProbe")
+            o.choice = "slider=42"
+            o.sync()
+            return "synced"
+        })
         attempt("xhr PUT choice file", function () {
             var x = new XMLHttpRequest()
             x.open("PUT", "file:///tmp/pikko-qml-choice.json", false)

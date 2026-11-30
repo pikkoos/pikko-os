@@ -72,7 +72,7 @@ PY
   export QT_QPA_PLATFORM=wayland QT_ACCESSIBILITY=1 QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
   export PIKKO_PROBE_MODE="$mode" PIKKO_PROBE_EVENTS="$EVENTS" PIKKO_PROBE_PW_SHA="$PW_SHA"
   export QML_XHR_ALLOW_FILE_WRITE=1
-  rm -f /tmp/pikko-qml-choice.json
+  rm -f /tmp/pikko-qml-choice.json /tmp/pikko-qml-settings.ini
   export XDG_CACHE_HOME="/tmp/cache-$name"
   mkdir -p "$XDG_CACHE_HOME"
   export MESA_SHADER_CACHE_DISABLE=true
@@ -113,6 +113,7 @@ drive_install() { # NAME : welcome -> locale -> keyboard -> users -> pikkoview -
   type_into focuspw 0 "$PW"
   type_into focuspw 1 "$PW"
   "${ATSPI[@]}" summary 2>&1 | grep -a -E '^(text|password text|button)' | head -n 12
+  "${ATSPI[@]}" entries
   sleep 1
   next_page "$n-4-users" || return 1
   sleep 2
