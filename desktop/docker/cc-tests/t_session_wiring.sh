@@ -6,7 +6,7 @@
 #   no wayland-0 in XDG_RUNTIME_DIR; exactly one wayland-<N>, N >= 1, the apps
 #   socket, which is not trusted.env's display and hides the private globals;
 #   SP1's t_seccontext passes under RIG_TRUSTED=1.
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016,SC2034
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -33,7 +33,7 @@ export PIKKO_SESSION_START="$BIN/pikko-session-start"
 export PIKKO_SESSION_NO_SYSTEMD=1
 export GSETTINGS_BACKEND=keyfile
 TRUSTED="$RT/pikko/trusted.env"
-CALLS="$RT/pikko/systemd.calls"
+CALLS="$RT/pikko/systemd.calls" # read by the rig_wait command below
 
 SPID=""
 cleanup() {
@@ -61,7 +61,6 @@ esac
 [ -S "$real" ] || rig_assert_eq "$real" "a socket" "trusted.env names labwc's real socket"
 
 rig_assert_eq "$(find "$RT" -maxdepth 1 -name 'wayland-0' | wc -l | tr -d ' ')" 0 "no wayland-0 in XDG_RUNTIME_DIR"
-rig_assert_eq "$(ls "$RT" | grep -c '^wayland-0$' || true)" 0 "ls | grep -c '^wayland-0$' is 0"
 mapfile -t socks < <(find "$RT" -maxdepth 1 -type s -name 'wayland-*' -printf '%f\n')
 rig_assert_eq "${#socks[@]}" 1 "exactly one wayland-<N> socket in XDG_RUNTIME_DIR"
 APPS="$RT/${socks[0]}"
