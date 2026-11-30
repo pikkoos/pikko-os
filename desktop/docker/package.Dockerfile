@@ -31,7 +31,7 @@ FROM ubuntu:26.04 AS test
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      binutils desktop-file-utils lintian procps python3 systemd \
+      binutils desktop-file-utils libglib2.0-bin lintian procps python3 systemd \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/ /debs/
 COPY desktop/docker/package-test.sh /package-test.sh

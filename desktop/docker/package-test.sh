@@ -21,7 +21,7 @@ PIKKO_DEB="$(ls /debs/pikko_*.deb)"
 DEB="$(ls /debs/pikko-desktop_*.deb)"
 
 # Before installing: lintian on the package as built.
-out="$(lintian --fail-on error --no-tag-display-limit "$DEB" 2>&1)" || {
+out="$(lintian --fail-on error --tag-display-limit 0 "$DEB" 2>&1)" || {
   echo "$out"
   fail "lintian reports errors"
 }
