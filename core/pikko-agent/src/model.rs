@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::computer::{Budget, NoBudget, OpenAiVisionModel, SpendBudget, VisionModel};
 use crate::guard::mask_secrets;
+use crate::ipc::SecretString;
 use crate::router::Route;
 use crate::secrets::SecretStore;
 use crate::tool::ToolCall;
@@ -21,6 +22,19 @@ pub const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:11434/v1";
 /// Assumed price when a reply doesn't say what it cost: deliberately on the high side.
 pub const DEFAULT_FALLBACK_USD_PER_TOKEN: f64 = 0.00001;
 pub const OPENROUTER_KEY: &str = "openrouter-api-key";
+
+/// How long saving the cloud key may take by default. Generous: unlocking
+/// the keyring may ask the person first.
+const CLOUD_KEY_SAVE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How saving the cloud key went. Never carries the key or the store's error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySave {
+    Saved,
+    Failed,
+    /// No answer in time; the keyring may still finish saving it.
+    Unconfirmed,
+}
 
 /// One chat message. Plain text, or text with a screenshot attached.
 #[derive(Debug, Clone, Deserialize)]
@@ -437,22 +451,11 @@ pub struct ModelChooser {
     device_only: AtomicBool,
     fallback_usd_per_token: f64,
     secret_timeout: Duration,
+    key_save_timeout: Duration,
     /// Answers cloud requests in place of the real cloud (pretend systems only).
     cloud_client: Option<Arc<dyn ChatClient>>,
     local_url: String,
     models_file: Option<PathBuf>,
-}
-
-/// Why a screen-reading model couldn't be set up. Always plain words.
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct VisionSetupError(pub String);
-
-/// A screen-reading model with its spending check.
-pub struct VisionRoute {
-    pub model: Arc<dyn VisionModel>,
-    pub budget: Arc<dyn Budget>,
-    pub used: Used,
 }
 
 /// What to tell the person when the cloud couldn't answer and this device did.
@@ -466,6 +469,18 @@ fn cloud_fallback_notice(e: &ModelError) -> &'static str {
         }
         _ => "I couldn't reach the cloud, so I used this device instead.",
     }
+}
+
+/// Why a screen-reading model couldn't be set up. Always plain words.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct VisionSetupError(pub String);
+
+/// A screen-reading model with its spending check.
+pub struct VisionRoute {
+    pub model: Arc<dyn VisionModel>,
+    pub budget: Arc<dyn Budget>,
+    pub used: Used,
 }
 
 impl ModelChooser {
@@ -485,6 +500,7 @@ impl ModelChooser {
             device_only: AtomicBool::new(false),
             fallback_usd_per_token: DEFAULT_FALLBACK_USD_PER_TOKEN,
             secret_timeout: Duration::from_secs(5),
+            key_save_timeout: CLOUD_KEY_SAVE_TIMEOUT,
             cloud_client: None,
             local_url: DEFAULT_LOCAL_URL.into(),
             models_file: None,
@@ -590,6 +606,27 @@ impl ModelChooser {
             Ok(joined) => Ok(joined.ok().flatten().filter(|k| !k.trim().is_empty())),
             Err(_) => Err(()),
         }
+    }
+
+    /// Stores the cloud key (trimmed) in the secret store, off the async
+    /// thread. Returns only whether it was saved: the store's error is
+    /// dropped unread, as it could quote what it was given. The key is
+    /// dropped (and wiped) as soon as the store has it.
+    pub async fn store_cloud_key(&self, key: SecretString) -> KeySave {
+        let secrets = self.secrets.clone();
+        let store = tokio::task::spawn_blocking(move || secrets.set(OPENROUTER_KEY, key.expose().trim()).is_ok());
+        match tokio::time::timeout(self.key_save_timeout, store).await {
+            Ok(Ok(true)) => KeySave::Saved,
+            Ok(_) => KeySave::Failed,
+            Err(_) => KeySave::Unconfirmed,
+        }
+    }
+
+    /// How long saving the cloud key may take before the reply says it
+    /// couldn't be confirmed.
+    pub fn with_key_save_timeout(mut self, timeout: Duration) -> Self {
+        self.key_save_timeout = timeout;
+        self
     }
 
     /// True when a cloud key is stored. The key itself never leaves here.

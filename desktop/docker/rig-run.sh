@@ -8,7 +8,10 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
+# RIG_IMAGE and RIG_VOLUME_PREFIX let parallel work use its own image and
+# build volumes (e.g. RIG_IMAGE=pikko-rig-sp3 RIG_VOLUME_PREFIX=pikko-rig-sp3).
 IMAGE="${RIG_IMAGE:-pikko-rig}"
+VOLP="${RIG_VOLUME_PREFIX:-pikko-rig}"
 DOCKERFILE="$HERE/rig.Dockerfile"
 
 if [ "$#" -eq 0 ]; then
@@ -48,18 +51,20 @@ if [ -n "${RIG_TRUSTED:-}" ]; then
   ENVS+=(-e "RIG_TRUSTED=$RIG_TRUSTED")
 fi
 
-# For local, trusted code only: the container's seccomp and /proc masks are lifted.
+# For this repository's code, locally or on throwaway CI runners: the container's seccomp and /proc masks are lifted.
 # Commands run as the unprivileged `ubuntu` user, like a desktop session.
 # WebKit's bubblewrap sandbox stays on: an unprivileged user may create the
 # namespaces it needs once Docker's seccomp filter (seccomp=unconfined) and its
 # masked /proc paths (systempaths=unconfined, so bwrap can mount a fresh /proc
 # and use --disable-userns) are lifted. No capabilities are added.
 # The named volumes are handed to that user before dropping root.
-# On GitHub's hosted runners only (throwaway, dispatch-only), Docker's default
-# AppArmor profile blocks the mounts WebKit's own bubblewrap sandbox needs.
-# Lift it there; WebKit's sandbox stays on. Local runs are unchanged.
+# On GitHub's hosted runners only (throwaway VMs: ci.yml runs the rig on push
+# and pull_request, remote-test.yml on dispatch), Docker's default AppArmor
+# profile blocks the mounts WebKit's own bubblewrap sandbox needs. Lift it
+# there; WebKit's sandbox stays on. Local runs and self-hosted runners are
+# unchanged.
 CONFINE=()
-if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then
   CONFINE=(--security-opt apparmor=unconfined)
 fi
 exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} ${CONFINE[@]+"${CONFINE[@]}"} \
@@ -68,9 +73,9 @@ exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} ${CONFINE[@]+
   --security-opt no-new-privileges \
   --shm-size=512m \
   -v "$REPO:/src" \
-  -v pikko-rig-desktop-target:/src/desktop/target \
-  -v pikko-rig-core-target:/src/core/target \
-  -v pikko-rig-cargo-registry:/usr/local/cargo/registry \
+  -v "$VOLP-desktop-target":/src/desktop/target \
+  -v "$VOLP-core-target":/src/core/target \
+  -v "$VOLP-cargo-registry":/usr/local/cargo/registry \
   -w /src \
   "$IMAGE" bash -c '
     for d in /src/desktop/target /src/core/target /usr/local/cargo/registry; do

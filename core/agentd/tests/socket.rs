@@ -325,3 +325,55 @@ fn a_subscriber_does_not_block_restart() {
     let mut rest = String::new();
     assert_eq!(sub.read.read_line(&mut rest).unwrap(), 0, "{rest:?}");
 }
+
+#[test]
+fn fake_locked_file_locks_agentd() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let marker = dir.path().join("fake-locked");
+    let _d = Guard(spawn(&socket));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    let refused = serde_json::json!({"type":"refused","data":{"message":"I can do that after you unlock."}});
+
+    c.send(r#"{"type":"status"}"#);
+    assert_eq!(c.line()["data"]["locked"], false);
+
+    std::fs::write(&marker, "1").unwrap();
+    c.send(r#"{"type":"status"}"#);
+    assert_eq!(c.line()["data"]["locked"], true);
+    c.send(r#"{"type":"ask","text":"free up space"}"#);
+    assert_eq!(c.line(), refused);
+    c.send(r#"{"type":"set_cloud_key","key":"sk-or-v1-fake"}"#);
+    assert_eq!(c.line(), refused);
+    c.send(r#"{"type":"history"}"#);
+    assert_eq!(c.line(), refused);
+    // Music still works on the lock screen (pretend player).
+    c.send(r#"{"type":"ask","text":"pause the music"}"#);
+    let paused = c.line();
+    assert_eq!(paused["type"], "done", "{paused}");
+    assert_eq!(paused["data"]["message"], "Paused.");
+    assert_eq!(paused["data"]["where"], "device");
+
+    std::fs::remove_file(&marker).unwrap();
+    c.send(r#"{"type":"status"}"#);
+    assert_eq!(c.line()["data"]["locked"], false);
+    c.send(r#"{"type":"ask","text":"free up space"}"#);
+    assert_eq!(c.line()["type"], "needs_approval");
+}
+
+#[test]
+fn set_cloud_key_over_the_socket_says_only_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn(&socket));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    c.send(r#"{"type":"set_cloud_key","key":"sk-or-v1-0123456789"}"#);
+    assert_eq!(
+        c.line(),
+        serde_json::json!({"type":"done","data":{"message":"Saved your OpenRouter key."}})
+    );
+    c.send(r#"{"type":"status"}"#);
+    assert_eq!(c.line()["data"]["cloud_configured"], true);
+}

@@ -61,6 +61,7 @@ fn service(calls: Vec<ToolCall>, ran: &Arc<AtomicUsize>) -> Service {
             Arc::new(MemoryStore::default()),
             Arc::new(SpendTracker::new(0.0)),
         ),
+        Arc::new(pikko_agent::lock::NeverLocked),
     )
 }
 
@@ -303,6 +304,7 @@ fn real_service(e: &Env, policy: Policy, local: Arc<dyn ChatClient>) -> Service 
             Arc::new(MemoryStore::default()),
             Arc::new(SpendTracker::new(0.0)),
         ),
+        Arc::new(pikko_agent::lock::NeverLocked),
     )
 }
 

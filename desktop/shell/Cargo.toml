@@ -1,0 +1,85 @@
+[package]
+name = "pikko-shell"
+description = "Pikko's shell host: one process owning every shell surface, with embedded web UI on layer-shell surfaces."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+# Test rig only, never packaged: the org.pikkoos.ShellTest1 D-Bus interface
+# (State, OpenTestPage, CallAs) and PIKKO_TESTPAGE_PROBE.
+test-hooks = ["pikko-web-host/test-hooks"]
+
+[dependencies]
+pikko-bridge = { path = "../bridge" }
+pikko-ipc = { path = "../../core/pikko-ipc" }
+pikko-shell-core = { path = "../shell-core" }
+pikko-web-host = { path = "../web-host" }
+async-channel = "2"
+clap = { version = "4.6", features = ["derive"] }
+gio = "~0.22"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+gtk4.workspace = true
+gtk4-layer-shell.workspace = true
+serde_json = "1"
+rustix = { version = "1", features = ["event"] }
+uuid = "~1.29"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+webkit6.workspace = true
+# zbus's default runtime (its own executor thread): UPower, NetworkManager
+# and logind are awaited on the GTK main loop, with no Tokio runtime there.
+zbus.workspace = true
+
+# The pikko-desktop package (cargo-deb ~2.12), built from the shipped crates
+# only: `cargo build --release --locked -p pikko-shell -p pikko-session`
+# (never the test-hooks feature, never rig-probe), then
+# `cargo deb -p pikko-shell --no-build`. See desktop/docker/package.Dockerfile.
+# It has no maintainer scripts: installing, upgrading or removing it never
+# touches a home folder or restarts a running session, and purge removes the
+# package's own files only. The session's paths are fixed (rc.xml runs
+# /usr/bin/pikko-shellctl; pikko-session starts
+# /usr/libexec/pikko/pikko-session-start with /usr/share/pikko/labwc).
+[package.metadata.deb]
+name = "pikko-desktop"
+maintainer = "Arunachalam Kalimuthu <arunabimanyu7@gmail.com>"
+copyright = "2026 Pikko OS contributors"
+license-file = ["../../core/packaging/copyright", "0"]
+changelog = "../packaging/changelog"
+extended-description = """\
+The Pikko (preview) session for Ubuntu's login screen: labwc with Pikko's \
+shell (menu bar, dock and ask bar), theme, wallpapers and user units. \
+pikko-mem says how much memory the desktop uses."""
+section = "x11"
+priority = "optional"
+depends = "$auto, pikko (>= 0.3.0), labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, gnome-keyring, swaylock, lxpolkit, wl-mirror, wireplumber, pipewire-bin, fonts-inter, fonts-sora, fonts-ibm-plex, librsvg2-common"
+recommends = "network-manager, upower, ptyxis | gnome-terminal | foot"
+assets = [
+  ["target/release/pikko-shell", "usr/bin/", "755"],
+  ["target/release/pikko-shellctl", "usr/bin/", "755"],
+  ["target/release/pikko-session", "usr/bin/", "755"],
+  ["target/release/pikko-mem", "usr/bin/", "755"],
+  ["target/release/pikko-session-start", "usr/libexec/pikko/", "755"],
+  ["../session/data/libexec/pikko-not-in-pikko", "usr/libexec/pikko/", "755"],
+  ["../session/data/wayland-sessions/pikko-preview.desktop", "usr/share/wayland-sessions/", "644"],
+  ["../session/data/labwc/environment", "usr/share/pikko/labwc/", "644"],
+  ["../session/data/labwc/rc.xml", "usr/share/pikko/labwc/", "644"],
+  ["../session/data/labwc/menu.xml", "usr/share/pikko/labwc/", "644"],
+  ["../session/data/wallpapers/*.svg", "usr/share/pikko/wallpapers/", "644"],
+  ["../session/data/themes/Pikko/labwc/*", "usr/share/themes/Pikko/labwc/", "644"],
+  ["../session/data/units/pikko-session.target", "usr/lib/systemd/user/", "644"],
+  ["../session/data/units/pikko-shell.service", "usr/lib/systemd/user/", "644"],
+  ["../session/data/units/pikko-polkit-stopgap.service", "usr/lib/systemd/user/", "644"],
+  ["../session/data/units/xdg-desktop-portal-wlr.service.d/pikko-trusted.conf", "usr/lib/systemd/user/xdg-desktop-portal-wlr.service.d/", "644"],
+  ["../session/data/units/skip/localsearch-3.service.d/pikko-skip.conf", "usr/lib/systemd/user/localsearch-3.service.d/", "644"],
+  ["../session/data/units/skip/tracker-miner-fs-3.service.d/pikko-skip.conf", "usr/lib/systemd/user/tracker-miner-fs-3.service.d/", "644"],
+  ["../session/data/units/skip/evolution-source-registry.service.d/pikko-skip.conf", "usr/lib/systemd/user/evolution-source-registry.service.d/", "644"],
+  ["../session/data/units/skip/evolution-calendar-factory.service.d/pikko-skip.conf", "usr/lib/systemd/user/evolution-calendar-factory.service.d/", "644"],
+  ["../session/data/units/skip/evolution-addressbook-factory.service.d/pikko-skip.conf", "usr/lib/systemd/user/evolution-addressbook-factory.service.d/", "644"],
+  ["../session/data/schemas/org.pikkoos.shell.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
+  ["../session/data/portals/pikko-portals.conf", "usr/share/xdg-desktop-portal/", "644"],
+]

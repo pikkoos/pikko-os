@@ -1,0 +1,134 @@
+// Mounts a built surface (dist/<surface>/) the way the shell shows it, for
+// Playwright: served from a local static server whose every response carries
+// `Content-Security-Policy: default-src 'self'; connect-src 'none'` (the
+// shell's own policy with 'self' for pikko:), with src/lib/mock-bridge.ts in
+// place of the host and the sunrise wallpaper drawn behind at 1440x900.
+import { createServer, type Server } from "node:http";
+import { readFileSync, statSync } from "node:fs";
+import { extname, join, normalize, resolve } from "node:path";
+import type { AddressInfo } from "node:net";
+import * as esbuild from "esbuild";
+import type { Page } from "@playwright/test";
+import type { Event } from "../src/gen/Event";
+import type { MockReply } from "../src/lib/mock-bridge";
+
+const UI = resolve(import.meta.dirname, "..");
+const DIST = join(UI, "dist");
+const WALLPAPER = resolve(UI, "../session/data/wallpapers/sunrise.svg");
+export const CSP = "default-src 'self'; connect-src 'none'";
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+};
+
+let server: Promise<string> | undefined;
+
+/** The static server's base URL (one per worker). */
+function serve(): Promise<string> {
+  server ??= new Promise((done) => {
+    const s: Server = createServer((req, res) => {
+      const path = decodeURIComponent((req.url ?? "/").split("?")[0] ?? "/");
+      let file: string | undefined;
+      if (path === "/__harness/wallpaper.svg") {
+        file = WALLPAPER;
+      } else {
+        const p = normalize(join(DIST, path));
+        if (p.startsWith(DIST + "/")) {
+          file = p.endsWith("/") ? join(p, "index.html") : p;
+        }
+      }
+      res.setHeader("Content-Security-Policy", CSP);
+      res.setHeader("Cache-Control", "no-store");
+      try {
+        if (!file || !statSync(file).isFile()) throw new Error("not found");
+        res.setHeader("Content-Type", TYPES[extname(file)] ?? "application/octet-stream");
+        res.end(readFileSync(file));
+      } catch {
+        res.statusCode = 404;
+        res.end();
+      }
+    });
+    s.listen(0, "127.0.0.1", () => done(`http://127.0.0.1:${(s.address() as AddressInfo).port}`));
+  });
+  return server;
+}
+
+let mockScript: string | undefined;
+
+/** mock-bridge.ts, bundled for the page, plus the wallpaper behind it. */
+function initScript(): string {
+  mockScript ??= esbuild.buildSync({
+    entryPoints: [join(UI, "src/lib/mock-bridge.ts")],
+    bundle: true,
+    write: false,
+    format: "iife",
+    target: "es2023",
+  }).outputFiles[0]!.text;
+  // The wallpaper is an <img> from 'self', styled through the CSSOM (which
+  // the CSP allows), under everything the surface draws.
+  const wallpaper = `
+    document.addEventListener("DOMContentLoaded", () => {
+      const img = document.createElement("img");
+      img.src = "/__harness/wallpaper.svg";
+      img.alt = "";
+      img.setAttribute("aria-hidden", "true");
+      Object.assign(img.style, {
+        position: "fixed", inset: "0", width: "100vw", height: "100vh",
+        objectFit: "cover", zIndex: "-1", pointerEvents: "none",
+      });
+      document.body.prepend(img);
+    });`;
+  return `${mockScript}\n${wallpaper}`;
+}
+
+export interface MountOptions {
+  /** Canned answers by call name (see MockReply). */
+  replies?: Record<string, MockReply>;
+  /** Query string for the page, e.g. "?output=HEADLESS-1". */
+  query?: string;
+}
+
+/**
+ * Opens `surface` at 1440x900, waits until its first `surface_ready` call,
+ * then sends `events` in order, as the host does when a surface is ready.
+ */
+export async function mount(page: Page, surface: string, events: Event[] = [], opts: MountOptions = {}) {
+  const base = await serve();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript({ content: initScript() });
+  await page.goto(`${base}/${surface}/index.html${opts.query ?? ""}`);
+  await page.evaluate((replies) => {
+    Object.assign(window.__mockBridge!.replies, replies);
+  }, opts.replies ?? {});
+  await page.waitForFunction(() => window.__mockBridge!.calls.some((c) => c.call === "surface_ready"));
+  await emit(page, ...events);
+}
+
+/** Sends host events to the page. */
+export async function emit(page: Page, ...events: Event[]) {
+  await page.evaluate((evs) => {
+    for (const e of evs) window.__mockBridge!.emit(e);
+  }, events);
+}
+
+/** The calls the page made so far (bodies, in order). */
+export function calls(page: Page) {
+  return page.evaluate(() => [...window.__mockBridge!.calls]);
+}
+
+export function clearCalls(page: Page) {
+  return page.evaluate(() => window.__mockBridge!.clear());
+}
+
+/** A token's value from src/lib/tokens.css, as `rgb(r, g, b)`. */
+export function tokenRgb(name: string): string {
+  const css = readFileSync(join(UI, "src/lib/tokens.css"), "utf8");
+  const m = new RegExp(`--${name}:\\s*#([0-9a-fA-F]{6})`).exec(css);
+  if (!m) throw new Error(`no colour token --${name}`);
+  const n = Number.parseInt(m[1]!, 16);
+  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+}

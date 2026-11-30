@@ -228,6 +228,11 @@ impl Executor {
         self.pending.lock().unwrap().retain(|_, p| p.created.elapsed() <= ttl);
     }
 
+    /// True when a tool with this name is registered.
+    pub fn has_tool(&self, tool: &str) -> bool {
+        self.registry.get(tool).is_some()
+    }
+
     pub fn reads_untrusted(&self, tool: &str) -> bool {
         self.registry.get(tool).map(|t| t.reads_untrusted()).unwrap_or(false)
     }

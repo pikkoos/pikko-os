@@ -3,6 +3,7 @@ pub mod events;
 pub mod executor;
 pub mod guard;
 pub mod ipc;
+pub mod lock;
 pub mod model;
 pub mod models_cmd;
 pub mod paths;

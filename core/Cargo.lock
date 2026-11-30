@@ -1426,6 +1426,7 @@ dependencies = [
  "toml",
  "uuid",
  "wiremock",
+ "zbus",
 ]
 
 [[package]]

@@ -20,6 +20,40 @@ RUN apt-get update \
       wayland-utils xkb-data libxkbcommon-dev libglib2.0-bin gir1.2-gtk-4.0 gir1.2-webkit-6.0 jq \
  && rm -rf /var/lib/apt/lists/*
 
+# Sign-in work (sub-project 3): session lock, PAM, gcr prompts, D-Bus mocks.
+# (resolute has no libgcr-base-3-dev; libgcr-3-dev ships gcr-base-3.pc.)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libgtk4-layer-shell-dev wayland-utils \
+      libpam0g-dev libpam-modules \
+      libgcr-3-dev gir1.2-gcr-3 \
+      python3-dbusmock python3-dbus \
+ && rm -rf /var/lib/apt/lists/*
+
+# A PAM service whose only secret is the passphrase a test wrote this run
+# (never committed): pikko-test-auth exits 0 only if the typed text equals the
+# contents of /etc/pikko-test/passphrase, byte for byte. An empty or missing
+# file authenticates nobody.
+RUN install -d -o ubuntu -g ubuntu -m 0755 /etc/pikko-test \
+ && install -d -m 0755 /usr/local/libexec \
+ && printf '%s\n' \
+      'auth    required pam_exec.so expose_authtok quiet /usr/local/libexec/pikko-test-auth' \
+      'account required pam_permit.so' > /etc/pam.d/pikko-test
+RUN printf '%s\n' \
+      '#!/usr/bin/python3 -I' \
+      'import hmac, sys' \
+      'typed = sys.stdin.buffer.read()' \
+      'if typed.endswith(b"\0"):' \
+      '    typed = typed[:-1]' \
+      'try:' \
+      '    with open("/etc/pikko-test/passphrase", "rb") as f:' \
+      '        want = f.read()' \
+      'except OSError:' \
+      '    sys.exit(1)' \
+      'sys.exit(0 if want and hmac.compare_digest(typed, want) else 1)' \
+      > /usr/local/libexec/pikko-test-auth \
+ && chmod 0755 /usr/local/libexec/pikko-test-auth
+
 # Tests run as the image's unprivileged `ubuntu` user (rig-run.sh), so the
 # toolchain lives outside /root and cargo's home belongs to that user.
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
@@ -28,6 +62,12 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.93.1 \
            --component rustfmt,clippy \
  && chown -R ubuntu:ubuntu "$CARGO_HOME"
+
+# Session plumbing (SP1 Task 6): desktop-file-validate for the login-screen
+# entry (systemd-analyze and wayland-info are already in the image).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends desktop-file-utils \
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
 CMD ["bash"]

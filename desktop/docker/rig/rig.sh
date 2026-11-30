@@ -28,8 +28,13 @@
 # rig_mem PID…                                 summed PSS in kB (vanished PIDs count 0)
 # rig_atspi_dump                               AT-SPI tree as JSON on stdout
 # rig_mock_start TEMPLATE…                     python3-dbusmock templates on a private system bus
+# rig_mock_start_file PATH BUS_NAME            a python3-dbusmock template file on the private system bus;
+#                                              calls go to $RIG_OUT/mock-<basename without _mock>.calls
 # rig_mock_systemd                             session-bus systemd1 mock; calls go to $RIG_SYSTEMD_CALLS
 # rig_assert_eq A B MSG                        exit 1 with MSG unless A = B
+# rig_real_display                             absolute path of the real (trusted) compositor
+#                                              socket in either layout: $RIG_REAL_DISPLAY when
+#                                              set (trusted layout), else $RIG_RUNTIME/wayland-0
 #
 # Limits: outputs are plugged and unplugged by name, HEADLESS-1 to HEADLESS-4
 # only (labwc-test/rc.xml has one binding pair per name); adding a name that
@@ -58,6 +63,14 @@ rig_wait() {
     fi
     sleep 0.1
   done
+}
+
+rig_real_display() {
+  if [ -n "${RIG_REAL_DISPLAY:-}" ]; then
+    echo "$RIG_REAL_DISPLAY"
+  else
+    echo "$RIG_RUNTIME/wayland-0"
+  fi
 }
 
 rig_assert_eq() {
@@ -124,6 +137,10 @@ rig_up() {
   RIG_RUNTIME="$(mktemp -d /tmp/rig-runtime.XXXXXX)"
   chmod 700 "$RIG_RUNTIME"
   export XDG_RUNTIME_DIR="$RIG_RUNTIME"
+  # The logind mock gives the rig's session this id; state files start empty.
+  export XDG_SESSION_ID=3
+  export XDG_STATE_HOME="$RIG_RUNTIME/state"
+  mkdir -p "$XDG_STATE_HOME"
 
   # Private session bus. AT-SPI's bus launcher is D-Bus activated from it.
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$RIG_RUNTIME/bus"
@@ -217,7 +234,7 @@ rig_down() {
   done < <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$RIG_DIR/rig.env")
   unset RIG_REAL_DISPLAY GSETTINGS_BACKEND XDG_CONFIG_HOME GSETTINGS_SCHEMA_DIR \
     RIG_RUNTIME RIG_LAST_PID RIG_LABWC_PID RIG_SYSTEM_BUS RIG_SYSTEMD_CALLS \
-    XDG_RUNTIME_DIR WAYLAND_DISPLAY GDK_BACKEND \
+    XDG_RUNTIME_DIR XDG_SESSION_ID XDG_STATE_HOME WAYLAND_DISPLAY GDK_BACKEND \
     DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS
 }
 
@@ -355,8 +372,8 @@ rig_bus_has() { # BUS NAME
     org.freedesktop.DBus.NameHasOwner "string:$2" 2>/dev/null | grep -q 'boolean true'
 }
 
-rig_mock_start() {
-  local t name
+# Starts the private system bus once.
+rig_system_bus_ensure() {
   if [ -z "${RIG_SYSTEM_BUS:-}" ]; then
     export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$RIG_RUNTIME/system_bus"
     rig_spawn dbus-daemon --config-file=/usr/share/dbus-1/session.conf --nofork --nopidfile \
@@ -364,11 +381,32 @@ rig_mock_start() {
     rig_wait '[ -S "$RIG_RUNTIME/system_bus" ]' 10 || { rig_log "system bus did not start"; return 1; }
     RIG_SYSTEM_BUS=1
   fi
+}
+
+rig_mock_start() {
+  local t name
+  rig_system_bus_ensure || return 1
   for t in "$@"; do
     name="$(python3 -c 'import importlib, sys; print(importlib.import_module("dbusmock.templates." + sys.argv[1]).BUS_NAME)' "$t")"
     rig_spawn python3 -m dbusmock --system --template "$t" -l "$RIG_OUT/mock-$t.calls" >"$RIG_OUT/mock-$t.log" 2>&1
     rig_wait "rig_bus_has system $name" 10 || { rig_log "mock $t did not start"; cat "$RIG_OUT/mock-$t.log" >&2; return 1; }
   done
+}
+
+# rig_mock_start_file PATH BUS_NAME: like rig_mock_start for a template file
+# (rig_mock_start takes only built-in template names). The call log is
+# $RIG_OUT/mock-<file name without .py and _mock>.calls.
+rig_mock_start_file() {
+  local path="$1" bus_name="$2" name
+  if [ ! -f "$path" ]; then
+    rig_log "rig_mock_start_file: no such template $path"
+    return 2
+  fi
+  name="$(basename "$path" .py)"
+  name="${name%_mock}"
+  rig_system_bus_ensure || return 1
+  rig_spawn python3 -m dbusmock --system --template "$path" -l "$RIG_OUT/mock-$name.calls" >"$RIG_OUT/mock-$name.log" 2>&1
+  rig_wait "rig_bus_has system $bus_name" 10 || { rig_log "mock $path did not start"; cat "$RIG_OUT/mock-$name.log" >&2; return 1; }
 }
 
 rig_mock_systemd() {

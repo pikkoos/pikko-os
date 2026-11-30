@@ -9,8 +9,9 @@ use tokio::sync::broadcast;
 use crate::events::{CloudUse, EventHub};
 use crate::guard::Turn;
 use crate::executor::{Executor, Submit};
-use crate::ipc::{HistoryItem, PROTOCOL_VERSION, Request, Response, StatusInfo, TierItem, Where};
-use crate::model::{ModelChooser, Msg, Reply, Used};
+use crate::ipc::{HistoryItem, PROTOCOL_VERSION, Request, Response, SecretString, StatusInfo, TierItem, Where};
+use crate::lock::{LOCKED_REFUSAL, LOCKED_SAFE_TOOLS, LockWatch};
+use crate::model::{KeySave, ModelChooser, Msg, Reply, Used};
 use crate::router::{Route, route};
 use crate::tool::{Outcome, ToolCall};
 
@@ -35,6 +36,30 @@ pub struct Service {
     /// Events for subscribers. The executor announces changes here too, so
     /// this is always the executor's own hub (see [`Service::new`]).
     pub events: Arc<EventHub>,
+    /// Whether the screen is locked (see [`crate::lock`]).
+    pub lock: Arc<dyn LockWatch>,
+}
+
+/// What a request may do while the screen is locked.
+enum LockedGate {
+    Allow,
+    /// Only a fixed-pattern request for one of [`LOCKED_SAFE_TOOLS`].
+    SafeAskOnly,
+    Refuse,
+}
+
+/// An allow-list: every request type not named here, including any added
+/// later, is refused while the screen is locked.
+fn locked_gate(req: &Request) -> LockedGate {
+    match req {
+        Request::Status | Request::Tiers | Request::Subscribe => LockedGate::Allow,
+        Request::Ask { .. } => LockedGate::SafeAskOnly,
+        _ => LockedGate::Refuse,
+    }
+}
+
+fn locked_refusal() -> Response {
+    Response::Refused { message: LOCKED_REFUSAL.into(), place: None }
 }
 
 /// Reads the saved "This device only" switch. Privacy fails closed: only a
@@ -106,9 +131,22 @@ fn placed(resp: Response, at: Where) -> Response {
 
 impl Service {
     /// A service whose events include the executor's change announcements.
-    pub fn new(executor: Executor, chooser: ModelChooser) -> Service {
+    /// The lock source is required: there is no default to forget.
+    pub fn new(executor: Executor, chooser: ModelChooser, lock: Arc<dyn LockWatch>) -> Service {
         let events = executor.events();
-        Service { executor, chooser, policy_path: None, device_only_path: None, events }
+        Service { executor, chooser, policy_path: None, device_only_path: None, events, lock }
+    }
+
+    /// The fixed-pattern route for `text`. Music words only count as a
+    /// direct command when the music tools exist here; otherwise they go to
+    /// the model, as before there were any.
+    fn route_for(&self, text: &str, device_only: bool) -> Route {
+        match route(text, device_only) {
+            Route::Direct(call) if call.tool.starts_with("media.") && !self.executor.has_tool(&call.tool) => {
+                Route::Local
+            }
+            other => other,
+        }
     }
 
     /// The daemon's state right now. Says whether a cloud key is stored
@@ -120,8 +158,7 @@ impl Service {
             device_only: self.chooser.is_device_only(),
             cloud_configured: self.chooser.cloud_configured().await,
             safe_mode: self.executor.is_safe_mode().then(|| SAFE_MODE_REASON.to_string()),
-            // agentd doesn't know about the session lock yet.
-            locked: false,
+            locked: self.lock.locked(),
             cloud_in_use: self.events.cloud_in_use(),
         }
     }
@@ -152,6 +189,17 @@ impl Service {
     /// as soon as work starts, then `Working` with the place of each model
     /// request as it is made. Nothing else ever reports progress.
     pub async fn handle_with(&self, req: Request, progress: &(dyn Fn(Response) + Send + Sync)) -> Response {
+        if self.lock.locked() {
+            match locked_gate(&req) {
+                LockedGate::Allow => {}
+                LockedGate::Refuse => return locked_refusal(),
+                LockedGate::SafeAskOnly => {
+                    let Request::Ask { text, stream } = req else { return locked_refusal() };
+                    let silent = |_: Response| {};
+                    return self.ask_locked(&text, if stream { progress } else { &silent }).await;
+                }
+            }
+        }
         match req {
             Request::Ask { text, stream } => {
                 let silent = |_: Response| {};
@@ -230,10 +278,46 @@ impl Service {
             // A subscription starts with the state; the daemon then keeps
             // the connection open for events.
             Request::Status | Request::Subscribe => Response::Status(self.status().await),
-            // Defined in pikko-ipc; the daemon starts answering this in a later change.
-            Request::SetCloudKey { .. } => Response::Error {
-                message: "This version of the assistant doesn't do that yet.".into(),
+            Request::SetCloudKey { key } => self.set_cloud_key(key).await,
+        }
+    }
+
+    /// Stores the cloud key. The reply only says whether it was saved; the
+    /// key is never logged, echoed or put into an error.
+    async fn set_cloud_key(&self, key: SecretString) -> Response {
+        if key.expose().trim().is_empty() {
+            return Response::Refused { message: "That key is empty.".into(), place: None };
+        }
+        match self.chooser.store_cloud_key(key).await {
+            KeySave::Saved => {
+                Response::Done { message: "Saved your OpenRouter key.".into(), place: None, change_id: None }
+            }
+            KeySave::Failed => Response::Error {
+                message: "I couldn't save your OpenRouter key in the keyring. Please try again.".into(),
             },
+            // The keyring may still finish saving after this reply.
+            KeySave::Unconfirmed => Response::Error {
+                message: "I couldn't confirm the key was saved. Check Settings, or try again.".into(),
+            },
+        }
+    }
+
+    /// An ask while the screen is locked: only a fixed pattern for one of the
+    /// safe tools runs, on this device, and only if it needs no yes. Never
+    /// the model, never the cloud.
+    async fn ask_locked(&self, text: &str, progress: &(dyn Fn(Response) + Send + Sync)) -> Response {
+        let Route::Direct(call) = self.route_for(text, true) else { return locked_refusal() };
+        if !LOCKED_SAFE_TOOLS.contains(&call.tool.as_str()) {
+            return locked_refusal();
+        }
+        progress(Response::Working { place: None });
+        match self.executor.submit(call, false).await {
+            // No approval card on the lock screen, and none left waiting.
+            Submit::NeedsApproval { id, .. } => {
+                self.executor.decline(id).await;
+                locked_refusal()
+            }
+            other => placed(submit_response(other), Where::Device),
         }
     }
 
@@ -250,7 +334,7 @@ impl Service {
 
     async fn ask(&self, text: &str, progress: &(dyn Fn(Response) + Send + Sync)) -> Response {
         progress(Response::Working { place: None });
-        let route = route(text, false);
+        let route = self.route_for(text, false);
         if let Route::Direct(call) = route {
             // Fixed patterns: no model, and the action runs on this device.
             return placed(submit_response(self.executor.submit(call, false).await), Where::Device);
@@ -282,6 +366,8 @@ impl Service {
         let prefix = notice.map(|n| format!("{n}\n")).unwrap_or_default();
         let resp = match reply {
             Reply::Text(t) => Response::Done { message: format!("{prefix}{t}"), place: None, change_id: None },
+            // The screen was locked while the model worked: nothing it chose runs.
+            Reply::ToolCalls(_) if self.lock.locked() => locked_refusal(),
             Reply::ToolCalls(calls) => self.run_calls(calls, &prefix).await,
         };
         placed(resp, place)
