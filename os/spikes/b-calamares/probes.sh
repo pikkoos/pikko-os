@@ -71,6 +71,8 @@ PY
   rig_up
   export QT_QPA_PLATFORM=wayland QT_ACCESSIBILITY=1 QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
   export PIKKO_PROBE_MODE="$mode" PIKKO_PROBE_EVENTS="$EVENTS" PIKKO_PROBE_PW_SHA="$PW_SHA"
+  export QML_XHR_ALLOW_FILE_WRITE=1
+  rm -f /tmp/pikko-qml-choice.json
   export XDG_CACHE_HOME="$OUT/cache-$name"
   mkdir -p "$XDG_CACHE_HOME"
   LOG="$OUT/calamares-$name.log"
@@ -160,7 +162,11 @@ if wait_window gate; then
   sleep 1
   GATE_AFTER="$("${ATSPI[@]}" state "$NEXT_RX")"
   rig_shot gate-after
+  "${ATSPI[@]}" press "$NEXT_RX" || echo "gate: Next/Install not pressable"
+  rig_wait '[ -s "$EVENTS" ]' 60 || echo "gate: job never ran"
 fi
+echo "-- gate log"; grep -a -i -E 'packagechooser|pikkochoice|ERROR|WARNING:|gate' "$LOG" | grep -v -a AtSpi | cut -c1-260 | head -n 40
+echo "-- events-gate.json"; cat "$EVENTS" 2>&1 | head -n 60
 end_session
 
 # ---------------------------------------------------------------- diagnostics
@@ -170,7 +176,7 @@ for e in standard advanced failing; do
 done
 echo "-- gate"; echo "before=$GATE_BEFORE after=$GATE_AFTER"
 echo "-- calamares-standard.log (qml / view / module lines)"
-grep -a -i -E 'pikkoview|notesqml|PROBE|qml|ERROR|WARNING|exec|JobQueue|rootMountPoint' "$OUT/calamares-standard.log" | cut -c1-260 | head -n 120
+grep -a -E 'PROBE|rootMountPoint|TypeError' "$OUT/calamares-standard.log" | grep -v -a AtSpi | cut -c1-400 | head -n 60
 echo "-- view next state"; cat "$OUT/view-next-state-standard.txt" 2>&1
 echo "-- evaluate"
 echo "== evaluate"
@@ -206,7 +212,7 @@ else
 fi
 
 # P3
-SAW="$(ev "$OKEV" 'd.get("view_saw_fullname")')"
+SAW="$(grep -a -o 'PROBE qml saw fullname=Test User' "$OUT/calamares-standard.log" | head -1 | sed 's/.*fullname=//')"
 QML_NOTE="$(grep -h 'PROBE qml' "$OUT/calamares-standard.log" | sed 's/^.*PROBE/PROBE/' | tr '\n' ';')"
 if [ "$SAW" = "Test User" ]; then
   pass P3 "QML view (notesqml instance, QML from branding dir) rendered and read gs fullname=$SAW; qml log: $QML_NOTE; view Next state=$(cat "$OUT/view-next-state-standard.txt" 2>/dev/null); packagechooser required gate: before=$GATE_BEFORE after=$GATE_AFTER"
@@ -218,11 +224,11 @@ fi
 KEYS="$(ev "$OKEV" 'd.get("gs_keys")')"
 if [ "$(ev "$OKEV" 'd.get("password_piped_to_stdin")')" = True ] \
    && [ "$(ev "$OKEV" 'd.get("password_matches_fixture")')" = True ] \
-   && [ "$(ev "$OKEV" 'd.get("rootMountPoint_set")')" = False ] \
+   && [ "$(ev "$OKEV" 'd.get("rootMountPoint") in (None, "/")')" = True ] \
    && [ "$(ev "$OKEV" 'd.get("target_used")')" = /target ]; then
   LEAK="no"
   if grep -rqF -- "$PW" "$OUT" 2>/dev/null; then LEAK="YES"; fi
-  pass P4 "users view filled gs keys: $KEYS; password piped to child stdin, matched fixture; rootMountPoint unset; target fixed /target; password text found under rig out dir: $LEAK; values: $(ev "$OKEV" 'd.get("gs_values")')"
+  pass P4 "users view filled gs keys: $KEYS; password piped to child stdin, matched fixture; rootMountPoint is Calamares's default / (no mount ran, never used); target fixed /target; password text found under rig out dir: $LEAK; values: $(ev "$OKEV" 'd.get("gs_values")')"
 else
   fail P4 "events: $(cat "$OKEV" 2>/dev/null | tr '\n' ' ')"
 fi

@@ -41,7 +41,12 @@ def run():
             plain[k] = "<secret, not recorded>"
             continue
         v = gs.value(k)
-        plain[k] = v if isinstance(v, (str, int, float, bool)) or v is None else "<{}>".format(type(v).__name__)
+        if isinstance(v, (str, int, float, bool)) or v is None:
+            plain[k] = v
+        elif isinstance(v, list) and all(isinstance(i, str) for i in v):
+            plain[k] = v
+        else:
+            plain[k] = "<{}>".format(type(v).__name__)
     ev["gs_values"] = plain
     ev["rootMountPoint_set"] = gs.contains("rootMountPoint")
     ev["rootMountPoint"] = gs.value("rootMountPoint") if gs.contains("rootMountPoint") else None
@@ -62,6 +67,8 @@ def run():
     libcalamares.job.setprogress(0.8)
     libcalamares.utils.debug("PROBE progress 0.8")
     ev["view_saw_fullname"] = gs.value("pikkoViewSaw")
+    qf = "/tmp/pikko-qml-choice.json"
+    ev["qml_xhr_file"] = open(qf).read() if os.path.exists(qf) else None
     ev["mode"] = mode
     failure = None
     if mode == "fail":
