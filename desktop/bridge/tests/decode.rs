@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
     AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
-    IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NetworkKind, PowerAction, Rect,
+    IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NativeSlot, NetworkKind, PowerAction, Rect,
     Reply, ShellTarget, Surface, TextScale, WifiView, WindowAction, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
 
-const ALL_SURFACES: [Surface; 11] = [
+const ALL_SURFACES: [Surface; 14] = [
     Surface::MenuBar,
     Surface::Dock,
     Surface::ControlCentre,
@@ -23,10 +23,13 @@ const ALL_SURFACES: [Surface; 11] = [
     Surface::BinWindow,
     Surface::Dialog,
     Surface::WallpaperPicker,
+    Surface::Lock,
+    Surface::Greeter,
+    Surface::FirstRun,
     Surface::TestPage,
 ];
 
-const ALL_NAMESPACES: [Namespace; 18] = [
+const ALL_NAMESPACES: [Namespace; 21] = [
     Namespace::Surface,
     Namespace::Shell,
     Namespace::Agent,
@@ -45,6 +48,9 @@ const ALL_NAMESPACES: [Namespace; 18] = [
     Namespace::Bin,
     Namespace::Displays,
     Namespace::Wallpaper,
+    Namespace::Lock,
+    Namespace::Greeter,
+    Namespace::FirstRun,
 ];
 
 fn ask(text: &str) -> String {
@@ -409,7 +415,7 @@ fn banners_cannot_touch_net() {
 #[test]
 fn permission_table_matches_spec_7_4() {
     use Namespace as N;
-    let table: [(Surface, &[Namespace]); 11] = [
+    let table: [(Surface, &[Namespace]); 14] = [
         (Surface::MenuBar, &[N::Surface, N::Shell, N::Power]),
         (
             Surface::Dock,
@@ -449,6 +455,9 @@ fn permission_table_matches_spec_7_4() {
         (Surface::BinWindow, &[N::Surface, N::Bin, N::Agent]),
         (Surface::Dialog, &[N::Surface, N::Power, N::Displays]),
         (Surface::WallpaperPicker, &[N::Surface, N::Wallpaper]),
+        (Surface::Lock, &[N::Surface, N::Lock]),
+        (Surface::Greeter, &[N::Surface, N::Greeter]),
+        (Surface::FirstRun, &[N::Surface, N::FirstRun]),
         (Surface::TestPage, &[N::Surface]),
     ];
     for (s, list) in table {
@@ -492,6 +501,19 @@ fn every_call_decodes_and_names_its_namespace() {
         (
             serde_json::json!({"call":"surface_release_keyboard"}),
             Call::SurfaceReleaseKeyboard,
+            Namespace::Surface,
+        ),
+        (
+            serde_json::json!({"call":"surface_set_native_slot","args":{"slot":"password","rect":{"x":10,"y":20,"width":300,"height":40}}}),
+            Call::SurfaceSetNativeSlot {
+                slot: NativeSlot::Password,
+                rect: Rect {
+                    x: 10,
+                    y: 20,
+                    width: 300,
+                    height: 40,
+                },
+            },
             Namespace::Surface,
         ),
         (
@@ -1140,5 +1162,64 @@ fn bindings_are_current() {
             text, &committed[name],
             "desktop/ui/src/gen/{name} is out of date: run `cargo test -p pikko-bridge` and commit it"
         );
+    }
+}
+
+/// A page may place only the two named native fields, with a plain rectangle;
+/// the sign-in surfaces reach their own namespace and nothing else.
+#[test]
+fn native_slots_are_a_closed_list_and_signin_surfaces_are_fenced() {
+    let slot = |name: &str| {
+        body(serde_json::json!({"call":"surface_set_native_slot","args":{
+            "slot": name, "rect": {"x":0,"y":0,"width":10,"height":10}}}))
+    };
+    for s in ALL_SURFACES {
+        for name in ["password", "key"] {
+            assert!(decode(s, &slot(name)).is_ok(), "{s:?} {name}");
+        }
+        for bad in ["Password", "pin", "", "password "] {
+            assert_eq!(decode(s, &slot(bad)), Err(BridgeError::Malformed), "{bad:?}");
+        }
+    }
+    // No field names what to type or where it goes.
+    for bad in [
+        serde_json::json!({"call":"surface_set_native_slot","args":{"slot":"password"}}),
+        serde_json::json!({"call":"surface_set_native_slot","args":{"slot":"password","rect":{"x":0,"y":0,"width":1,"height":1},"text":"x"}}),
+        serde_json::json!({"call":"surface_set_native_slot","args":{"slot":"password","rect":{"x":0,"y":0,"width":-1,"height":1}}}),
+    ] {
+        assert_eq!(
+            decode(Surface::Lock, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+    // A sign-in surface asking for anything outside its own namespace is refused.
+    for s in [Surface::Lock, Surface::Greeter, Surface::FirstRun] {
+        assert_eq!(
+            decode(s, &ask("hi")),
+            Err(BridgeError::NotAllowed(Namespace::Agent)),
+            "{s:?}"
+        );
+        for ns in ALL_NAMESPACES {
+            let own = matches!(
+                (s, ns),
+                (_, Namespace::Surface)
+                    | (Surface::Lock, Namespace::Lock)
+                    | (Surface::Greeter, Namespace::Greeter)
+                    | (Surface::FirstRun, Namespace::FirstRun)
+            );
+            assert_eq!(allowed(s, ns), own, "{s:?} / {ns:?}");
+        }
+        assert!(!allowed(s, Namespace::Net), "{s:?} may not reach the network list");
+    }
+    // Nobody else reaches the sign-in namespaces.
+    for s in ALL_SURFACES {
+        for (own, ns) in [
+            (Surface::Lock, Namespace::Lock),
+            (Surface::Greeter, Namespace::Greeter),
+            (Surface::FirstRun, Namespace::FirstRun),
+        ] {
+            assert_eq!(allowed(s, ns), s == own, "{s:?} / {ns:?}");
+        }
     }
 }
