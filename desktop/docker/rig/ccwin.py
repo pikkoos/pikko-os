@@ -2,10 +2,12 @@
 """A GTK 4 window filled with one colour, for computer-control tests.
 
   ccwin.py --app-id ID --title T [--colour RRGGBB] [--size WxH] [--log FILE]
+           [--log-motion]
 
 Prints `ready pid=<n>` once the window is mapped. With --log, appends one line
 per pointer button and key event on the window: press:<button>,
-release:<button>, key-press:<name>, key-release:<name>.
+release:<button>, key-press:<name>, key-release:<name>; with --log-motion
+also `motion` for every pointer movement over the window.
 """
 import argparse
 import os
@@ -25,6 +27,7 @@ def main():
     p.add_argument("--colour", default="3366CC")
     p.add_argument("--size", default="400x300")
     p.add_argument("--log")
+    p.add_argument("--log-motion", action="store_true")
     a = p.parse_args()
     colour = a.colour.lstrip("#").upper()
     if len(colour) != 6 or any(c not in "0123456789ABCDEF" for c in colour):
@@ -54,6 +57,11 @@ def main():
         click.connect("pressed", lambda g, n, x, y: log(f"press:{g.get_current_button()}"))
         click.connect("released", lambda g, n, x, y: log(f"release:{g.get_current_button()}"))
         win.add_controller(click)
+
+        if a.log_motion:
+            motion = Gtk.EventControllerMotion()
+            motion.connect("motion", lambda c, x, y: log("motion"))
+            win.add_controller(motion)
 
         keys = Gtk.EventControllerKey()
         keys.connect(
