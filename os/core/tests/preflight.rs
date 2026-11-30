@@ -216,3 +216,66 @@ fn facts_from_fixture_tree() {
     assert_eq!(f.existing_journal, Some(JournalState::Applied));
     assert!(f.free_mb_root > 0);
 }
+
+/// Hold a POSIX record lock (fcntl F_SETLK, the kind dpkg and apt take) on
+/// `path` from a child process. POSIX locks never conflict within one process,
+/// so the holder must be a separate process. Returns the child pid.
+#[cfg(unix)]
+fn hold_fcntl_lock(path: &Path) -> libc::pid_t {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let c = CString::new(path.as_os_str().as_bytes()).unwrap();
+    let mut pipefd = [0; 2];
+    assert_eq!(unsafe { libc::pipe(pipefd.as_mut_ptr()) }, 0);
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0, "fork failed");
+    if pid == 0 {
+        // Child: only async-signal-safe calls from here on.
+        unsafe {
+            let fd = libc::open(c.as_ptr(), libc::O_RDWR);
+            let mut fl: libc::flock = std::mem::zeroed();
+            fl.l_type = libc::F_WRLCK as _;
+            fl.l_whence = libc::SEEK_SET as _;
+            let ok = fd >= 0 && libc::fcntl(fd, libc::F_SETLK, &fl) == 0;
+            let b: u8 = if ok { 1 } else { 0 };
+            libc::write(pipefd[1], &b as *const u8 as *const _, 1);
+            if !ok {
+                libc::_exit(1);
+            }
+            loop {
+                libc::pause();
+            }
+        }
+    }
+    let mut b = 0u8;
+    let n = unsafe { libc::read(pipefd[0], &mut b as *mut u8 as *mut _, 1) };
+    unsafe {
+        libc::close(pipefd[0]);
+        libc::close(pipefd[1]);
+    }
+    assert!(n == 1 && b == 1, "child could not take the lock");
+    pid
+}
+
+#[cfg(unix)]
+#[test]
+fn detects_a_real_fcntl_dpkg_lock() {
+    let root = scratch("fcntl-lock");
+    put(&root, "etc/os-release", "ID=ubuntu\nVERSION_ID=\"26.04\"\n");
+    put(&root, "var/lib/dpkg/lock-frontend", "");
+    let lock = root.join("var/lib/dpkg/lock-frontend");
+
+    let before = facts_from_root(&root, &Recorder::new()).unwrap();
+    assert!(!before.dpkg_locked, "nobody holds it yet");
+
+    let pid = hold_fcntl_lock(&lock);
+    let held = facts_from_root(&root, &Recorder::new()).unwrap();
+    unsafe {
+        libc::kill(pid, libc::SIGKILL);
+        libc::waitpid(pid, std::ptr::null_mut(), 0);
+    }
+    assert!(held.dpkg_locked, "a held fcntl lock must be reported");
+
+    let after = facts_from_root(&root, &Recorder::new()).unwrap();
+    assert!(!after.dpkg_locked, "released once the holder is gone");
+}
