@@ -38,7 +38,7 @@ const NO_SHELL: &str = "I can't reach the Pikko desktop's guard, so I stopped.";
 
 const NODE_BUDGET: usize = 20_000;
 const READ_TIME: Duration = Duration::from_secs(5);
-const FOCUS_CAP: usize = 5000;
+pub(super) const FOCUS_CAP: usize = 5000;
 const MAX_DEPTH: usize = 64;
 
 // ---- The shell guard -------------------------------------------------------

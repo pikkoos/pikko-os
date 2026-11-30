@@ -3,15 +3,18 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use pikko_agent::computer::{
-    BarState, Capture, ComputerAction, Element, HelperError, HelperEvent, InputHelper, Point, Rect,
+    BarState, Capture, ComputerAction, Element, HelperError, HelperEvent, InputHelper, Point, Rect, Target,
 };
 
 use super::a11y_switch::{A11ySwitch, ZbusA11yStatus};
-use super::atspi::{AtspiTree, ZbusAtspi};
+use super::atspi::{AtspiRead, AtspiTree, NodeRef, ZbusAtspi};
 use super::breakflag::BreakFlag;
 use super::capture::WindowSource;
 use super::config::PikkoConfig;
 use super::elements::{self, NoShellGuard, Seen, ShellGuard};
+use super::input::{Pad, WlInput};
+use super::keymap::{CANT_TYPE, TypeStep, key_plan, type_plan};
+use super::xkb::XkbLookup;
 use super::layout::RgbaFrame;
 use super::toplevels::LiveSource;
 use super::windows::proc_scope_app_id;
@@ -23,10 +26,17 @@ fn not_wired<T>() -> Result<T, HelperError> {
     Err(HelperError::Failed(NOT_WIRED.into()))
 }
 
+/// The virtual devices and the layout they type with, made on first use.
+struct Input {
+    pad: Pad<WlInput>,
+    lookup: XkbLookup,
+}
+
 pub struct PikkoHelper {
     pub(super) config: PikkoConfig,
-    #[allow(dead_code)] // tripped by the pause latch (Task 22), read by Tasks 29 and 30
+    /// Tripped by the pause latch (Task 22): a running `Type` or drag stops.
     break_flag: BreakFlag,
+    input: Arc<std::sync::Mutex<Option<Input>>>,
     /// The shell's guard (R5). Until the D-Bus client exists (Task 22) there
     /// is none, so every read is refused; `--fake-guard` stands one in.
     guard: Arc<dyn ShellGuard>,
@@ -53,6 +63,7 @@ impl PikkoHelper {
             latest: tokio::sync::Mutex::new(None),
             windows,
             break_flag: BreakFlag::new(),
+            input: Arc::new(std::sync::Mutex::new(None)),
             guard: Arc::new(NoShellGuard),
             atspi: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(feature = "test-hooks")]
@@ -96,6 +107,68 @@ impl PikkoHelper {
         })
         .await
         .map_err(|_| HelperError::Failed("I couldn't read the screen.".into()))?
+    }
+
+    /// Input actions. The shell is asked first (R5); the full set of checks
+    /// before an action is Task 30's.
+    async fn act(&self, a: &ComputerAction) -> Result<(), HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        let state = elements::check(&*self.guard).await?;
+        self.break_flag.reset();
+        let screens = self.screens_now().await?;
+        let action = match a {
+            ComputerAction::Click { target: Target::Element(id), button, count } => {
+                let list = elements::elements_after_guard(&state, &screens, &self.config.never_show, self.read_seen(screens.clone(), false)).await?;
+                let e = list
+                    .iter()
+                    .find(|e| e.id == *id)
+                    .ok_or_else(|| HelperError::Failed("I can't find that on screen.".into()))?;
+                if let Some(refused) = crate::logic::refuse_hidden_target(e, &self.config.never_show) {
+                    return Err(refused);
+                }
+                Act::Click(crate::logic::centre(&e.frame), *button, *count)
+            }
+            ComputerAction::Click { target: Target::Point(p), button, count } => Act::Click(*p, *button, *count),
+            ComputerAction::Drag { from, to } => Act::Drag(*from, *to),
+            ComputerAction::Scroll { dir, amount, element } => {
+                let at = match element {
+                    Some(id) => {
+                        let list = elements::elements_after_guard(&state, &screens, &self.config.never_show, self.read_seen(screens.clone(), false)).await?;
+                        let e = list
+                            .iter()
+                            .find(|e| e.id == *id)
+                            .ok_or_else(|| HelperError::Failed("I can't find that on screen.".into()))?;
+                        Some(crate::logic::centre(&e.frame))
+                    }
+                    None => None,
+                };
+                Act::Scroll(at, *dir, *amount)
+            }
+            ComputerAction::Type { text } => {
+                crate::logic::type_chunks(text)?; // the cap, and no control characters
+                Act::Type(text.clone())
+            }
+            ComputerAction::Press { combo } => Act::Press(combo.clone()),
+            _ => return Err(HelperError::Failed("That isn't something I do on screen.".into())),
+        };
+        let (input, display, breaks) = (self.input.clone(), self.config.display.clone(), self.break_flag.clone());
+        let (atspi, windows) = (self.atspi.clone(), self.windows.clone());
+        tokio::task::spawn_blocking(move || {
+            let mut slot = input.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(Input::connect(&display, breaks)?);
+            }
+            let Some(inp) = slot.as_mut() else { return Err(HelperError::Unreachable) };
+            let result = inp.run(&action, &screens, &atspi, &*windows);
+            if matches!(&result, Err(HelperError::Failed(w)) if w == super::input::LOST) || matches!(result, Err(HelperError::Unreachable)) {
+                *slot = None; // a broken connection is made again next time
+            }
+            result
+        })
+        .await
+        .map_err(|_| HelperError::Failed("I couldn't do that.".into()))?
     }
 
     pub fn config(&self) -> &PikkoConfig {
@@ -147,8 +220,21 @@ impl InputHelper for PikkoHelper {
         let screens = self.screens_now().await?;
         elements::focused_after_guard(&state, &screens, self.read_seen(screens.clone(), true)).await
     }
-    async fn perform(&self, _a: &ComputerAction) -> Result<(), HelperError> {
-        not_wired()
+    async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
+        match a {
+            // Nothing for the helper to do; the daemon keeps its own record.
+            ComputerAction::Look { .. }
+            | ComputerAction::Done { .. }
+            | ComputerAction::GiveUp { .. }
+            | ComputerAction::AskUser { .. } => Ok(()),
+            ComputerAction::Click { .. }
+            | ComputerAction::Drag { .. }
+            | ComputerAction::Scroll { .. }
+            | ComputerAction::Type { .. }
+            | ComputerAction::Press { .. } => self.act(a).await,
+            // The shell opens apps (Task 30).
+            ComputerAction::OpenApp { .. } => not_wired(),
+        }
     }
     async fn user_active_since(&self, _t: Instant) -> Result<bool, HelperError> {
         not_wired()
@@ -159,4 +245,102 @@ impl InputHelper for PikkoHelper {
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
         not_wired()
     }
+}
+
+/// One input action, with every point already found.
+enum Act {
+    Click(Point, pikko_agent::computer::Button, u8),
+    Drag(Point, Point),
+    Scroll(Option<Point>, pikko_agent::computer::Dir, u8),
+    Type(String),
+    Press(String),
+}
+
+impl Input {
+    fn connect(display: &std::path::Path, breaks: BreakFlag) -> Result<Self, HelperError> {
+        let lookup = XkbLookup::from_env()?;
+        let dev = WlInput::connect(display, lookup.keymap_text(), lookup.masks())?;
+        #[allow(unused_mut)]
+        let mut pad = Pad::new(dev, breaks);
+        #[cfg(feature = "test-hooks")]
+        {
+            let ms = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok()).map(std::time::Duration::from_millis);
+            if let Some(d) = ms("PIKKO_HELPER_DRAG_STEP_MS") {
+                pad.drag_step = d;
+            }
+            if let Some(d) = ms("PIKKO_HELPER_KEY_HOLD_MS") {
+                pad.key_hold = d;
+            }
+        }
+        Ok(Self { pad, lookup })
+    }
+
+    fn run(
+        &mut self,
+        a: &Act,
+        screens: &[Rect],
+        atspi: &Arc<std::sync::Mutex<Option<AtspiTree<ZbusAtspi>>>>,
+        windows: &dyn WindowSource,
+    ) -> Result<(), HelperError> {
+        match a {
+            Act::Click(p, b, n) => self.pad.click(*p, *b, *n, screens),
+            Act::Drag(from, to) => self.pad.drag(*from, *to, screens),
+            Act::Scroll(at, dir, amount) => self.pad.scroll(*at, *dir, *amount, screens),
+            Act::Press(combo) => {
+                let plan = key_plan(combo, &self.lookup)?;
+                self.pad.keys(&plan)
+            }
+            Act::Type(text) => {
+                let steps = type_plan(text, &self.lookup);
+                // Text the keys can't make goes in through AT-SPI. If there is
+                // nowhere to put it, nothing at all is typed.
+                if steps.iter().any(|s| matches!(s, TypeStep::Insert(_))) {
+                    focused_editable(atspi, windows).map_err(|_| HelperError::Failed(CANT_TYPE.into()))?;
+                }
+                self.pad.type_steps(&steps, &mut |t| insert_into_focused(atspi, windows, t))
+            }
+        }
+    }
+}
+
+/// The focused node of the focused window's app, if it takes text.
+fn focused_editable(
+    atspi: &std::sync::Mutex<Option<AtspiTree<ZbusAtspi>>>,
+    windows: &dyn WindowSource,
+) -> Result<NodeRef, String> {
+    let list = windows.windows()?;
+    let win = list
+        .iter()
+        .filter(|w| w.focused() && !w.minimised())
+        .min_by_key(|w| w.stacking)
+        .cloned()
+        .ok_or("no window has focus")?;
+    let status = ZbusA11yStatus::connect();
+    let _switch = status.as_ref().ok().map(|s| A11ySwitch::on(s));
+    let mut slot = atspi.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_none() {
+        *slot = ZbusAtspi::connect().ok().map(|r| AtspiTree::new(r, Vec::new()));
+    }
+    let tree = slot.as_mut().ok_or("the accessibility bus is not reachable")?;
+    tree.begin_read(list);
+    let apps = tree.apps().ok_or("the accessibility bus did not answer")?;
+    let app = apps.iter().find(|a| a.pid == Some(win.pid)).ok_or("the focused app is not on the bus")?;
+    let node = tree
+        .focused_node(&[app.root.clone()], elements::FOCUS_CAP)
+        .ok_or("nothing in the window has keyboard focus")?;
+    let raw = tree.reader_mut().raw(&node).ok_or("the focused object did not answer")?;
+    if raw.states.iter().any(|s| s == "editable") { Ok(node) } else { Err("the focused object takes no text".into()) }
+}
+
+fn insert_into_focused(
+    atspi: &std::sync::Mutex<Option<AtspiTree<ZbusAtspi>>>,
+    windows: &dyn WindowSource,
+    text: &str,
+) -> Result<(), String> {
+    let node = focused_editable(atspi, windows)?;
+    let status = ZbusA11yStatus::connect();
+    let _switch = status.as_ref().ok().map(|s| A11ySwitch::on(s));
+    let mut slot = atspi.lock().unwrap_or_else(|e| e.into_inner());
+    let tree = slot.as_mut().ok_or("the accessibility bus is not reachable")?;
+    tree.reader_mut().insert_text(&node, text)
 }
