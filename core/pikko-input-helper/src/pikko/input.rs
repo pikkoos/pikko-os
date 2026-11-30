@@ -59,6 +59,9 @@ pub struct Pad<D: RawDevice> {
     pub drag_step: Duration,
     /// Wait after each key goes down (a test seam; zero in a shipped build).
     pub key_hold: Duration,
+    /// Wait after the pointer arrives on a spot, before a button or the wheel
+    /// acts there: the compositor and the app need a moment to see it is there.
+    pub settle: Duration,
 }
 
 impl<D: RawDevice> Pad<D> {
@@ -70,6 +73,7 @@ impl<D: RawDevice> Pad<D> {
             keys: Vec::new(),
             drag_step: Duration::from_millis(15),
             key_hold: Duration::ZERO,
+            settle: Duration::from_millis(60),
         }
     }
 
@@ -120,6 +124,16 @@ impl<D: RawDevice> Pad<D> {
         self.dev.motion_abs(x, y, bw as u32, bh as u32)
     }
 
+    /// Moves to `p` and waits until the pointer has been seen there.
+    fn arrive(&mut self, p: Point, screens: &[Rect]) -> Result<(), HelperError> {
+        self.move_to(p, screens)?;
+        self.dev.sync()?;
+        if !self.settle.is_zero() {
+            std::thread::sleep(self.settle);
+        }
+        Ok(())
+    }
+
     fn press(&mut self, code: u32) -> Result<(), HelperError> {
         self.buttons.push(code);
         self.dev.button(code, true)
@@ -141,7 +155,7 @@ impl<D: RawDevice> Pad<D> {
             Button::Right => BTN_RIGHT,
         };
         self.guarded(|s| {
-            s.move_to(p, screens)?;
+            s.arrive(p, screens)?;
             for _ in 0..count.max(1) {
                 s.press(code)?;
                 s.release(code)?;
@@ -158,7 +172,7 @@ impl<D: RawDevice> Pad<D> {
         }
         let path = drag_path(from, to, DRAG_STEPS);
         self.guarded(|s| {
-            s.move_to(from, screens)?;
+            s.arrive(from, screens)?;
             s.press(BTN_LEFT)?;
             s.dev.sync()?;
             let mut failed: Option<HelperError> = None;
@@ -189,7 +203,7 @@ impl<D: RawDevice> Pad<D> {
         let (v, h) = scroll_lines(dir, amount);
         self.guarded(|s| {
             if let Some(p) = at {
-                s.move_to(p, screens)?;
+                s.arrive(p, screens)?;
             }
             s.dev.scroll(v, h)
         })
@@ -494,6 +508,7 @@ mod tests {
     fn pad(rec: &Rec, flag: &BreakFlag) -> Pad<Rec> {
         let mut p = Pad::new(rec.clone(), flag.clone());
         p.drag_step = Duration::ZERO;
+        p.settle = Duration::ZERO;
         p
     }
 
