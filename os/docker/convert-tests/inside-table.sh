@@ -37,6 +37,12 @@ tree_hash() {
   ) | sha256sum | cut -d' ' -f1
 }
 enabled() { systemctl --root=/ is-enabled "$1" 2>/dev/null || true; }
+# On Ubuntu 26.04 the unit file is gdm.service and gdm3.service is a symlink to it; the
+# display-manager.service alias points at whichever name was enabled.
+dm_target() { # basename of the display-manager alias target, or "none"
+  local l=/etc/systemd/system/display-manager.service
+  if [ -L "$l" ]; then basename "$(readlink "$l")"; else echo none; fi
+}
 
 # ---- the pre-state: a freshly installed Ubuntu desktop with the stubs ------------------
 dpkg -s gnome-shell | grep -q '^Status: install ok installed' || fail "gnome-shell is not installed"
@@ -44,7 +50,8 @@ dpkg -s gnome-keyring | grep -q '^Status: install ok installed' || fail "gnome-k
 for p in pikko-desktop pikko-greeter pikko-branding pikko-apps pikko-labwc; do
   dpkg -s "$p" | grep -q '^Status: install ok installed' || fail "stub $p is not installed"
 done
-[ "$(enabled gdm.service)" = enabled ] || fail "pre-state: gdm.service is $(enabled gdm.service)"
+case "$(dm_target)" in gdm.service | gdm3.service) ;; *) fail "pre-state: display manager is $(dm_target)" ;; esac
+log "pre-state: display-manager.service -> $(dm_target); gdm.service is $(enabled gdm.service), gdm3.service is $(enabled gdm3.service)"
 [ "$(enabled greetd.service)" != enabled ] || fail "pre-state: greetd.service is enabled"
 
 HOME0="$(home_hash)"
@@ -62,10 +69,10 @@ echo "$SESS0" | grep -q '^gnome.desktop$' || log "note: no gnome.desktop in this
 "$H" apply || fail "convert (apply) failed"
 
 # GDM off, greetd on, the alias points at greetd.
-[ "$(enabled gdm.service)" = disabled ] || fail "gdm.service is $(enabled gdm.service), wanted disabled"
+[ "$(enabled gdm.service)" != enabled ] || fail "gdm.service is still enabled"
+[ "$(enabled gdm3.service)" != enabled ] || fail "gdm3.service is still enabled"
 [ "$(enabled greetd.service)" = enabled ] || fail "greetd.service is $(enabled greetd.service), wanted enabled"
-[ "$(basename "$(readlink /etc/systemd/system/display-manager.service)")" = greetd.service ] \
-  || fail "display-manager.service does not point at greetd"
+[ "$(dm_target)" = greetd.service ] || fail "display-manager.service points at $(dm_target), wanted greetd.service"
 echo "ok: gdm.service disabled, greetd.service enabled"
 
 # The Ubuntu and GNOME session files are gone from their paths and are diverted; only Pikko's remain.
@@ -118,7 +125,7 @@ grep -q '"state": "Applied"' /var/lib/pikko/conversion.json || fail "journal is 
 
 # ---- undo: the whole pre-state returns --------------------------------------------------------
 "$H" undo || fail "undo failed"
-[ "$(enabled gdm.service)" = enabled ] || fail "after undo: gdm.service is $(enabled gdm.service)"
+case "$(dm_target)" in gdm.service | gdm3.service) ;; *) fail "after undo: display manager is $(dm_target)" ;; esac
 [ "$(enabled greetd.service)" != enabled ] || fail "after undo: greetd.service is enabled"
 [ "$(sessions)" = "$SESS0" ] || fail "after undo: the session files differ"
 [ "$(alt_query)" = "$ALT0" ] || fail "after undo: the boot splash alternative differs"

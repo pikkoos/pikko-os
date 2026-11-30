@@ -6,7 +6,9 @@ set -euo pipefail
 
 # The package scripts of greetd may have switched it on; a fresh Ubuntu has GDM on.
 systemctl disable greetd.service >/dev/null 2>&1 || true
-systemctl enable gdm.service >/dev/null 2>&1
+# Ubuntu enables it under the name gdm3.service (a symlink to gdm.service); mirror that if the
+# package scripts did not already (no systemd as PID 1 in a container build).
+[ -L /etc/systemd/system/display-manager.service ] || systemctl enable gdm3.service >/dev/null 2>&1
 echo /usr/sbin/gdm3 >/etc/X11/default-display-manager
 
 for u in alice bob; do
