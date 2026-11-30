@@ -249,6 +249,27 @@ pub struct BatteryView {
     pub charging: bool,
 }
 
+/// One app in the dock: a pinned app (running or not) or a running app
+/// that isn't pinned. `name` and `detail` are outside text, made plain and
+/// short by the host; the UI shows them as text nodes only, and neither is
+/// ever sent to agentd.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct DockApp {
+    /// The `.desktop` id (for `AppsLaunch`); `None` for windows no
+    /// installed app matches.
+    pub desktop_id: Option<String>,
+    /// The installed app's name (or the window's app id's last part).
+    pub name: String,
+    /// The real app id and title of its windows, for hover only.
+    pub detail: Option<String>,
+    /// Its open windows' ids, in the order they were first seen (empty:
+    /// not running).
+    pub windows: Vec<u32>,
+    /// The one of them that has the keyboard, if any (a click minimises it).
+    pub active_window: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
 #[ts(export, export_to = "../../ui/src/gen/")]
@@ -282,5 +303,16 @@ pub enum Event {
     /// only grows; surfaces load their slice with `?v=<version>`.
     Glass {
         version: u32,
+    },
+    /// The dock's apps: pinned ones in the user's order, then running
+    /// apps that aren't pinned, in the order their windows first opened.
+    Dock {
+        pinned: Vec<DockApp>,
+        running: Vec<DockApp>,
+    },
+    /// Put the keyboard in the ask bar (a Super tap, the menu bar's "Ask to
+    /// change"), showing `placeholder` until the user types.
+    AskBarFocus {
+        placeholder: String,
     },
 }

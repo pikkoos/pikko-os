@@ -77,6 +77,7 @@ fn state(host: &Host) -> ShellTestState {
     ShellTestState {
         surfaces: host.surfaces(),
         indicator: host.indicator_label().to_owned(),
+        ask_placeholder: host.ask_placeholder(),
         web_process_pids: web_process_pids(),
         refused_loads: s.refused_loads,
         bridge_errors: s.bridge_errors,

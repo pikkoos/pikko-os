@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import * as esbuild from "esbuild";
 
 // Each page's title (what assistive technology calls the surface).
-const TITLES = { menubar: "Menu bar", testpage: "Pikko test page" };
+const TITLES = { dock: "Dock", menubar: "Menu bar", testpage: "Pikko test page" };
 
 const surfaces = readdirSync("src/surfaces", { withFileTypes: true })
   .filter((d) => d.isDirectory())

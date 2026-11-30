@@ -60,6 +60,10 @@ pub enum Call {
     },
     /// The surface asks to be closed (Escape, a Done button).
     SurfaceClose,
+    /// The surface gives back the keyboard the host gave it (a Super tap
+    /// puts it in the dock's ask bar until Esc or a click elsewhere). A page
+    /// can only give the keyboard up, never take it.
+    SurfaceReleaseKeyboard,
 
     /// Ask the assistant. agentd decides whether it runs, asks first or refuses.
     AgentAsk {
@@ -98,6 +102,33 @@ pub enum Call {
     PowerRequest {
         action: PowerAction,
     },
+
+    /// The apps the dock may open: `[{desktop_id, name}]`, from the host's
+    /// own reading of the installed `.desktop` entries.
+    AppsList,
+    /// Opens an installed app by a desktop id the host listed (anything
+    /// else is refused), in a systemd scope of its own.
+    AppsLaunch {
+        desktop_id: String,
+    },
+
+    /// Acts on one app window, by the id the host reported for it.
+    WindowsAct {
+        id: u32,
+        action: WindowAction,
+    },
+}
+
+/// What [`Call::WindowsAct`] may do to a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum WindowAction {
+    /// Raise and focus it (brought back first if minimised).
+    Activate,
+    Minimise,
+    Maximise,
+    Close,
 }
 
 /// What [`Call::ShellOpen`] may open: a closed list, nothing free-form.
@@ -132,7 +163,8 @@ impl Call {
             Call::SurfaceReady
             | Call::SurfaceSetInputRects { .. }
             | Call::SurfaceRequestHeight { .. }
-            | Call::SurfaceClose => Namespace::Surface,
+            | Call::SurfaceClose
+            | Call::SurfaceReleaseKeyboard => Namespace::Surface,
             Call::AgentAsk { .. }
             | Call::AgentApprove { .. }
             | Call::AgentDecline { .. }
@@ -143,6 +175,8 @@ impl Call {
             | Call::AgentHistory => Namespace::Agent,
             Call::ShellOpen { .. } => Namespace::Shell,
             Call::PowerRequest { .. } => Namespace::Power,
+            Call::AppsList | Call::AppsLaunch { .. } => Namespace::Apps,
+            Call::WindowsAct { .. } => Namespace::Windows,
         }
     }
 }

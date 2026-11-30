@@ -19,6 +19,7 @@ fn state_json_has_the_documented_fields() {
             has_view: true,
         }],
         indicator: String::new(),
+        ask_placeholder: "Ask to change TestApp".into(),
         web_process_pids: vec![42],
         refused_loads: vec!["file:///etc/passwd".into()],
         bridge_errors: 1,
@@ -36,6 +37,7 @@ fn state_json_has_the_documented_fields() {
     assert_eq!(
         keys(&v),
         [
+            "ask_placeholder",
             "banners",
             "bridge_errors",
             "held",
@@ -61,7 +63,7 @@ fn default_state_is_empty() {
     assert_eq!(
         v,
         json!({
-            "surfaces": [], "indicator": "", "web_process_pids": [],
+            "surfaces": [], "indicator": "", "ask_placeholder": "", "web_process_pids": [],
             "refused_loads": [], "bridge_errors": 0, "banners": 0, "held": 0,
             "toplevels": []
         })

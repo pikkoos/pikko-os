@@ -91,7 +91,9 @@ impl MenuBarState {
     pub fn set_windows(&mut self, windows: &[Toplevel]) -> bool {
         let front = match self.front.front(windows) {
             Some(w) => {
-                let apps = self.apps.get_or_insert_with(installed_apps);
+                let apps = self
+                    .apps
+                    .get_or_insert_with(crate::services::apps::installed);
                 front_app(w, apps)
             }
             None => None,
@@ -127,53 +129,6 @@ impl MenuBarState {
             }
         }
     }
-}
-
-/// Every installed app, for naming windows: its desktop id, name and
-/// `StartupWMClass` (read from its `.desktop` file).
-fn installed_apps() -> Vec<AppEntry> {
-    let dirs: Vec<PathBuf> = std::iter::once(glib::user_data_dir())
-        .chain(glib::system_data_dirs())
-        .map(|d| d.join("applications"))
-        .collect();
-    gio::AppInfo::all()
-        .into_iter()
-        .filter_map(|a| {
-            let id = a.id()?.to_string();
-            Some(AppEntry {
-                wm_class: wm_class(&dirs, &id),
-                name: a.name().to_string(),
-                id,
-            })
-        })
-        .collect()
-}
-
-/// `StartupWMClass=` of the desktop file `id`, looked up the way desktop ids
-/// map to files (`a-b.desktop` may be `a/b.desktop`), first match wins.
-fn wm_class(dirs: &[PathBuf], id: &str) -> Option<String> {
-    let mut names = vec![PathBuf::from(id)];
-    let parts: Vec<&str> = id.split('-').collect();
-    for i in 1..parts.len() {
-        names.push(PathBuf::from(parts[..i].join("/")).join(parts[i..].join("-")));
-    }
-    for dir in dirs {
-        for name in &names {
-            let path = dir.join(name);
-            if !path.is_file() {
-                continue;
-            }
-            let kf = glib::KeyFile::new();
-            if kf.load_from_file(&path, glib::KeyFileFlags::NONE).is_err() {
-                return None;
-            }
-            return kf
-                .string("Desktop Entry", "StartupWMClass")
-                .ok()
-                .map(|s| s.to_string());
-        }
-    }
-    None
 }
 
 /// GNOME's clock format, when its schema is installed (a missing schema

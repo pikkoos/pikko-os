@@ -1,8 +1,10 @@
 //! pikko-shell: the one host process that owns every Pikko shell surface.
 //! Surfaces are created only when opened: at start, a wallpaper and a menu
-//! bar on every screen (the dock and the rest arrive in later tasks).
+//! bar on every screen and the dock on the main one (the rest arrive in
+//! later tasks).
 
 mod assistant;
+mod dbus_shell;
 mod host;
 mod native;
 mod services;
@@ -37,6 +39,14 @@ fn main() -> glib::ExitCode {
             // pikko-web-host has logged why (an inspector variable is set).
             Err(_) => std::process::exit(1),
         };
+        match app.dbus_connection() {
+            Some(conn) => {
+                if let Err(e) = dbus_shell::register(&shell, &conn) {
+                    eprintln!("pikko-shell: org.pikkoos.Shell1 not registered: {e}");
+                }
+            }
+            None => eprintln!("pikko-shell: no D-Bus connection for org.pikkoos.Shell1"),
+        }
         #[cfg(feature = "test-hooks")]
         match app.dbus_connection() {
             Some(conn) => {
@@ -47,17 +57,19 @@ fn main() -> glib::ExitCode {
             None => eprintln!("pikko-shell: no D-Bus connection for the test hooks"),
         }
         // Test hooks only: PIKKO_TEST_NO_WALLPAPER=1 leaves the screens bare,
-        // PIKKO_TEST_NO_MENUBAR=1 leaves them without a menu bar.
+        // PIKKO_TEST_NO_MENUBAR=1 leaves them without a menu bar,
+        // PIKKO_TEST_NO_DOCK=1 without the dock.
         #[cfg(feature = "test-hooks")]
-        let (wallpapers, menubars) = (
+        let (wallpapers, menubars, docks) = (
             std::env::var("PIKKO_TEST_NO_WALLPAPER").as_deref() != Ok("1"),
             std::env::var("PIKKO_TEST_NO_MENUBAR").as_deref() != Ok("1"),
+            std::env::var("PIKKO_TEST_NO_DOCK").as_deref() != Ok("1"),
         );
         #[cfg(not(feature = "test-hooks"))]
-        let (wallpapers, menubars) = (true, true);
+        let (wallpapers, menubars, docks) = (true, true, true);
         shell.start_assistant();
         shell.start_menu_bar_state();
-        shell.watch_outputs(wallpapers, menubars);
+        shell.watch_outputs(wallpapers, menubars, docks);
         shell.start_wayland_worker();
         // The shell runs with no window open until something is opened.
         std::mem::forget(app.hold());

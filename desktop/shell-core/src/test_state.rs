@@ -12,6 +12,9 @@ pub struct ShellTestState {
     pub surfaces: Vec<SurfaceInfo>,
     /// The AI indicator's label as shown ("" until the indicator exists).
     pub indicator: String,
+    /// The ask bar's placeholder as last given to the dock ("Ask to change
+    /// Firefox" after the menu bar's "Ask to change").
+    pub ask_placeholder: String,
     /// WebKit web processes serving the shell's views (one, or none before
     /// the first view).
     pub web_process_pids: Vec<u32>,

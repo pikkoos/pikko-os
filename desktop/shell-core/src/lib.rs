@@ -4,9 +4,11 @@
 pub mod agent;
 pub mod appmatch;
 pub mod autostart;
+pub mod dock;
 pub mod glass;
 pub mod indicator;
 pub mod layout;
 pub mod menubar;
+pub mod shellctl;
 pub mod test_state;
 pub mod toplevel;

@@ -33,14 +33,16 @@ pub fn plain_text(s: &str, max_chars: usize) -> String {
         .chars()
         .filter(|c| !c.is_control() && !is_bidi_control(*c) && !is_invisible(*c))
         .collect();
-    let clean = clean.trim();
-    if clean.graphemes(true).count() <= max_chars {
-        return clean.to_owned();
+    cut_graphemes(clean.trim(), max_chars)
+}
+
+/// `s` itself when it has at most `max` graphemes; else its first `max - 1`
+/// graphemes (trailing white space dropped) and "…".
+pub(crate) fn cut_graphemes(s: &str, max: usize) -> String {
+    if s.graphemes(true).count() <= max {
+        return s.to_owned();
     }
-    let mut out: String = clean
-        .graphemes(true)
-        .take(max_chars.saturating_sub(1))
-        .collect();
+    let mut out: String = s.graphemes(true).take(max.saturating_sub(1)).collect();
     out.truncate(out.trim_end().len());
     out.push('…');
     out

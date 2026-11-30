@@ -76,11 +76,13 @@ python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.a
   "$D/labwc/rc.xml" "$D/labwc/menu.xml"
 # labwc's own keyboard defaults run programs (a terminal, a free-form
 # launcher, amixer) with the real socket: Pikko lists its bindings itself and
-# no labwc config runs a program.
+# the only program a labwc config runs is `pikko-shellctl <verb>`, each verb
+# one of the shell's fixed Shell1 methods.
 python3 - "$D/labwc/rc.xml" "$D/labwc/menu.xml" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 
+VERBS = {"focus-ask-bar"}
 local = lambda tag: tag.rsplit("}", 1)[-1]
 rc = ET.parse(sys.argv[1]).getroot()
 for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):
@@ -89,8 +91,16 @@ for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):
 for path in sys.argv[1:]:
     for e in ET.parse(path).getroot().iter():
         if local(e.tag) == "action" and e.get("name", "").lower() == "execute":
-            sys.exit(f"{path}: has an {e.get('name')} action")
+            words = (e.get("command") or "").split(" ")
+            if e.get("name") != "Execute" or len(words) != 2 or words[0] != "pikko-shellctl" or words[1] not in VERBS:
+                sys.exit(f"{path}: runs {e.get('command')!r}, not pikko-shellctl with a fixed verb")
 PY
+grep -q '<keybind key="Super_L" onRelease="yes"><action name="Execute" command="pikko-shellctl focus-ask-bar" /></keybind>' "$D/labwc/rc.xml" ||
+  rig_assert_eq "missing" "Super_L" "a Super tap focuses the ask bar"
+glib-compile-schemas --strict --dry-run "$D/schemas" ||
+  rig_assert_eq "invalid" "valid" "the shell's schema compiles"
+grep -q "<default>\['firefox_firefox.desktop', 'firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Ptyxis.desktop'\]</default>" \
+  "$D/schemas/org.pikkoos.shell.gschema.xml" || rig_assert_eq "missing" "pinned-apps" "the dock's default pins"
 for b in A-Tab A-S-Tab A-F4 W-Left W-Right W-Up W-S-Left W-S-Right W-h W-plus W-minus; do
   grep -q "<keybind key=\"$b\">" "$D/labwc/rc.xml" || rig_assert_eq "missing" "$b" "rc.xml lists the window keybinds"
 done

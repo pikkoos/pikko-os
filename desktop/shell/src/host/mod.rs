@@ -12,7 +12,13 @@ use std::rc::{Rc, Weak};
 use futures_util::FutureExt;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
-use pikko_bridge::{Call, Event, IndicatorKind, PowerAction, ShellTarget, Surface};
+use gtk4_layer_shell::{KeyboardMode, LayerShell};
+use pikko_bridge::{
+    AgentCard, Call, Event, IndicatorKind, PowerAction, ShellTarget, Surface, WindowAction,
+};
+use pikko_ipc::Request;
+use pikko_shell_core::agent::AgentSignal;
+use pikko_shell_core::dock::{DOCK_HEIGHT, DockAgent};
 use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder};
 use pikko_shell_core::test_state::SurfaceInfo;
 use pikko_shell_core::toplevel::Toplevels;
@@ -25,7 +31,8 @@ pub use pikko_web_host::{layer, scheme, view};
 use crate::assistant::{self, Assistant};
 use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
 use crate::services::clock::{self, ClockNews};
-use crate::services::{logind, status};
+use crate::services::{apps, logind, status, systemd};
+use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::wl::{Toplevel, WlCommand, WlEvent, Worker, WorkerHandle};
 use layer::LayerSpec;
@@ -49,6 +56,7 @@ pub struct Host {
     /// Which kinds of per-screen surface [`Host::watch_outputs`] keeps.
     wallpapers_on: Cell<bool>,
     menubars_on: Cell<bool>,
+    docks_on: Cell<bool>,
     /// Screens whose connector name hasn't arrived yet (their menu bar
     /// opens when it does).
     unnamed: RefCell<Vec<gdk::Monitor>>,
@@ -60,6 +68,12 @@ pub struct Host {
     /// The ask bar's placeholder: "Ask to change {app}" after the menu bar's
     /// "Ask to change". It stays in the shell; agentd never sees it.
     ask_placeholder: RefCell<String>,
+    /// The dock's apps, and its side of agentd (which card is current,
+    /// what was answered or undone).
+    dock: RefCell<DockState>,
+    dock_agent: RefCell<DockAgent>,
+    /// Kept: `pinned-apps` changes are followed while it lives.
+    dock_settings: RefCell<Option<gio::Settings>>,
     clock_settings: RefCell<Option<gio::Settings>>,
     /// The system's time zone (timedated); `None`: local time.
     clock_zone: RefCell<Option<glib::TimeZone>>,
@@ -90,11 +104,15 @@ impl Host {
             wl: RefCell::new(None),
             wallpapers_on: Cell::new(false),
             menubars_on: Cell::new(false),
+            docks_on: Cell::new(false),
             unnamed: RefCell::new(Vec::new()),
             menubar: RefCell::new(MenuBarState::default()),
             indicator: Cell::new(IndicatorKind::Off),
             assistant: RefCell::new(None),
             ask_placeholder: RefCell::new(ask_placeholder(None)),
+            dock: RefCell::new(DockState::default()),
+            dock_agent: RefCell::new(DockAgent::new()),
+            dock_settings: RefCell::new(None),
             clock_settings: RefCell::new(None),
             clock_zone: RefCell::new(None),
             clock_timer: RefCell::new(None),
@@ -123,6 +141,13 @@ impl Host {
         );
         window.set_child(Some(&view));
         view::present_when_loaded(&view, &window);
+        // A page that dies can't give back a keyboard the host gave it.
+        let w = window.downgrade();
+        view.connect_web_process_terminated(move |_, _| {
+            if let Some(w) = w.upgrade() {
+                release_keyboard(&w);
+            }
+        });
 
         let host: Weak<Host> = Rc::downgrade(self);
         window.connect_close_request(move |w| {
@@ -141,11 +166,13 @@ impl Host {
     }
 
     /// Keeps a wallpaper (`wallpapers`) and a menu bar (`menubars`) on
-    /// every screen: attaches them to the screens there are now, then
-    /// follows plugging and unplugging.
-    pub fn watch_outputs(self: &Rc<Self>, wallpapers: bool, menubars: bool) {
+    /// every screen, and the dock (`docks`) on the main one: attaches them
+    /// to the screens there are now, then follows plugging and unplugging.
+    pub fn watch_outputs(self: &Rc<Self>, wallpapers: bool, menubars: bool, docks: bool) {
         self.wallpapers_on.set(wallpapers);
         self.menubars_on.set(menubars);
+        self.docks_on.set(docks);
+        Wallpapers::set_dock_height(DOCK_HEIGHT);
         let Some(display) = gdk::Display::default() else {
             return;
         };
@@ -171,6 +198,46 @@ impl Host {
         if self.menubars_on.get() {
             self.sync_menubars(&current);
         }
+        if self.docks_on.get() {
+            self.sync_dock(&current);
+        }
+    }
+
+    /// One dock, on the main screen (the first one listed). When its screen
+    /// goes, it opens again on the one that is now first.
+    fn sync_dock(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let main = current.first();
+        let docks: Vec<gtk4::Window> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| o.surface == Surface::Dock)
+            .map(|o| o.window.clone())
+            .collect();
+        let mut kept = false;
+        for w in docks {
+            let here = layer::layer_monitor(&w);
+            if !kept && main.is_some() && here.as_ref() == main {
+                kept = true;
+            } else {
+                w.close();
+            }
+        }
+        let Some(monitor) = main else { return };
+        if kept {
+            return;
+        }
+        let width = monitor.geometry().width().max(1);
+        let query = monitor
+            .connector()
+            .map(|c| menubar::query(&c))
+            .unwrap_or_default();
+        self.open_web(
+            Surface::Dock,
+            &dock::spec(monitor),
+            (width, DOCK_HEIGHT as i32),
+            &query,
+        );
     }
 
     fn sync_wallpapers(&self, current: &[gdk::Monitor]) {
@@ -300,6 +367,7 @@ impl Host {
                 let version = host.glass_version.get().wrapping_add(1);
                 host.glass_version.set(version);
                 host.emit_to(Surface::MenuBar, &Event::Glass { version });
+                host.emit_to(Surface::Dock, &Event::Glass { version });
             }
         });
 
@@ -308,10 +376,25 @@ impl Host {
         apps.connect_changed(move |_| {
             if let Some(host) = host.upgrade() {
                 host.menubar.borrow_mut().forget_apps();
+                host.dock.borrow_mut().forget_apps();
                 host.front_changed();
             }
         });
         *self.app_monitor.borrow_mut() = Some(apps);
+
+        // The dock's pinned apps follow the setting.
+        let settings = dock::settings();
+        self.dock.borrow_mut().set_pinned(settings.as_ref());
+        if let Some(s) = &settings {
+            let host = Rc::downgrade(self);
+            s.connect_changed(Some("pinned-apps"), move |s, _| {
+                if let Some(host) = host.upgrade() {
+                    host.dock.borrow_mut().set_pinned(Some(s));
+                    host.dock_changed();
+                }
+            });
+        }
+        *self.dock_settings.borrow_mut() = settings;
     }
 
     /// Redraws the clock and sets the timer for the next turn of the minute
@@ -345,6 +428,25 @@ impl Host {
         if changed {
             self.menubar_changed();
         }
+        self.dock_changed();
+    }
+
+    /// Sends the dock its apps again, if they changed.
+    fn dock_changed(&self) {
+        if !self.has_open(Surface::Dock) {
+            return;
+        }
+        let ev = {
+            let windows = self.windows.borrow();
+            self.dock.borrow_mut().changed(windows.all())
+        };
+        if let Some(ev) = ev {
+            self.emit_to(Surface::Dock, &ev);
+        }
+    }
+
+    fn has_open(&self, surface: Surface) -> bool {
+        self.open.borrow().iter().any(|o| o.surface == surface)
     }
 
     fn menubar_changed(&self) {
@@ -379,15 +481,47 @@ impl Host {
         }
     }
 
-    /// Starts following agentd for the AI indicator (and keeps the one
-    /// agentd client for later use).
+    /// The dock's page is ready: its apps, the indicator and its glass.
+    fn dock_ready(&self, window: &gtk4::Window) {
+        let ev = {
+            let windows = self.windows.borrow();
+            let mut dock = self.dock.borrow_mut();
+            let ev = dock.event(windows.all());
+            let _ = dock.changed(windows.all());
+            ev
+        };
+        let indicator = Event::Indicator {
+            state: self.indicator.get().view(),
+        };
+        let glass = Event::Glass {
+            version: self.glass_version.get(),
+        };
+        for o in self.open.borrow().iter().filter(|o| &o.window == window) {
+            if let Some(v) = &o.view {
+                view::emit(v, &ev);
+                view::emit(v, &indicator);
+                view::emit(v, &glass);
+            }
+        }
+    }
+
+    /// Starts following agentd for the AI indicator and the dock (and keeps
+    /// the one agentd client for the dock's asks).
     pub fn start_assistant(self: &Rc<Self>) {
         let host = Rc::downgrade(self);
-        let assistant = assistant::start(move |kind| {
-            if let Some(host) = host.upgrade() {
-                host.set_indicator(kind);
-            }
-        });
+        let host2 = Rc::downgrade(self);
+        let assistant = assistant::start(
+            move |kind| {
+                if let Some(host) = host.upgrade() {
+                    host.set_indicator(kind);
+                }
+            },
+            move |s| {
+                if let Some(host) = host2.upgrade() {
+                    host.on_agent_signal(&s);
+                }
+            },
+        );
         *self.assistant.borrow_mut() = assistant;
     }
 
@@ -395,7 +529,149 @@ impl Host {
         if self.indicator.replace(kind) != kind {
             let ev = Event::Indicator { state: kind.view() };
             self.emit_to(Surface::MenuBar, &ev);
+            self.emit_to(Surface::Dock, &ev);
         }
+    }
+
+    /// agentd's event stream, for the dock: pushed approvals, safe mode,
+    /// an agentd too old, and the latest change.
+    fn on_agent_signal(&self, s: &AgentSignal) {
+        let card = self.dock_agent.borrow_mut().on_signal(s);
+        if let Some(card) = card {
+            self.show_card(card);
+        }
+    }
+
+    fn show_card(&self, card: AgentCard) {
+        self.emit_to(Surface::Dock, &Event::AgentCard(card));
+    }
+
+    /// The dock's ask: "Thinking…" at once, each route agentd names, then
+    /// its answer (unless a newer ask, approve or undo started since).
+    async fn dock_ask(self: Rc<Self>, text: String) {
+        let seq = self.dock_agent.borrow_mut().begin();
+        self.show_card(AgentCard::Working { place: None });
+        let weak = Rc::downgrade(&self);
+        let job = self.assistant.borrow().as_ref().map(|a| {
+            a.ask(text, move |place| {
+                if let Some(host) = weak.upgrade()
+                    && host.dock_agent.borrow().show_working(seq)
+                {
+                    host.show_card(AgentCard::Working { place });
+                }
+            })
+        });
+        let r = match job {
+            Some(job) => job.await,
+            None => Err(pikko_shell_core::agent::AgentDown),
+        };
+        let card = self.dock_agent.borrow_mut().finish(seq, r);
+        if let Some(card) = card {
+            self.show_card(card);
+        }
+    }
+
+    /// One approve or decline for approval `id` (refused when this shell
+    /// answered it already). A decline's answer isn't shown: the card is
+    /// gone (Not now).
+    async fn dock_answer(self: Rc<Self>, id: uuid::Uuid, approve: bool) -> Result<(), String> {
+        let seq = self
+            .dock_agent
+            .borrow_mut()
+            .answer(id)
+            .map_err(str::to_owned)?;
+        let req = if approve {
+            Request::Approve { id }
+        } else {
+            Request::Decline { id }
+        };
+        let job = self.assistant.borrow().as_ref().map(|a| a.request(req));
+        let r = match job {
+            Some(job) => job.await,
+            None => Err(pikko_shell_core::agent::AgentDown),
+        };
+        if approve {
+            let card = self.dock_agent.borrow_mut().finish(seq, r);
+            if let Some(card) = card {
+                self.show_card(card);
+            }
+        }
+        Ok(())
+    }
+
+    /// Undo of the change a card shows, once per change; never cancelled
+    /// once sent.
+    async fn dock_undo(self: Rc<Self>, change_id: uuid::Uuid) -> Result<(), String> {
+        let (seq, latest) = self
+            .dock_agent
+            .borrow_mut()
+            .undo(change_id)
+            .map_err(str::to_owned)?;
+        let job = self
+            .assistant
+            .borrow()
+            .as_ref()
+            .map(|a| a.undo(change_id, latest));
+        let r = match job {
+            Some(job) => job.await,
+            None => Err(pikko_shell_core::agent::AgentDown),
+        };
+        let card = self.dock_agent.borrow_mut().finish(seq, r);
+        if let Some(card) = card {
+            self.show_card(card);
+        }
+        Ok(())
+    }
+
+    /// Puts the keyboard in the dock's ask bar (a Super tap; "Ask to
+    /// change"), with `placeholder` (the default one when `None`).
+    pub fn focus_ask_bar(&self, placeholder: Option<String>) {
+        let placeholder = placeholder.unwrap_or_else(|| ask_placeholder(None));
+        *self.ask_placeholder.borrow_mut() = placeholder.clone();
+        let dock = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| o.surface == Surface::Dock)
+            .map(|o| (o.window.clone(), o.view.clone()));
+        let Some((window, view)) = dock else { return };
+        // labwc gives an on-demand surface the keyboard only on a click
+        // (and takes it away when a surface goes from exclusive back to on
+        // demand): hold it exclusively until the page gives it back
+        // (`surface_release_keyboard`: Esc, or a click outside the dock,
+        // which the page catches while it holds the keyboard).
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
+        if let Some(v) = &view {
+            v.grab_focus();
+            view::emit(v, &Event::AskBarFocus { placeholder });
+        }
+    }
+
+    /// Acts on a window the dock shows. A minimised window is brought back
+    /// before it is raised.
+    fn window_act(&self, id: u32, action: WindowAction) -> Result<(), String> {
+        let minimised = {
+            let windows = self.windows.borrow();
+            let w = windows
+                .all()
+                .iter()
+                .find(|w| w.id == id)
+                .ok_or("That window is closed.")?;
+            w.minimised
+        };
+        let cmds = match action {
+            WindowAction::Activate if minimised => {
+                vec![WlCommand::Unminimise(id), WlCommand::Activate(id)]
+            }
+            WindowAction::Activate => vec![WlCommand::Activate(id)],
+            WindowAction::Minimise => vec![WlCommand::Minimise(id)],
+            WindowAction::Maximise => vec![WlCommand::Maximise(id)],
+            WindowAction::Close => vec![WlCommand::Close(id)],
+        };
+        for c in cmds {
+            self.window_command(c);
+        }
+        Ok(())
     }
 
     /// The indicator's label as shown.
@@ -404,8 +680,8 @@ impl Host {
         self.indicator.get().label()
     }
 
-    /// The ask bar's placeholder now (the dock shows it, Task 13).
-    #[allow(dead_code)]
+    /// The ask bar's placeholder as last given to the dock.
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn ask_placeholder(&self) -> String {
         self.ask_placeholder.borrow().clone()
     }
@@ -473,7 +749,6 @@ impl Host {
 
     /// Asks the compositor to act on a window (ignored while there is no
     /// worker, or for a window that is gone).
-    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn window_command(&self, cmd: WlCommand) {
         if let Some(wl) = self.wl.borrow().as_ref() {
             wl.send(cmd);
@@ -549,8 +824,10 @@ async fn handle(
 ) -> Result<Value, String> {
     match call {
         Call::SurfaceReady => {
-            if let (Some(host), Some(w), Surface::MenuBar) = (&host, &window, surface) {
-                host.menubar_ready(w);
+            match (&host, &window, surface) {
+                (Some(host), Some(w), Surface::MenuBar) => host.menubar_ready(w),
+                (Some(host), Some(w), Surface::Dock) => host.dock_ready(w),
+                _ => {}
             }
             Ok(json!(true))
         }
@@ -561,7 +838,7 @@ async fn handle(
         }
         Call::SurfaceRequestHeight { px } => {
             let w = window.ok_or(NOT_OPEN)?;
-            let height = i32::try_from(px.clamp(1, 4096)).unwrap_or(4096);
+            let height = i32::try_from(px.clamp(1, max_height(&w))).unwrap_or(4096);
             w.set_default_size(w.default_width(), height);
             Ok(json!(true))
         }
@@ -570,16 +847,55 @@ async fn handle(
             w.close();
             Ok(json!(true))
         }
-        // The agentd client is pikko_shell_core::agent (Task 9); the dock wires
-        // these calls to it (Task 13).
-        Call::AgentAsk { .. }
-        | Call::AgentApprove { .. }
-        | Call::AgentDecline { .. }
-        | Call::AgentUndo { .. }
-        | Call::AgentStartAssistant
-        | Call::AgentSetDeviceOnly { .. }
-        | Call::AgentTiers
-        | Call::AgentHistory => Err("Pikko's assistant isn't connected yet.".to_owned()),
+        Call::SurfaceReleaseKeyboard => {
+            let w = window.ok_or(NOT_OPEN)?;
+            release_keyboard(&w);
+            Ok(json!(true))
+        }
+        Call::AgentAsk { text } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.dock_ask(text).await;
+            Ok(json!(true))
+        }
+        Call::AgentApprove { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.dock_answer(id, true).await.map(|()| json!(true))
+        }
+        Call::AgentDecline { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.dock_answer(id, false).await.map(|()| json!(true))
+        }
+        Call::AgentUndo { change_id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.dock_undo(change_id).await.map(|()| json!(true))
+        }
+        Call::AgentStartAssistant => systemd::start_agentd()
+            .await
+            .map(|()| json!(true))
+            .map_err(str::to_owned),
+        // The control centre (Task 18) and history (Task 28) wire these.
+        Call::AgentSetDeviceOnly { .. } | Call::AgentTiers | Call::AgentHistory => {
+            Err(NOT_YET.to_owned())
+        }
+        Call::AppsList => Ok(Value::Array(
+            apps::list()
+                .into_iter()
+                .map(|(desktop_id, name)| json!({"desktop_id": desktop_id, "name": name}))
+                .collect(),
+        )),
+        Call::AppsLaunch { desktop_id } => apps::launch(&desktop_id)
+            .await
+            .map(|()| json!(true))
+            .map_err(|e| {
+                if let apps::LaunchError::Failed(why) = &e {
+                    eprintln!("pikko-shell: {desktop_id} didn't start: {why}");
+                }
+                e.words().to_owned()
+            }),
+        Call::WindowsAct { id, action } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.window_act(id, action).map(|()| json!(true))
+        }
         Call::ShellOpen { target } => shell_open(host.as_deref(), target),
         Call::PowerRequest { action } => match action {
             // Task 29 puts the full flow (apps asked to close, a
@@ -596,6 +912,30 @@ async fn handle(
     }
 }
 
+/// The tallest a surface may grow: its screen, less the menu bar for a
+/// surface along the bottom (the dock grows upwards to it, never over it).
+fn max_height(w: &gtk4::Window) -> u32 {
+    let Some(screen) = layer::layer_monitor(w).map(|m| m.geometry().height()) else {
+        return 4096;
+    };
+    let spec = layer::layer_spec(w);
+    let from_bottom = spec.is_some_and(|s| s.anchors.bottom && !s.anchors.top);
+    let reserved = if from_bottom {
+        MENU_BAR_HEIGHT as i32
+    } else {
+        0
+    };
+    u32::try_from(screen - reserved).unwrap_or(1).clamp(1, 4096)
+}
+
+/// The surface goes back to its own keyboard mode (on demand for the
+/// dock), so a click on a window takes the keyboard again.
+fn release_keyboard(w: &gtk4::Window) {
+    if let Some(spec) = layer::layer_spec(w) {
+        w.set_keyboard_mode(spec.keyboard);
+    }
+}
+
 fn shell_open(host: Option<&Host>, target: ShellTarget) -> Result<Value, String> {
     match target {
         ShellTarget::About => Ok(json!({
@@ -607,7 +947,7 @@ fn shell_open(host: Option<&Host>, target: ShellTarget) -> Result<Value, String>
         ShellTarget::AskBar => {
             let host = host.ok_or(NOT_OPEN)?;
             let placeholder = ask_placeholder(host.menubar.borrow().front_name());
-            *host.ask_placeholder.borrow_mut() = placeholder;
+            host.focus_ask_bar(Some(placeholder));
             Ok(json!(true))
         }
         ShellTarget::ControlCentre

@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, Envelope, Event,
+    AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
     IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NetworkKind, PowerAction, Rect,
-    Reply, ShellTarget, Surface, TextScale, WifiView, allowed, decode,
+    Reply, ShellTarget, Surface, TextScale, WifiView, WindowAction, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -240,6 +240,117 @@ fn menubar_may_open_and_log_out() {
     }
 }
 
+/// The dock opens apps by the desktop ids the host listed and acts on the
+/// windows the host reported, by their u32 ids; nothing else may.
+#[test]
+fn dock_opens_apps_and_acts_on_windows() {
+    let launch = body(
+        serde_json::json!({"call":"apps_launch","args":{"desktop_id":"org.gnome.Nautilus.desktop"}}),
+    );
+    let act = body(serde_json::json!({"call":"windows_act","args":{"id":7,"action":"activate"}}));
+    let list = body(serde_json::json!({"call":"apps_list"}));
+    assert_eq!(
+        decode(Surface::Dock, &launch).unwrap().body,
+        Call::AppsLaunch {
+            desktop_id: "org.gnome.Nautilus.desktop".into()
+        }
+    );
+    assert_eq!(
+        decode(Surface::Dock, &act).unwrap().body,
+        Call::WindowsAct {
+            id: 7,
+            action: WindowAction::Activate
+        }
+    );
+    assert_eq!(decode(Surface::Dock, &list).unwrap().body, Call::AppsList);
+    assert_eq!(
+        decode(Surface::MenuBar, &launch),
+        Err(BridgeError::NotAllowed(Namespace::Apps))
+    );
+    assert_eq!(
+        decode(Surface::MenuBar, &act),
+        Err(BridgeError::NotAllowed(Namespace::Windows))
+    );
+    for bad in [
+        serde_json::json!({"call":"apps_launch","args":{"desktop_id":"x.desktop","exec":"sh"}}),
+        serde_json::json!({"call":"apps_launch","args":{}}),
+        serde_json::json!({"call":"apps_launch","args":{"desktop_id":7}}),
+        serde_json::json!({"call":"windows_act","args":{"id":7,"action":"kill"}}),
+        serde_json::json!({"call":"windows_act","args":{"id":-1,"action":"close"}}),
+        serde_json::json!({"call":"windows_act","args":{"id":4294967296u64,"action":"close"}}),
+        serde_json::json!({"call":"windows_act","args":{"id":1.5,"action":"close"}}),
+        serde_json::json!({"call":"windows_act","args":{"id":"7","action":"close"}}),
+    ] {
+        assert_eq!(
+            decode(Surface::Dock, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+    let wire = |ts: String| {
+        let mut v: Vec<String> = ts
+            .split(" | ")
+            .map(|s| s.trim_matches('"').to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        wire(WindowAction::inline(&Config::new())),
+        ["activate", "close", "maximise", "minimise"]
+    );
+}
+
+/// The dock's apps and the ask bar's focus. App names, window details and
+/// the placeholder are outside text, made plain by the host.
+#[test]
+fn dock_events_have_the_documented_shape() {
+    let firefox = DockApp {
+        desktop_id: Some("firefox.desktop".into()),
+        name: "Firefox".into(),
+        detail: Some("firefox · Pikko OS".into()),
+        windows: vec![3, 9],
+        active_window: Some(9),
+    };
+    let stray = DockApp {
+        desktop_id: None,
+        name: "TestApp".into(),
+        detail: Some("org.example.TestApp".into()),
+        windows: vec![4],
+        active_window: None,
+    };
+    let files = DockApp {
+        desktop_id: Some("org.gnome.Nautilus.desktop".into()),
+        name: "Files".into(),
+        detail: None,
+        windows: vec![],
+        active_window: None,
+    };
+    let ev = Event::Dock {
+        pinned: vec![firefox, files],
+        running: vec![stray],
+    };
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event":"dock","data":{
+            "pinned":[
+                {"desktop_id":"firefox.desktop","name":"Firefox","detail":"firefox · Pikko OS",
+                 "windows":[3,9],"active_window":9},
+                {"desktop_id":"org.gnome.Nautilus.desktop","name":"Files","detail":null,
+                 "windows":[],"active_window":null}],
+            "running":[
+                {"desktop_id":null,"name":"TestApp","detail":"org.example.TestApp",
+                 "windows":[4],"active_window":null}]}})
+    );
+    assert_eq!(
+        serde_json::to_value(Event::AskBarFocus {
+            placeholder: "Ask to change Firefox".into()
+        })
+        .unwrap(),
+        serde_json::json!({"event":"ask_bar_focus","data":{"placeholder":"Ask to change Firefox"}})
+    );
+}
+
 #[test]
 fn shell_targets_and_power_actions_are_closed_sets() {
     let wire = |ts: String| {
@@ -368,6 +479,11 @@ fn every_call_decodes_and_names_its_namespace() {
             Namespace::Surface,
         ),
         (
+            serde_json::json!({"call":"surface_release_keyboard"}),
+            Call::SurfaceReleaseKeyboard,
+            Namespace::Surface,
+        ),
+        (
             serde_json::json!({"call":"agent_ask","args":{"text":"hi"}}),
             Call::AgentAsk { text: "hi".into() },
             Namespace::Agent,
@@ -420,6 +536,26 @@ fn every_call_decodes_and_names_its_namespace() {
                 action: PowerAction::LogOut,
             },
             Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"apps_list"}),
+            Call::AppsList,
+            Namespace::Apps,
+        ),
+        (
+            serde_json::json!({"call":"apps_launch","args":{"desktop_id":"firefox.desktop"}}),
+            Call::AppsLaunch {
+                desktop_id: "firefox.desktop".into(),
+            },
+            Namespace::Apps,
+        ),
+        (
+            serde_json::json!({"call":"windows_act","args":{"id":4,"action":"minimise"}}),
+            Call::WindowsAct {
+                id: 4,
+                action: WindowAction::Minimise,
+            },
+            Namespace::Windows,
         ),
     ];
     for (body, call, ns) in cases {
@@ -563,7 +699,7 @@ fn no_call_takes_a_path_or_command() {
     // Each variant is one arm of Call's union.
     let call_inline = &types[0].1;
     let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 14, "{call_inline}");
+    assert_eq!(variants.len(), 18, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
