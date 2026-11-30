@@ -122,8 +122,9 @@ mod tests {
 
     #[test]
     fn xkb_lookup_matches_the_fixture_layouts() {
-        let us = XkbLookup::new("evdev", "pc104", "us", "", None).unwrap();
-        matches(&us, &qwerty(), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890-=!@#$%^&*()_+[]{};:'\",<>./? ");
+        let us = XkbLookup::new("evdev", "pc105", "us", "", None).unwrap();
+        matches(&us, &qwerty(), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890-=!@#$%^&*()_+[]{};:'\",>./? ");
+        // '<' is not compared: a 105-key board has a second key for it (evdev 86), which the lookup may pick.
         let fr = XkbLookup::new("evdev", "pc105", "fr", "", None).unwrap();
         matches(&fr, &azerty(), "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ &é\"'(-è_çà)=,;:!?./§°+$£");
         assert_ne!(us.key_for('a'), fr.key_for('a'), "AZERTY a is not QWERTY a");
@@ -137,7 +138,7 @@ mod tests {
 
     #[test]
     fn tamil_is_not_on_a_latin_layout() {
-        let us = XkbLookup::new("evdev", "pc104", "us", "", None).unwrap();
+        let us = XkbLookup::new("evdev", "pc105", "us", "", None).unwrap();
         assert_eq!(us.key_for('த'), None);
     }
 }
