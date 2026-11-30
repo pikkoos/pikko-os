@@ -76,24 +76,30 @@ async function open(page: Page, events: Event[] = [], replies = {}) {
 const askBar = (page: Page) => page.getByRole("textbox", { name: "Ask the computer" });
 const card = (page: Page) => page.locator('[data-part="card"]');
 const approve = (page: Page) => page.getByRole("button", { name: "Free up 22 GB" });
+/** A new card's buttons wait a moment before they take a click. */
+const ready = (page: Page) => expect(card(page)).toHaveAttribute("data-armed", "true");
+const pushed = (e: Event): Event => ({ event: "agent_card_pushed", data: (e as { data: never }).data });
 
 async function named(page: Page, call: string) {
   return (await calls(page)).filter((c) => c.call === call);
 }
 
 test("approve_double_click_sends_one_request", async ({ page }) => {
-  await open(page, [APPROVAL], { agent_approve: { delayMs: 400 } });
+  await open(page, [APPROVAL], { agent_approve: { delayMs: 400, ok: DONE.data } });
+  await ready(page);
   await approve(page).dblclick();
   await approve(page).click({ force: true });
+  // Not now while the approve is out is the same question: nothing more.
+  await page.getByRole("button", { name: "Not now" }).click({ force: true });
   await page.waitForTimeout(600);
   expect(await named(page, "agent_approve")).toEqual([{ call: "agent_approve", args: { id: ID } }]);
-  // Not now after Approve is the same question: nothing more is sent.
-  await page.getByRole("button", { name: "Not now" }).click({ force: true });
   expect(await named(page, "agent_decline")).toEqual([]);
+  await expect(card(page)).toContainText("Done. 22 GB is free.");
 
   // Enter pressed twice on the approve button: one request.
   const second = { ...APPROVAL, data: { ...APPROVAL.data, id: CHANGE } } as Event;
   await emit(page, second);
+  await ready(page);
   await clearCalls(page);
   await approve(page).focus();
   await page.keyboard.press("Enter");
@@ -104,19 +110,21 @@ test("approve_double_click_sends_one_request", async ({ page }) => {
 
 test("approve after the request expired gives plain words, once", async ({ page }) => {
   const expired = "That request ran out of time, so nothing was changed. Please ask again.";
-  await open(page, [APPROVAL], { agent_approve: { delayMs: 100 } });
+  await open(page, [APPROVAL], { agent_approve: { delayMs: 100, ok: { kind: "error", message: expired } } });
+  await ready(page);
   await approve(page).click();
-  // The host answers with agentd's card for the stale approval.
-  await emit(page, { event: "agent_card", data: { kind: "error", message: expired } });
+  // The host answers the approve with agentd's card for the stale approval.
   await expect(card(page)).toContainText(expired);
   expect(await named(page, "agent_approve")).toHaveLength(1);
-  // A refusal of the call itself (answered already) is shown in words too.
+  // That error is about the approval, not the user's ask: no Try again,
+  // which would send the ask again.
+  await expect(card(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
+  // A card answered already, shown again: said in words, nothing sent.
   await emit(page, APPROVAL);
-  await page.evaluate(() => {
-    window.__mockBridge!.replies.agent_approve = { err: "You already answered this." };
-  });
+  await ready(page);
   await approve(page).click();
   await expect(card(page)).toContainText("You already answered this.");
+  expect(await named(page, "agent_approve")).toHaveLength(1);
 });
 
 test("undo hidden without change_id", async ({ page }) => {
@@ -127,17 +135,19 @@ test("undo hidden without change_id", async ({ page }) => {
 });
 
 test("undo sends its own change_id", async ({ page }) => {
-  await open(page, [DONE], { agent_undo: { delayMs: 300 } });
+  await open(page, [DONE], {
+    agent_undo: {
+      delayMs: 300,
+      ok: { kind: "done", message: "Put back: Free up 22 GB", place: null, change_id: null },
+    },
+  });
   await expect(card(page)).toContainText("on this device");
+  await ready(page);
   const undo = card(page).getByRole("button", { name: "Undo" });
   await undo.dblclick();
   await page.waitForTimeout(500);
   expect(await named(page, "agent_undo")).toEqual([{ call: "agent_undo", args: { change_id: CHANGE } }]);
-  // Put back: agentd's own words, no Undo of the undo.
-  await emit(page, {
-    event: "agent_card",
-    data: { kind: "done", message: "Put back: Free up 22 GB", place: null, change_id: null },
-  });
+  // Put back: agentd's own words (the undo's answer), no Undo of the undo.
   await expect(card(page)).toContainText("Put back");
   await expect(card(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
@@ -152,6 +162,7 @@ test('approval shows exact details and label "Free up 22 GB"', async ({ page }) 
   await expect(card(page)).toContainText("on this device");
   // No "always allow" anywhere.
   await expect(page.getByText(/always/i)).toHaveCount(0);
+  await ready(page);
   await page.getByRole("button", { name: "Not now" }).click();
   expect(await named(page, "agent_decline")).toEqual([{ call: "agent_decline", args: { id: ID } }]);
   expect(await named(page, "agent_approve")).toEqual([]);
@@ -175,6 +186,7 @@ test("approval lists stay text", async ({ page }) => {
 test("assistant off card offers Start it", async ({ page }) => {
   await open(page, [indicator("off"), { event: "agent_card", data: { kind: "assistant_off", safe_mode: null } }]);
   await expect(card(page)).toContainText("Pikko's assistant isn't running");
+  await ready(page);
   await card(page).getByRole("button", { name: "Start it" }).click();
   expect(await named(page, "agent_start_assistant")).toEqual([{ call: "agent_start_assistant" }]);
   // Back by itself: the card goes when agentd reports in.
@@ -187,6 +199,7 @@ test("safe mode card offers Check my settings", async ({ page }) => {
   await open(page, [{ event: "agent_card", data: { kind: "assistant_off", safe_mode: msg } }]);
   await expect(card(page)).toContainText(msg);
   await expect(card(page).getByRole("button", { name: "Start it" })).toHaveCount(0);
+  await ready(page);
   await card(page).getByRole("button", { name: "Check my settings" }).click();
   expect(await named(page, "shell_open")).toEqual([{ call: "shell_open", args: { target: "control_centre" } }]);
 });
@@ -223,12 +236,14 @@ test("errors offer Try again with the same words", async ({ page }) => {
   await expect(askBar(page)).toHaveValue("");
   await emit(page, { event: "agent_card", data: { kind: "error", message: "Something went wrong." } });
   await clearCalls(page);
+  await ready(page);
   await card(page).getByRole("button", { name: "Try again" }).click();
   expect(await named(page, "agent_ask")).toEqual([{ call: "agent_ask", args: { text: "make the text bigger" } }]);
 });
 
 test("Esc closes card and focus returns to ask bar", async ({ page }) => {
   await open(page, [DONE]);
+  await ready(page);
   await card(page).getByRole("button", { name: "Close" }).focus();
   await page.keyboard.press("Escape");
   await expect(card(page)).toHaveCount(0);
@@ -274,15 +289,173 @@ test("the keyboard the host gave is given back on Esc or a click outside", async
   const after = (await named(page, "surface_set_input_rects")).at(-1);
   expect(after?.call === "surface_set_input_rects" && after.args.rects.length).toBe(1);
 
-  // Esc with no card gives it back too; with a card it closes the card first.
+  // Esc gives it back too, and closes a card if one is shown.
   await emit(page, { event: "ask_bar_focus", data: { placeholder: "Ask your computer anything" } });
   await emit(page, DONE);
   await clearCalls(page);
   await page.keyboard.press("Escape");
   await expect(card(page)).toHaveCount(0);
-  expect(await named(page, "surface_release_keyboard")).toHaveLength(0);
+  expect(await named(page, "surface_release_keyboard")).toHaveLength(1);
+  await emit(page, { event: "ask_bar_focus", data: { placeholder: "Ask your computer anything" } });
+  await clearCalls(page);
   await page.keyboard.press("Escape");
   expect(await named(page, "surface_release_keyboard")).toHaveLength(1);
+
+  // The host took it back (Esc it saw itself, a second Super tap): the
+  // page lets go too, and stops taking every click.
+  await emit(page, { event: "ask_bar_focus", data: { placeholder: "Ask your computer anything" } });
+  await expect(askBar(page)).toBeFocused();
+  await clearCalls(page);
+  await emit(page, { event: "keyboard_released" });
+  await expect(askBar(page)).not.toBeFocused();
+  await expect(page.locator('[data-part="catcher"]')).toHaveCount(0);
+  const back = (await named(page, "surface_set_input_rects")).at(-1);
+  expect(back?.call === "surface_set_input_rects" && back.args.rects.length).toBe(1);
+  expect(await named(page, "surface_release_keyboard")).toHaveLength(0);
+});
+
+test("opening an app from the dock gives the keyboard back first", async ({ page }) => {
+  await open(page);
+  await emit(page, { event: "ask_bar_focus", data: { placeholder: "Ask your computer anything" } });
+  await clearCalls(page);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Firefox, open" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect((await calls(page)).filter((c) => !c.call.startsWith("surface_set") && c.call !== "surface_request_height")).toEqual([
+    { call: "surface_release_keyboard" },
+    { call: "windows_act", args: { id: 3, action: "minimise" } },
+  ]);
+});
+
+test("pushed approval between clicks sends nothing for the new card", async ({ page }) => {
+  const done = { event: "agent_card", data: { kind: "done", message: "Paused.", place: "device", change_id: null } } as Event;
+  // A card of agentd's own waits behind the user's answer...
+  await open(page, [done, pushed(APPROVAL)]);
+  await ready(page);
+  const close = card(page).getByRole("button", { name: "Close" });
+  const box = (await close.boundingBox())!;
+  // ...and comes up where Close was: a double-click on Close never
+  // approves it.
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(card(page)).toContainText("I'll free up 22 GB.");
+  await page.waitForTimeout(300);
+  expect(await named(page, "agent_approve")).toEqual([]);
+  // Pushed between two clicks: the second click lands on a card that
+  // wasn't there when the press started.
+  await emit(page, { event: "agent_card", data: { kind: "done", message: "Paused again.", place: null, change_id: null } });
+  await ready(page);
+  const close2 = (await card(page).getByRole("button", { name: "Close" }).boundingBox())!;
+  const x = close2.x + close2.width / 2;
+  const y = close2.y + close2.height / 2;
+  await page.mouse.click(x, y);
+  await emit(page, pushed({ ...APPROVAL, data: { ...APPROVAL.data, id: CHANGE } } as Event));
+  await page.mouse.click(x, y);
+  await page.waitForTimeout(300);
+  expect(await named(page, "agent_approve")).toEqual([]);
+  // Once armed it answers as usual.
+  await ready(page);
+  await approve(page).click();
+  expect((await named(page, "agent_approve")).length).toBe(1);
+});
+
+test("reply between dblclick clicks never hits Undo", async ({ page }) => {
+  await open(page, [APPROVAL], { agent_approve: { ok: DONE.data } });
+  await ready(page);
+  const box = (await approve(page).boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.click(x, y);
+  // The answer, with Undo where Approve was, comes before the second click.
+  await expect(card(page).getByRole("button", { name: "Undo" })).toBeVisible();
+  await page.mouse.click(x, y);
+  await page.waitForTimeout(300);
+  expect(await named(page, "agent_undo")).toEqual([]);
+  // A new card's buttons look and read unavailable until they arm.
+  await ready(page);
+  await card(page).getByRole("button", { name: "Undo" }).click();
+  expect(await named(page, "agent_undo")).toEqual([{ call: "agent_undo", args: { change_id: CHANGE } }]);
+});
+
+test("new card buttons are visibly unavailable until armed", async ({ page }) => {
+  await open(page);
+  await emit(page, APPROVAL);
+  await expect(approve(page)).toHaveAttribute("aria-disabled", "true");
+  await ready(page);
+  await expect(approve(page)).not.toHaveAttribute("aria-disabled", "true");
+});
+
+test("agentd's own cards wait behind the user's answer; nothing is lost", async ({ page }) => {
+  // The user's answer (with Undo) is up; a pushed approval waits.
+  await open(page, [DONE, pushed(APPROVAL)]);
+  await expect(card(page)).toContainText("Done. 22 GB is free.");
+  await expect(card(page).getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(page.locator('[data-part="queue-cue"]')).toContainText("1 more");
+  await ready(page);
+  await card(page).getByRole("button", { name: "Close" }).click();
+  await expect(card(page)).toContainText("I'll free up 22 GB.");
+  await expect(page.locator('[data-part="queue-cue"]')).toHaveCount(0);
+
+  // The other order: a pushed approval is up when the user's answer comes.
+  // The answer goes in front; the approval comes back after it.
+  await emit(page, { event: "agent_card", data: { kind: "refused", message: "I can't change that." } });
+  await expect(card(page)).toContainText("I can't change that.");
+  await ready(page);
+  await card(page).getByRole("button", { name: "Close" }).click();
+  await expect(card(page)).toContainText("I'll free up 22 GB.");
+  await ready(page);
+  await page.getByRole("button", { name: "Not now" }).click();
+  expect(await named(page, "agent_decline")).toEqual([{ call: "agent_decline", args: { id: ID } }]);
+  await expect(card(page)).toHaveCount(0);
+});
+
+test("approving a pushed approval answers in its place", async ({ page }) => {
+  await open(page, [pushed(APPROVAL)], { agent_approve: { ok: DONE.data } });
+  await ready(page);
+  await approve(page).click();
+  await expect(card(page)).toContainText("Done. 22 GB is free.");
+  await expect(card(page).getByRole("button", { name: "Undo" })).toBeVisible();
+});
+
+test("long approvals hide nothing", async ({ page }) => {
+  const details = Array.from({ length: 30 }, (_, i) => `Item ${i + 1}: old file number ${i + 1}, 120 MB`);
+  const summary = `I'll clean up ${"a lot of old files ".repeat(30)}`.slice(0, 500);
+  await open(page, [
+    { event: "agent_card", data: { ...APPROVAL.data, summary, details, not_run: [] } } as Event,
+  ]);
+  const list = card(page).locator('[data-part="details"]');
+  const items = list.locator("li");
+  await expect(items).toHaveCount(30);
+  // The summary can't push the list away, and Approve is never shown
+  // without the first items.
+  const heading = await card(page).locator("h2").boundingBox();
+  expect(heading!.height).toBeLessThanOrEqual(170);
+  await expect(items.nth(0)).toBeInViewport();
+  await expect(items.nth(1)).toBeInViewport();
+  await expect(approve(page)).toBeInViewport();
+  // More below is said, and the list scrolls from the keyboard.
+  await expect(card(page).locator('[data-part="more"]')).toBeVisible();
+  await expect(card(page).locator('[data-part="more"]')).toContainText("more");
+  await expect(list).toHaveAttribute("tabindex", "0");
+  await list.focus();
+  await page.keyboard.press("End");
+  await expect(items.nth(29)).toBeInViewport();
+  await expect(card(page).locator('[data-part="more"]')).toHaveCount(0);
+  // Every item can be reached.
+  for (let i = 0; i < 30; i++) {
+    await items.nth(i).scrollIntoViewIfNeeded();
+    await expect(items.nth(i)).toBeInViewport();
+  }
+});
+
+test("Starting… gives up in plain words if the assistant doesn't come", async ({ page }) => {
+  test.setTimeout(40_000);
+  await open(page, [indicator("off"), { event: "agent_card", data: { kind: "assistant_off", safe_mode: null } }]);
+  await ready(page);
+  await card(page).getByRole("button", { name: "Start it" }).click();
+  await expect(card(page).getByRole("button", { name: "Starting…" })).toBeVisible();
+  await expect(card(page)).toContainText("Pikko's assistant didn't start", { timeout: 20_000 });
+  await expect(card(page).getByRole("button", { name: "Start it" })).toBeVisible();
 });
 
 test("chips fill the ask bar; nothing is sent until Enter", async ({ page }) => {
@@ -377,16 +550,19 @@ test("dock-idle golden", async ({ page }) => {
 
 test("dock-approval golden", async ({ page }) => {
   await open(page, [APPROVAL]);
+  await ready(page);
   await expect(page).toHaveScreenshot("dock-approval.png");
 });
 
 test("dock-done golden", async ({ page }) => {
   await open(page, [DONE]);
+  await ready(page);
   await expect(page).toHaveScreenshot("dock-done.png");
 });
 
 test("dock-working golden", async ({ page }) => {
   await open(page, [{ event: "agent_card", data: { kind: "working", place: "device" } }]);
+  await ready(page);
   await expect(page).toHaveScreenshot("dock-working.png");
 });
 

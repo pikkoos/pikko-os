@@ -277,7 +277,12 @@ pub enum Event {
     Indicator {
         state: IndicatorView,
     },
+    /// The answer to the user's own ask (or the work on it).
     AgentCard(AgentCard),
+    /// A card of agentd's own: an approval it asks for by itself (computer
+    /// control), safe mode, or an agentd too old. The dock queues these, so
+    /// they never replace the answer to the user's ask, nor it them.
+    AgentCardPushed(AgentCard),
     A11y {
         high_contrast: bool,
         reduce_motion: bool,
@@ -315,4 +320,7 @@ pub enum Event {
     AskBarFocus {
         placeholder: String,
     },
+    /// The host took back the keyboard it gave the dock (Esc, a second
+    /// Super tap): the page stops holding it.
+    KeyboardReleased,
 }

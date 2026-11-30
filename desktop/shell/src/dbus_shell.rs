@@ -28,8 +28,9 @@ pub fn register(
                 return;
             };
             match Verb::from_method(method) {
+                // A second tap while the dock holds the keyboard gives it back.
                 Some(Verb::FocusAskBar) => {
-                    host.focus_ask_bar(None);
+                    host.toggle_ask_bar();
                     invocation.return_value(None);
                 }
                 None => invocation.return_dbus_error(

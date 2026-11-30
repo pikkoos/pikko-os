@@ -8,8 +8,10 @@
   Keybinds are listed one by one, never labwc's <default /> set: those run
   programs (a terminal, a free-form launcher, amixer, brightnessctl) that
   would inherit labwc's real socket. The only program a binding runs is
-  pikko-shellctl with one fixed verb (it calls the shell's
-  org.pikkoos.Shell1 over D-Bus and nothing else).
+  /usr/bin/pikko-shellctl with one fixed verb (it calls the shell's
+  org.pikkoos.Shell1 over D-Bus and nothing else). The path is absolute:
+  a bare name would be looked up in PATH (~/.local/bin first on Ubuntu)
+  by a process holding the real socket.
 -->
 <labwc_config>
   <core>
@@ -30,7 +32,7 @@
   </theme>
   <keyboard>
     <!-- A Super tap (pressed and let go alone) focuses the ask bar. -->
-    <keybind key="Super_L" onRelease="yes"><action name="Execute" command="pikko-shellctl focus-ask-bar" /></keybind>
+    <keybind key="Super_L" onRelease="yes"><action name="Execute" command="/usr/bin/pikko-shellctl focus-ask-bar" /></keybind>
     <keybind key="A-Tab"><action name="NextWindow" /></keybind>
     <keybind key="A-S-Tab"><action name="PreviousWindow" /></keybind>
     <keybind key="A-F4"><action name="Close" /></keybind>

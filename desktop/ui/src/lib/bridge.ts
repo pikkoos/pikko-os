@@ -20,7 +20,8 @@ declare global {
 }
 
 type EventName = Event["event"];
-type EventData<K extends EventName> = Extract<Event, { event: K }>["data"];
+/** An event's data; `undefined` for an event that carries none. */
+type EventData<K extends EventName> = Extract<Event, { event: K }> extends { data: infer D } ? D : undefined;
 
 let nextId = 1;
 const listeners = new Map<EventName, Set<(data: never) => void>>();
@@ -63,7 +64,7 @@ window.__pikko = {
       return;
     }
     for (const cb of listeners.get(e.event) ?? []) {
-      (cb as (data: unknown) => void)(e.data);
+      (cb as (data: unknown) => void)((e as { data?: unknown }).data);
     }
   },
 };

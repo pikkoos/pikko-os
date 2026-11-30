@@ -294,6 +294,7 @@ body {
 
 .card-heading {
   margin: 0;
+  flex: none;
   font: 600 19px/1.3 var(--font-heading);
   white-space: pre-line;
   overflow-wrap: anywhere;
@@ -321,6 +322,13 @@ body {
   color: var(--peach);
 }
 
+/* An approval's summary never pushes its list away: at most six lines,
+   the rest scrolls. */
+.card[data-kind="needs_approval"] .card-heading {
+  max-height: calc(1.3em * 6);
+  overflow-y: auto;
+}
+
 .details,
 .not-run ul {
   margin: 0;
@@ -329,10 +337,20 @@ body {
   overflow-y: auto;
   font-size: 15px;
   font-variant-numeric: tabular-nums;
+  border-radius: 6px;
 }
+/* The list takes the room left; it never shrinks below its first items
+   (set on the element), and a fade says there is more below. */
 .details {
-  min-height: 0;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
+}
+.details.more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+.details:focus-visible,
+.not-run ul:focus-visible {
+  outline-offset: 0;
 }
 .details li,
 .not-run li {
@@ -344,10 +362,20 @@ body {
 .not-run li:last-child {
   border-bottom: 0;
 }
+.more-cue {
+  flex: none;
+  margin: -6px 0 0;
+  color: var(--soft);
+  font: 500 12px var(--font-mono);
+}
 .not-run {
+  flex: none;
   padding: 10px 14px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.05);
+}
+.not-run ul {
+  max-height: 96px;
 }
 .not-run .label {
   margin: 0 0 2px;
@@ -361,6 +389,7 @@ body {
 }
 
 .card-actions {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
@@ -390,6 +419,24 @@ body {
 }
 .btn[aria-disabled="true"] {
   opacity: 0.55;
+}
+/* A new card's buttons, before they take clicks. */
+.btn.arming {
+  opacity: 0.45;
+  transition: opacity 0.2s;
+}
+.reduce-motion .btn.arming {
+  transition: none;
+}
+
+.queue-cue {
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--card-tint);
+  border: 1px solid var(--line);
+  color: var(--soft);
+  font: 500 12px var(--font-mono);
 }
 
 /* Working: a dot pulsing in the colour of where it runs. */

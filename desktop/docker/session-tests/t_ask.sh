@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Session test: the dock and the ask bar against the real agentd
 # (`--fake-system`: pretend system tools, no model, no network).
-# - A Super tap (labwc's shipped rc.xml runs `pikko-shellctl focus-ask-bar`)
+# - A Super tap (labwc's shipped rc.xml runs `/usr/bin/pikko-shellctl
+#   focus-ask-bar`; the rig's copy names the binary just built)
 #   puts the keyboard in the ask bar; "free up space" + Enter shows the
 #   approval card with agentd's "Free up …" label; Enter on that button
 #   gives the Done card with Undo, and Undo gives "Put back".
@@ -14,6 +15,9 @@
 #   menu bar reaches the dock's ask bar.
 # - Review focus 1: agentd dies with an ask in flight; the card and the
 #   indicator say so and recover by themselves.
+# - The keyboard the dock takes on a Super tap always comes back: a second
+#   tap, Esc, or opening an app from the dock. Only the dock answers
+#   approvals, and only ones it was shown.
 # Read through the AT-SPI tree, as a screen reader would.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
@@ -34,10 +38,17 @@ export GSETTINGS_BACKEND=keyfile
 shell_build
 cargo build -q --manifest-path core/Cargo.toml -p agentd
 AGENTD_BIN="$PWD/core/target/debug/agentd"
-# labwc runs `pikko-shellctl focus-ask-bar` on a Super tap.
 export PATH="$PWD/desktop/target/debug:$PATH"
 
-rig_up --labwc-config "$PWD/desktop/session/data/labwc"
+# labwc runs `/usr/bin/pikko-shellctl focus-ask-bar` on a Super tap. The
+# rig can't install there, so its copy of the shipped config names the
+# binary just built; everything else is the shipped file.
+LABWC_DIR="$(mktemp -d /tmp/pikko-labwc.XXXXXX)"
+cp -R "$PWD/desktop/session/data/labwc/." "$LABWC_DIR/"
+grep -q 'command="/usr/bin/pikko-shellctl focus-ask-bar"' "$LABWC_DIR/rc.xml" ||
+  rig_assert_eq "missing" "/usr/bin/pikko-shellctl" "the shipped Super binding"
+sed -i "s#command=\"/usr/bin/pikko-shellctl #command=\"$PWD/desktop/target/debug/pikko-shellctl #" "$LABWC_DIR/rc.xml"
+rig_up --labwc-config "$LABWC_DIR"
 export XDG_CONFIG_HOME="$RIG_RUNTIME/config"
 export XDG_DATA_HOME="$RIG_RUNTIME/data"
 mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings" "$XDG_DATA_HOME/applications"
@@ -117,18 +128,22 @@ expect 'Not now' 5 "and Not now"
 rig_shot dock-approval
 rig_log "approval screenshot: $RIG_OUT/dock-approval.png"
 
-# The card's heading has the keyboard: Tab to the approve button, Enter.
+# The card's heading has the keyboard: Tab to the list (it scrolls from
+# the keyboard), Tab to the approve button, Enter (once the new card's
+# buttons take presses, a moment after it shows).
+sleep 0.8
+rig_key Tab
 rig_key Tab
 rig_key Return
 expect '^button:Undo$\|^push button:Undo$' 30 "the Done card offers Undo"
 rig_shot dock-done
 rig_log "done screenshot: $RIG_OUT/dock-done.png"
+sleep 0.8
 rig_key Tab
 rig_key Return
 expect 'Put back' 30 "Undo puts it back"
 rig_shot dock-put-back
-# Esc closes the card; Esc again gives the keyboard back.
-rig_key Escape
+# Esc closes the card and gives the keyboard back.
 rig_key Escape
 
 # agentd goes: hollow within 2 s.
@@ -167,8 +182,51 @@ rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestApp-[0-9a-f]\{
   { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no scope" "app-pikko-org.pikkoos.TestApp-*.scope" "the app gets its own scope"; }
 expect '^button:Test App, open$' 20 "the dock shows it running"
 # The dock gave the keyboard back, so the new window takes it.
-rig_wait '[ "$(shell_json "[t[\"activated\"] for t in s[\"toplevels\"]]")" = "[True]" ]' 10 ||
+activated() { shell_json '[t["activated"] for t in s["toplevels"]]'; }
+rig_wait '[ "$(activated)" = "[True]" ]' 10 ||
   rig_assert_eq "$(shell_json 's["toplevels"]')" "activated" "the launched app has the keyboard"
+
+# The keyboard always comes back (review I5).
+no_card() { # typing "free up space" + Enter must not reach the ask bar
+  rig_type "free up space"
+  rig_key Return
+  sleep 2
+  if has 'Not now'; then
+    rig_assert_eq "asked" "not asked" "$1"
+  fi
+}
+# A second Super tap gives it back.
+rig_key super
+sleep 0.5
+rig_key super
+sleep 0.5
+no_card "Super, Super: the keyboard is back with the app"
+# Super, then Esc (the host sees Esc itself, before the page).
+rig_key super
+sleep 0.5
+rig_key Escape
+sleep 0.5
+no_card "Super, Esc: the keyboard is back with the app"
+# Super, then opening an app from the dock with the keyboard: the app
+# gets the keyboard, not the dock.
+APP_ID="$(shell_json '[t["id"] for t in s["toplevels"]][0]')"
+shell_test Window Minimise "$APP_ID"
+rig_wait '[ "$(shell_json "[t[\"minimised\"] for t in s[\"toplevels\"]]")" = "[True]" ]' 10 ||
+  rig_assert_eq "not minimised" "minimised" "minimise the test app"
+rig_key super
+sleep 0.5
+rig_key Tab
+rig_key Tab
+rig_key Return
+rig_wait '[ "$(activated)" = "[True]" ]' 10 ||
+  rig_assert_eq "$(shell_json 's["toplevels"]')" "activated" "Super, then the app's tile: the app has the keyboard"
+no_card "after opening an app from the dock, typing goes to the app"
+
+# Approvals are answered on the dock only, and only ones it was shown.
+reply="$(shell_call_as dock '{"id":8,"body":{"call":"agent_approve","args":{"id":"6f1c2b9e-3d4a-4f5b-8c7d-9e0f1a2b3c4d"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" "That question isn't on the dock." "an approval never shown is refused"
+reply="$(shell_call_as command_bar '{"id":9,"body":{"call":"agent_approve","args":{"id":"6f1c2b9e-3d4a-4f5b-8c7d-9e0f1a2b3c4d"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" "Approvals are answered on the dock." "only the dock answers approvals"
 APP_PID="$(pgrep -f 'testapp.py Launched' | head -1)"
 rig_assert_eq "$(tr '\0' '\n' <"/proc/$APP_PID/environ" | grep '^WAYLAND_DISPLAY=')" \
   "WAYLAND_DISPLAY=wayland-1" "the app has the apps' socket, not the shell's"
@@ -179,9 +237,14 @@ reply="$(shell_call_as menu_bar '{"id":6,"body":{"call":"shell_open","args":{"ta
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "Ask to change is answered"
 rig_assert_eq "$(shell_json 's["ask_placeholder"]')" "Ask to change Test App" "the dock's ask bar names the app"
 
-# pikko-shellctl: one verb per Shell1 method, nothing free-form.
+# pikko-shellctl: one verb per Shell1 method, nothing free-form. "Ask to
+# change" gave the dock the keyboard, so a tap now gives it back; the next
+# tap focuses the ask bar with the usual words.
 pikko-shellctl focus-ask-bar
-rig_assert_eq "$(shell_json 's["ask_placeholder"]')" "Ask your computer anything" "a Super tap resets the placeholder"
+rig_assert_eq "$(shell_json 's["ask_placeholder"]')" "Ask to change Test App" "a tap while held gives the keyboard back"
+pikko-shellctl focus-ask-bar
+rig_assert_eq "$(shell_json 's["ask_placeholder"]')" "Ask your computer anything" "the next tap resets the placeholder"
+pikko-shellctl focus-ask-bar
 set +e
 pikko-shellctl rm-rf >/dev/null 2>&1
 rc=$?

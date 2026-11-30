@@ -19,12 +19,23 @@ type Props = {
   headingRef?: Ref<HTMLHeadingElement>;
   children?: ComponentChildren;
   actions?: ComponentChildren;
+  /** Its buttons take clicks (a new card waits a moment). */
+  armed?: boolean;
+  /** A press started on this card. */
+  onDown?: () => void;
 };
 
-export function Card({ kind, place, heading, headingRef, children, actions }: Props) {
+export function Card({ kind, place, heading, headingRef, children, actions, armed, onDown }: Props) {
   const id = useId();
   return (
-    <section class="card" data-part="card" data-kind={kind} aria-labelledby={id}>
+    <section
+      class="card"
+      data-part="card"
+      data-kind={kind}
+      data-armed={armed ? "true" : "false"}
+      aria-labelledby={id}
+      onPointerDown={onDown}
+    >
       {place && (
         <span class={`where ${place}`} data-part="where">
           {WHERE_TAG[place]}

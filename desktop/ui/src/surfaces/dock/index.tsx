@@ -5,32 +5,40 @@
 // the assistant being off (Start it) or in safe mode (Check my settings).
 //
 // The host sends the dock's state (`dock`, `indicator`, `glass`) once this
-// page is ready, and cards (`agent_card`) as agentd answers. Every name,
-// title and word from agentd is outside text: text nodes only.
+// page is ready. The answer to the user's ask comes as `agent_card`; the
+// answer to an approve or an undo comes back as that call's reply, in the
+// place of the card clicked; agentd's own cards (pushed approvals, safe
+// mode) come as `agent_card_pushed` and wait in a queue behind the user's
+// answer. No card is ever dropped. Every name, title and word from agentd
+// is outside text: text nodes only.
 //
 // Asks-first stays asks-first: one approve per click (a double-click or a
 // second Enter sends nothing more; the host checks again), no "always
-// allow", and Esc on an approval card is Not now.
+// allow", and Esc on an approval card is Not now. A card's buttons take a
+// click only once the card has been up a moment (they look unavailable
+// until then) and only when the press started on that same card, so a
+// click meant for the card before never lands on the one that replaced it.
 //
 // The surface reserves the dock's height at the bottom of the screen. While
 // a card, the chips or a notice is shown it asks the host for room above
 // the dock and takes clicks only on the dock and on what is shown.
 //
 // A Super tap (or the menu bar's "Ask to change") has the host give the
-// dock the keyboard outright (`ask_bar_focus`). Until the page gives it
-// back (`surface_release_keyboard`: Esc, or a click anywhere outside the
-// dock and its card), the surface covers the screen with a clear layer
+// dock the keyboard outright (`ask_bar_focus`). Until it is given back
+// (`surface_release_keyboard`: Esc, a click anywhere outside the dock and
+// its card, opening an app; or the host takes it back itself:
+// `keyboard_released`), the surface covers the screen with a clear layer
 // that takes that click: windows can't take the keyboard while the dock
 // holds it, and the host can't see clicks on them.
-import { render, type Ref } from "preact";
+import { render, type ComponentChildren, type Ref } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
 import "./dock.css";
 import { call, on } from "../../lib/bridge";
 import type { AgentCard } from "../../gen/AgentCard";
 import type { DockApp } from "../../gen/DockApp";
-import type { IndicatorKind } from "../../gen/IndicatorKind";
 import type { Rect } from "../../gen/Rect";
+import type { Where } from "../../gen/Where";
 import { Button } from "../../lib/components/Button";
 import { Card } from "../../lib/components/Card";
 import { Chip } from "../../lib/components/Chip";
@@ -43,16 +51,31 @@ const ALL_THE_ROOM = 4096;
 /** Room for the shadow above what is shown. */
 const GUTTER = 16;
 const NOTICE_MS = 4000;
+/** How long a new card is up before its buttons take a click. */
+const ARM_MS = 600;
+/** How long "Starting…" waits for the assistant. */
+const START_MS = 15000;
 const DEFAULT_PLACEHOLDER = "Ask your computer anything";
 const CHIPS = ["Make the text bigger", "Free up space", "Pause the music"];
 const ALREADY_ANSWERED = "You already answered this.";
 const ALREADY_UNDONE = "That's already being put back.";
+const NOT_STARTED = "Pikko's assistant didn't start. Try again in a moment.";
 
 type Busy = "approve" | "undo" | "start" | null;
-type Shown = { card: AgentCard; key: number };
+/** Where a card came from: the user's ask, an approve's or undo's answer,
+ * or agentd by itself. Only an ask's error offers Try again. */
+type Origin = "ask" | "answer" | "push";
+type Shown = { card: AgentCard; key: number; origin: Origin };
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/** A reply's `ok` as a card, if it is one. */
+function asCard(v: unknown): AgentCard | null {
+  return v !== null && typeof v === "object" && typeof (v as { kind?: unknown }).kind === "string"
+    ? (v as AgentCard)
+    : null;
 }
 
 /** This screen's dock glass slice, at the host's latest `glass` version. */
@@ -83,12 +106,18 @@ function tile(name: string): { letter: string; tone: (typeof TILES)[number] } {
   return { letter, tone: TILES[h % TILES.length]! };
 }
 
+const isStartCard = (c: AgentCard) => c.kind === "assistant_off" && c.safe_mode === null;
+
 function Dock() {
   const [pinned, setPinned] = useState<DockApp[]>([]);
   const [running, setRunning] = useState<DockApp[]>([]);
-  const [shown, setShown] = useState<Shown | null>(null);
-  const [busy, setBusy] = useState<Busy>(null);
-  const [note, setNote] = useState<string | null>(null);
+  /** The answer to the user's ask (or to a card they answered), in front. */
+  const [own, setOwn] = useState<Shown | null>(null);
+  /** agentd's own cards, waiting behind it, oldest first. */
+  const [queue, setQueue] = useState<Shown[]>([]);
+  const [busy, setBusy] = useState<{ key: number; what: Busy } | null>(null);
+  const [note, setNote] = useState<{ key: number; text: string } | null>(null);
+  const [armed, setArmed] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [placeholder, setPlaceholder] = useState(DEFAULT_PLACEHOLDER);
   const [text, setText] = useState("");
@@ -96,8 +125,6 @@ function Dock() {
   const [glassVersion, setGlassVersion] = useState(0);
   /** The host gave the dock the keyboard; it must be given back. */
   const [engaged, setEngaged] = useState(false);
-  const engagedRef = useRef(false);
-  engagedRef.current = engaged;
 
   const inputRef = useRef<HTMLInputElement>(null);
   const dockRef = useRef<HTMLElement>(null);
@@ -109,16 +136,26 @@ function Dock() {
   /** Approval ids answered and change ids undone from this page. */
   const sent = useRef(new Set<string>());
   const keyRef = useRef(0);
+  const engagedRef = useRef(false);
+  engagedRef.current = engaged;
+  const ownRef = useRef<Shown | null>(null);
+  ownRef.current = own;
+  const queueRef = useRef<Shown[]>([]);
+  queueRef.current = queue;
+  const shown = own ?? queue[0] ?? null;
   const shownRef = useRef<Shown | null>(null);
   shownRef.current = shown;
-  /** `busy` as of now, before the next render (a double-click's second
-   * click comes before it). */
-  const busyRef = useRef<Busy>(null);
+  /** As of now, before the next render (a double-click's second click
+   * comes before it): what is busy, which card is armed, and which card
+   * the last press started on. */
+  const busyRef = useRef<{ key: number; what: Busy } | null>(null);
+  const armedRef = useRef<number | null>(null);
+  const downRef = useRef<number | null>(null);
   /** The next focus of the ask bar is the keyboard coming back (after a
    * card), not the user going there: no chips for it. */
   const quietFocus = useRef(false);
 
-  const setBusyNow = (b: Busy) => {
+  const setBusyNow = (b: { key: number; what: Busy } | null) => {
     busyRef.current = b;
     setBusy(b);
   };
@@ -129,10 +166,27 @@ function Dock() {
     quietFocus.current = false;
   };
 
-  const show = (card: AgentCard | null) => {
-    setBusyNow(null);
-    setNote(null);
-    setShown(card ? { card, key: ++keyRef.current } : null);
+  const make = (card: AgentCard, origin: Origin): Shown => ({ card, key: ++keyRef.current, origin });
+
+  /** The card with `key` becomes `card` (an approve's or undo's answer); if
+   * that card is gone, the answer still shows (in front, or queued). */
+  const replace = (key: number, card: AgentCard) => {
+    const next = make(card, "answer");
+    if (ownRef.current?.key === key) {
+      setOwn(next);
+    } else if (queueRef.current.some((s) => s.key === key)) {
+      setQueue((q) => q.map((s) => (s.key === key ? next : s)));
+    } else if (!ownRef.current) {
+      setOwn(next);
+    } else {
+      setQueue((q) => [...q, next]);
+    }
+  };
+
+  /** The card with `key` goes (closed, answered Not now). */
+  const remove = (key: number) => {
+    if (ownRef.current?.key === key) setOwn(null);
+    setQueue((q) => q.filter((s) => s.key !== key));
   };
 
   useEffect(() => {
@@ -141,14 +195,13 @@ function Dock() {
         setPinned(d.pinned);
         setRunning(d.running);
       }),
-      on("agent_card", (c) => show(c)),
+      on("agent_card", (c) => setOwn(make(c, "ask"))),
+      on("agent_card_pushed", (c) => setQueue((q) => [...q, make(c, "push")])),
       on("indicator", (d) => {
-        const kind: IndicatorKind = d.state.kind;
-        // agentd is back: the "isn't running" card goes by itself.
-        const s = shownRef.current;
-        if (kind !== "off" && s?.card.kind === "assistant_off" && s.card.safe_mode === null) {
-          show(null);
-        }
+        // agentd is back: the "isn't running" cards go by themselves.
+        if (d.state.kind === "off") return;
+        if (ownRef.current && isStartCard(ownRef.current.card)) setOwn(null);
+        setQueue((q) => q.filter((s) => !isStartCard(s.card)));
       }),
       on("glass", (d) => setGlassVersion(d.version)),
       on("ask_bar_focus", (d) => {
@@ -157,6 +210,7 @@ function Dock() {
         setEngaged(true);
         focusAsk(true);
       }),
+      on("keyboard_released", () => letGo()),
       on("a11y", (d) => {
         document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
         document.documentElement.classList.toggle("high-contrast", d.high_contrast);
@@ -165,6 +219,22 @@ function Dock() {
     call({ call: "surface_ready" }).catch(() => undefined);
     return () => offs.forEach((off) => off());
   }, []);
+
+  // A new card: its buttons wait a moment, and nothing busy or said
+  // carries over from the card before.
+  useLayoutEffect(() => {
+    armedRef.current = null;
+    setArmed(null);
+    downRef.current = null;
+    if (busyRef.current && busyRef.current.key !== shown?.key) setBusyNow(null);
+    if (!shown) return;
+    const key = shown.key;
+    const t = window.setTimeout(() => {
+      armedRef.current = key;
+      setArmed(key);
+    }, ARM_MS);
+    return () => window.clearTimeout(t);
+  }, [shown?.key]);
 
   // A new answer takes the keyboard when the user is with the dock and not
   // typing something new, so Tab reaches its buttons next.
@@ -242,19 +312,15 @@ function Dock() {
     };
   }, []);
 
-  // Esc closes the card (an approval card says Not now) and gives the
-  // keyboard back to the ask bar; with no card, it gives the keyboard the
-  // host gave back.
+  // Esc closes the card (an approval card says Not now) and gives back the
+  // keyboard the host gave.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (shownRef.current) {
-        e.preventDefault();
-        dismiss();
-      } else if (engagedRef.current) {
-        e.preventDefault();
-        release();
-      }
+      const handled = shownRef.current !== null || engagedRef.current;
+      if (shownRef.current) dismiss();
+      if (engagedRef.current) release();
+      if (handled) e.preventDefault();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -274,20 +340,25 @@ function Dock() {
     setText("");
     setPlaceholder(DEFAULT_PLACEHOLDER);
     call({ call: "agent_ask", args: { text: t } }).catch((e: unknown) =>
-      show({ kind: "error", message: message(e) }),
+      setOwn(make({ kind: "error", message: message(e) }, "ask")),
     );
   };
 
-  /** A call made from the card now showing: its refusal is said on that card. */
-  const fromCard = (p: Promise<unknown>) => {
-    const key = shownRef.current?.key;
-    p.catch((e: unknown) => {
-      if (shownRef.current?.key === key) {
-        setNote(message(e));
-        setBusyNow(null);
-      }
-    });
-  };
+  /** The page stops holding the keyboard (the host has it back). */
+  function letGo() {
+    if (!engagedRef.current) return;
+    engagedRef.current = false;
+    setEngaged(false);
+    const a = document.activeElement;
+    if (a instanceof HTMLElement) a.blur();
+  }
+
+  /** Gives the keyboard the host gave back. */
+  function release() {
+    if (!engagedRef.current) return;
+    letGo();
+    void call({ call: "surface_release_keyboard" }).catch(() => undefined);
+  }
 
   const decline = (id: string) => {
     if (sent.current.has(id)) return;
@@ -295,59 +366,82 @@ function Dock() {
     void call({ call: "agent_decline", args: { id } }).catch(() => undefined);
   };
 
-  function release() {
-    if (!engagedRef.current) return;
-    engagedRef.current = false;
-    setEngaged(false);
-    const a = document.activeElement;
-    if (a instanceof HTMLElement) a.blur();
-    void call({ call: "surface_release_keyboard" }).catch(() => undefined);
-  }
-
   function dismiss() {
     const s = shownRef.current;
-    if (s?.card.kind === "needs_approval" && busyRef.current !== "approve") decline(s.card.id);
-    show(null);
+    if (!s) return;
+    const answering = busyRef.current?.key === s.key && busyRef.current.what === "approve";
+    if (s.card.kind === "needs_approval" && !answering) decline(s.card.id);
+    remove(s.key);
     focusAsk(false);
   }
 
-  const approve = (id: string) => {
-    if (busyRef.current === "approve") return;
+  /** A call from card `key`: its answer takes the card's place; a refusal
+   * is said on that card in words. */
+  const fromCard = (key: number, p: Promise<unknown>, answers: boolean) => {
+    p.then(
+      (ok) => {
+        const card = answers ? asCard(ok) : null;
+        if (card) replace(key, card);
+      },
+      (e: unknown) => {
+        if (shownRef.current?.key === key) {
+          setNote({ key, text: message(e) });
+          setBusyNow(null);
+        }
+      },
+    );
+  };
+
+  const isBusy = (key: number) => busyRef.current?.key === key && busyRef.current.what !== null;
+
+  const approve = (key: number, id: string) => {
+    if (isBusy(key)) return;
     if (sent.current.has(id)) {
-      setNote(ALREADY_ANSWERED);
+      setNote({ key, text: ALREADY_ANSWERED });
       return;
     }
     sent.current.add(id);
-    setBusyNow("approve");
-    fromCard(call({ call: "agent_approve", args: { id } }));
+    setBusyNow({ key, what: "approve" });
+    fromCard(key, call({ call: "agent_approve", args: { id } }), true);
   };
 
-  const notNow = (id: string) => {
-    if (busyRef.current === "approve") return;
+  const notNow = (key: number, id: string) => {
+    if (isBusy(key)) return;
     decline(id);
-    show(null);
+    remove(key);
     focusAsk(false);
   };
 
-  const undo = (changeId: string) => {
+  const undo = (key: number, changeId: string) => {
+    if (isBusy(key)) return;
     const k = `undo:${changeId}`;
-    if (busyRef.current === "undo") return;
     if (sent.current.has(k)) {
-      setNote(ALREADY_UNDONE);
+      setNote({ key, text: ALREADY_UNDONE });
       return;
     }
     sent.current.add(k);
-    setBusyNow("undo");
-    fromCard(call({ call: "agent_undo", args: { change_id: changeId } }));
+    setBusyNow({ key, what: "undo" });
+    fromCard(key, call({ call: "agent_undo", args: { change_id: changeId } }), true);
   };
 
-  const startAssistant = () => {
-    if (busyRef.current === "start") return;
-    setBusyNow("start");
-    fromCard(call({ call: "agent_start_assistant" }));
+  const startTimer = useRef<number | undefined>(undefined);
+  const startAssistant = (key: number) => {
+    if (isBusy(key)) return;
+    setBusyNow({ key, what: "start" });
+    fromCard(key, call({ call: "agent_start_assistant" }), false);
+    // Not back in a while: say so, and offer Start it again.
+    window.clearTimeout(startTimer.current);
+    startTimer.current = window.setTimeout(() => {
+      if (busyRef.current?.key === key && busyRef.current.what === "start") {
+        setBusyNow(null);
+        setNote({ key, text: NOT_STARTED });
+      }
+    }, START_MS);
   };
 
   const openApp = (app: DockApp) => {
+    // The app gets the keyboard, not the dock.
+    release();
     let p: Promise<unknown>;
     if (app.windows.length === 0) {
       if (!app.desktop_id) return;
@@ -360,13 +454,21 @@ function Dock() {
     p.catch((e: unknown) => say(message(e)));
   };
 
-  const close = () => {
-    show(null);
+  const close = (key: number) => {
+    remove(key);
     focusAsk(false);
   };
 
-  const card = shown?.card ?? null;
-  const showChips = askFocused && text === "" && !card;
+  /** A button's action on card `key`: only once the card is armed, and for
+   * a pointer click only when the press started on this card. */
+  const act = (key: number, fn: () => void) => (e: MouseEvent) => {
+    if (armedRef.current !== key) return;
+    if (e.detail > 0 && downRef.current !== key) return;
+    fn();
+  };
+
+  const waiting = queue.length - (own ? 0 : 1);
+  const showChips = askFocused && text === "" && !shown;
   const glass = glassUrl(glassVersion);
   const apps = [...pinned, ...running];
 
@@ -404,15 +506,26 @@ function Dock() {
             ))}
           </div>
         )}
+        {shown && waiting > 0 && (
+          <p class="queue-cue" data-part="queue-cue">
+            {waiting === 1 ? "1 more card waiting" : `${waiting} more cards waiting`}
+          </p>
+        )}
         <div class="cards" ref={cardsRef} aria-live="polite">
-          {card && (
+          {shown && (
             <CardView
-              key={shown!.key}
-              card={card}
-              busy={busy}
-              note={note}
+              key={shown.key}
+              card={shown.card}
+              cardKey={shown.key}
+              armed={armed === shown.key}
+              busy={busy?.key === shown.key ? busy.what : null}
+              note={note?.key === shown.key ? note.text : null}
               headingRef={headingRef}
-              canRetry={lastAsk.current !== null}
+              canRetry={shown.origin === "ask" && lastAsk.current !== null}
+              onDown={() => {
+                downRef.current = shown.key;
+              }}
+              act={act}
               on={{
                 approve,
                 notNow,
@@ -420,8 +533,8 @@ function Dock() {
                 close,
                 start: startAssistant,
                 retry: () => ask(lastAsk.current ?? ""),
-                settings: () =>
-                  fromCard(call({ call: "shell_open", args: { target: "control_centre" } })),
+                settings: (key) =>
+                  fromCard(key, call({ call: "shell_open", args: { target: "control_centre" } }), false),
               }}
             />
           )}
@@ -503,39 +616,57 @@ function Dock() {
 }
 
 type Handlers = {
-  approve(id: string): void;
-  notNow(id: string): void;
-  undo(changeId: string): void;
-  close(): void;
-  start(): void;
+  approve(key: number, id: string): void;
+  notNow(key: number, id: string): void;
+  undo(key: number, changeId: string): void;
+  close(key: number): void;
+  start(key: number): void;
   retry(): void;
-  settings(): void;
+  settings(key: number): void;
 };
 
-function CardView({
-  card,
-  busy,
-  note,
-  headingRef,
-  canRetry,
-  on,
-}: {
+type CardProps = {
   card: AgentCard;
+  cardKey: number;
+  armed: boolean;
   busy: Busy;
   note: string | null;
   headingRef: Ref<HTMLHeadingElement>;
   canRetry: boolean;
+  onDown(): void;
+  act(key: number, fn: () => void): (e: MouseEvent) => void;
   on: Handlers;
-}) {
-  const closeBtn = (
-    <Button onClick={on.close} data-part="close">
-      Close
+};
+
+function CardView({ card, cardKey, armed, busy, note, headingRef, canRetry, onDown, act, on }: CardProps) {
+  const k = cardKey;
+  /** A card button: unavailable (and dimmed) until the card is armed. */
+  const btn = (label: string, fn: () => void, opts: { primary?: boolean; working?: boolean } = {}) => (
+    <Button
+      primary={opts.primary}
+      busy={!armed || opts.working}
+      class={armed ? undefined : "arming"}
+      onClick={act(k, fn)}
+    >
+      {label}
     </Button>
   );
+  const closeBtn = btn("Close", () => on.close(k));
   const noteLine = note && (
     <p class="card-note" role="alert">
       {note}
     </p>
+  );
+  const frame = (
+    kind: string,
+    heading: string,
+    body: ComponentChildren,
+    actions?: ComponentChildren,
+    place?: Where | null,
+  ) => (
+    <Card kind={kind} place={place} heading={heading} headingRef={headingRef} actions={actions} armed={armed} onDown={onDown}>
+      {body}
+    </Card>
   );
   switch (card.kind) {
     case "working": {
@@ -545,63 +676,30 @@ function CardView({
           : card.place === "cloud"
             ? "Working in the cloud…"
             : "Thinking…";
-      return (
-        <Card kind="working" heading={heading} headingRef={headingRef}>
-          <span class={`pulse ${card.place ?? "thinking"}`} aria-hidden="true" />
-        </Card>
-      );
+      return frame("working", heading, <span class={`pulse ${card.place ?? "thinking"}`} aria-hidden="true" />);
     }
     case "done":
-      return (
-        <Card
-          kind="done"
-          place={card.place}
-          heading={card.message}
-          headingRef={headingRef}
-          actions={
-            <>
-              {card.change_id !== null && (
-                <Button busy={busy === "undo"} onClick={() => on.undo(card.change_id!)}>
-                  Undo
-                </Button>
-              )}
-              {closeBtn}
-            </>
-          }
-        >
-          {noteLine}
-        </Card>
+      return frame(
+        "done",
+        card.message,
+        noteLine,
+        <>
+          {card.change_id !== null && btn("Undo", () => on.undo(k, card.change_id!), { working: busy === "undo" })}
+          {closeBtn}
+        </>,
+        card.place,
       );
     case "needs_approval": {
       const answering = busy === "approve";
-      return (
-        <Card
-          kind="needs_approval"
-          place={card.place}
-          heading={card.summary}
-          headingRef={headingRef}
-          actions={
-            <>
-              <Button primary busy={answering} onClick={() => on.approve(card.id)}>
-                {card.approve_label}
-              </Button>
-              <Button busy={answering} onClick={() => on.notNow(card.id)}>
-                Not now
-              </Button>
-            </>
-          }
-        >
-          <ul class="details" data-part="details">
-            {card.details.map((d, i) => (
-              <li key={i} dir="auto">
-                {d}
-              </li>
-            ))}
-          </ul>
+      return frame(
+        "needs_approval",
+        card.summary,
+        <>
+          <Details items={card.details} />
           {card.not_run.length > 0 && (
             <div class="not-run" data-part="not-run">
               <p class="label">Not run yet</p>
-              <ul>
+              <ul tabIndex={0} aria-label="Not run yet">
                 {card.not_run.map((d, i) => (
                   <li key={i} dir="auto">
                     {d}
@@ -611,73 +709,105 @@ function CardView({
             </div>
           )}
           {noteLine}
-        </Card>
+        </>,
+        <>
+          {btn(card.approve_label, () => on.approve(k, card.id), { primary: true, working: answering })}
+          {btn("Not now", () => on.notNow(k, card.id), { working: answering })}
+        </>,
+        card.place,
       );
     }
     case "refused":
-      return (
-        <Card kind="refused" heading={card.message} headingRef={headingRef} actions={closeBtn}>
-          {noteLine}
-        </Card>
-      );
+      return frame("refused", card.message, noteLine, closeBtn);
     case "error":
-      return (
-        <Card
-          kind="error"
-          heading={card.message}
-          headingRef={headingRef}
-          actions={
-            <>
-              {canRetry && <Button onClick={on.retry}>Try again</Button>}
-              {closeBtn}
-            </>
-          }
-        >
-          {noteLine}
-        </Card>
+      return frame(
+        "error",
+        card.message,
+        noteLine,
+        <>
+          {canRetry && btn("Try again", on.retry)}
+          {closeBtn}
+        </>,
       );
     case "assistant_off":
-      return card.safe_mode === null ? (
-        <Card
-          kind="assistant_off"
-          heading="Pikko's assistant isn't running"
-          headingRef={headingRef}
-          actions={
+      return card.safe_mode === null
+        ? frame(
+            "assistant_off",
+            "Pikko's assistant isn't running",
             <>
-              <Button primary busy={busy === "start"} onClick={on.start}>
-                {busy === "start" ? "Starting…" : "Start it"}
-              </Button>
-              {closeBtn}
-            </>
-          }
-        >
-          <p class="card-body">Asks wait until it's back. Your apps and files are fine.</p>
-          {noteLine}
-        </Card>
-      ) : (
-        <Card
-          kind="safe_mode"
-          heading={card.safe_mode}
-          headingRef={headingRef}
-          actions={
+              <p class="card-body">Asks wait until it's back. Your apps and files are fine.</p>
+              {noteLine}
+            </>,
             <>
-              <Button primary onClick={on.settings}>
-                Check my settings
-              </Button>
+              {btn(busy === "start" ? "Starting…" : "Start it", () => on.start(k), {
+                primary: true,
+                working: busy === "start",
+              })}
               {closeBtn}
-            </>
-          }
-        >
-          {noteLine}
-        </Card>
-      );
+            </>,
+          )
+        : frame(
+            "safe_mode",
+            card.safe_mode,
+            noteLine,
+            <>
+              {btn("Check my settings", () => on.settings(k), { primary: true })}
+              {closeBtn}
+            </>,
+          );
     case "assistant_too_old":
-      return (
-        <Card kind="assistant_too_old" heading="Pikko's assistant needs an update." headingRef={headingRef} actions={closeBtn}>
-          {noteLine}
-        </Card>
-      );
+      return frame("assistant_too_old", "Pikko's assistant needs an update.", noteLine, closeBtn);
   }
+}
+
+/** An approval's exact list: always its first items in view, scrollable
+ * from the keyboard, and saying how many more are below. */
+function Details({ items }: { items: string[] }) {
+  const ref = useRef<HTMLUListElement>(null);
+  const [more, setMore] = useState(0);
+  useLayoutEffect(() => {
+    const ul = ref.current;
+    if (!ul) return;
+    const count = () => {
+      const bottom = ul.getBoundingClientRect().bottom;
+      let below = 0;
+      for (const li of Array.from(ul.children)) {
+        if (li.getBoundingClientRect().bottom > bottom + 1) below++;
+      }
+      setMore(below);
+    };
+    count();
+    ul.addEventListener("scroll", count);
+    const ro = new ResizeObserver(count);
+    ro.observe(ul);
+    return () => {
+      ul.removeEventListener("scroll", count);
+      ro.disconnect();
+    };
+  }, [items]);
+  return (
+    <>
+      <ul
+        class={more > 0 ? "details more" : "details"}
+        data-part="details"
+        ref={ref}
+        tabIndex={0}
+        aria-label="What changes"
+        style={{ minHeight: `${Math.min(items.length, 3) * 40}px` }}
+      >
+        {items.map((d, i) => (
+          <li key={i} dir="auto">
+            {d}
+          </li>
+        ))}
+      </ul>
+      {more > 0 && (
+        <p class="more-cue" data-part="more" aria-hidden="true">
+          {`${more} more — scroll`}
+        </p>
+      )}
+    </>
+  );
 }
 
 const root = document.getElementById("root");

@@ -17,7 +17,7 @@ use pikko_bridge::{
     AgentCard, Call, Event, IndicatorKind, PowerAction, ShellTarget, Surface, WindowAction,
 };
 use pikko_ipc::Request;
-use pikko_shell_core::agent::AgentSignal;
+use pikko_shell_core::agent::{AgentDown, AgentSignal};
 use pikko_shell_core::dock::{DOCK_HEIGHT, DockAgent};
 use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder};
 use pikko_shell_core::test_state::SurfaceInfo;
@@ -74,6 +74,9 @@ pub struct Host {
     dock_agent: RefCell<DockAgent>,
     /// Kept: `pinned-apps` changes are followed while it lives.
     dock_settings: RefCell<Option<gio::Settings>>,
+    /// The host gave the dock the keyboard (Exclusive) and hasn't had it
+    /// back yet.
+    dock_engaged: Cell<bool>,
     clock_settings: RefCell<Option<gio::Settings>>,
     /// The system's time zone (timedated); `None`: local time.
     clock_zone: RefCell<Option<glib::TimeZone>>,
@@ -113,6 +116,7 @@ impl Host {
             dock: RefCell::new(DockState::default()),
             dock_agent: RefCell::new(DockAgent::new()),
             dock_settings: RefCell::new(None),
+            dock_engaged: Cell::new(false),
             clock_settings: RefCell::new(None),
             clock_zone: RefCell::new(None),
             clock_timer: RefCell::new(None),
@@ -232,12 +236,35 @@ impl Host {
             .connector()
             .map(|c| menubar::query(&c))
             .unwrap_or_default();
-        self.open_web(
+        let window = self.open_web(
             Surface::Dock,
             &dock::spec(monitor),
             (width, DOCK_HEIGHT as i32),
             &query,
         );
+        // Esc always gives back a keyboard the host gave, even if the page
+        // is stuck: seen here first, before the page.
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let host = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(host) = host.upgrade()
+            {
+                host.release_dock_keyboard();
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
+        // A dock page that dies gives the keyboard back too.
+        if let Some((_, Some(view))) = self.dock_window() {
+            let host = Rc::downgrade(self);
+            view.connect_web_process_terminated(move |_, _| {
+                if let Some(host) = host.upgrade() {
+                    host.release_dock_keyboard();
+                }
+            });
+        }
     }
 
     fn sync_wallpapers(&self, current: &[gdk::Monitor]) {
@@ -533,12 +560,13 @@ impl Host {
         }
     }
 
-    /// agentd's event stream, for the dock: pushed approvals, safe mode,
-    /// an agentd too old, and the latest change.
+    /// agentd's event stream, for the dock: its own cards (pushed
+    /// approvals, safe mode, an agentd too old), which the dock queues
+    /// behind the answer to the user's ask, and the latest change.
     fn on_agent_signal(&self, s: &AgentSignal) {
         let card = self.dock_agent.borrow_mut().on_signal(s);
         if let Some(card) = card {
-            self.show_card(card);
+            self.emit_to(Surface::Dock, &Event::AgentCardPushed(card));
         }
     }
 
@@ -547,7 +575,7 @@ impl Host {
     }
 
     /// The dock's ask: "Thinking…" at once, each route agentd names, then
-    /// its answer (unless a newer ask, approve or undo started since).
+    /// its answer (unless a newer ask started since).
     async fn dock_ask(self: Rc<Self>, text: String) {
         let seq = self.dock_agent.borrow_mut().begin();
         self.show_card(AgentCard::Working { place: None });
@@ -563,7 +591,7 @@ impl Host {
         });
         let r = match job {
             Some(job) => job.await,
-            None => Err(pikko_shell_core::agent::AgentDown),
+            None => Err(AgentDown),
         };
         let card = self.dock_agent.borrow_mut().finish(seq, r);
         if let Some(card) = card {
@@ -571,38 +599,40 @@ impl Host {
         }
     }
 
-    /// One approve or decline for approval `id` (refused when this shell
-    /// answered it already). A decline's answer isn't shown: the card is
-    /// gone (Not now).
-    async fn dock_answer(self: Rc<Self>, id: uuid::Uuid, approve: bool) -> Result<(), String> {
-        let seq = self
-            .dock_agent
+    /// One approve for approval `id` (only one the host put on the dock,
+    /// and only once): agentd's answer, as the card that takes its place.
+    async fn dock_approve(self: Rc<Self>, id: uuid::Uuid) -> Result<AgentCard, String> {
+        self.dock_agent
             .borrow_mut()
-            .answer(id)
+            .approve(id)
             .map_err(str::to_owned)?;
-        let req = if approve {
-            Request::Approve { id }
-        } else {
-            Request::Decline { id }
-        };
-        let job = self.assistant.borrow().as_ref().map(|a| a.request(req));
-        let r = match job {
-            Some(job) => job.await,
-            None => Err(pikko_shell_core::agent::AgentDown),
-        };
-        if approve {
-            let card = self.dock_agent.borrow_mut().finish(seq, r);
-            if let Some(card) = card {
-                self.show_card(card);
-            }
-        }
+        let r = self.agent_request(Request::Approve { id }).await;
+        Ok(self.dock_agent.borrow_mut().settle(r))
+    }
+
+    /// One decline (Not now, Esc), as for [`dock_approve`](Self::dock_approve).
+    /// Its answer isn't shown: the card is already gone.
+    async fn dock_decline(self: Rc<Self>, id: uuid::Uuid) -> Result<(), String> {
+        self.dock_agent
+            .borrow_mut()
+            .decline(id)
+            .map_err(str::to_owned)?;
+        let _ = self.agent_request(Request::Decline { id }).await;
         Ok(())
     }
 
+    async fn agent_request(&self, req: Request) -> Result<pikko_ipc::Response, AgentDown> {
+        let job = self.assistant.borrow().as_ref().map(|a| a.request(req));
+        match job {
+            Some(job) => job.await,
+            None => Err(AgentDown),
+        }
+    }
+
     /// Undo of the change a card shows, once per change; never cancelled
-    /// once sent.
-    async fn dock_undo(self: Rc<Self>, change_id: uuid::Uuid) -> Result<(), String> {
-        let (seq, latest) = self
+    /// once sent. agentd's answer is the card that takes its place.
+    async fn dock_undo(self: Rc<Self>, change_id: uuid::Uuid) -> Result<AgentCard, String> {
+        let latest = self
             .dock_agent
             .borrow_mut()
             .undo(change_id)
@@ -614,13 +644,41 @@ impl Host {
             .map(|a| a.undo(change_id, latest));
         let r = match job {
             Some(job) => job.await,
-            None => Err(pikko_shell_core::agent::AgentDown),
+            None => Err(AgentDown),
         };
-        let card = self.dock_agent.borrow_mut().finish(seq, r);
-        if let Some(card) = card {
-            self.show_card(card);
+        Ok(self.dock_agent.borrow_mut().settle(r))
+    }
+
+    fn dock_window(&self) -> Option<(gtk4::Window, Option<WebView>)> {
+        self.open
+            .borrow()
+            .iter()
+            .find(|o| o.surface == Surface::Dock)
+            .map(|o| (o.window.clone(), o.view.clone()))
+    }
+
+    /// A Super tap: the keyboard goes to the dock's ask bar, or, while the
+    /// dock holds it, comes back.
+    pub fn toggle_ask_bar(&self) {
+        if self.dock_engaged.get() {
+            self.release_dock_keyboard();
+        } else {
+            self.focus_ask_bar(None);
         }
-        Ok(())
+    }
+
+    /// Takes back the keyboard the host gave the dock (Esc, a second Super
+    /// tap), telling the page.
+    pub fn release_dock_keyboard(&self) {
+        if !self.dock_engaged.replace(false) {
+            return;
+        }
+        if let Some((window, view)) = self.dock_window() {
+            release_keyboard(&window);
+            if let Some(v) = &view {
+                view::emit(v, &Event::KeyboardReleased);
+            }
+        }
     }
 
     /// Puts the keyboard in the dock's ask bar (a Super tap; "Ask to
@@ -628,18 +686,16 @@ impl Host {
     pub fn focus_ask_bar(&self, placeholder: Option<String>) {
         let placeholder = placeholder.unwrap_or_else(|| ask_placeholder(None));
         *self.ask_placeholder.borrow_mut() = placeholder.clone();
-        let dock = self
-            .open
-            .borrow()
-            .iter()
-            .find(|o| o.surface == Surface::Dock)
-            .map(|o| (o.window.clone(), o.view.clone()));
-        let Some((window, view)) = dock else { return };
+        let Some((window, view)) = self.dock_window() else {
+            return;
+        };
+        self.dock_engaged.set(true);
         // labwc gives an on-demand surface the keyboard only on a click
         // (and takes it away when a surface goes from exclusive back to on
         // demand): hold it exclusively until the page gives it back
-        // (`surface_release_keyboard`: Esc, or a click outside the dock,
-        // which the page catches while it holds the keyboard).
+        // (`surface_release_keyboard`: Esc, a click outside the dock, which
+        // the page catches while it holds the keyboard, or opening an app)
+        // or the host takes it back (Esc seen here, a second Super tap).
         window.set_keyboard_mode(KeyboardMode::Exclusive);
         if let Some(v) = &view {
             v.grab_focus();
@@ -813,6 +869,8 @@ pub fn handler(
 }
 
 const NOT_OPEN: &str = "This surface isn't open.";
+/// An approve or decline from anywhere but the dock.
+const NOT_ON_DOCK: &str = "Approvals are answered on the dock.";
 /// For things a later part of Pikko adds.
 const NOT_YET: &str = "That isn't in this preview of Pikko yet.";
 
@@ -850,6 +908,9 @@ async fn handle(
         Call::SurfaceReleaseKeyboard => {
             let w = window.ok_or(NOT_OPEN)?;
             release_keyboard(&w);
+            if let (Some(host), Surface::Dock) = (&host, surface) {
+                host.dock_engaged.set(false);
+            }
             Ok(json!(true))
         }
         Call::AgentAsk { text } => {
@@ -857,17 +918,23 @@ async fn handle(
             host.dock_ask(text).await;
             Ok(json!(true))
         }
+        // Approval cards are the dock's: only the dock answers them.
+        Call::AgentApprove { .. } | Call::AgentDecline { .. } if surface != Surface::Dock => {
+            Err(NOT_ON_DOCK.to_owned())
+        }
         Call::AgentApprove { id } => {
             let host = host.ok_or(NOT_OPEN)?;
-            host.dock_answer(id, true).await.map(|()| json!(true))
+            let card = host.dock_approve(id).await?;
+            serde_json::to_value(card).map_err(|e| e.to_string())
         }
         Call::AgentDecline { id } => {
             let host = host.ok_or(NOT_OPEN)?;
-            host.dock_answer(id, false).await.map(|()| json!(true))
+            host.dock_decline(id).await.map(|()| json!(true))
         }
         Call::AgentUndo { change_id } => {
             let host = host.ok_or(NOT_OPEN)?;
-            host.dock_undo(change_id).await.map(|()| json!(true))
+            let card = host.dock_undo(change_id).await?;
+            serde_json::to_value(card).map_err(|e| e.to_string())
         }
         Call::AgentStartAssistant => systemd::start_agentd()
             .await

@@ -76,8 +76,9 @@ python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.a
   "$D/labwc/rc.xml" "$D/labwc/menu.xml"
 # labwc's own keyboard defaults run programs (a terminal, a free-form
 # launcher, amixer) with the real socket: Pikko lists its bindings itself and
-# the only program a labwc config runs is `pikko-shellctl <verb>`, each verb
-# one of the shell's fixed Shell1 methods.
+# the only program a labwc config runs is `/usr/bin/pikko-shellctl <verb>`
+# (by its absolute path: never looked up in PATH), each verb one of the
+# shell's fixed Shell1 methods.
 python3 - "$D/labwc/rc.xml" "$D/labwc/menu.xml" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
@@ -92,10 +93,10 @@ for path in sys.argv[1:]:
     for e in ET.parse(path).getroot().iter():
         if local(e.tag) == "action" and e.get("name", "").lower() == "execute":
             words = (e.get("command") or "").split(" ")
-            if e.get("name") != "Execute" or len(words) != 2 or words[0] != "pikko-shellctl" or words[1] not in VERBS:
-                sys.exit(f"{path}: runs {e.get('command')!r}, not pikko-shellctl with a fixed verb")
+            if e.get("name") != "Execute" or len(words) != 2 or words[0] != "/usr/bin/pikko-shellctl" or words[1] not in VERBS:
+                sys.exit(f"{path}: runs {e.get('command')!r}, not /usr/bin/pikko-shellctl with a fixed verb")
 PY
-grep -q '<keybind key="Super_L" onRelease="yes"><action name="Execute" command="pikko-shellctl focus-ask-bar" /></keybind>' "$D/labwc/rc.xml" ||
+grep -q '<keybind key="Super_L" onRelease="yes"><action name="Execute" command="/usr/bin/pikko-shellctl focus-ask-bar" /></keybind>' "$D/labwc/rc.xml" ||
   rig_assert_eq "missing" "Super_L" "a Super tap focuses the ask bar"
 glib-compile-schemas --strict --dry-run "$D/schemas" ||
   rig_assert_eq "invalid" "valid" "the shell's schema compiles"

@@ -7,8 +7,8 @@ use pikko_ipc::{Response, StatusInfo, Where};
 use pikko_shell_core::agent::{AgentDown, AgentSignal, UNREADABLE_REPLY};
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::dock::{
-    ALREADY_ANSWERED, ALREADY_UNDONE, DEFAULT_PINNED, DOCK_HEIGHT, DockAgent, app_scope_name,
-    card_for, card_text, dock_apps,
+    ALREADY_ANSWERED, ALREADY_UNDONE, DEFAULT_PINNED, DOCK_HEIGHT, DockAgent, NOT_OFFERED,
+    app_scope_name, card_for, card_text, dock_apps,
 };
 use pikko_shell_core::shellctl::{self, Verb};
 use pikko_shell_core::toplevel::Toplevel;
@@ -357,18 +357,60 @@ fn card_text_keeps_lines_and_cuts_by_grapheme() {
 
 // ------------------------------------------------------------- guards
 
+fn approval(n: u128) -> Response {
+    Response::NeedsApproval {
+        id: id(n),
+        summary: "Clean up".into(),
+        details: vec!["a".into()],
+        not_run: vec![],
+        approve_label: None,
+        place: Some(Where::Device),
+    }
+}
+
+fn done(change: Option<u128>) -> Result<Response, AgentDown> {
+    Ok(Response::Done {
+        message: "Done".into(),
+        place: None,
+        change_id: change.map(id),
+    })
+}
+
+/// An agent whose ask came back with approval `n` on the dock.
+fn offered(n: u128) -> DockAgent {
+    let mut agent = DockAgent::new();
+    let seq = agent.begin();
+    assert!(agent.finish(seq, Ok(approval(n))).is_some());
+    agent
+}
+
 /// Review focus 3: a double-click on Approve (or Enter twice) sends one
 /// approve, and nothing after it answers the same card again.
 #[test]
 fn approve_double_click_sends_one_request() {
-    let mut agent = DockAgent::new();
-    assert!(agent.answer(id(7)).is_ok());
-    assert_eq!(agent.answer(id(7)), Err(ALREADY_ANSWERED));
-    assert_eq!(agent.answer(id(7)), Err(ALREADY_ANSWERED));
+    let mut agent = offered(7);
+    assert!(agent.approve(id(7)).is_ok());
+    assert_eq!(agent.approve(id(7)), Err(ALREADY_ANSWERED));
+    assert_eq!(agent.approve(id(7)), Err(ALREADY_ANSWERED));
     // Not now after Approve: still the same question.
-    assert_eq!(agent.answer(id(7)), Err(ALREADY_ANSWERED));
-    // Another question is its own.
-    assert!(agent.answer(id(8)).is_ok());
+    assert_eq!(agent.decline(id(7)), Err(ALREADY_ANSWERED));
+}
+
+/// Only approvals the host put on the dock may be answered from it.
+#[test]
+fn only_offered_approvals_can_be_answered() {
+    let mut agent = DockAgent::new();
+    assert_eq!(agent.approve(id(9)), Err(NOT_OFFERED));
+    assert_eq!(agent.decline(id(9)), Err(NOT_OFFERED));
+    let mut agent = offered(1);
+    assert_eq!(agent.approve(id(2)), Err(NOT_OFFERED));
+    assert!(agent.decline(id(1)).is_ok());
+    // A pushed approval is offered too.
+    agent.on_signal(&AgentSignal::Event(approval(3)));
+    assert!(agent.approve(id(3)).is_ok());
+    // An approval that came back from an approve is offered as well.
+    agent.settle(Ok(approval(4)));
+    assert!(agent.approve(id(4)).is_ok());
 }
 
 #[test]
@@ -384,54 +426,100 @@ fn undo_twice_sends_one_request() {
 fn card_is_latest_follows_reported_changes() {
     let mut agent = DockAgent::new();
     let seq = agent.begin();
-    agent.finish(
-        seq,
-        Ok(Response::Done {
-            message: "Done".into(),
-            place: None,
-            change_id: Some(id(1)),
-        }),
-    );
-    let (_, latest) = agent.undo(id(1)).unwrap();
-    assert!(latest);
+    agent.finish(seq, done(Some(1)));
+    assert!(agent.undo(id(1)).unwrap());
 
     let mut agent = DockAgent::new();
     let seq = agent.begin();
-    agent.finish(
-        seq,
-        Ok(Response::Done {
-            message: "Done".into(),
-            place: None,
-            change_id: Some(id(1)),
-        }),
-    );
+    agent.finish(seq, done(Some(1)));
     // Something else changed since (another client, or `pikko`).
     agent.on_signal(&AgentSignal::Event(Response::Changed {
         change_id: Some(id(2)),
         summary: "Moved a file".into(),
     }));
-    let (_, latest) = agent.undo(id(1)).unwrap();
-    assert!(!latest);
+    assert!(!agent.undo(id(1)).unwrap());
+
+    // An approve's answer counts too.
+    let mut agent = offered(5);
+    agent.approve(id(5)).unwrap();
+    agent.settle(done(Some(3)));
+    assert!(agent.undo(id(3)).unwrap());
 }
 
 #[test]
-fn late_answers_never_replace_a_newer_card() {
+fn late_answers_never_replace_a_newer_ask() {
     let mut agent = DockAgent::new();
     let first = agent.begin();
     assert!(agent.show_working(first));
     let second = agent.begin();
     assert!(!agent.show_working(first));
-    let done = || {
-        Ok(Response::Done {
-            message: "ok".into(),
-            place: None,
-            change_id: None,
-        })
-    };
-    assert_eq!(agent.finish(first, done()), None);
-    assert!(agent.finish(second, done()).is_some());
+    assert_eq!(agent.finish(first, done(None)), None);
+    assert!(agent.finish(second, done(None)).is_some());
     // A Working line that arrives after the answer is not shown.
     assert!(!agent.show_working(second));
+}
+
+/// I2: a pushed approval is not an ask: the user's own answer still shows,
+/// whichever comes first.
+#[test]
+fn a_pushed_approval_never_drops_the_users_answer() {
+    // Pushed while the ask is out.
+    let mut agent = DockAgent::new();
+    let seq = agent.begin();
+    let pushed = agent.on_signal(&AgentSignal::Event(approval(3)));
+    assert!(matches!(pushed, Some(AgentCard::NeedsApproval { .. })));
+    assert!(agent.show_working(seq));
+    assert!(matches!(
+        agent.finish(seq, done(Some(1))),
+        Some(AgentCard::Done {
+            change_id: Some(_),
+            ..
+        })
+    ));
+    // Pushed after the answer: both stand.
+    let mut agent = DockAgent::new();
+    let seq = agent.begin();
+    assert!(agent.finish(seq, Ok(approval(1))).is_some());
+    assert!(agent.on_signal(&AgentSignal::Event(approval(2))).is_some());
+    assert!(agent.approve(id(1)).is_ok());
+    assert!(agent.approve(id(2)).is_ok());
+}
+
+/// I2: declining (Not now, or Esc) another card never drops the answer to
+/// the user's ask, before or after it.
+#[test]
+fn a_decline_never_drops_the_users_answer() {
+    let mut agent = DockAgent::new();
+    agent.on_signal(&AgentSignal::Event(approval(3)));
+    let seq = agent.begin();
+    assert!(agent.decline(id(3)).is_ok());
+    assert!(agent.show_working(seq));
+    assert!(agent.finish(seq, done(Some(1))).is_some());
+
+    let mut agent = DockAgent::new();
+    agent.on_signal(&AgentSignal::Event(approval(3)));
+    assert!(agent.decline(id(3)).is_ok());
+    let seq = agent.begin();
+    assert!(agent.finish(seq, done(Some(1))).is_some());
+}
+
+/// An approve's or an undo's answer is the answer to the card clicked; it
+/// never stops the user's ask from showing.
+#[test]
+fn approve_and_undo_answers_never_drop_an_ask() {
+    let mut agent = offered(4);
+    let seq = agent.begin();
+    agent.approve(id(4)).unwrap();
+    assert!(matches!(
+        agent.settle(done(Some(2))),
+        AgentCard::Done { .. }
+    ));
+    agent.undo(id(2)).unwrap();
+    assert!(matches!(
+        agent.settle(Err(AgentDown)),
+        AgentCard::AssistantOff { .. }
+    ));
+    assert!(agent.finish(seq, done(None)).is_some());
 }
 
 #[test]
@@ -450,8 +538,8 @@ fn pushed_approvals_show_as_cards() {
         Some(AgentCard::NeedsApproval { id: i, .. }) if i == id(3)
     ));
     // Answered once, like any other approval card.
-    assert!(agent.answer(id(3)).is_ok());
-    assert_eq!(agent.answer(id(3)), Err(ALREADY_ANSWERED));
+    assert!(agent.approve(id(3)).is_ok());
+    assert_eq!(agent.approve(id(3)), Err(ALREADY_ANSWERED));
 }
 
 #[test]
@@ -472,6 +560,11 @@ fn safe_mode_and_old_assistant_are_said_once() {
         Some(AgentCard::AssistantTooOld)
     );
     assert_eq!(agent.on_signal(&AgentSignal::TooOld), None);
+    // None of these is an ask: an ask out now still shows its answer.
+    let seq = agent.begin();
+    agent.on_signal(&AgentSignal::Up(status(None)));
+    agent.on_signal(&AgentSignal::Up(status(Some(msg))));
+    assert!(agent.finish(seq, done(None)).is_some());
 }
 
 // ------------------------------------------------------------- Shell1

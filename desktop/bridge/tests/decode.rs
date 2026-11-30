@@ -342,6 +342,17 @@ fn dock_events_have_the_documented_shape() {
                 {"desktop_id":null,"name":"TestApp","detail":"org.example.TestApp",
                  "windows":[4],"active_window":null}]}})
     );
+    // agentd's own cards (pushed approvals, safe mode) go in the dock's
+    // queue, apart from the answers to the user's asks.
+    assert_eq!(
+        serde_json::to_value(Event::AgentCardPushed(AgentCard::AssistantTooOld)).unwrap(),
+        serde_json::json!({"event":"agent_card_pushed","data":{"kind":"assistant_too_old"}})
+    );
+    // The host took back the keyboard it gave (Esc, a second Super tap).
+    assert_eq!(
+        serde_json::to_value(Event::KeyboardReleased).unwrap(),
+        serde_json::json!({"event":"keyboard_released"})
+    );
     assert_eq!(
         serde_json::to_value(Event::AskBarFocus {
             placeholder: "Ask to change Firefox".into()
