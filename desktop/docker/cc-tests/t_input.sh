@@ -23,7 +23,7 @@ TMP="$(mktemp -d /tmp/cc-input.XXXXXX)"
 SESS_PID=""
 SESS2_PID=""
 # shellcheck disable=SC2154
-trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "--- helper stderr"; tail -n 40 "$TMP/sess.err" "$TMP/sess2.err" >&2 2>/dev/null; echo "--- labwc log"; tail -n 30 "$RIG_OUT/labwc.log" >&2; }; exec 7>&- 8<&- 9>&- 10<&- 2>/dev/null; [ -z "$SESS_PID" ] || kill "$SESS_PID" 2>/dev/null; [ -z "$SESS2_PID" ] || kill "$SESS2_PID" 2>/dev/null; rig_down; rm -rf "$TMP"' EXIT
+trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "--- helper stderr"; tail -n 40 "$TMP/sess.err" "$TMP/sess2.err" >&2 2>/dev/null; echo "--- labwc log"; tail -n 30 "$RIG_OUT/labwc.log" >&2; }; exec 7>&- 8<&- 9>&- 10<&- 2>/dev/null; [ -z "$SESS_PID" ] || kill "$SESS_PID" 2>/dev/null || true; [ -z "$SESS2_PID" ] || kill "$SESS2_PID" 2>/dev/null || true; rig_down; rm -rf "$TMP"' EXIT
 
 : "${RIG_LABWC:?run through desktop/docker/cc-tests/run.sh}"
 PRACTICE=org.pikkoos.CcPractice
@@ -179,6 +179,9 @@ press backspace; want_done "clear the field"
 rig_assert_eq "$(subject_text)" "" "the field is empty before the spike"
 SPIKE="$(python3 desktop/docker/rig/atspi_act.py spike Subject --pid "$PAGE_PID")"
 echo "SPIKE (GTK 4 Gtk.Entry, EditableText.InsertText): $SPIKE"
+# Pinned (R21): a GTK 4 entry accepts EditableText.InsertText, so Tamil goes in.
+# If a GTK update changes that, this says so before anything else does.
+rig_assert_eq "${SPIKE%% *}" accepted "the Step 0 spike result"
 if [ "$(subject_text)" != "" ]; then
   click_at "$SX" "$SY"; press cmd+a; press backspace; want_done "clear the field after the spike"
 fi
