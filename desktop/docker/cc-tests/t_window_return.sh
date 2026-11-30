@@ -87,10 +87,14 @@ rig_output_remove HEADLESS-2
 rig_wait '[ "$(field "$ON2" output)" = HEADLESS-1 ]' 10 || fail "the window did not move to HEADLESS-1 after the unplug: $(geo "$ON2")"
 PLACED="$(geo "$ON2")"
 # The user's own move, with no other output left: action 7 has nowhere to go
-# (it does nothing, and is not an error), then centring (action 6) is the move.
+# (it does nothing, and is not an error), then the left third (action 3) is the
+# move. Not centring: the unplug already leaves the window centred on
+# HEADLESS-1, so centring would not move it. The third keeps it floating, the
+# kind of window the placement memory would otherwise bring back.
 rig_assert_eq "$("$PROBE" shell-action "$ON2" 7 2>>"$TMP/probe.err")" ok "action 7 with one output is accepted"
-rig_assert_eq "$("$PROBE" shell-action "$ON2" 6 2>>"$TMP/probe.err")" ok "action 6 is accepted"
-rig_wait '[ "$(geo "$ON2")" != "$PLACED" ]' 8 || fail "centring did not move the window from $PLACED"
+rig_assert_eq "$("$PROBE" shell-action "$ON2" 3 2>>"$TMP/probe.err")" ok "action 3 is accepted"
+rig_wait '[ "$(geo "$ON2")" != "$PLACED" ]' 8 || fail "the left third did not move the window from $PLACED"
+sleep 1
 MOVED="$(geo "$ON2")"
 echo "the user's own move: $PLACED -> $MOVED"
 rig_output_add HEADLESS-2
