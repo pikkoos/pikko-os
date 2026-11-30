@@ -29,6 +29,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-install"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "pikko-os-core"
 version = "0.1.0"
 dependencies = [

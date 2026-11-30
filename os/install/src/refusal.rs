@@ -1,0 +1,93 @@
+//! Why the installer says no, in words a person can act on.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Refusal {
+    BitLocker,
+    IntelRst,
+    DiskErrors,
+    WindowsHibernated,
+    WindowsMarkedForCheck,
+    /// Produced by the pre-install checks from `power_ok`, not by `plan`.
+    NeedPower {
+        percent: Option<u8>,
+    },
+    /// `have_mb` is the largest existing free extent.
+    NotEnoughSpace {
+        need_mb: u64,
+        have_mb: u64,
+    },
+    BiosBoot,
+    NoUefiWindows,
+    DiskNameMismatch,
+    UnsupportedLayout(String),
+}
+
+fn gb(mb: u64) -> String {
+    let tenths = (mb * 10).div_ceil(1024);
+    if tenths.is_multiple_of(10) {
+        format!("{} GB", tenths / 10)
+    } else {
+        format!("{}.{} GB", tenths / 10, tenths % 10)
+    }
+}
+
+impl Refusal {
+    pub fn words(&self) -> String {
+        match self {
+            Refusal::BitLocker => {
+                "Windows has locked this drive with BitLocker. Before installing, \
+                start Windows, open Settings, search for \"BitLocker\", and choose to suspend \
+                protection. Then restart and try again. Nothing was changed."
+                    .into()
+            }
+            Refusal::IntelRst => "This computer's drive is set to a mode (Intel RST/RAID) that \
+                Pikko OS can't see yet. Changing it can stop Windows from starting, so we have \
+                not touched anything. You can still try Pikko OS from this stick."
+                .into(),
+            Refusal::DiskErrors => "The drive reports errors, so we won't write to it. Back up \
+                what matters and have the drive checked. Nothing was changed."
+                .into(),
+            Refusal::WindowsHibernated => "Windows was put to sleep deeply (hibernation or fast \
+                startup) and hasn't shut down fully. In Windows, choose Restart (not Shut down), \
+                or turn off Fast startup. Then try again. Nothing was changed."
+                .into(),
+            Refusal::WindowsMarkedForCheck => "Windows wants to check its drive for problems \
+                first. Start Windows and let it finish, then restart and try again. Nothing was \
+                changed."
+                .into(),
+            Refusal::NeedPower { percent } => match percent {
+                Some(p) => format!(
+                    "The battery is at {p}%. Plug in the charger before installing, or wait until \
+                     it is above 50%."
+                ),
+                None => "Plug in the charger before installing.".into(),
+            },
+            Refusal::NotEnoughSpace { need_mb, have_mb } => format!(
+                "There isn't enough free space beside Windows. Pikko OS needs {} and the largest \
+                 free gap on this drive is {}. Pikko never shrinks Windows itself. To make room: \
+                 start Windows, open Disk Management, right-click the C: drive and choose \
+                 \"Shrink Volume\", or run the Pikko Windows assistant, which does it for you. \
+                 Then start the installer again. Or choose Replace to use the whole drive, which \
+                 erases everything on it.",
+                gb(*need_mb),
+                gb(*have_mb)
+            ),
+            Refusal::BiosBoot => "This computer starts in an older way. Pikko OS can't be \
+                installed on it yet. You can still try it."
+                .into(),
+            Refusal::NoUefiWindows => "Windows on this computer starts in an older way, so \
+                Pikko OS can't be installed beside it. You can still replace the whole drive, or \
+                set things up yourself with Advanced."
+                .into(),
+            Refusal::DiskNameMismatch => "The name you typed doesn't match the drive's name \
+                exactly. Type it again, with the same capital letters and no extra spaces."
+                .into(),
+            Refusal::UnsupportedLayout(why) => format!(
+                "This drive is set up in a way the installer doesn't handle yet ({why}). Nothing \
+                 was changed. You can still try Pikko OS."
+            ),
+        }
+    }
+}

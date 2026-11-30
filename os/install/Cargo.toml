@@ -1,0 +1,14 @@
+[package]
+name = "pikko-install"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "pikko_install"
+path = "src/lib.rs"
+
+# Pure planning only: no disk is touched here, and nothing leaves the computer.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
