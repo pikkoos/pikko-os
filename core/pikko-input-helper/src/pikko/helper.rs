@@ -326,7 +326,7 @@ fn focused_editable(
     let apps = tree.apps().ok_or("the accessibility bus did not answer")?;
     let app = apps.iter().find(|a| a.pid == Some(win.pid)).ok_or("the focused app is not on the bus")?;
     let node = tree
-        .focused_node(&[app.root.clone()], elements::FOCUS_CAP)
+        .focused_node(std::slice::from_ref(&app.root), elements::FOCUS_CAP)
         .ok_or("nothing in the window has keyboard focus")?;
     let raw = tree.reader_mut().raw(&node).ok_or("the focused object did not answer")?;
     if raw.states.iter().any(|s| s == "editable") { Ok(node) } else { Err("the focused object takes no text".into()) }
