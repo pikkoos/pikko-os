@@ -3,6 +3,9 @@ node_modules/
 target/
 build/
 dist/
+# Playwright's per-run output (goldens live in desktop/ui/tests/goldens)
+test-results/
+playwright-report/
 *.log
 .env
 

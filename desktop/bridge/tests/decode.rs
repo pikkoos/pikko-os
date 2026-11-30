@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AgentCard, BridgeError, Call, DEFAULT_APPROVE_LABEL, Envelope, Event, IndicatorKind,
-    IndicatorView, MAX_MESSAGE_BYTES, Namespace, Rect, Reply, Surface, TextScale, allowed, decode,
+    AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, Envelope, Event,
+    IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, PowerAction, Rect, Reply,
+    ShellTarget, Surface, TextScale, WifiView, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -191,6 +192,82 @@ fn dock_may_ask_menubar_may_not() {
     }
 }
 
+fn body(call: serde_json::Value) -> String {
+    serde_json::json!({ "id": 9, "body": call }).to_string()
+}
+
+/// The menu bar opens shell things and asks to log out; it never reaches
+/// the assistant. The dock may open things but has no power over the session.
+#[test]
+fn menubar_may_open_and_log_out() {
+    let open = body(serde_json::json!({"call":"shell_open","args":{"target":"ask_bar"}}));
+    let log_out = body(serde_json::json!({"call":"power_request","args":{"action":"log_out"}}));
+    assert_eq!(
+        decode(Surface::MenuBar, &open).unwrap().body,
+        Call::ShellOpen {
+            target: ShellTarget::AskBar
+        }
+    );
+    assert_eq!(
+        decode(Surface::MenuBar, &log_out).unwrap().body,
+        Call::PowerRequest {
+            action: PowerAction::LogOut
+        }
+    );
+    assert!(decode(Surface::Dock, &open).is_ok());
+    assert_eq!(
+        decode(Surface::Dock, &log_out),
+        Err(BridgeError::NotAllowed(Namespace::Power))
+    );
+    assert_eq!(
+        decode(Surface::Banners, &open),
+        Err(BridgeError::NotAllowed(Namespace::Shell))
+    );
+    // Only the named targets and actions; nothing free-form.
+    for bad in [
+        serde_json::json!({"call":"shell_open","args":{"target":"terminal"}}),
+        serde_json::json!({"call":"shell_open","args":{"target":"AskBar"}}),
+        serde_json::json!({"call":"shell_open","args":{"target":"ask_bar","app":"Firefox"}}),
+        serde_json::json!({"call":"shell_open","args":{}}),
+        serde_json::json!({"call":"power_request","args":{"action":"reboot_now"}}),
+        serde_json::json!({"call":"power_request","args":{"action":"log_out","force":true}}),
+    ] {
+        assert_eq!(
+            decode(Surface::MenuBar, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn shell_targets_and_power_actions_are_closed_sets() {
+    let wire = |ts: String| {
+        let mut v: Vec<String> = ts
+            .split(" | ")
+            .map(|s| s.trim_matches('"').to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        wire(ShellTarget::inline(&Config::new())),
+        [
+            "about",
+            "ask_bar",
+            "bin_window",
+            "command_bar",
+            "control_centre",
+            "notifications",
+            "wallpaper_picker"
+        ]
+    );
+    assert_eq!(
+        wire(PowerAction::inline(&Config::new())),
+        ["lock", "log_out", "restart", "shut_down", "sleep"]
+    );
+}
+
 #[test]
 fn banners_cannot_touch_net() {
     assert!(!allowed(Surface::Banners, Namespace::Net));
@@ -325,6 +402,20 @@ fn every_call_decodes_and_names_its_namespace() {
             serde_json::json!({"call":"agent_history"}),
             Call::AgentHistory,
             Namespace::Agent,
+        ),
+        (
+            serde_json::json!({"call":"shell_open","args":{"target":"ask_bar"}}),
+            Call::ShellOpen {
+                target: ShellTarget::AskBar,
+            },
+            Namespace::Shell,
+        ),
+        (
+            serde_json::json!({"call":"power_request","args":{"action":"log_out"}}),
+            Call::PowerRequest {
+                action: PowerAction::LogOut,
+            },
+            Namespace::Power,
         ),
     ];
     for (body, call, ns) in cases {
@@ -468,7 +559,7 @@ fn no_call_takes_a_path_or_command() {
     // Each variant is one arm of Call's union.
     let call_inline = &types[0].1;
     let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 12, "{call_inline}");
+    assert_eq!(variants.len(), 14, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -679,6 +770,46 @@ fn events_have_the_documented_shape() {
     assert_eq!(
         serde_json::to_value(&off).unwrap(),
         serde_json::json!({"event":"agent_card","data":{"kind":"assistant_too_old"}})
+    );
+}
+
+/// The menu bar's state. Wi-Fi names and window titles are outside text:
+/// the UI shows them as text nodes only.
+#[test]
+fn menu_bar_event_has_the_documented_shape() {
+    let ev = Event::MenuBar {
+        front_app: Some("Firefox".into()),
+        front_detail: Some("org.mozilla.firefox · Pikko OS".into()),
+        clock: "Fri 27 Nov  10:42".into(),
+        wifi: Some(WifiView {
+            ssid: "Home".into(),
+            strength: 74,
+        }),
+        battery: Some(BatteryView {
+            percent: 82,
+            charging: false,
+        }),
+    };
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event":"menu_bar","data":{
+            "front_app":"Firefox","front_detail":"org.mozilla.firefox · Pikko OS",
+            "clock":"Fri 27 Nov  10:42",
+            "wifi":{"ssid":"Home","strength":74},
+            "battery":{"percent":82,"charging":false}}})
+    );
+    let bare = Event::MenuBar {
+        front_app: None,
+        front_detail: None,
+        clock: "Fri 27 Nov  10:42".into(),
+        wifi: None,
+        battery: None,
+    };
+    assert_eq!(
+        serde_json::to_value(&bare).unwrap(),
+        serde_json::json!({"event":"menu_bar","data":{
+            "front_app":null,"front_detail":null,"clock":"Fri 27 Nov  10:42",
+            "wifi":null,"battery":null}})
     );
 }
 

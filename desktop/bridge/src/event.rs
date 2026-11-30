@@ -214,6 +214,26 @@ pub enum AgentCard {
     AssistantTooOld,
 }
 
+/// The Wi-Fi network in use, for the menu bar. `ssid` is outside text (any
+/// bytes a network names itself with), already made plain and short by the
+/// host; the UI still shows it as a text node only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct WifiView {
+    pub ssid: String,
+    /// Signal strength, 0 to 100.
+    pub strength: u8,
+}
+
+/// The battery, for the menu bar (none on a computer without one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct BatteryView {
+    /// 0 to 100.
+    pub percent: u8,
+    pub charging: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
 #[ts(export, export_to = "../../ui/src/gen/")]
@@ -227,5 +247,16 @@ pub enum Event {
         reduce_motion: bool,
         #[ts(inline)]
         text_scale: TextScale,
+    },
+    /// Everything the menu bar shows besides the indicator. `front_app` is
+    /// the name of the app in front (`None`: the desktop); `front_detail`
+    /// its real app id and window title, for hover only. Both are outside
+    /// text, made plain and short by the host, and never sent to agentd.
+    MenuBar {
+        front_app: Option<String>,
+        front_detail: Option<String>,
+        clock: String,
+        wifi: Option<WifiView>,
+        battery: Option<BatteryView>,
     },
 }

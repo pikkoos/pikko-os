@@ -7,5 +7,6 @@ pub mod autostart;
 pub mod glass;
 pub mod indicator;
 pub mod layout;
+pub mod menubar;
 pub mod test_state;
 pub mod toplevel;

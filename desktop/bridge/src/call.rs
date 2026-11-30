@@ -85,6 +85,45 @@ pub enum Call {
     },
     AgentTiers,
     AgentHistory,
+
+    /// Open (or focus) one of the shell's own things. `AskBar` from the menu
+    /// bar's "Ask to change": the host names the front app in the ask bar's
+    /// placeholder itself; the app's name is never part of the call.
+    ShellOpen {
+        target: ShellTarget,
+    },
+
+    /// Log out, lock, restart, shut down or sleep. The host decides how
+    /// (confirmations, apps asked to close); the page only names the action.
+    PowerRequest {
+        action: PowerAction,
+    },
+}
+
+/// What [`Call::ShellOpen`] may open: a closed list, nothing free-form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum ShellTarget {
+    AskBar,
+    ControlCentre,
+    Notifications,
+    CommandBar,
+    About,
+    BinWindow,
+    WallpaperPicker,
+}
+
+/// What [`Call::PowerRequest`] may ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum PowerAction {
+    LogOut,
+    Restart,
+    ShutDown,
+    Lock,
+    Sleep,
 }
 
 impl Call {
@@ -102,6 +141,8 @@ impl Call {
             | Call::AgentSetDeviceOnly { .. }
             | Call::AgentTiers
             | Call::AgentHistory => Namespace::Agent,
+            Call::ShellOpen { .. } => Namespace::Shell,
+            Call::PowerRequest { .. } => Namespace::Power,
         }
     }
 }

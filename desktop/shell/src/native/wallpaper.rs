@@ -313,6 +313,7 @@ fn render(name: &str, w: u32, h: u32) -> Option<(glib::Bytes, usize)> {
 
 impl WallpaperSurface {
     /// The screen's connector name (`HDMI-A-1`).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn output(&self) -> String {
         self.0.output()
     }
@@ -321,6 +322,7 @@ impl WallpaperSurface {
         &self.0.monitor
     }
 
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn window(&self) -> &gtk4::Window {
         &self.0.window
     }

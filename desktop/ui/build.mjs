@@ -7,6 +7,9 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as esbuild from "esbuild";
 
+// Each page's title (what assistive technology calls the surface).
+const TITLES = { menubar: "Menu bar", testpage: "Pikko test page" };
+
 const surfaces = readdirSync("src/surfaces", { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => d.name)
@@ -36,6 +39,7 @@ for (const name of surfaces) {
     '<html lang="en">',
     "<head>",
     '<meta charset="utf-8">',
+    `<title>${TITLES[name] ?? name}</title>`,
     ...(css ? ['<link rel="stylesheet" href="index.css">'] : []),
     '<script defer src="index.js"></script>',
     "</head>",

@@ -23,6 +23,10 @@ gtk4.workspace = true
 gtk4-layer-shell.workspace = true
 serde_json = "1"
 rustix = { version = "1", features = ["event"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 webkit6.workspace = true
+# zbus's default runtime (its own executor thread): UPower, NetworkManager
+# and logind are awaited on the GTK main loop, with no Tokio runtime there.
+zbus.workspace = true

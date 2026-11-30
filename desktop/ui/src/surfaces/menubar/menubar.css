@@ -1,0 +1,240 @@
+/* The menu bar (boards: Main, Screens): dark glass over this screen's
+   blurred wallpaper slice, 32 px, Inter 13 px; the app name in Sora, the
+   clock and battery in IBM Plex Mono. Popups below it are a solid ink tint
+   (they float over windows, where there is no blur). */
+
+.bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--menubar-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 0 6px;
+  color: var(--mist);
+  font: 500 13px var(--font-ui);
+  white-space: nowrap;
+}
+
+.bar .glass {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-size: 100% 100%;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+.bar .glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 20, 30, 0.62);
+}
+.high-contrast .bar .glass::after {
+  background: var(--ink);
+}
+
+.side {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.side.left {
+  gap: 4px;
+  flex: 1 1 auto;
+}
+.side.right {
+  gap: 2px;
+  flex: none;
+  padding-left: 16px;
+}
+
+/* Bar buttons (.mb on the board). */
+.mb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+.mb:hover,
+.mb[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.12);
+}
+.mb:active {
+  background: rgba(255, 255, 255, 0.18);
+}
+.mb.mark {
+  padding: 3px 5px;
+}
+.pikko-mark {
+  display: block;
+  flex: none;
+}
+
+.front {
+  margin: 0 8px 0 4px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 600 13px var(--font-heading);
+  unicode-bidi: isolate;
+}
+
+/* The AI indicator. */
+.indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+}
+.indicator-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+/* Dim sky: on this device, idle. */
+.indicator-dot.device {
+  background-color: var(--sky);
+  opacity: 0.7;
+}
+/* Half sky, half coral: this device, and the cloud when needed. */
+.indicator-dot.device_and_cloud {
+  background-image: linear-gradient(90deg, var(--sky) 50%, var(--coral) 50%);
+}
+/* Pulsing sky: working on this device. */
+.indicator-dot.working_device {
+  background-color: var(--sky);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+/* Pulsing coral: the cloud is in use (the host holds it 3 s after). */
+.indicator-dot.using_cloud {
+  background-color: var(--coral);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+/* Grey: thinking, before agentd names the route. */
+.indicator-dot.thinking {
+  background-color: var(--grey);
+}
+/* Hollow: the assistant is off. */
+.indicator-dot.off {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--grey);
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.reduce-motion .indicator-dot {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .indicator-dot {
+    animation: none;
+  }
+}
+
+.icon {
+  display: block;
+  flex: none;
+}
+.icon-wifi .dim {
+  opacity: 0.3;
+}
+.wifi.off {
+  color: #C9D6E0;
+}
+
+.battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  font: 400 12px var(--font-mono);
+}
+
+.clock {
+  font: 400 12px var(--font-mono);
+  white-space: pre;
+}
+
+/* Popups: the menu and the About card. */
+.popup {
+  position: fixed;
+  top: calc(var(--menubar-height) + 4px);
+  left: 6px;
+}
+.menu,
+.about {
+  box-sizing: border-box;
+  border-radius: 14px;
+  background: rgba(11, 21, 32, var(--tint-opacity));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  color: var(--mist);
+  font: 500 13px var(--font-ui);
+}
+.menu {
+  width: 220px;
+  padding: 6px;
+}
+.menu-item {
+  display: block;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+.menu-item:hover,
+.menu-item:focus {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.about {
+  width: 300px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.about-name {
+  margin: 4px 0 0;
+  font: 600 15px var(--font-heading);
+  line-height: 1.35;
+}
+.about-version {
+  margin: 0;
+  font: 400 12px var(--font-mono);
+  color: #C9D6E0;
+}
+.about-done {
+  margin-top: 8px;
+  min-height: 36px;
+  padding: 0 18px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--mist);
+  font: 500 13px var(--font-ui);
+  cursor: default;
+}
+.about-done:hover {
+  background: rgba(255, 255, 255, 0.1);
+}

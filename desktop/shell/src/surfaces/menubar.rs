@@ -1,0 +1,210 @@
+//! The menu bar: one web surface per screen (top layer, 32 px reserved,
+//! keyboard on demand), all showing the same state: the app in front, the
+//! clock, Wi-Fi and battery (the `menu_bar` event), and the AI indicator
+//! (the `indicator` event). The page is `pikko://shell/menubar/` with
+//! `?output=<connector>` so it can show that screen's glass slice.
+//!
+//! Window titles, app names and Wi-Fi names reach the page only after
+//! `pikko_shell_core::menubar::plain_text`, and never reach agentd.
+
+use std::path::PathBuf;
+
+use gtk4::prelude::*;
+use gtk4::{gdk, gio, glib};
+use gtk4_layer_shell::{KeyboardMode, Layer};
+use pikko_bridge::{BatteryView, Event, WifiView};
+use pikko_shell_core::appmatch::AppEntry;
+use pikko_shell_core::menubar::{
+    ClockFormat, FrontApp, FrontTracker, LocalTime, clock_text, front_app,
+};
+use pikko_shell_core::toplevel::Toplevel;
+use pikko_web_host::layer::{Edges, LayerSpec};
+
+use crate::native::wallpaper::MENU_BAR_HEIGHT;
+use crate::services::status::Status;
+
+/// The layer-shell namespace of every menu bar.
+pub const NAMESPACE: &str = "pikko-menubar";
+
+/// Where a menu bar sits on `monitor`: along the top, reserving its height.
+pub fn spec(monitor: &gdk::Monitor) -> LayerSpec {
+    LayerSpec {
+        layer: Layer::Top,
+        anchors: Edges {
+            top: true,
+            bottom: false,
+            left: true,
+            right: true,
+        },
+        exclusive: MENU_BAR_HEIGHT as i32,
+        keyboard: KeyboardMode::OnDemand,
+        monitor: Some(monitor.clone()),
+        namespace: NAMESPACE,
+    }
+}
+
+/// The page's query for the screen named `connector`.
+pub fn query(connector: &str) -> String {
+    let plain = !connector.is_empty()
+        && connector
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if plain {
+        format!("?output={connector}")
+    } else {
+        String::new()
+    }
+}
+
+/// What every menu bar shows (besides the indicator).
+#[derive(Default)]
+pub struct MenuBarState {
+    front: FrontTracker,
+    front_app: Option<FrontApp>,
+    /// Installed apps, read when a window first needs a name.
+    apps: Option<Vec<AppEntry>>,
+    clock: String,
+    wifi: Option<WifiView>,
+    battery: Option<BatteryView>,
+}
+
+impl MenuBarState {
+    /// The `menu_bar` event for this state.
+    pub fn event(&self) -> Event {
+        Event::MenuBar {
+            front_app: self.front_app.as_ref().map(|f| f.name.clone()),
+            front_detail: self.front_app.as_ref().map(|f| f.detail.clone()),
+            clock: self.clock.clone(),
+            wifi: self.wifi.clone(),
+            battery: self.battery,
+        }
+    }
+
+    /// The front app's name, as shown (for the ask bar's placeholder).
+    pub fn front_name(&self) -> Option<&str> {
+        self.front_app.as_ref().map(|f| f.name.as_str())
+    }
+
+    /// Follows the windows; true when the front app shown changed.
+    pub fn set_windows(&mut self, windows: &[Toplevel]) -> bool {
+        let front = match self.front.front(windows) {
+            Some(w) => {
+                let apps = self.apps.get_or_insert_with(installed_apps);
+                front_app(w, apps)
+            }
+            None => None,
+        };
+        let changed = front != self.front_app;
+        self.front_app = front;
+        changed
+    }
+
+    /// Installed apps changed: read them again when next needed.
+    pub fn forget_apps(&mut self) {
+        self.apps = None;
+    }
+
+    pub fn set_clock(&mut self, clock: String) -> bool {
+        let changed = clock != self.clock;
+        self.clock = clock;
+        changed
+    }
+
+    pub fn set_status(&mut self, s: Status) -> bool {
+        match s {
+            Status::Battery(b) => {
+                let changed = b != self.battery;
+                self.battery = b;
+                changed
+            }
+            Status::Wifi(w) => {
+                let changed = w != self.wifi;
+                self.wifi = w;
+                changed
+            }
+        }
+    }
+}
+
+/// Every installed app, for naming windows: its desktop id, name and
+/// `StartupWMClass` (read from its `.desktop` file).
+fn installed_apps() -> Vec<AppEntry> {
+    let dirs: Vec<PathBuf> = std::iter::once(glib::user_data_dir())
+        .chain(glib::system_data_dirs())
+        .map(|d| d.join("applications"))
+        .collect();
+    gio::AppInfo::all()
+        .into_iter()
+        .filter_map(|a| {
+            let id = a.id()?.to_string();
+            Some(AppEntry {
+                wm_class: wm_class(&dirs, &id),
+                name: a.name().to_string(),
+                id,
+            })
+        })
+        .collect()
+}
+
+/// `StartupWMClass=` of the desktop file `id`, looked up the way desktop ids
+/// map to files (`a-b.desktop` may be `a/b.desktop`), first match wins.
+fn wm_class(dirs: &[PathBuf], id: &str) -> Option<String> {
+    let mut names = vec![PathBuf::from(id)];
+    let parts: Vec<&str> = id.split('-').collect();
+    for i in 1..parts.len() {
+        names.push(PathBuf::from(parts[..i].join("/")).join(parts[i..].join("-")));
+    }
+    for dir in dirs {
+        for name in &names {
+            let path = dir.join(name);
+            if !path.is_file() {
+                continue;
+            }
+            let kf = glib::KeyFile::new();
+            if kf.load_from_file(&path, glib::KeyFileFlags::NONE).is_err() {
+                return None;
+            }
+            return kf
+                .string("Desktop Entry", "StartupWMClass")
+                .ok()
+                .map(|s| s.to_string());
+        }
+    }
+    None
+}
+
+/// GNOME's clock format, when its schema is installed (a missing schema
+/// would abort the process, so look first).
+pub fn interface_settings() -> Option<gio::Settings> {
+    const SCHEMA: &str = "org.gnome.desktop.interface";
+    let source = gio::SettingsSchemaSource::default()?;
+    let schema = source.lookup(SCHEMA, true)?;
+    schema
+        .has_key("clock-format")
+        .then(|| gio::Settings::new(SCHEMA))
+}
+
+pub fn clock_format(settings: Option<&gio::Settings>) -> ClockFormat {
+    settings.map_or(ClockFormat::H24, |s| {
+        ClockFormat::from_setting(&s.string("clock-format"))
+    })
+}
+
+/// The clock's text now, in local time; and how many seconds until the
+/// minute turns.
+pub fn now(format: ClockFormat) -> (String, u32) {
+    let Ok(t) = glib::DateTime::now_local() else {
+        return (String::new(), 60);
+    };
+    let local = LocalTime {
+        weekday: u8::try_from(t.day_of_week()).unwrap_or(0),
+        day: u8::try_from(t.day_of_month()).unwrap_or(0),
+        month: u8::try_from(t.month()).unwrap_or(0),
+        hour: u8::try_from(t.hour()).unwrap_or(0),
+        minute: u8::try_from(t.minute()).unwrap_or(0),
+    };
+    let left = 60u32
+        .saturating_sub(u32::try_from(t.second()).unwrap_or(0))
+        .max(1);
+    (clock_text(&local, format), left)
+}

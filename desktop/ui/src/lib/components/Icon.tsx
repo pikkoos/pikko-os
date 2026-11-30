@@ -1,0 +1,70 @@
+// Pikko's line icons (24x24, from the design boards) and the Pikko mark.
+// Decorative only: the control around an icon carries its name.
+
+export type IconName = "control" | "bolt";
+
+const PATHS: Record<IconName, string> = {
+  control: "M4 7h10M18 7h2M4 17h4M12 17h8",
+  bolt: "M13 3L5 14h6l-1 7 8-11h-6z",
+};
+
+export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
+  return (
+    <svg
+      class={`icon icon-${name}`}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d={PATHS[name]} />
+      {name === "control" && (
+        <>
+          <circle cx="16" cy="7" r="2" />
+          <circle cx="10" cy="17" r="2" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** Wi-Fi with as many arcs lit as the signal is strong; crossed out when off. */
+export function WifiIcon({ strength, size = 16 }: { strength: number | null; size?: number }) {
+  const lit = strength === null ? 0 : strength >= 67 ? 3 : strength >= 34 ? 2 : 1;
+  const arc = (n: number) => (lit >= n ? "arc" : "arc dim");
+  return (
+    <svg
+      class="icon icon-wifi"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      aria-hidden="true"
+    >
+      <path class={arc(3)} d="M2 8.5a15 15 0 0 1 20 0" />
+      <path class={arc(2)} d="M5 12a10 10 0 0 1 14 0" />
+      <path class={arc(1)} d="M8.5 15.5a5 5 0 0 1 7 0" />
+      <circle class={arc(1)} cx="12" cy="19" r="1" />
+      {strength === null && <path d="M4 4l16 16" />}
+    </svg>
+  );
+}
+
+/** The Pikko mark: coral, with an ink eye. */
+export function PikkoMark({ size = 22 }: { size?: number }) {
+  return (
+    <svg class="pikko-mark" width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
+      <polygon points="24,40 41,40 41,76 24,95" fill="var(--coral)" />
+      <circle cx="56" cy="40" r="32" fill="var(--coral)" />
+      <circle cx="56" cy="40" r="13" fill="#0E1B26" />
+    </svg>
+  );
+}

@@ -14,7 +14,9 @@
 #                              has no npm, so the UI comes prebuilt from
 #                              desktop/ui/dist (PIKKO_UI_DIST): build it first
 #                              with `desktop/docker/ui-run.sh npm run build`.
-# shell_start                  start it (no wallpaper unless PIKKO_TEST_NO_WALLPAPER=0) (rig_down stops it); SHELL_PID is set
+# shell_start                  start it (no wallpaper unless PIKKO_TEST_NO_WALLPAPER=0, no
+#                              menu bar unless PIKKO_TEST_NO_MENUBAR=0) (rig_down stops it);
+#                              SHELL_PID is set
 # shell_test METHOD [ARG…]     call a ShellTest1 method; prints its string reply
 # shell_state                  State() JSON
 # shell_json EXPR              a Python expression over the state `s`, e.g.
@@ -55,9 +57,12 @@ shell_bus_up() {
 }
 
 shell_start() {
-  # Wallpapers are off unless a test asks (PIKKO_TEST_NO_WALLPAPER=0): other
-  # tests count surfaces. Test hooks only.
-  PIKKO_TEST_NO_WALLPAPER="${PIKKO_TEST_NO_WALLPAPER-1}" rig_spawn "$SHELL_BIN" >"$RIG_OUT/shell.log" 2>&1
+  # Wallpapers and menu bars are off unless a test asks
+  # (PIKKO_TEST_NO_WALLPAPER=0, PIKKO_TEST_NO_MENUBAR=0): other tests count
+  # surfaces. Test hooks only.
+  PIKKO_TEST_NO_WALLPAPER="${PIKKO_TEST_NO_WALLPAPER-1}" \
+    PIKKO_TEST_NO_MENUBAR="${PIKKO_TEST_NO_MENUBAR-1}" \
+    rig_spawn "$SHELL_BIN" >"$RIG_OUT/shell.log" 2>&1
   # shellcheck disable=SC2034 # for tests (rig_mem "$SHELL_PID")
   SHELL_PID="$RIG_LAST_PID"
   if ! rig_wait 'shell_bus_up' 30; then

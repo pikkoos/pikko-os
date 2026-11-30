@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+# Session test: the menu bar. One per output (top layer, 32 px reserved),
+# with the battery from UPower (a dbusmock DisplayDevice at 82%), Wi-Fi from
+# NetworkManager (dbusmock, one access point "Home"), the front app's name
+# (testapp.py, which has no .desktop entry, shows as "TestApp"), and the
+# indicator at "Assistant off" until agentd answers. Read through the
+# AT-SPI tree, as a screen reader would. A stand-in agentd (Status and
+# CloudUse lines on the real socket) then drives the indicator: its reports
+# alone set it, "Using the cloud" ends 3 s after the cloud does, and it goes
+# back to "Assistant off" when agentd goes. Log out goes to logind's
+# TerminateSession for this session only.
+# rig_wait takes its command in single quotes on purpose; it is eval'd later.
+# shellcheck disable=SC2016
+# shellcheck source-path=SCRIPTDIR
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+# shellcheck source=../rig/rig.sh
+. desktop/docker/rig/rig.sh
+# shellcheck source=shell.sh
+. desktop/docker/session-tests/shell.sh
+trap rig_down EXIT
+
+TESTAPP="$PWD/desktop/docker/rig/testapp.py"
+
+shell_build
+rig_up
+
+# System services, mocked on the rig's private system bus.
+rig_mock_start upower networkmanager
+rig_mock_start_file "$PWD/desktop/docker/rig/logind_mock.py" org.freedesktop.login1
+python3 - <<'PY'
+import dbus
+
+bus = dbus.SystemBus()
+mock = "org.freedesktop.DBus.Mock"
+up = dbus.Interface(bus.get_object("org.freedesktop.UPower", "/org/freedesktop/UPower"), mock)
+# Type 2 (battery), State 2 (discharging), 82 %, present.
+up.SetupDisplayDevice(
+    dbus.UInt32(2), dbus.UInt32(2), dbus.Double(82.0), dbus.Double(41.0), dbus.Double(50.0),
+    dbus.Double(5.0), dbus.Int64(3600), dbus.Int64(0), True, "battery-good-symbolic", dbus.UInt32(1),
+)
+nm = dbus.Interface(bus.get_object("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager"), mock)
+dev = nm.AddWiFiDevice("mock_wifi0", "wlan0", 100)
+ap = nm.AddAccessPoint(dev, "Mock_AP", "Home", "00:11:22:33:44:55", 2, 2412, 54000, dbus.Byte(74), 0)
+con = nm.AddWiFiConnection(dev, "Mock_Con", "Home", "wpa-psk")
+active = nm.AddActiveConnection([dev], con, ap, "Mock_Active", dbus.UInt32(2))
+# The template has no PrimaryConnection (real NetworkManager always does).
+nm.AddProperty("org.freedesktop.NetworkManager", "PrimaryConnection", dbus.ObjectPath(active))
+PY
+
+PIKKO_TEST_NO_MENUBAR=0 PIKKO_TEST_NO_WALLPAPER=0 shell_start
+
+menubars() { shell_json 'sorted(x["output"] for x in s["surfaces"] if x["kind"] == "menu_bar" and x["visible"])'; }
+if ! rig_wait '[ "$(menubars)" = "['"'"'HEADLESS-1'"'"']" ]' 30; then
+  cat "$RIG_OUT/shell.log"
+  rig_assert_eq "$(menubars)" "['HEADLESS-1']" "one visible menu bar on the only output"
+fi
+
+# Names in the shell's own part of the AT-SPI tree (the test app has its own).
+shell_names() {
+  rig_atspi_dump | python3 -c '
+import json, sys
+
+def walk(n, inside):
+    inside = inside or (n["role"] == "application" and "pikko" in n["name"].lower())
+    if inside and n["name"]:
+        yield n["role"] + ":" + n["name"]
+    for c in n.get("children", []):
+        yield from walk(c, inside)
+
+print("\n".join(walk(json.load(sys.stdin), False)))'
+}
+
+if ! rig_wait 'shell_names | grep -q "82%"' 30; then
+  shell_names >&2 || true
+  rig_assert_eq "$(shell_names | grep -c '82%' || true)" 1 "the menu bar reads the battery at 82%"
+fi
+rig_assert_eq "$(shell_names | grep -c '^image:Battery 82%$' || true)" 1 "the battery is named Battery 82%"
+rig_assert_eq "$(shell_names | grep -c '^button:Wi-Fi: Home' || true)" 1 "Wi-Fi shows the access point Home"
+rig_assert_eq "$(shell_names | grep -c 'Assistant off' || true)" 1 "no agentd: the indicator says Assistant off"
+rig_assert_eq "$(shell_json 's["indicator"]')" "Assistant off" "and the shell's state agrees"
+rig_assert_eq "$(shell_names | grep -c '^heading:Desktop$' || true)" 1 "no app in front: Desktop"
+
+rig_shot bare
+rig_log "menu bar screenshot: $RIG_OUT/bare.png"
+
+# The front app follows focus.
+rig_spawn python3 "$TESTAPP" "A window" >"$RIG_OUT/testapp.log" 2>&1
+if ! rig_wait 'shell_names | grep -qx "heading:TestApp"' 30; then
+  shell_names >&2 || true
+  rig_assert_eq "$(shell_names | grep -c '^heading:TestApp$' || true)" 1 "the front app is TestApp once it has focus"
+fi
+
+# The bar reserves 32 px: a maximised window starts at row 32, not above.
+APP_ID="$(shell_json '[t["id"] for t in s["toplevels"]][0]')"
+shell_test Window Maximise "$APP_ID"
+rig_wait '[ "$(shell_json "[t[\"maximised\"] for t in s[\"toplevels\"]]")" = "[True]" ]' 10 ||
+  rig_assert_eq "not maximised" "maximised" "Maximise the test app"
+sleep 1
+rig_shot maximised
+# The first row, down the middle, that differs from the bare desktop
+# (bar + wallpaper, shot before any window) is the window's top edge.
+top="$(python3 - "$RIG_OUT/bare.png" "$RIG_OUT/maximised.png" <<'PY2'
+import sys
+from PIL import Image
+bare = Image.open(sys.argv[1]).convert("RGB")
+full = Image.open(sys.argv[2]).convert("RGB")
+for y in range(0, 300):
+    a, b = bare.getpixel((720, y)), full.getpixel((720, y))
+    if sum(abs(p - q) for p, q in zip(a, b)) > 60:
+        print(y)
+        break
+else:
+    print(-1)
+PY2
+)"
+rig_assert_eq "$top" 32 "a maximised window starts right below the 32 px bar"
+
+# A second screen gets its own menu bar; unplugging it takes it away.
+rig_output_add HEADLESS-2
+if ! rig_wait '[ "$(menubars)" = "['"'"'HEADLESS-1'"'"', '"'"'HEADLESS-2'"'"']" ]' 30; then
+  cat "$RIG_OUT/shell.log"
+  rig_assert_eq "$(menubars)" "['HEADLESS-1', 'HEADLESS-2']" "one menu bar per output"
+fi
+rig_output_remove HEADLESS-2
+rig_wait '[ "$(menubars)" = "['"'"'HEADLESS-1'"'"']" ]' 30 ||
+  rig_assert_eq "$(menubars)" "['HEADLESS-1']" "the unplugged screen's menu bar is gone"
+rig_assert_eq "$(shell_json 'len([x for x in s["surfaces"] if x["kind"] == "menu_bar"])')" 1 "no menu bar is left behind"
+
+# Ask to change: the host only opens the ask bar; nothing reaches agentd.
+reply="$(shell_call_as menu_bar '{"id":1,"body":{"call":"shell_open","args":{"target":"ask_bar"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["id"]')" 1 "shell_open from the menu bar is answered"
+# About: the preview's name and the version.
+reply="$(shell_call_as menu_bar '{"id":2,"body":{"call":"shell_open","args":{"target":"about"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["ok"]["name"]')" "Pikko OS preview on Ubuntu 26.04 LTS" "About names the preview"
+rig_assert_eq "$(json_get "$reply" 'bool(j["ok"]["version"])')" True "About has a version"
+# The menu bar may not ask the assistant.
+reply="$(shell_call_as menu_bar '{"id":3,"body":{"call":"agent_ask","args":{"text":"hi"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" "not allowed: agent" "the menu bar cannot reach agentd"
+
+# Log out: logind's TerminateSession for this session (XDG_SESSION_ID=3).
+reply="$(shell_call_as menu_bar '{"id":4,"body":{"call":"power_request","args":{"action":"log_out"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "log_out is accepted"
+rig_wait 'grep -q "CALL TerminateSession" "$RIG_OUT/mock-logind.calls"' 10 || true
+rig_assert_eq "$(grep -c 'CALL TerminateSession' "$RIG_OUT/mock-logind.calls" || true)" 1 "one TerminateSession"
+rig_assert_eq "$(grep -c 'CALL TerminateSession /org/freedesktop/login1 3$' "$RIG_OUT/mock-logind.calls" || true)" 1 "for this session (3)"
+# Actions not built yet are refused in plain words, not run.
+reply="$(shell_call_as menu_bar '{"id":5,"body":{"call":"power_request","args":{"action":"shut_down"}}}')"
+rig_assert_eq "$(json_get "$reply" 'bool(j["err"])')" True "shut_down is not available from here yet"
+rig_assert_eq "$(grep -c -E 'PowerOff|Reboot' "$RIG_OUT/mock-logind.calls" || true)" 0 "nothing powered off"
+kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"
+
+# The indicator follows agentd's reports only. A stand-in agentd on the
+# session's socket: Subscribe gets a Status (cloud configured, not device
+# only) and then CloudUse events on SIGUSR1 (active) and SIGUSR2 (ended).
+FAKE="$RIG_RUNTIME/fake_agentd.py"
+cat >"$FAKE" <<'PY2'
+import json, os, signal, socket, sys, threading
+
+path = sys.argv[1]
+os.makedirs(os.path.dirname(path), exist_ok=True)
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(path)
+srv.listen()
+STATUS = {"type": "status", "data": {"protocol": 2, "version": "0.4.0-fake", "device_only": False,
+          "cloud_configured": True, "safe_mode": None, "locked": False}}
+subs, lock = [], threading.Lock()
+
+def line(f, msg):
+    f.write((json.dumps(msg) + "\n").encode())
+    f.flush()
+
+def cloud(active):
+    with lock:
+        for f in list(subs):
+            try:
+                line(f, {"type": "cloud_use", "data": {"active": active}})
+            except OSError:
+                subs.remove(f)
+
+signal.signal(signal.SIGUSR1, lambda *_: threading.Thread(target=cloud, args=(True,)).start())
+signal.signal(signal.SIGUSR2, lambda *_: threading.Thread(target=cloud, args=(False,)).start())
+
+def serve(c):
+    f = c.makefile("rwb")
+    req = json.loads(f.readline() or "{}")
+    line(f, STATUS)
+    if req.get("type") == "subscribe":
+        with lock:
+            subs.append(f)
+    else:
+        c.close()
+
+while True:
+    c, _ = srv.accept()
+    threading.Thread(target=serve, args=(c,), daemon=True).start()
+PY2
+rig_spawn python3 "$FAKE" "$XDG_RUNTIME_DIR/pikko/agentd.sock" >"$RIG_OUT/fake-agentd.log" 2>&1
+AGENTD="$RIG_LAST_PID"
+indicator() { shell_json 's["indicator"]'; }
+rig_wait '[ "$(indicator)" = "AI: device + cloud" ]' 15 ||
+  rig_assert_eq "$(indicator)" "AI: device + cloud" "agentd up, cloud configured"
+rig_wait 'shell_names | grep -q "AI: device + cloud"' 10 ||
+  rig_assert_eq "$(shell_names | grep -c 'AI: device + cloud' || true)" 1 "the menu bar shows it"
+kill -USR1 "$AGENTD"
+rig_wait '[ "$(indicator)" = "Using the cloud" ]' 5 ||
+  rig_assert_eq "$(indicator)" "Using the cloud" "agentd reports the cloud in use"
+rig_wait 'shell_names | grep -q "Using the cloud"' 10 ||
+  rig_assert_eq "$(shell_names | grep -c 'Using the cloud' || true)" 1 "the menu bar shows the cloud"
+kill -USR2 "$AGENTD"
+sleep 1.5
+rig_assert_eq "$(indicator)" "Using the cloud" "held after the cloud ends"
+rig_wait '[ "$(indicator)" = "AI: device + cloud" ]' 5 ||
+  rig_assert_eq "$(indicator)" "AI: device + cloud" "and back about 3 s later"
+# agentd goes away mid-cloud: hollow, never stuck on coral.
+kill -USR1 "$AGENTD"
+rig_wait '[ "$(indicator)" = "Using the cloud" ]' 5 || true
+kill "$AGENTD"
+rig_wait '[ "$(indicator)" = "Assistant off" ]' 3 ||
+  rig_assert_eq "$(indicator)" "Assistant off" "agentd gone: Assistant off within 3 s"
+rig_wait 'shell_names | grep -q "Assistant off"' 10 ||
+  rig_assert_eq "$(shell_names | grep -c 'Assistant off' || true)" 1 "the menu bar shows it"

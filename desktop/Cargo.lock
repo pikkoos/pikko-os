@@ -771,9 +771,11 @@ dependencies = [
  "pikko-web-host",
  "rustix",
  "serde_json",
+ "tokio",
  "wayland-client",
  "wayland-protocols-wlr",
  "webkit6",
+ "zbus",
 ]
 
 [[package]]

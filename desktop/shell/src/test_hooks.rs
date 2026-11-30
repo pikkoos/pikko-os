@@ -76,7 +76,7 @@ fn state(host: &Host) -> ShellTestState {
     let s = stats::snapshot();
     ShellTestState {
         surfaces: host.surfaces(),
-        indicator: String::new(),
+        indicator: host.indicator_label().to_owned(),
         web_process_pids: web_process_pids(),
         refused_loads: s.refused_loads,
         bridge_errors: s.bridge_errors,
