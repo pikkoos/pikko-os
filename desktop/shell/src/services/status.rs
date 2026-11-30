@@ -90,13 +90,16 @@ pub enum Status {
 pub enum Follow {
     /// Its listener is gone (the shell is going away): stop for good.
     Stop,
-    /// The connection or its signals ended: connect again.
-    Ended,
+    /// The connection or its signals ended: connect again. `started`: it
+    /// got as far as sending its first value (only then does the backoff
+    /// start again from its shortest wait).
+    Ended { started: bool },
 }
 
 /// Runs `follow` on a system-bus connection, again and again: when there is
-/// no system bus, or a run ends, it waits (0.5 s doubling to 5 s; a run
-/// that got going starts the backoff again) and connects anew. Each kind of
+/// no system bus, or a run ends, it waits (0.5 s doubling to 5 s; only a
+/// run that got as far as sending a value starts the backoff again, so one
+/// that ends at once keeps backing off) and connects anew. Each kind of
 /// trouble is logged once, not at every retry. `what` names the follower.
 pub async fn system_bus_loop<F, Fut>(what: &str, mut follow: F)
 where
@@ -107,17 +110,18 @@ where
     let (mut said_no_bus, mut said_ended) = (false, false);
     loop {
         match Connection::system().await {
-            Ok(conn) => {
-                backoff.reset();
-                match follow(conn).await {
-                    Follow::Stop => return,
-                    Follow::Ended if !said_ended => {
+            Ok(conn) => match follow(conn).await {
+                Follow::Stop => return,
+                Follow::Ended { started } => {
+                    if started {
+                        backoff.reset();
+                    }
+                    if !said_ended {
                         said_ended = true;
                         eprintln!("pikko-shell: lost the system bus for {what}; trying again");
                     }
-                    Follow::Ended => {}
                 }
-            }
+            },
             Err(e) if !said_no_bus => {
                 said_no_bus = true;
                 eprintln!("pikko-shell: no system bus ({e}) for {what}; trying again");
@@ -234,7 +238,7 @@ pub async fn watch(send: impl Fn(Status) -> bool) {
 
 async fn follow(conn: Connection, send: &impl Fn(Status) -> bool) -> Follow {
     let (Ok(up), Ok(nm)) = (changes(&conn, UPOWER).await, changes(&conn, NM).await) else {
-        return Follow::Ended;
+        return Follow::Ended { started: false };
     };
     if !send(Status::Battery(battery(&conn).await)) || !send(network(&conn).await) {
         return Follow::Stop;
@@ -263,5 +267,5 @@ async fn follow(conn: Connection, send: &impl Fn(Status) -> bool) -> Follow {
             return Follow::Stop;
         }
     }
-    Follow::Ended
+    Follow::Ended { started: true }
 }

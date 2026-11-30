@@ -84,6 +84,12 @@ function MenuBar() {
     return () => offs.forEach((off) => off());
   }, []);
 
+  // Any change away from the menu ends what the menu started (About).
+  const menuToken = useRef(0);
+  useLayoutEffect(() => {
+    if (popup?.kind !== "menu") menuToken.current++;
+  }, [popup]);
+
   // Room and clicks for the popup while it is open; the bar alone after.
   useLayoutEffect(() => {
     const barRect: Rect = { x: 0, y: 0, width: window.innerWidth, height: BAR_HEIGHT };
@@ -158,9 +164,12 @@ function MenuBar() {
   };
 
   // The menu stays until the reply is here, then turns into the card: the
-  // surface never shrinks and grows again in between.
+  // surface never shrinks and grows again in between. A reply that comes
+  // after the menu was dismissed (or replaced) is dropped.
   const about = async () => {
+    const token = ++menuToken.current;
     const r = await open("about");
+    if (token !== menuToken.current) return;
     const info = "ok" in r ? (r.ok as { name?: unknown; version?: unknown } | null) : null;
     if (typeof info?.name === "string" && typeof info.version === "string") {
       setPopup({ kind: "about", name: info.name, version: info.version });
@@ -198,11 +207,11 @@ function MenuBar() {
         // Wi-Fi with its access point named; else just connected.
         return bar.wifi ? (
           <MenuButton class="wifi" aria-label={`Wi-Fi: ${bar.wifi.ssid || "hidden network"}`} title={bar.wifi.ssid || undefined} onClick={panel}>
-            <WifiIcon strength={bar.wifi.strength} />
+            <WifiIcon signal={bar.wifi.strength} />
           </MenuButton>
         ) : (
           <MenuButton class="wifi" aria-label="Connected" onClick={panel}>
-            <WifiIcon strength={100} />
+            <WifiIcon signal="unknown" />
           </MenuButton>
         );
       case "other":
@@ -214,7 +223,7 @@ function MenuBar() {
       case "offline":
         return (
           <MenuButton class="wifi off" aria-label="Wi-Fi: not connected" onClick={panel}>
-            <WifiIcon strength={null} />
+            <WifiIcon signal="off" />
           </MenuButton>
         );
     }

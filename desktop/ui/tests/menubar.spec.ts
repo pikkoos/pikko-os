@@ -330,3 +330,30 @@ test("about keeps the menu open until the reply comes", async ({ page }) => {
     args: { rects: [{ x: 0, y: 0, width: 1440, height: 32 }] },
   });
 });
+
+test("an about reply after the menu was dismissed is ignored", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device")], {
+    replies: { shell_open: { ok: ABOUT, delayMs: 400 } },
+  });
+  await mark(page).click();
+  await page.getByRole("menuitem", { name: "About" }).click();
+  // Still waiting for the host: the menu stays meanwhile.
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
+  await page.waitForTimeout(800);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("wi-fi with an unknown signal shows a neutral icon", async ({ page }) => {
+  await open(page, {
+    event: "menu_bar",
+    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "wifi", battery: null },
+  });
+  const icon = page.getByRole("button", { name: "Connected", exact: true }).locator(".icon-wifi");
+  await expect(icon).toHaveAttribute("data-signal", "unknown");
+  // Neither full bars nor crossed out.
+  await expect(icon.locator(".arc:not(.dim):not(.neutral)")).toHaveCount(0);
+  await emit(page, BAR);
+  await expect(page.getByRole("button", { name: "Wi-Fi: Home" }).locator(".icon-wifi")).toHaveAttribute("data-signal", "74");
+});

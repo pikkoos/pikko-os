@@ -156,6 +156,10 @@
 .icon-wifi .dim {
   opacity: 0.3;
 }
+/* Connected, strength unknown: every arc the same, half-tone. */
+.icon-wifi .neutral {
+  opacity: 0.6;
+}
 .wifi.off {
   color: #C9D6E0;
 }

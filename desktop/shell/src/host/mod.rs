@@ -24,7 +24,8 @@ pub use pikko_web_host::{layer, scheme, view};
 
 use crate::assistant::{self, Assistant};
 use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
-use crate::services::{clock, logind, status};
+use crate::services::clock::{self, ClockNews};
+use crate::services::{logind, status};
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::wl::{Toplevel, WlCommand, WlEvent, Worker, WorkerHandle};
 use layer::LayerSpec;
@@ -264,11 +265,13 @@ impl Host {
         // monotonic clock, which stops while the computer sleeps.
         let host = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
-            clock::watch(|zone| {
+            clock::watch(|news| {
                 let Some(host) = host.upgrade() else {
                     return false;
                 };
-                *host.clock_zone.borrow_mut() = menubar::time_zone(zone.as_deref());
+                if let ClockNews::Zone(zone) = news {
+                    *host.clock_zone.borrow_mut() = menubar::time_zone(zone.as_deref());
+                }
                 host.tick();
                 true
             })

@@ -14,6 +14,8 @@ type CallName = Call["call"];
 export interface MockReply {
   ok?: unknown;
   err?: string;
+  /** Answer only after this many milliseconds (a slow host). */
+  delayMs?: number;
 }
 
 export interface MockBridge {
@@ -57,7 +59,10 @@ window.webkit = {
           r?.err !== undefined
             ? { id: env.id, ok: null, err: r.err }
             : { id: env.id, ok: r?.ok ?? true, err: null };
-        return Promise.resolve(reply);
+        const delay = r?.delayMs ?? 0;
+        return delay > 0
+          ? new Promise((done) => window.setTimeout(() => done(reply), delay))
+          : Promise.resolve(reply);
       },
     },
   },

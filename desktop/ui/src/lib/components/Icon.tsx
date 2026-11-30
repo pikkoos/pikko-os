@@ -37,13 +37,18 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   );
 }
 
-/** Wi-Fi with as many arcs lit as the signal is strong; crossed out when off. */
-export function WifiIcon({ strength, size = 16 }: { strength: number | null; size?: number }) {
-  const lit = strength === null ? 0 : strength >= 67 ? 3 : strength >= 34 ? 2 : 1;
-  const arc = (n: number) => (lit >= n ? "arc" : "arc dim");
+/**
+ * Wi-Fi: as many arcs lit as the signal is strong (0–100); "unknown" draws
+ * every arc evenly in a neutral tone (connected, strength not known);
+ * "off" is crossed out (not connected).
+ */
+export function WifiIcon({ signal, size = 16 }: { signal: number | "unknown" | "off"; size?: number }) {
+  const lit = typeof signal === "number" ? (signal >= 67 ? 3 : signal >= 34 ? 2 : 1) : 0;
+  const arc = (n: number) => (signal === "unknown" ? "arc neutral" : lit >= n ? "arc" : "arc dim");
   return (
     <svg
       class="icon icon-wifi"
+      data-signal={String(signal)}
       width={size}
       height={size}
       viewBox="0 0 24 24"
@@ -57,7 +62,7 @@ export function WifiIcon({ strength, size = 16 }: { strength: number | null; siz
       <path class={arc(2)} d="M5 12a10 10 0 0 1 14 0" />
       <path class={arc(1)} d="M8.5 15.5a5 5 0 0 1 7 0" />
       <circle class={arc(1)} cx="12" cy="19" r="1" />
-      {strength === null && <path d="M4 4l16 16" />}
+      {signal === "off" && <path d="M4 4l16 16" />}
     </svg>
   );
 }
