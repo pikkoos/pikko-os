@@ -57,6 +57,7 @@ log "pre-state: display-manager.service -> $(dm_target); gdm.service is $(enable
 HOME0="$(home_hash)"
 OSREL0="$(sha256sum /etc/os-release | cut -d' ' -f1)"
 PKGS0="$(pkg_list)"
+KEYV0="$(dpkg -V gnome-keyring 2>&1 || true)"
 ALT0="$(alt_query)"
 GRUBD0="$(grubd)"
 SESS0="$(sessions)"
@@ -96,7 +97,7 @@ echo "ok: session files diverted ($DIV), Pikko's session kept"
 dpkg -s gnome-shell | grep -q '^Status: install ok installed' || fail "gnome-shell no longer installed"
 dpkg -s gnome-keyring | grep -q '^Status: install ok installed' || fail "gnome-keyring no longer installed"
 [ "$(pkg_list)" = "$PKGS0" ] || fail "the installed package list changed (firefox, libreoffice, anything)"
-[ -z "$(dpkg -V gnome-keyring 2>&1)" ] || fail "gnome-keyring files changed"
+[ "$(dpkg -V gnome-keyring 2>&1 || true)" = "$KEYV0" ] || fail "gnome-keyring files changed"
 echo "ok: /etc/os-release identical, packages and keyring untouched"
 
 # Homes untouched.
