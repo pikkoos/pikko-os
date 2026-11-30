@@ -48,13 +48,24 @@ rig_mock_start upower networkmanager
 rig_mock_start_file "$PWD/desktop/docker/rig/logind_mock.py" org.freedesktop.login1
 rig_mock_systemd
 
-# Transparent huge pages: Ubuntu's default is "madvise", but Docker
-# Desktop's VM says "always", which fills whole 2 MB pages for every thread
-# stack and malloc arena (the shell read ~440 MB there, ~290 MB on a CI
-# runner). The measured processes opt out (PR_SET_THP_DISABLE, inherited by
-# WebKit's processes), so the reading is Ubuntu's on either host. Only
-# under rig_spawn: it execs, so rig_spawn's PID is the program's own.
+# Transparent huge pages: Ubuntu's default is "madvise", and on such a host
+# the shell and agentd run as they are. Docker Desktop's VM says "always",
+# which fills a whole 2 MB page for every thread stack and malloc arena (the
+# shell read ~440 MB there against ~290 MB on a CI runner), so there, and
+# only there, the shell and agentd opt out with PR_SET_THP_DISABLE (WebKit's
+# processes inherit it; labwc, started by rig_up, is not wrapped). The host
+# setting goes into memory.txt. Only under rig_spawn: it execs, so
+# rig_spawn's PID is the program's own.
+THP="$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo unknown)"
+case "$THP" in
+  *"[always]"*) THP_NOTE="huge pages off for the shell and agentd" ;;
+  *) THP_NOTE="as the host runs" ;;
+esac
 no_thp() {
+  case "$THP" in
+    *"[always]"*) ;;
+    *) exec "$@" ;;
+  esac
   exec python3 -c 'import ctypes, os, sys
 if ctypes.CDLL(None, use_errno=True).prctl(41, 1, 0, 0, 0) != 0:  # PR_SET_THP_DISABLE
     sys.exit("prctl(PR_SET_THP_DISABLE) failed")
@@ -87,7 +98,7 @@ rc=0
 out="$("$MEM" --gate "shell+compositor=$GATE_MB" 2>&1)" || rc=$?
 {
   echo "$out"
-  echo "(release build, rig, $(uname -m), transparent huge pages off for the shell and agentd; host setting: $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo unknown))"
+  echo "(release build, rig, $(uname -m), $THP_NOTE; host transparent huge pages: $THP)"
 } >"$RIG_OUT/memory.txt"
 echo "$out"
 rig_assert_eq "$rc" 0 "pikko-mem --gate shell+compositor=$GATE_MB"

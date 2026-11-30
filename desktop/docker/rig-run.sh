@@ -45,18 +45,20 @@ if [ -n "${RIG_OUT:-}" ]; then
   ENVS=(-e "RIG_OUT=$RIG_OUT")
 fi
 
-# For local, trusted code only: the container's seccomp and /proc masks are lifted.
+# For this repository's code, locally or on throwaway CI runners: the container's seccomp and /proc masks are lifted.
 # Commands run as the unprivileged `ubuntu` user, like a desktop session.
 # WebKit's bubblewrap sandbox stays on: an unprivileged user may create the
 # namespaces it needs once Docker's seccomp filter (seccomp=unconfined) and its
 # masked /proc paths (systempaths=unconfined, so bwrap can mount a fresh /proc
 # and use --disable-userns) are lifted. No capabilities are added.
 # The named volumes are handed to that user before dropping root.
-# On GitHub's hosted runners only (throwaway, dispatch-only), Docker's default
-# AppArmor profile blocks the mounts WebKit's own bubblewrap sandbox needs.
-# Lift it there; WebKit's sandbox stays on. Local runs are unchanged.
+# On GitHub's hosted runners only (throwaway VMs: ci.yml runs the rig on push
+# and pull_request, remote-test.yml on dispatch), Docker's default AppArmor
+# profile blocks the mounts WebKit's own bubblewrap sandbox needs. Lift it
+# there; WebKit's sandbox stays on. Local runs and self-hosted runners are
+# unchanged.
 CONFINE=()
-if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then
   CONFINE=(--security-opt apparmor=unconfined)
 fi
 exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} ${CONFINE[@]+"${CONFINE[@]}"} \

@@ -190,6 +190,15 @@ fn gate_fails_when_no_shell_is_running() {
 }
 
 #[test]
+fn gate_fails_when_no_compositor_is_running() {
+    let s = summarize(&[p(200, 1, "pikko-shell", 60)], None);
+    assert_eq!(
+        gate(&s, 420),
+        Err("No screen manager (labwc) is running, so there is nothing to measure.".to_string())
+    );
+}
+
+#[test]
 fn gate_argument() {
     assert_eq!(GATE_NAME, "shell+compositor");
     assert_eq!(parse_gate("shell+compositor=420"), Ok(420));
@@ -245,36 +254,44 @@ fn fake_proc(root: &Path, pid: u32, name: &str, ppid: u32, uid: u32, pss: Option
 }
 
 #[test]
-fn reads_only_this_users_processes_from_proc() {
+fn counts_only_this_users_memory_but_keeps_every_parent() {
     let root = std::env::temp_dir().join(format!("pikko-mem-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fake_proc(&root, 10, "pikko-shell", 1, 1000, Some(4096));
     fake_proc(&root, 11, "labwc", 1, 1000, Some(2048));
-    fake_proc(&root, 12, "Xwayland", 1, 0, Some(9999)); // another user's
-    fake_proc(&root, 13, "kthreadd", 0, 1000, None); // no smaps_rollup: skipped
+    // Another user's process: a parent like any other, but its memory isn't ours.
+    fake_proc(&root, 12, "Xwayland", 1, 0, Some(9999));
+    // Readable status, unreadable smaps_rollup (a setuid bwrap): a parent, 0 kB.
+    fake_proc(&root, 13, "bwrap", 10, 1000, None);
+    fake_proc(&root, 14, "WebKitWebProces", 13, 1000, Some(8192));
     fs::create_dir_all(root.join("self")).unwrap(); // not a pid
+    fs::create_dir_all(root.join("15")).unwrap(); // ended while being read: no status
     fs::write(root.join("meminfo"), "MemTotal: 1 kB\n").unwrap();
 
     let mut got = read_procs(&root, 1000);
     got.sort_by_key(|p| p.pid);
     fs::remove_dir_all(&root).unwrap();
+    let mem = |pid: u32, ppid: u32, comm: &str, pss_kb: u64| ProcMem {
+        pid,
+        ppid,
+        comm: comm.into(),
+        pss_kb,
+    };
     assert_eq!(
         got,
         vec![
-            ProcMem {
-                pid: 10,
-                ppid: 1,
-                comm: "pikko-shell".into(),
-                pss_kb: 4096
-            },
-            ProcMem {
-                pid: 11,
-                ppid: 1,
-                comm: "labwc".into(),
-                pss_kb: 2048
-            },
+            mem(10, 1, "pikko-shell", 4096),
+            mem(11, 1, "labwc", 2048),
+            mem(12, 1, "Xwayland", 0),
+            mem(13, 10, "bwrap", 0),
+            mem(14, 13, "WebKitWebProces", 8192),
         ]
     );
+    // The page below the unreadable bwrap is still the shell's.
+    let s = summarize(&got, None);
+    assert_eq!(s.kb(Group::WebPages), 8192);
+    assert_eq!(s.kb(Group::Other), 0);
+    assert!(s.top_other.is_empty(), "0 kB processes are never named");
 }
 
 #[test]

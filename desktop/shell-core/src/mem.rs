@@ -165,7 +165,7 @@ pub fn summarize(procs: &[ProcMem], shell_pid: Option<u32>) -> MemSummary {
             _ => Group::Other,
         };
         *by_group.entry(g).or_insert(0) += p.pss_kb;
-        if g == Group::Other {
+        if g == Group::Other && p.pss_kb > 0 {
             other.push((p.comm.clone(), p.pss_kb));
         }
     }
@@ -210,11 +210,15 @@ pub fn parse_gate(arg: &str) -> Result<u64, String> {
     limit.parse().map_err(|_| bad())
 }
 
-/// Shell + compositor at or under `limit_mb`. With no shell running there is
-/// nothing to measure, and that fails too (a gate must not pass on nothing).
+/// Shell + compositor at or under `limit_mb`. With no shell or no compositor
+/// running there is nothing to measure, and that fails too (a gate must not
+/// pass on nothing).
 pub fn gate(s: &MemSummary, limit_mb: u64) -> Result<(), String> {
     if s.kb(Group::Shell) == 0 {
         return Err("No Pikko shell is running, so there is nothing to measure.".into());
+    }
+    if s.kb(Group::Compositor) == 0 {
+        return Err("No screen manager (labwc) is running, so there is nothing to measure.".into());
     }
     let x = s.desktop_mb();
     if x > limit_mb {
@@ -247,9 +251,12 @@ pub fn parse_status(text: &str) -> Option<(String, u32, u32)> {
     Some((name, ppid, uid))
 }
 
-/// Every process of `uid` under `proc_root` (normally `/proc`) whose memory
-/// can be read. Processes that end while being read, kernel threads and
-/// anything unreadable are left out.
+/// Every process under `proc_root` (normally `/proc`) whose `status` can be
+/// read, so the parent chain is whole: a WebKit process below a setuid
+/// bwrap (whose `smaps_rollup` this user may not read) is still the shell's.
+/// Only `uid`'s readable memory counts: another user's process, or one whose
+/// `smaps_rollup` can't be read, is listed with `pss_kb: 0`. Processes that
+/// end while being read are left out.
 pub fn read_procs(proc_root: &Path, uid: u32) -> Vec<ProcMem> {
     let Ok(dir) = fs::read_dir(proc_root) else {
         return Vec::new();
@@ -271,15 +278,14 @@ pub fn read_procs(proc_root: &Path, uid: u32) -> Vec<ProcMem> {
         else {
             continue;
         };
-        if owner != uid {
-            continue;
-        }
-        let Some(pss_kb) = fs::read_to_string(path.join("smaps_rollup"))
-            .ok()
-            .as_deref()
-            .and_then(parse_smaps_rollup)
-        else {
-            continue;
+        let pss_kb = if owner == uid {
+            fs::read_to_string(path.join("smaps_rollup"))
+                .ok()
+                .as_deref()
+                .and_then(parse_smaps_rollup)
+                .unwrap_or(0)
+        } else {
+            0
         };
         out.push(ProcMem {
             pid,

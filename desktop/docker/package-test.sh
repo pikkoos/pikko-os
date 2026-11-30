@@ -73,6 +73,10 @@ out="$(grep -vxF "$E: error: file contains key \"DesktopNames\" in group \"Deskt
 [ -z "$out" ] || fail "desktop-file-validate: $out"
 
 glib-compile-schemas --strict --dry-run /usr/share/glib-2.0/schemas || fail "the installed schemas do not compile"
+# GLib's own dpkg trigger compiled the schema on install (no script of ours).
+keys="$(GSETTINGS_BACKEND=memory gsettings list-keys org.pikkoos.shell 2>&1)" ||
+  fail "org.pikkoos.shell is not compiled after install: $keys"
+grep -qx pinned-apps <<<"$keys" || fail "org.pikkoos.shell has no pinned-apps key: $keys"
 
 # The installed units, with their drop-ins, against the installed binaries.
 RUNTIME="$(mktemp -d)"
