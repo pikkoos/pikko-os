@@ -15,7 +15,7 @@ cd "$(dirname "$0")/../../.."
 
 TMP="$(mktemp -d /tmp/cc-capture.XXXXXX)"
 # shellcheck disable=SC2154
-trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "--- labwc log"; tail -n 40 "$RIG_OUT/labwc.log" >&2; }; rig_down; rm -rf "$TMP"' EXIT
+trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "--- labwc log (first rig)"; tail -n 40 "$TMP/labwc-first.log" >&2; echo "--- labwc log (now)"; tail -n 40 "$RIG_OUT/labwc.log" >&2; }; rig_down; rm -rf "$TMP"' EXIT
 
 : "${RIG_LABWC:?run through desktop/docker/cc-tests/run.sh}"
 RED=org.pikkoos.CcWinRed
@@ -162,6 +162,8 @@ rig_assert_eq "$(jq -r '.value.error' "$TMP/unplug.out")" failed "unplug_mid_cap
 rig_assert_eq "$(jq -r '.value.detail' "$TMP/unplug.out")" "That screen isn't there any more." "unplug_mid_capture_fails_in_plain_words"
 
 # ---- phase E (R26): a fresh rig with two outputs; HEADLESS-1 goes, the second stays where it was
+cp "$RIG_OUT/labwc.log" "$TMP/labwc-first.log"
+echo "first rig labwc alive before rig_down: $(kill -0 "$RIG_LABWC_PID" 2>/dev/null && echo yes || echo NO)"
 rig_down
 rig_up --trusted --outputs 2 --labwc-config "$TMP/cfg"
 export XDG_SESSION_TYPE=wayland HOME="$TMP/home"
