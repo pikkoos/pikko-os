@@ -1,14 +1,17 @@
 //! The Pikko backend of the input helper: Wayland to `pikko-labwc`, AT-SPI
 //! and the shell. `screens`, `capture` (Task 18) and `elements`, `element_at`
-//! and `focused` (Task 19) are wired; the other methods answer "Not wired
-//! yet." until their own tasks (22, 30); the input actions (Task 29) run
+//! and `focused` (Task 19) are wired; the shell client and the pause
+//! latch (`shellbus`, `activity`, Task 22) are wired; `open_app` answers "Not
+//! wired yet." until Task 30; the input actions (Task 29) run
 //! through `input` and `keymap`.
 
+pub mod activity;
 pub mod breakflag;
 pub mod config;
 pub mod elements;
 pub mod input;
 pub mod keymap;
+pub mod shellbus;
 #[cfg(target_os = "linux")]
 pub mod xkb;
 

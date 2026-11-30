@@ -147,7 +147,7 @@ To check the desktop session, run: pikko-input-helper --selftest";
     }
 
     fn helper(config: PikkoConfig, _args: &Args) -> PikkoHelper {
-        let helper = PikkoHelper::new(config);
+        let helper = PikkoHelper::new(config).with_guard(std::sync::Arc::new(crate::pikko::shellbus::DBusShellGuard::new()));
         #[cfg(feature = "test-hooks")]
         let helper = match &_args.fake_guard {
             Some(f) => helper.with_fake_guard(f.clone()),

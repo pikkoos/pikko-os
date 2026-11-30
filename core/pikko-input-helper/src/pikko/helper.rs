@@ -6,6 +6,7 @@ use pikko_agent::computer::{
     BarState, Capture, ComputerAction, Element, HelperError, HelperEvent, InputHelper, Point, Rect, Target,
 };
 
+use super::activity::{Activity, PauseLatch};
 use super::a11y_switch::{A11ySwitch, ZbusA11yStatus};
 use super::atspi::{AtspiRead, AtspiTree, NodeRef, ZbusAtspi};
 use super::breakflag::BreakFlag;
@@ -37,9 +38,14 @@ pub struct PikkoHelper {
     /// Tripped by the pause latch (Task 22): a running `Type` or drag stops.
     break_flag: BreakFlag,
     input: Arc<std::sync::Mutex<Option<Input>>>,
-    /// The shell's guard (R5). Until the D-Bus client exists (Task 22) there
-    /// is none, so every read is refused; `--fake-guard` stands one in.
+    /// The shell's guard (R5): the D-Bus client in a real run (`with_guard`),
+    /// and when none was given every read is refused; `--fake-guard` stands
+    /// one in.
     guard: Arc<dyn ShellGuard>,
+    /// What a real key or the mouse does while a session is on (R6).
+    latch: Arc<PauseLatch>,
+    /// The hardware-input watcher, started on first use.
+    activity: std::sync::Mutex<Option<Activity>>,
     /// The AT-SPI reader, connected on first use.
     atspi: Arc<std::sync::Mutex<Option<AtspiTree<ZbusAtspi>>>>,
     /// Wait between choosing the output and requesting the copy.
@@ -57,12 +63,15 @@ pub struct PikkoHelper {
 impl PikkoHelper {
     pub fn new(config: PikkoConfig) -> Self {
         let windows: Arc<dyn WindowSource> = Arc::new(LiveSource::new(config.display.clone()));
+        let break_flag = BreakFlag::new();
         Self {
             config,
             wl: tokio::sync::Mutex::new(None),
             latest: tokio::sync::Mutex::new(None),
             windows,
-            break_flag: BreakFlag::new(),
+            latch: Arc::new(PauseLatch::new(break_flag.clone())),
+            activity: std::sync::Mutex::new(None),
+            break_flag,
             input: Arc::new(std::sync::Mutex::new(None)),
             guard: Arc::new(NoShellGuard),
             atspi: Arc::new(std::sync::Mutex::new(None)),
@@ -81,7 +90,6 @@ impl PikkoHelper {
     }
 
     /// Uses `guard` to reach the shell.
-    #[allow(dead_code)] // the D-Bus client sets it (Task 22)
     pub fn with_guard(mut self, guard: Arc<dyn ShellGuard>) -> Self {
         self.guard = guard;
         self
@@ -171,6 +179,20 @@ impl PikkoHelper {
         .map_err(|_| HelperError::Failed("I couldn't do that.".into()))?
     }
 
+    /// Starts the hardware-input watcher if it isn't running. Needs the
+    /// runtime the shell calls run on. If the compositor has no such
+    /// protocol the watcher stays absent and activity is unknown.
+    fn ensure_activity(&self) {
+        let mut slot = self.activity.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(Activity::alive) {
+            return;
+        }
+        *slot = None;
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            *slot = Activity::start(&self.config.display, self.latch.clone(), self.guard.clone(), rt);
+        }
+    }
+
     pub fn config(&self) -> &PikkoConfig {
         &self.config
     }
@@ -236,14 +258,32 @@ impl InputHelper for PikkoHelper {
             ComputerAction::OpenApp { .. } => not_wired(),
         }
     }
-    async fn user_active_since(&self, _t: Instant) -> Result<bool, HelperError> {
-        not_wired()
+    async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
+        self.ensure_activity();
+        // Unknown counts as active: the safe answer is to pause.
+        Ok(self.latch.since(t).unwrap_or(true))
     }
-    async fn bar(&self, _state: BarState) -> Result<(), HelperError> {
-        not_wired()
+    async fn bar(&self, state: BarState) -> Result<(), HelperError> {
+        // The watcher is on before any bar is up, and the latch knows the new
+        // state before the shell does, so a key pressed while the call is in
+        // flight is judged by the state the person is about to see.
+        self.ensure_activity();
+        self.latch.bar_sent(&state);
+        self.guard.bar(state).await
     }
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
-        not_wired()
+        // The shell's own events (its buttons) and the latch's Pause, in order.
+        let shell = self.guard.events().await;
+        let own = self.latch.take_events();
+        match shell {
+            Ok(mut all) => {
+                all.extend(own);
+                Ok(all)
+            }
+            // The shell not answering must not lose a Pause the helper noticed itself.
+            Err(_) if !own.is_empty() => Ok(own),
+            Err(e) => Err(e),
+        }
     }
 }
 

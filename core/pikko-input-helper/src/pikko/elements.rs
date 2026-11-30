@@ -106,6 +106,11 @@ impl GuardState {
 pub trait ShellGuard: Send + Sync {
     async fn guard(&self) -> Result<GuardState, HelperError>;
     async fn bar(&self, s: BarState) -> Result<(), HelperError>;
+    /// `bar` with the words the shell shows (the pause latch's "you used the
+    /// keyboard or mouse"). A guard with nowhere to show them ignores them.
+    async fn bar_with_text(&self, s: BarState, _text: &str) -> Result<(), HelperError> {
+        self.bar(s).await
+    }
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError>;
     async fn open_app(&self, name: &str) -> Result<(), HelperError>;
 }
@@ -217,7 +222,19 @@ impl ShellGuard for FileGuard {
             .map_err(|e| HelperError::Failed(format!("fake guard file {}: {e}", self.0.display())))?;
         GuardState::from_json(&text).map_err(|e| HelperError::Failed(format!("fake guard file: {e}")))
     }
-    async fn bar(&self, _s: BarState) -> Result<(), HelperError> {
+    async fn bar(&self, s: BarState) -> Result<(), HelperError> {
+        self.bar_with_text(s, "").await
+    }
+    /// Every `Bar` the helper sends is appended to `FILE.bars` as
+    /// `STATE TEXT`, so a rig test can see what the shell would have been told.
+    async fn bar_with_text(&self, s: BarState, text: &str) -> Result<(), HelperError> {
+        use std::io::Write;
+        let (state, own) = super::shellbus::bar_args(&s, text);
+        let mut path = self.0.clone().into_os_string();
+        path.push(".bars");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{state} {own}");
+        }
         Ok(())
     }
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
