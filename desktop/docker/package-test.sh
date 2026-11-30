@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Installs the pikko and pikko-desktop .debs into a clean Ubuntu 26.04 and
+# checks the packaging promises (plan: Global Constraints, Packaging):
+# - the files the session expects are at their fixed paths, and the session
+#   entry, the schemas, the user units and the labwc config are valid;
+# - no test hook is built in (test-hooks is never packaged);
+# - no maintainer scripts at all, so nothing touches a home folder;
+# - reinstalling (an upgrade) leaves a running shell alone;
+# - purge removes the package's own files and nothing in /home;
+# - lintian finds no errors.
+# Run by desktop/docker/package.Dockerfile (as root, debs in /debs). Prints
+# DESKTOP PACKAGE TEST OK.
+set -euo pipefail
+
+fail() {
+  echo "FAIL: $*"
+  exit 1
+}
+
+PIKKO_DEB="$(ls /debs/pikko_*.deb)"
+DEB="$(ls /debs/pikko-desktop_*.deb)"
+
+# Before installing: lintian on the package as built.
+out="$(lintian --fail-on error --no-tag-display-limit "$DEB" 2>&1)" || {
+  echo "$out"
+  fail "lintian reports errors"
+}
+echo "lintian (no errors):"
+echo "${out:-  nothing to report}"
+
+apt-get update -qq >/dev/null
+apt-get install -y -qq "$PIKKO_DEB" "$DEB" >/tmp/install.log 2>&1 || {
+  cat /tmp/install.log
+  fail "install pikko and pikko-desktop"
+}
+
+# The files the session finds at fixed paths.
+for f in \
+  /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
+  /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-not-in-pikko; do
+  [ -x "$f" ] || fail "$f is missing or not executable"
+done
+for f in \
+  /usr/share/wayland-sessions/pikko-preview.desktop \
+  /usr/share/pikko/labwc/rc.xml /usr/share/pikko/labwc/menu.xml /usr/share/pikko/labwc/environment \
+  /usr/share/pikko/wallpapers/sunrise.svg /usr/share/pikko/wallpapers/dawn.svg \
+  /usr/share/pikko/wallpapers/night.svg /usr/share/pikko/wallpapers/monsoon.svg \
+  /usr/share/themes/Pikko/labwc/themerc /usr/share/themes/Pikko/labwc/close.svg \
+  /usr/share/themes/Pikko/labwc/iconify.svg /usr/share/themes/Pikko/labwc/max.svg \
+  /usr/share/themes/Pikko/labwc/max_toggled.svg \
+  /usr/lib/systemd/user/pikko-session.target /usr/lib/systemd/user/pikko-shell.service \
+  /usr/lib/systemd/user/pikko-polkit-stopgap.service \
+  /usr/lib/systemd/user/xdg-desktop-portal-wlr.service.d/pikko-trusted.conf \
+  /usr/lib/systemd/user/localsearch-3.service.d/pikko-skip.conf \
+  /usr/lib/systemd/user/tracker-miner-fs-3.service.d/pikko-skip.conf \
+  /usr/lib/systemd/user/evolution-source-registry.service.d/pikko-skip.conf \
+  /usr/lib/systemd/user/evolution-calendar-factory.service.d/pikko-skip.conf \
+  /usr/lib/systemd/user/evolution-addressbook-factory.service.d/pikko-skip.conf \
+  /usr/share/glib-2.0/schemas/org.pikkoos.shell.gschema.xml \
+  /usr/share/xdg-desktop-portal/pikko-portals.conf; do
+  [ -f "$f" ] || fail "$f is missing"
+done
+grep -qx 'UnsetEnvironment=WEBKIT_INSPECTOR_SERVER WEBKIT_INSPECTOR_HTTP_SERVER' \
+  /usr/lib/systemd/user/pikko-shell.service || fail "pikko-shell.service keeps WebKit's inspector variables"
+grep -q 'command="/usr/bin/pikko-shellctl focus-ask-bar"' /usr/share/pikko/labwc/rc.xml ||
+  fail "rc.xml does not run /usr/bin/pikko-shellctl"
+
+# The login-screen entry. GDM's session key DesktopNames is
+# desktop-file-validate's one complaint (as in session-tests/t_units.sh).
+E=/usr/share/wayland-sessions/pikko-preview.desktop
+out="$(desktop-file-validate "$E" 2>&1 || true)"
+out="$(grep -vxF "$E: error: file contains key \"DesktopNames\" in group \"Desktop Entry\", but keys extending the format should start with \"X-\"" <<<"$out" || true)"
+[ -z "$out" ] || fail "desktop-file-validate: $out"
+
+glib-compile-schemas --strict --dry-run /usr/share/glib-2.0/schemas || fail "the installed schemas do not compile"
+
+# The installed units, with their drop-ins, against the installed binaries.
+RUNTIME="$(mktemp -d)"
+chmod 700 "$RUNTIME"
+out="$(XDG_RUNTIME_DIR="$RUNTIME" systemd-analyze verify --user \
+  pikko-session.target pikko-shell.service pikko-polkit-stopgap.service \
+  xdg-desktop-portal-wlr.service 2>&1)" || fail "systemd-analyze verify: $out"
+[ -z "$out" ] || fail "systemd-analyze verify is not silent: $out"
+grep -qx 'EnvironmentFile=-%t/pikko/trusted.env' \
+  /usr/lib/systemd/user/xdg-desktop-portal-wlr.service.d/pikko-trusted.conf || fail "the wlr portal drop-in"
+grep -qx 'ExecCondition=/usr/libexec/pikko/pikko-not-in-pikko' \
+  /usr/lib/systemd/user/localsearch-3.service.d/pikko-skip.conf || fail "the skip drop-ins"
+
+python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.argv[1:]]' \
+  /usr/share/pikko/labwc/rc.xml /usr/share/pikko/labwc/menu.xml || fail "rc.xml or menu.xml is not XML"
+
+# No test hook in any shipped binary: the shell's ShellTest1 interface and
+# its switches, the session's systemd recorder and labwc overrides.
+for b in /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
+  /usr/libexec/pikko/pikko-session-start; do
+  for s in ShellTest1 PIKKO_TEST_NO_WALLPAPER PIKKO_TEST_NO_MENUBAR PIKKO_TEST_NO_DOCK \
+    PIKKO_TESTPAGE_PROBE PIKKO_TEST_WL_DISPLAY "Pikko test page" \
+    PIKKO_SESSION_NO_SYSTEMD PIKKO_SESSION_RECORD PIKKO_SESSION_LABWC; do
+    n="$(strings "$b" | grep -c -- "$s" || true)"
+    [ "$n" = 0 ] || fail "$b contains the test hook string $s ($n times)"
+  done
+done
+
+# No maintainer scripts: nothing runs on install, upgrade or removal.
+for s in preinst postinst prerm postrm config triggers; do
+  [ ! -e "/var/lib/dpkg/info/pikko-desktop.$s" ] || fail "pikko-desktop ships a $s script"
+done
+
+pikko-mem >/tmp/mem.txt 2>&1 || fail "pikko-mem: $(cat /tmp/mem.txt)"
+grep -q "^Pikko's desktop is using " /tmp/mem.txt || fail "pikko-mem said: $(cat /tmp/mem.txt)"
+
+# A user with a home folder and a "running shell".
+useradd -m -s /bin/bash tester
+su tester -c 'mkdir -p ~/.config/pikko ~/.local/share/pikko ~/.config/labwc &&
+  echo "pinned" >~/.config/pikko/settings && echo "<labwc_config/>" >~/.config/labwc/rc.xml &&
+  echo "history" >~/.local/share/pikko/history.json'
+home_hash() {
+  (cd /home/tester && find . -printf '%p %y %m %s\n' -type f -exec sha256sum {} + | LC_ALL=C sort | sha256sum)
+}
+BEFORE="$(home_hash)"
+SHELL_PID="$(su tester -c '(exec -a pikko-shell sleep 600) >/dev/null 2>&1 & echo $!')"
+sleep 0.5
+[ "$(tr '\0' ' ' </proc/"$SHELL_PID"/cmdline)" = "pikko-shell 600 " ] || fail "the stand-in shell did not start"
+
+# An upgrade (a reinstall) never restarts a running session.
+apt-get install -y -qq --reinstall "$DEB" >/tmp/reinstall.log 2>&1 || {
+  cat /tmp/reinstall.log
+  fail "reinstall"
+}
+kill -0 "$SHELL_PID" 2>/dev/null || fail "the reinstall stopped the running shell"
+[ "$(home_hash)" = "$BEFORE" ] || fail "the reinstall changed /home/tester"
+
+# Purge: the package's files go, the home folder stays as it was.
+FILES="$(dpkg-query -L pikko-desktop | while read -r f; do [ -f "$f" ] && echo "$f"; done)"
+apt-get purge -y -qq pikko-desktop >/tmp/purge.log 2>&1 || {
+  cat /tmp/purge.log
+  fail "purge"
+}
+[ ! -e /usr/bin/pikko-shell ] || fail "purge left /usr/bin/pikko-shell"
+while read -r f; do
+  [ ! -e "$f" ] || fail "purge left $f"
+done <<<"$FILES"
+[ "$(home_hash)" = "$BEFORE" ] || fail "purge changed /home/tester"
+kill -0 "$SHELL_PID" 2>/dev/null || fail "the purge stopped the running shell"
+kill "$SHELL_PID"
+
+echo "DESKTOP PACKAGE TEST OK"

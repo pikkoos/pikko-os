@@ -8,6 +8,7 @@ pub mod dock;
 pub mod glass;
 pub mod indicator;
 pub mod layout;
+pub mod mem;
 pub mod menubar;
 pub mod shellctl;
 pub mod test_state;

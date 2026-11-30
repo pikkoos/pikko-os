@@ -10,6 +10,7 @@
 #   rig_up
 #   shell_build && shell_start
 #
+# shell_ui_ready               check the prebuilt UI (below) and set PIKKO_UI_DIST
 # shell_build                  cargo build pikko-shell with test hooks. The rig
 #                              has no npm, so the UI comes prebuilt from
 #                              desktop/ui/dist (PIKKO_UI_DIST): build it first
@@ -32,7 +33,9 @@ SHELL_BUS_NAME=org.pikkoos.Shell
 SHELL_BIN=""
 SHELL_PID=""
 
-shell_build() {
+# The rig has no npm: the shell embeds the prebuilt desktop/ui/dist, which
+# must be current. Sets PIKKO_UI_DIST.
+shell_ui_ready() {
   if ! command -v npm >/dev/null 2>&1; then
     export PIKKO_UI_DIST="${PIKKO_UI_DIST:-$PWD/desktop/ui/dist}"
     local stamp="$PIKKO_UI_DIST/inputs.sha256" want
@@ -48,6 +51,10 @@ shell_build() {
       return 1
     fi
   fi
+}
+
+shell_build() {
+  shell_ui_ready || return 1
   cargo build -q --manifest-path desktop/Cargo.toml -p pikko-shell --features test-hooks
   SHELL_BIN="$PWD/desktop/target/debug/pikko-shell"
 }

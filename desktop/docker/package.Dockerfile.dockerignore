@@ -1,0 +1,8 @@
+*
+!core
+!desktop
+core/target
+desktop/target
+desktop/ui/node_modules
+desktop/ui/dist
+desktop/ui/test-results
