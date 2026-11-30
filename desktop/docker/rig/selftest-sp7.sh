@@ -15,12 +15,12 @@ v4l2-ctl --version >/dev/null || fail "v4l2-ctl missing"
 pdfinfo -v >/dev/null 2>&1 || fail "pdfinfo missing"
 python3 -c 'import dbusmock' || fail "python3-dbusmock missing"
 
-if heif-dec --list-decoders 2>&1 | grep -qi libde265; then
-  :
-elif compgen -G '/usr/lib/*/libheif/plugins/*libde265*' >/dev/null; then
-  heif-info -h >/dev/null 2>&1 || fail "heif-info missing"
-else
-  fail "libheif has no libde265 decoder plugin"
+# The brief's package list has no libheif-examples (heif-dec, heif-info), so
+# the libde265 decoder plugin file is the check; heif-dec only adds to it.
+compgen -G '/usr/lib/*/libheif/plugins/*libde265*' >/dev/null \
+  || fail "libheif has no libde265 decoder plugin"
+if command -v heif-dec >/dev/null 2>&1; then
+  heif-dec --list-decoders 2>&1 | grep -qi libde265 || fail "heif-dec does not list libde265"
 fi
 
 echo "RIG SP7 OK"
