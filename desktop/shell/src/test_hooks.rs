@@ -193,7 +193,7 @@ fn surface_arg(params: &glib::Variant, invocation: &gio::DBusMethodInvocation) -
     let name = params.get::<(String,)>().map(|(n,)| n).unwrap_or_default();
     let parsed = serde_json::from_value::<Surface>(serde_json::Value::String(name.clone()));
     if parsed.is_err() {
-        invocation.return_dbus_error(
+        invocation.clone().return_dbus_error(
             "org.pikkoos.ShellTest1.Error.UnknownSurface",
             &format!("no surface named {name:?}"),
         );
