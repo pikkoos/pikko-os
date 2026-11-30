@@ -44,10 +44,18 @@ fn formula_injection_and_external_refs_refused() {
         "=INDIRECT(\"A1\")",
         "=CALL(\"x\")",
         "='Missing Sheet'!A1",
+        "=_xlfn.WEBSERVICE(\"http://x\")",
+        "=_xlws.WEBSERVICE(\"http://x\")",
+        "=_FOO(1)",
+        "=FOO (A1)",
+        "=_xlfn.SUM(A1)",
+        "=my_call(1)",
+        "=SUM (A1)+EXEC (1)",
     ] {
         refused(validate_cell_input(bad, &names));
     }
     assert!(validate_cell_input("=SUM(A1:A3)", &names).is_ok());
+    assert!(validate_cell_input("=SUM (A1:A3)", &names).is_ok());
     assert!(validate_cell_input("=SUM(Sheet1!A1:A3)", &names).is_ok());
     assert!(validate_cell_input("='Data Sheet'!B2", &names).is_ok());
     assert!(validate_cell_input("plain text, 12, not a formula", &names).is_ok());

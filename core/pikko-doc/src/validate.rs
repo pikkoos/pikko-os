@@ -100,6 +100,26 @@ fn sheet_exists(name: &str, sheet_names: &[&str]) -> bool {
     sheet_names.iter().any(|s| s.eq_ignore_ascii_case(name))
 }
 
+/// The next token after `from` that is not whitespace.
+fn next_significant(toks: &[Tok], from: usize) -> Option<&Tok> {
+    toks[from..]
+        .iter()
+        .find(|t| !matches!(t, Tok::Other(c) if c.is_whitespace()))
+}
+
+/// A refused word found in `up` (already upper-case): the whole word, any dot or
+/// underscore-separated part, or the word with an `_XLFN.` / `_XLWS.` prefix stripped.
+fn refused_word_in(up: &str) -> Option<&'static str> {
+    let stripped = up
+        .strip_prefix("_XLFN.")
+        .or_else(|| up.strip_prefix("_XLWS."))
+        .unwrap_or(up);
+    REFUSED_WORDS
+        .iter()
+        .copied()
+        .find(|r| up == *r || stripped == *r || up.split(['.', '_']).any(|part| part == *r))
+}
+
 /// Check one cell's input. Plain text and numbers pass; formulas follow the strict rules.
 pub fn validate_cell_input(input: &str, sheet_names: &[&str]) -> Result<(), DocError> {
     if input.chars().count() > MAX_INPUT_CHARS {
@@ -124,16 +144,13 @@ pub fn validate_cell_input(input: &str, sheet_names: &[&str]) -> Result<(), DocE
         match t {
             Tok::Word(w) => {
                 let up = w.to_ascii_uppercase();
-                if REFUSED_WORDS.contains(&up.as_str()) {
+                if let Some(bad) = refused_word_in(&up) {
                     return Err(refused(format!(
-                        "a formula uses {up}, which is not allowed"
+                        "a formula uses {bad}, which is not allowed"
                     )));
                 }
-                let starts_alpha = w.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
-                match toks.get(i + 1) {
-                    Some(Tok::Other('('))
-                        if starts_alpha && !ALLOWED_FUNCTIONS.contains(&up.as_str()) =>
-                    {
+                match next_significant(&toks, i + 1) {
+                    Some(Tok::Other('(')) if !ALLOWED_FUNCTIONS.contains(&up.as_str()) => {
                         return Err(refused(format!(
                             "a formula uses {up}, which is not supported"
                         )));
