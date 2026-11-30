@@ -3,11 +3,21 @@ Subject: pikko_shell_control_v1: snap, thirds, centre and other-output actions f
 Only clients without a security context (the trusted socket) can bind it: the
 global is named in the privileged list of server_global_filter. The window is
 the zwlr_foreign_toplevel_handle_v1 the shell already holds; the compositor
-finds its view through the handle's resource and raises the unknown_window
-protocol error when there is none (a window that has closed, or an object that
-is not a window handle). The request's argument is a plain object here, so the
-compositor does not need the wlr-foreign-toplevel type table (the client
-bindings in core/pikko-wl-protocols are typed; the wire format is the same).
+finds its view through the handle's resource. A handle whose window has closed
+is ignored (logged at debug): a user closing a window while the shell acts on
+it must never cost the shell its connection. An object that is not a
+zwlr_foreign_toplevel_handle_v1 at all is the unknown_window protocol error.
+
+The protocol XML has one source, os/pikko-labwc/protocols/ in the Pikko tree;
+build.sh copies it to protocols/ with the window argument untyped, so the
+compositor needs no wlr-foreign-toplevel type table and tells a window handle
+from any other object itself (the client bindings are typed; the wire format
+is the same).
+
+An action that changes the window's place drops labwc's own memory of the
+layout, as an interactive move does; one that changes nothing (the next output
+when there is only one) leaves it. The thirds keep rc.gap at the edges and
+between them, as labwc's halves do.
 
 --- a/include/foreign-toplevel/foreign.h
 +++ b/include/foreign-toplevel/foreign.h
@@ -52,7 +62,7 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
 +#endif /* LABWC_PIKKO_SHELL_CONTROL_H */
 --- a/protocols/meson.build
 +++ b/protocols/meson.build
-@@ -27,6 +27,7 @@ server_protocols = [
+@@ -27,6 +27,7 @@
  	wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
  	'cosmic-workspace-unstable-v1.xml',
  	'pikko-input-activity-v1.xml',
@@ -60,67 +70,6 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
  	'pikko-toplevel-info-v1.xml',
  	'wlr-layer-shell-unstable-v1.xml',
  	'wlr-input-inhibitor-unstable-v1.xml',
---- a/protocols/pikko-shell-control-v1.xml
-+++ b/protocols/pikko-shell-control-v1.xml
-@@ -0,0 +1,58 @@
-+<?xml version="1.0" encoding="UTF-8"?>
-+<protocol name="pikko_shell_control_v1">
-+  <copyright>
-+    Copyright 2026 Pikko OS contributors.
-+    Licensed under the GNU General Public License, version 2 only, as labwc is.
-+  </copyright>
-+
-+  <description summary="window actions for Pikko's shell">
-+    Lets Pikko's shell and computer control place a window: snap it to a half
-+    or a third of its output, centre it, or send it to another output. It is
-+    advertised only to clients on the trusted socket; clients with a security
-+    context never see it. Each action runs the compositor's own placement
-+    code on the window, exactly as the matching keyboard action would.
-+  </description>
-+
-+  <interface name="pikko_shell_control_manager_v1" version="1">
-+    <description summary="runs window actions">
-+      The window is named by the zwlr_foreign_toplevel_handle_v1 the client
-+      already holds. The compositor checks that the object really is a live
-+      window handle, so a handle whose window has closed is an error.
-+    </description>
-+
-+    <enum name="error">
-+      <entry name="invalid_action" value="0"
-+        summary="the action number is not one of the listed actions"/>
-+      <entry name="unknown_window" value="1"
-+        summary="the object is not a live zwlr_foreign_toplevel_handle_v1"/>
-+    </enum>
-+
-+    <enum name="action">
-+      <entry name="snap_left" value="1" summary="left half of the output"/>
-+      <entry name="snap_right" value="2" summary="right half of the output"/>
-+      <entry name="third_left" value="3" summary="left third, full height"/>
-+      <entry name="third_middle" value="4" summary="middle third, full height"/>
-+      <entry name="third_right" value="5" summary="right third, full height"/>
-+      <entry name="centre" value="6" summary="centre at the current size"/>
-+      <entry name="next_output" value="7" summary="move to the next output"/>
-+      <entry name="previous_output" value="8" summary="move to the previous output"/>
-+    </enum>
-+
-+    <request name="destroy" type="destructor">
-+      <description summary="destroy the manager"/>
-+    </request>
-+
-+    <request name="window_action">
-+      <description summary="run an action on a window">
-+        Runs the action (see the action enum) on the window. A window that
-+        is fullscreen, or an action with nowhere to go (the next output when
-+        there is only one), does nothing and is not an error. A number that is
-+        not an action is the invalid_action protocol error; an object that
-+        is not a live window handle is the unknown_window protocol error.
-+      </description>
-+      <arg name="toplevel" type="object"
-+        summary="the window"/>
-+      <arg name="action" type="uint" summary="the action number"/>
-+    </request>
-+  </interface>
-+</protocol>
 --- a/src/foreign-toplevel/foreign.c
 +++ b/src/foreign-toplevel/foreign.c
 @@ -4,6 +4,7 @@
@@ -131,7 +80,7 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
  #include "view.h"
  
  struct foreign_toplevel {
-@@ -42,3 +43,17 @@ foreign_toplevel_destroy(struct foreign_toplevel *toplevel)
+@@ -42,3 +43,17 @@
  	ext_foreign_toplevel_finish(&toplevel->ext_toplevel);
  	free(toplevel);
  }
@@ -160,7 +109,7 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
  )
 --- a/src/protocols/pikko-shell-control.c
 +++ b/src/protocols/pikko-shell-control.c
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,274 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +#include "protocols/pikko-shell-control.h"
 +#include <assert.h>
@@ -173,6 +122,7 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
 +#include <wlr/util/log.h>
 +#include "common/border.h"
 +#include "common/macros.h"
++#include "config/rcxml.h"
 +#include "foreign-toplevel/foreign.h"
 +#include "labwc.h"
 +#include "output.h"
@@ -206,7 +156,12 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
 +	}
 +}
 +
-+/* Full-height third of the output's usable area: 0 left, 1 middle, 2 right. */
++/*
++ * Full-height third of the output's usable area: 0 left, 1 middle, 2 right.
++ * Like labwc's halves (view_get_edge_snap_box), rc.gap is kept at the edges
++ * of the usable area and between the thirds: half of it either side of a
++ * split point.
++ */
 +static void
 +place_third(struct view *view, int third)
 +{
@@ -226,25 +181,62 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
 +	view_invalidate_last_layout_geometry(view);
 +
 +	struct wlr_box usable = output_usable_area_in_layout_coords(output);
-+	int x1 = usable.x + usable.width * third / 3;
-+	int x2 = usable.x + usable.width * (third + 1) / 3;
++	int gap = rc.gap;
++	int x1 = third == 0 ? gap
++		: (2 * (usable.width * third / 3) + gap) / 2;
++	int x2 = third == 2 ? usable.width - gap
++		: (2 * (usable.width * (third + 1) / 3) - gap) / 2;
++	int y1 = gap;
++	int y2 = usable.height - gap;
 +	struct border margin = ssd_get_margin(view->ssd);
 +	view_move_resize(view, (struct wlr_box){
-+		.x = x1 + margin.left,
-+		.y = usable.y + margin.top,
-+		.width = x2 - x1 - margin.left - margin.right,
-+		.height = usable.height - margin.top - margin.bottom,
++		.x = usable.x + x1 + margin.left,
++		.y = usable.y + y1 + margin.top,
++		.width = MAX(1, x2 - x1 - margin.left - margin.right),
++		.height = MAX(1, y2 - y1 - margin.top - margin.bottom),
 +	});
 +}
 +
 +static void
 +move_to_adjacent_output(struct view *view, enum lab_edge edge)
 +{
++	/* NULL when there is no other output: then nothing happens. */
 +	struct output *target = output_get_adjacent(view->output, edge,
 +		/*wrap*/ true);
-+	if (target) {
++	if (target && target != view->output) {
 +		view_move_to_output(view, target);
 +	}
++}
++
++/* What an action can change about a window's place. */
++struct place {
++	struct wlr_box pending;
++	struct output *output;
++	enum view_axis maximized;
++	enum lab_edge tiled;
++	struct region *tiled_region;
++};
++
++static struct place
++place_now(struct view *view)
++{
++	return (struct place){
++		.pending = view->pending,
++		.output = view->output,
++		.maximized = view->maximized,
++		.tiled = view->tiled,
++		.tiled_region = view->tiled_region,
++	};
++}
++
++static bool
++place_equal(const struct place *a, const struct place *b)
++{
++	return wlr_box_equal(&a->pending, &b->pending)
++		&& a->output == b->output
++		&& a->maximized == b->maximized
++		&& a->tiled == b->tiled
++		&& a->tiled_region == b->tiled_region;
 +}
 +
 +static void
@@ -254,11 +246,7 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
 +	if (view->fullscreen) {
 +		return;
 +	}
-+	/*
-+	 * Like an interactive move, an action is a decision: labwc's own
-+	 * memory of the layout must not pull the window back on a replug.
-+	 */
-+	view_invalidate_last_layout_geometry(view);
++	struct place before = place_now(view);
 +	switch (action) {
 +	case PIKKO_SHELL_CONTROL_MANAGER_V1_ACTION_SNAP_LEFT:
 +		view_snap_to_edge(view, LAB_EDGE_LEFT, /*across_outputs*/ false,
@@ -290,6 +278,16 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
 +	default:
 +		assert(false);
 +	}
++	struct place after = place_now(view);
++	if (!place_equal(&before, &after)) {
++		/*
++		 * Like an interactive move, an action that moved the window
++		 * is a decision: labwc's own memory of the layout must not
++		 * pull it back when a monitor is plugged in again. An action
++		 * that changed nothing leaves that memory alone.
++		 */
++		view_invalidate_last_layout_geometry(view);
++	}
 +}
 +
 +static void
@@ -312,24 +310,29 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
 +		return;
 +	}
 +
-+	/*
-+	 * The object must be a window handle that is still alive: wlroots clears
-+	 * the user data of a handle's resources when its window goes away, so a
-+	 * closed window's handle finds no view here.
-+	 */
-+	struct view *view = NULL;
-+	if (toplevel && !strcmp(wl_resource_get_class(toplevel),
++	/* The object must be a window handle at all. */
++	if (!toplevel || strcmp(wl_resource_get_class(toplevel),
 +			"zwlr_foreign_toplevel_handle_v1")) {
-+		struct wlr_foreign_toplevel_handle_v1 *handle =
-+			wl_resource_get_user_data(toplevel);
-+		if (handle) {
-+			view = foreign_toplevel_find_view(ctl->server, handle);
-+		}
-+	}
-+	if (!view) {
 +		wl_resource_post_error(resource,
 +			PIKKO_SHELL_CONTROL_MANAGER_V1_ERROR_UNKNOWN_WINDOW,
-+			"the object is not a live window handle");
++			"the object is not a zwlr_foreign_toplevel_handle_v1");
++		return;
++	}
++
++	/*
++	 * A handle whose window has closed is not an error: the user may close
++	 * a window while the shell is acting on it, and that race must never
++	 * cost the shell its connection. wlroots clears the user data of a
++	 * handle's resources when its window goes away, so a closed window's
++	 * handle finds no view here.
++	 */
++	struct wlr_foreign_toplevel_handle_v1 *handle =
++		wl_resource_get_user_data(toplevel);
++	struct view *view = handle
++		? foreign_toplevel_find_view(ctl->server, handle) : NULL;
++	if (!view) {
++		wlr_log(WLR_DEBUG, "pikko_shell_control: action %u on a window "
++			"that has closed, ignored", action);
 +		return;
 +	}
 +	run_action(view, action);
@@ -391,7 +394,7 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
  #include "protocols/pikko-toplevel-info.h"
  #include "layers.h"
  #include "magnifier.h"
-@@ -239,6 +240,7 @@ protocol_is_privileged(const struct wl_interface *iface)
+@@ -239,6 +240,7 @@
  		"ext_output_image_capture_source_manager_v1",
  		"pikko_toplevel_info_manager_v1",
  		"pikko_input_activity_manager_v1",
@@ -399,7 +402,7 @@ bindings in core/pikko-wl-protocols are typed; the wire format is the same).
  	};
  	for (size_t i = 0; i < ARRAY_SIZE(rejected); i++) {
  		if (!strcmp(iface->name, rejected[i])) {
-@@ -678,6 +680,7 @@ server_init(struct server *server)
+@@ -678,6 +680,7 @@
  	/* Pikko: only clients without a security context can bind it. */
  	pikko_toplevel_info_create(server);
  	pikko_input_activity_create(server);
