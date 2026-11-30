@@ -24,6 +24,7 @@ const BAR: Event = {
     front_detail: "firefox_firefox · Pikko OS",
     clock: "Fri 27 Nov  10:42",
     wifi: { ssid: "Home", strength: 74 },
+    wired: false,
     battery: { percent: 82, charging: false },
   },
 };
@@ -183,6 +184,7 @@ test("outside text stays text", async ({ page }) => {
       front_detail: `org.evil · ${hostile}`,
       clock: "Fri 27 Nov  10:42",
       wifi: { ssid: "<b>Home</b>", strength: 10 },
+      wired: false,
       battery: null,
     },
   });
@@ -199,10 +201,33 @@ test("outside text stays text", async ({ page }) => {
 test("nothing in front shows Desktop and a quiet Wi-Fi", async ({ page }) => {
   await open(page, {
     event: "menu_bar",
-    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, battery: null },
+    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, wired: false, battery: null },
   });
   await expect(page.locator('[data-part="front-app"]')).toHaveText("Desktop");
   await expect(page.getByRole("button", { name: "Wi-Fi: not connected" })).toBeVisible();
+});
+
+test("a cable reads as connected, not as no Wi-Fi", async ({ page }) => {
+  await open(page, {
+    event: "menu_bar",
+    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, wired: true, battery: null },
+  });
+  await expect(page.getByRole("button", { name: "Connected by cable" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Wi-Fi/ })).toHaveCount(0);
+  await clearCalls(page);
+  await page.getByRole("button", { name: "Connected by cable" }).click();
+  expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "control_centre" } }]);
+});
+
+test("the glass reloads when the wallpaper changes", async ({ page }) => {
+  await mount(page, "menubar", [BAR], { query: "?output=HEADLESS-1" });
+  const glass = page.locator(".bar .glass");
+  const url = () => glass.evaluate((el) => (el as HTMLElement).style.backgroundImage);
+  expect(await url()).toContain("../glass/HEADLESS-1/menubar.png");
+  const first = await url();
+  await emit(page, { event: "glass", data: { version: 7 } });
+  await expect.poll(url).toContain("menubar.png?v=7");
+  expect(await url()).not.toBe(first);
 });
 
 test("golden menubar", async ({ page }) => {

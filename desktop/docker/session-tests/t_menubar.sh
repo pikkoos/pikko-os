@@ -10,6 +10,8 @@
 # back to "Assistant off" when agentd goes. Log out goes to logind's
 # TerminateSession for this session only.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
+# A cable reads "Connected by cable", not "Wi-Fi: not connected", and after
+# a wallpaper change the bar's glass is cut again from the new picture.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
@@ -22,8 +24,17 @@ trap rig_down EXIT
 
 TESTAPP="$PWD/desktop/docker/rig/testapp.py"
 
+# Pikko's schema (the wallpaper choice), shared by the shell and the
+# gsettings tool through one keyfile store (the rig has no dconf).
+SCHEMA_DIR="$(mktemp -d /tmp/pikko-schemas.XXXXXX)"
+glib-compile-schemas --strict --targetdir="$SCHEMA_DIR" "$PWD/desktop/session/data/schemas"
+export GSETTINGS_SCHEMA_DIR="$SCHEMA_DIR"
+export GSETTINGS_BACKEND=keyfile
+
 shell_build
 rig_up
+export XDG_CONFIG_HOME="$RIG_RUNTIME/config"
+mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings"
 
 # System services, mocked on the rig's private system bus.
 rig_mock_start upower networkmanager
@@ -220,3 +231,83 @@ rig_wait '[ "$(indicator)" = "Assistant off" ]' 3 ||
   rig_assert_eq "$(indicator)" "Assistant off" "agentd gone: Assistant off within 3 s"
 rig_wait 'shell_names | grep -q "Assistant off"' 10 ||
   rig_assert_eq "$(shell_names | grep -c 'Assistant off' || true)" 1 "the menu bar shows it"
+
+# A cable: NetworkManager's primary connection becomes an ethernet one.
+python3 - <<'PY'
+import uuid
+
+import dbus
+
+bus = dbus.SystemBus()
+NM_PATH = "/org/freedesktop/NetworkManager"
+nm = dbus.Interface(bus.get_object("org.freedesktop.NetworkManager", NM_PATH), "org.freedesktop.DBus.Mock")
+dev = nm.AddEthernetDevice("mock_eth0", "eth0", 100)
+settings = dbus.Interface(
+    bus.get_object("org.freedesktop.NetworkManager", NM_PATH + "/Settings"),
+    "org.freedesktop.NetworkManager.Settings",
+)
+con = settings.AddConnection(dbus.Dictionary({
+    "connection": dbus.Dictionary(
+        {"id": "Wired", "type": "802-3-ethernet", "uuid": str(uuid.uuid4())}, signature="sv"),
+}, signature="sa{sv}"))
+active = nm.AddActiveConnection([dev], con, "/", "Mock_Wired", dbus.UInt32(2))
+nm.SetProperty(NM_PATH, "org.freedesktop.NetworkManager", "PrimaryConnection", dbus.ObjectPath(active))
+PY
+if ! rig_wait 'shell_names | grep -qx "button:Connected by cable"' 10; then
+  shell_names >&2 || true
+  rig_assert_eq "$(shell_names | grep -c '^button:Connected by cable$' || true)" 1 "a cable reads Connected by cable"
+fi
+rig_assert_eq "$(shell_names | grep -c 'Wi-Fi' || true)" 0 "and not as Wi-Fi"
+# No connection at all: only then "not connected".
+python3 - <<'PY'
+import dbus
+
+bus = dbus.SystemBus()
+NM_PATH = "/org/freedesktop/NetworkManager"
+nm = dbus.Interface(bus.get_object("org.freedesktop.NetworkManager", NM_PATH), "org.freedesktop.DBus.Mock")
+nm.SetProperty(NM_PATH, "org.freedesktop.NetworkManager", "PrimaryConnection", dbus.ObjectPath("/"))
+PY
+rig_wait 'shell_names | grep -qx "button:Wi-Fi: not connected"' 10 ||
+  rig_assert_eq "$(shell_names | grep -c '^button:Wi-Fi: not connected$' || true)" 1 "offline reads Wi-Fi: not connected"
+
+# Fresh glass. The bar's glass is an opaque, blurred cut of its screen's
+# wallpaper under a fixed tint, so its colour follows the picture it was
+# cut from. Expected: the slice's middle pixel (the shell's own GlassSlice)
+# under rgba(10, 20, 30, 0.62).
+glass_expect() {
+  python3 - "$SHELL_BUS_NAME" <<'PY'
+import io
+import sys
+
+import dbus
+from PIL import Image
+
+obj = dbus.SessionBus().get_object(sys.argv[1], "/org/pikkoos/ShellTest1")
+png = bytes(dbus.Interface(obj, "org.pikkoos.ShellTest1").GlassSlice("glass/HEADLESS-1/menubar.png"))
+im = Image.open(io.BytesIO(png)).convert("RGB")
+px = im.getpixel((im.width // 2, im.height // 2))
+a = 0.62
+print("#%02X%02X%02X" % tuple(round(c * (1 - a) + t * a) for c, t in zip(px, (10, 20, 30))))
+PY
+}
+near() { # A B: within 8 per channel
+  python3 - "$1" "$2" <<'PY'
+import sys
+a, b = (bytes.fromhex(x.lstrip("#")) for x in sys.argv[1:3])
+sys.exit(0 if max(abs(p - q) for p, q in zip(a, b)) <= 8 else 1)
+PY
+}
+bar_pixel() { rig_shot glass && rig_pixel glass 720 12; }
+before="$(bar_pixel)"
+want="$(glass_expect)"
+near "$before" "$want" || rig_assert_eq "$before" "about $want" "the bar shows the sunrise glass"
+gsettings set org.pikkoos.shell wallpaper night
+want="$(glass_expect)"
+if ! rig_wait 'near "$(bar_pixel)" "$want"' 10; then
+  rig_assert_eq "$(bar_pixel)" "about $want (was $before)" "the bar's glass follows the new wallpaper"
+fi
+if near "$(bar_pixel)" "$before"; then
+  rig_assert_eq "$(bar_pixel)" "not $before" "the glass pixel changed"
+fi
+rig_shot glass-night
+rig_log "night glass screenshot: $RIG_OUT/glass-night.png"

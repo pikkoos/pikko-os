@@ -27,12 +27,15 @@ type Popup = { kind: "menu"; start: "first" | "last" } | { kind: "about"; name: 
 const BAR_HEIGHT = 32;
 const MENU_ID = "pikko-menu";
 
-const EMPTY: BarState = { front_app: null, front_detail: null, clock: "", wifi: null, battery: null };
+const EMPTY: BarState = { front_app: null, front_detail: null, clock: "", wifi: null, wired: false, battery: null };
 
-/** The glass behind the bar: this screen's blurred wallpaper slice. */
-function glassUrl(): string | null {
+/** The glass behind the bar: this screen's blurred wallpaper slice, at the
+ * host's latest `glass` version (a new version is a new picture). */
+function glassUrl(version: number): string | null {
   const output = new URLSearchParams(location.search).get("output");
-  return output && /^[A-Za-z0-9_-]{1,64}$/.test(output) ? `../glass/${output}/menubar.png` : null;
+  if (!output || !/^[A-Za-z0-9_-]{1,64}$/.test(output)) return null;
+  const url = `../glass/${output}/menubar.png`;
+  return version > 0 ? `${url}?v=${version}` : url;
 }
 
 function open(target: ShellTarget): Promise<unknown> {
@@ -43,6 +46,7 @@ function MenuBar() {
   const [bar, setBar] = useState<BarState>(EMPTY);
   const [indicator, setIndicator] = useState<IndicatorView>(INDICATOR_OFF);
   const [popup, setPopup] = useState<Popup | null>(null);
+  const [glassVersion, setGlassVersion] = useState(0);
   const markRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const grown = useRef(false);
@@ -51,6 +55,7 @@ function MenuBar() {
     const offs = [
       on("menu_bar", setBar),
       on("indicator", (d) => setIndicator(d.state)),
+      on("glass", (d) => setGlassVersion(d.version)),
       on("a11y", (d) => {
         document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
         document.documentElement.classList.toggle("high-contrast", d.high_contrast);
@@ -138,9 +143,23 @@ function MenuBar() {
   };
 
   const menuOpen = popup?.kind === "menu";
-  const glass = glassUrl();
+  const glass = glassUrl(glassVersion);
   const front = bar.front_app ?? "Desktop";
   const wifiName = bar.wifi ? `Wi-Fi: ${bar.wifi.ssid || "hidden network"}` : "Wi-Fi: not connected";
+  const network = bar.wired ? (
+    <MenuButton class="wired" aria-label="Connected by cable" onClick={() => void open("control_centre")}>
+      <Icon name="cable" />
+    </MenuButton>
+  ) : (
+    <MenuButton
+      class={bar.wifi ? "wifi" : "wifi off"}
+      aria-label={wifiName}
+      title={bar.wifi?.ssid || undefined}
+      onClick={() => void open("control_centre")}
+    >
+      <WifiIcon strength={bar.wifi ? bar.wifi.strength : null} />
+    </MenuButton>
+  );
 
   return (
     <>
@@ -166,14 +185,7 @@ function MenuBar() {
         </div>
         <div class="side right">
           <Indicator state={indicator} />
-          <MenuButton
-            class={bar.wifi ? "wifi" : "wifi off"}
-            aria-label={wifiName}
-            title={bar.wifi?.ssid || undefined}
-            onClick={() => void open("control_centre")}
-          >
-            <WifiIcon strength={bar.wifi ? bar.wifi.strength : null} />
-          </MenuButton>
+          {network}
           {bar.battery && (
             <span
               class="battery"

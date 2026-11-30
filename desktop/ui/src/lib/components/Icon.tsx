@@ -1,11 +1,13 @@
 // Pikko's line icons (24x24, from the design boards) and the Pikko mark.
 // Decorative only: the control around an icon carries its name.
 
-export type IconName = "control" | "bolt";
+export type IconName = "control" | "bolt" | "cable";
 
 const PATHS: Record<IconName, string> = {
   control: "M4 7h10M18 7h2M4 17h4M12 17h8",
   bolt: "M13 3L5 14h6l-1 7 8-11h-6z",
+  // A plug on its cable.
+  cable: "M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4",
 };
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {

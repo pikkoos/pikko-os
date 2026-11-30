@@ -14,6 +14,7 @@ pikko-ipc = { path = "../../core/pikko-ipc" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+unicode-segmentation = "1"
 uuid = { version = "~1.29", features = ["serde"] }
 
 [dev-dependencies]

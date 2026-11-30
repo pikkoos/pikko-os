@@ -1,9 +1,10 @@
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::menubar::{
     ABOUT_NAME, ClockFormat, FrontTracker, LocalTime, MAX_APP_NAME, MAX_DETAIL, MAX_SSID,
-    ask_placeholder, battery_view, clock_text, front_app, plain_text, wifi_view,
+    ask_placeholder, battery_view, clock_text, front_app, is_wired, plain_text, wifi_view,
 };
 use pikko_shell_core::toplevel::Toplevel;
+use unicode_segmentation::UnicodeSegmentation;
 
 fn win(id: u32, app_id: &str, title: &str, activated: bool) -> Toplevel {
     Toplevel {
@@ -55,7 +56,70 @@ fn plain_text_truncates_with_an_ellipsis() {
     assert_eq!(plain_text("  padded  ", 32), "padded");
     assert_eq!(plain_text("", 8), "");
     // Counted in characters, never cut inside one.
-    assert_eq!(plain_text("வீடுவீடுவீடு", 5), "வீடு…");
+    // Counted in whole characters (grapheme clusters): வீ is one.
+    assert_eq!(plain_text("வீடுவீடுவீடு", 5), "வீடுவீடு…");
+}
+
+/// `out` is `input` itself, or a prefix of it cut between two whole
+/// characters, then "…"; and it is at most `max` characters.
+fn whole(out: &str, input: &str, max: usize) {
+    assert!(out.graphemes(true).count() <= max, "{out:?} is over {max}");
+    if out == input {
+        return;
+    }
+    let kept = out
+        .strip_suffix('…')
+        .unwrap_or_else(|| panic!("{out:?} has no …"));
+    assert!(
+        input.starts_with(kept),
+        "{kept:?} is not a prefix of {input:?}"
+    );
+    assert!(
+        input.grapheme_indices(true).any(|(i, _)| i == kept.len()),
+        "{kept:?} cuts a character of {input:?} in two"
+    );
+}
+
+#[test]
+fn plain_text_never_cuts_a_character_in_two() {
+    // Each வீ is two code points; a cut by code points would split one.
+    let tamil = "வீவீவீவீவீ";
+    assert_eq!(plain_text(tamil, 4), "வீவீவீ…");
+    whole(&plain_text(tamil, 4), tamil, 4);
+    // A family emoji is seven code points joined by ZWJ: one character.
+    let family = "👩‍👩‍👧‍👦";
+    let title = family.repeat(10);
+    assert_eq!(plain_text(&title, 4), family.repeat(3) + "…");
+    for max in 1..12 {
+        whole(&plain_text(&title, max), &title, max);
+    }
+}
+
+#[test]
+fn a_long_tamil_wifi_name_is_cut_between_letters() {
+    let name = "வீட்டு வைஃபை ".repeat(6);
+    let w = wifi_view(name.as_bytes(), 60);
+    whole(&w.ssid, name.trim(), MAX_SSID);
+    assert!(w.ssid.ends_with('…'), "{}", w.ssid);
+}
+
+#[test]
+fn a_zwj_emoji_title_is_cut_between_characters() {
+    // Every offset of the emoji against the cut.
+    for pad in 0..7 {
+        let title = format!("Family{} {}", "!".repeat(pad), "👩‍👩‍👧‍👦".repeat(60));
+        let f = front_app(&win(1, "org.example.Photos", &title, true), &[]).unwrap();
+        let detail = format!("org.example.Photos · {title}");
+        whole(&f.detail, &detail, MAX_DETAIL);
+    }
+}
+
+#[test]
+fn only_an_ethernet_connection_is_wired() {
+    assert!(is_wired("802-3-ethernet"));
+    for other in ["802-11-wireless", "vpn", "bluetooth", "gsm", "", "loopback"] {
+        assert!(!is_wired(other), "{other}");
+    }
 }
 
 // --------------------------------------------------------------- front app

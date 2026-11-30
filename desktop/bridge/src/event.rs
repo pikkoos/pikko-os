@@ -252,11 +252,20 @@ pub enum Event {
     /// the name of the app in front (`None`: the desktop); `front_detail`
     /// its real app id and window title, for hover only. Both are outside
     /// text, made plain and short by the host, and never sent to agentd.
+    /// `wired`: the connection in use is a cable (`wifi` is then `None`);
+    /// with neither, the computer is not connected.
     MenuBar {
         front_app: Option<String>,
         front_detail: Option<String>,
         clock: String,
         wifi: Option<WifiView>,
+        wired: bool,
         battery: Option<BatteryView>,
+    },
+    /// The wallpaper was drawn again: glass slices
+    /// (`pikko://shell/glass/<output>/<region>.png`) are new. `version`
+    /// only grows; surfaces load their slice with `?v=<version>`.
+    Glass {
+        version: u32,
     },
 }

@@ -65,6 +65,7 @@ pub struct MenuBarState {
     apps: Option<Vec<AppEntry>>,
     clock: String,
     wifi: Option<WifiView>,
+    wired: bool,
     battery: Option<BatteryView>,
 }
 
@@ -76,6 +77,7 @@ impl MenuBarState {
             front_detail: self.front_app.as_ref().map(|f| f.detail.clone()),
             clock: self.clock.clone(),
             wifi: self.wifi.clone(),
+            wired: self.wired,
             battery: self.battery,
         }
     }
@@ -117,9 +119,10 @@ impl MenuBarState {
                 self.battery = b;
                 changed
             }
-            Status::Wifi(w) => {
-                let changed = w != self.wifi;
-                self.wifi = w;
+            Status::Network { wifi, wired } => {
+                let changed = wifi != self.wifi || wired != self.wired;
+                self.wifi = wifi;
+                self.wired = wired;
                 changed
             }
         }

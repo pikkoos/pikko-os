@@ -12,7 +12,7 @@ use std::time::Duration;
 use futures_util::{FutureExt, StreamExt};
 use gtk4::glib;
 use pikko_bridge::{BatteryView, WifiView};
-use pikko_shell_core::menubar::{battery_view, wifi_view};
+use pikko_shell_core::menubar::{battery_view, is_wired, wifi_view};
 use zbus::message::Type as MessageType;
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath};
@@ -76,7 +76,11 @@ trait AccessPoint {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Status {
     Battery(Option<BatteryView>),
-    Wifi(Option<WifiView>),
+    /// The connection in use: Wi-Fi (its access point), a cable, or none.
+    Network {
+        wifi: Option<WifiView>,
+        wired: bool,
+    },
 }
 
 /// The system bus, or `None` (logged once) where there is none.
@@ -104,10 +108,40 @@ pub async fn battery(conn: &Connection) -> Option<BatteryView> {
     battery_view(kind, present, percentage, state)
 }
 
-/// The Wi-Fi network in use now (the primary connection's access point);
-/// `None` without NetworkManager, offline, or on a wired connection.
-pub async fn wifi(conn: &Connection) -> Option<WifiView> {
-    let ap = access_point(conn).await?;
+/// The connection in use now: NetworkManager's primary connection, as Wi-Fi
+/// (its access point) or a cable. Neither without NetworkManager or offline.
+pub async fn network(conn: &Connection) -> Status {
+    let none = Status::Network {
+        wifi: None,
+        wired: false,
+    };
+    let Some(active) = primary(conn).await else {
+        return none;
+    };
+    let Ok(kind) = active.kind().await else {
+        return none;
+    };
+    if is_wired(&kind) {
+        return Status::Network {
+            wifi: None,
+            wired: true,
+        };
+    }
+    if kind != WIRELESS {
+        return none;
+    }
+    Status::Network {
+        wifi: wifi(conn, &active).await,
+        wired: false,
+    }
+}
+
+/// The access point of a Wi-Fi connection.
+async fn wifi(conn: &Connection, active: &ActiveConnectionProxy<'_>) -> Option<WifiView> {
+    let ap = active.specific_object().await.ok()?;
+    if ap.as_str() == "/" {
+        return None;
+    }
     let ap = AccessPointProxy::builder(conn)
         .path(ap)
         .cache_properties(CacheProperties::No)
@@ -119,8 +153,8 @@ pub async fn wifi(conn: &Connection) -> Option<WifiView> {
     Some(wifi_view(&ssid, strength))
 }
 
-/// The access point of the primary connection, when that is Wi-Fi.
-async fn access_point(conn: &Connection) -> Option<OwnedObjectPath> {
+/// NetworkManager's primary connection, if there is one.
+async fn primary(conn: &Connection) -> Option<ActiveConnectionProxy<'static>> {
     let nm = NetworkManagerProxy::builder(conn)
         .cache_properties(CacheProperties::No)
         .build()
@@ -130,17 +164,12 @@ async fn access_point(conn: &Connection) -> Option<OwnedObjectPath> {
     if primary.as_str() == "/" {
         return None;
     }
-    let active = ActiveConnectionProxy::builder(conn)
+    ActiveConnectionProxy::builder(conn)
         .path(primary)
         .cache_properties(CacheProperties::No)
         .build()
         .await
-        .ok()?;
-    if active.kind().await.ok()? != WIRELESS {
-        return None;
-    }
-    let ap = active.specific_object().await.ok()?;
-    (ap.as_str() != "/").then_some(ap)
+        .ok()
 }
 
 /// Signals that mean `service` may have changed what it shows: any of its
@@ -178,11 +207,10 @@ pub async fn watch(send: impl Fn(Status) -> bool) {
         eprintln!(
             "pikko-shell: can't follow UPower or NetworkManager; battery and Wi-Fi may go stale"
         );
-        let _ =
-            send(Status::Battery(battery(&conn).await)) && send(Status::Wifi(wifi(&conn).await));
+        let _ = send(Status::Battery(battery(&conn).await)) && send(network(&conn).await);
         return;
     };
-    if !send(Status::Battery(battery(&conn).await)) || !send(Status::Wifi(wifi(&conn).await)) {
+    if !send(Status::Battery(battery(&conn).await)) || !send(network(&conn).await) {
         return;
     }
     enum Which {
@@ -205,7 +233,7 @@ pub async fn watch(send: impl Fn(Status) -> bool) {
         if up && !send(Status::Battery(battery(&conn).await)) {
             return;
         }
-        if nm && !send(Status::Wifi(wifi(&conn).await)) {
+        if nm && !send(network(&conn).await) {
             return;
         }
     }

@@ -785,6 +785,7 @@ fn menu_bar_event_has_the_documented_shape() {
             ssid: "Home".into(),
             strength: 74,
         }),
+        wired: false,
         battery: Some(BatteryView {
             percent: 82,
             charging: false,
@@ -795,7 +796,7 @@ fn menu_bar_event_has_the_documented_shape() {
         serde_json::json!({"event":"menu_bar","data":{
             "front_app":"Firefox","front_detail":"org.mozilla.firefox · Pikko OS",
             "clock":"Fri 27 Nov  10:42",
-            "wifi":{"ssid":"Home","strength":74},
+            "wifi":{"ssid":"Home","strength":74},"wired":false,
             "battery":{"percent":82,"charging":false}}})
     );
     let bare = Event::MenuBar {
@@ -803,13 +804,19 @@ fn menu_bar_event_has_the_documented_shape() {
         front_detail: None,
         clock: "Fri 27 Nov  10:42".into(),
         wifi: None,
+        wired: true,
         battery: None,
     };
     assert_eq!(
         serde_json::to_value(&bare).unwrap(),
         serde_json::json!({"event":"menu_bar","data":{
             "front_app":null,"front_detail":null,"clock":"Fri 27 Nov  10:42",
-            "wifi":null,"battery":null}})
+            "wifi":null,"wired":true,"battery":null}})
+    );
+    // The wallpaper changed: glass slices are new (the number only grows).
+    assert_eq!(
+        serde_json::to_value(Event::Glass { version: 3 }).unwrap(),
+        serde_json::json!({"event":"glass","data":{"version":3}})
     );
 }
 

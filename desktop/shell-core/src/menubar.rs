@@ -7,13 +7,14 @@
 //! them as text nodes only. None of them is ever sent to agentd.
 
 use pikko_bridge::{BatteryView, WifiView};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::appmatch::{AppEntry, match_app};
 use crate::toplevel::{Toplevel, ToplevelId};
 
 /// What About says this is (the version comes with it).
 pub const ABOUT_NAME: &str = "Pikko OS preview on Ubuntu 26.04 LTS";
-/// The longest front-app name shown, in characters.
+/// The longest front-app name shown, in characters (grapheme clusters).
 pub const MAX_APP_NAME: usize = 40;
 /// The longest hover detail (app id and title), in characters.
 pub const MAX_DETAIL: usize = 120;
@@ -23,17 +24,22 @@ pub const MAX_SSID: usize = 32;
 /// `s` as plain text of at most `max_chars` characters: control characters
 /// and the bidi embedding, override and isolate controls removed (so a
 /// title can't make "gpj.exe" read as "exe.jpg"), surrounding white space
-/// trimmed, and cut with "…" when too long.
+/// trimmed, and cut with "…" when too long. Characters are what a reader
+/// sees as one (extended grapheme clusters): a cut never splits a Tamil
+/// syllable from its vowel sign, nor an emoji sequence joined by ZWJ.
 pub fn plain_text(s: &str, max_chars: usize) -> String {
     let clean: String = s
         .chars()
         .filter(|c| !c.is_control() && !is_bidi_control(*c))
         .collect();
     let clean = clean.trim();
-    if clean.chars().count() <= max_chars {
+    if clean.graphemes(true).count() <= max_chars {
         return clean.to_owned();
     }
-    let mut out: String = clean.chars().take(max_chars.saturating_sub(1)).collect();
+    let mut out: String = clean
+        .graphemes(true)
+        .take(max_chars.saturating_sub(1))
+        .collect();
     out.truncate(out.trim_end().len());
     out.push('…');
     out
@@ -208,4 +214,13 @@ pub fn battery_view(kind: u32, present: bool, percentage: f64, state: u32) -> Op
         percent,
         charging: state == UPOWER_CHARGING,
     })
+}
+
+/// NetworkManager's connection type for a cable.
+const NM_ETHERNET: &str = "802-3-ethernet";
+
+/// Whether a NetworkManager connection type (`Connection.Active.Type`) is a
+/// cable: the menu bar then says "Connected by cable", not Wi-Fi.
+pub fn is_wired(conn_type: &str) -> bool {
+    conn_type == NM_ETHERNET
 }

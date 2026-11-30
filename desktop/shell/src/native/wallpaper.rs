@@ -99,6 +99,8 @@ pub struct WallpaperSurface(Rc<Inner>);
 thread_local! {
     static SURFACES: RefCell<Vec<Weak<Inner>>> = const { RefCell::new(Vec::new()) };
     static DOCK_HEIGHT: std::cell::Cell<u32> = const { std::cell::Cell::new(DEFAULT_DOCK_HEIGHT) };
+    /// Called after any screen's wallpaper is drawn again (new slices).
+    static ON_DRAWN: RefCell<Vec<Rc<dyn Fn()>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The wallpapers of every screen.
@@ -168,6 +170,12 @@ impl Wallpapers {
             v.push(Rc::downgrade(&inner));
         });
         surface
+    }
+
+    /// Calls `f` (on the main loop, soon after) whenever a wallpaper has been
+    /// drawn again, so surfaces showing its glass can load the new slices.
+    pub fn connect_drawn(f: impl Fn() + 'static) {
+        ON_DRAWN.with_borrow_mut(|v| v.push(Rc::new(f)));
     }
 
     /// Tells the glass slices how tall the dock is (logical pixels). The
@@ -271,6 +279,12 @@ impl Inner {
             pixels,
             stride,
             slices: HashMap::new(),
+        });
+        // Outside this call: listeners may touch other surfaces.
+        glib::idle_add_local_once(|| {
+            for f in ON_DRAWN.with_borrow(Clone::clone) {
+                f();
+            }
         });
     }
 }

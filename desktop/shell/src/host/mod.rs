@@ -60,6 +60,9 @@ pub struct Host {
     /// "Ask to change". It stays in the shell; agentd never sees it.
     ask_placeholder: RefCell<String>,
     clock_settings: RefCell<Option<gio::Settings>>,
+    /// Grows each time a wallpaper is drawn again: surfaces reload their
+    /// glass slice with `?v=<it>`.
+    glass_version: Cell<u32>,
     /// Kept: its `changed` signal stops when the last reference goes.
     app_monitor: RefCell<Option<gio::AppInfoMonitor>>,
 }
@@ -89,6 +92,7 @@ impl Host {
             ask_placeholder: RefCell::new(ask_placeholder(None)),
             clock_settings: RefCell::new(None),
             app_monitor: RefCell::new(None),
+            glass_version: Cell::new(0),
         }))
     }
 
@@ -265,6 +269,17 @@ impl Host {
             .await;
         });
 
+        // A wallpaper drawn again (a new choice, size or scale): the bars'
+        // glass is cut again, so they load it again.
+        let host = Rc::downgrade(self);
+        Wallpapers::connect_drawn(move || {
+            if let Some(host) = host.upgrade() {
+                let version = host.glass_version.get().wrapping_add(1);
+                host.glass_version.set(version);
+                host.emit_to(Surface::MenuBar, &Event::Glass { version });
+            }
+        });
+
         let host = Rc::downgrade(self);
         let apps = gio::AppInfoMonitor::get();
         apps.connect_changed(move |_| {
@@ -332,10 +347,14 @@ impl Host {
         let indicator = Event::Indicator {
             state: self.indicator.get().view(),
         };
+        let glass = Event::Glass {
+            version: self.glass_version.get(),
+        };
         for o in self.open.borrow().iter().filter(|o| &o.window == window) {
             if let Some(v) = &o.view {
                 view::emit(v, &ev);
                 view::emit(v, &indicator);
+                view::emit(v, &glass);
             }
         }
     }
