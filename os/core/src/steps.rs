@@ -36,13 +36,24 @@ pub fn diverted_sessions() -> Vec<&'static str> {
         .collect()
 }
 
+/// The steps of the image profile (no facts needed: the image is built from
+/// known packages). Used by `pikko-image-steps`.
+pub fn plan_image() -> Vec<Step> {
+    vec![
+        Step::UnitEnable {
+            unit: "greetd.service".into(),
+        },
+        Step::BootTheme,
+    ]
+}
+
 /// The steps for a profile, in order. `SnapshotTaken` is added by the runner.
 pub fn plan(profile: Profile, f: &SystemFacts) -> Vec<Step> {
     let greetd = Step::UnitEnable {
         unit: "greetd.service".into(),
     };
     match profile {
-        Profile::Image => vec![greetd, Step::BootTheme],
+        Profile::Image => plan_image(),
         Profile::Converted => {
             let mut v = Vec::new();
             if matches!(f.display_manager.as_deref(), Some("gdm3" | "gdm")) {
