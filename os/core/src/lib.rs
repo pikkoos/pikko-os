@@ -5,6 +5,7 @@ pub mod executor;
 pub mod journal;
 pub mod power;
 pub mod preflight;
+pub mod removal;
 pub mod steps;
 pub mod tools;
 
@@ -18,6 +19,9 @@ pub use power::{PowerFacts, on_power, power_facts_from, power_ok};
 pub use preflight::{
     NEED_FREE_MB, OTHER_DESKTOPS, OTHER_DISPLAY_MANAGERS, Refusal, SystemFacts, facts_from_root,
     preflight,
+};
+pub use removal::{
+    RemovalOffer, UNDO_AFTER_REMOVAL, mark_removed, removal_argv, removal_offer, removal_packages,
 };
 pub use steps::{Direction, Step, argv, diverted_sessions, plan, plan_image};
 pub use tools::{Recorder, Runner, SystemRunner, Target, TargetError};

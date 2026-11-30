@@ -7,8 +7,14 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# t_table*.sh and t_removal.sh need a Docker host (they build and run the
+# pikko-ubuntu-desktop image), so they are not part of the default set here; run them
+# directly: bash os/docker/convert-tests/t_table.sh
 if [ "$#" -eq 0 ]; then
-  set -- "$HERE"/t_*.sh
+  set --
+  for t in "$HERE"/t_*.sh; do
+    case "$(basename "$t")" in t_table*.sh | t_removal.sh) ;; *) set -- "$@" "$t" ;; esac
+  done
 fi
 for t in "$@"; do
   case "$t" in

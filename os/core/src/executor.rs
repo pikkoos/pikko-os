@@ -25,6 +25,8 @@ pub enum ConvertError {
         words: String,
     },
     Journal(io::Error),
+    /// Undo is not possible any more (the old desktop was removed).
+    Refused(String),
 }
 
 impl std::fmt::Display for ConvertError {
@@ -32,6 +34,7 @@ impl std::fmt::Display for ConvertError {
         match self {
             ConvertError::Step { words, .. } => write!(f, "{words}"),
             ConvertError::Journal(e) => write!(f, "the conversion record could not be used: {e}"),
+            ConvertError::Refused(words) => write!(f, "{words}"),
         }
     }
 }
@@ -144,6 +147,11 @@ impl Executor<'_> {
         };
         if journal.state == JournalState::Undone {
             return Ok(());
+        }
+        if journal.state == JournalState::GnomeRemoved {
+            return Err(ConvertError::Refused(
+                crate::removal::UNDO_AFTER_REMOVAL.into(),
+            ));
         }
         let steps: Vec<Step> = journal.steps.iter().map(|e| e.step.clone()).collect();
         self.with_binds(&steps, || self.undo_inner(&mut journal))

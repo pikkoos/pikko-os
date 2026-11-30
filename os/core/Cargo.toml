@@ -18,3 +18,6 @@ fault-injection = []
 [[example]]
 name = "convert-crash-harness"
 required-features = ["fault-injection"]
+
+[[example]]
+name = "convert-table-harness"
