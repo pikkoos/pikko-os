@@ -4,3 +4,5 @@
 0003-pikko-input-activity.patch
 0004-test-hooks.patch
 0006-release-virtual-input-on-destroy.patch
+0007-pikko-shell-control.patch
+0008-window-placement-memory.patch
