@@ -6,7 +6,7 @@
 FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ubuntu-desktop-minimal systemd greetd \
+ && apt-get install -y --no-install-recommends ubuntu-desktop-minimal gnome-keyring systemd greetd \
       dpkg-dev util-linux ca-certificates findutils coreutils \
  && rm -rf /var/lib/apt/lists/*
 COPY stubs/build-stubs.sh /opt/stubs/build-stubs.sh
