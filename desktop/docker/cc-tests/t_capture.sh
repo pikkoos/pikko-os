@@ -164,21 +164,24 @@ rig_assert_eq "$(jq -r '.value.detail' "$TMP/unplug.out")" "That screen isn't th
 # ---- phase E (R26): a fresh rig with two outputs; HEADLESS-1 goes, the second stays where it was
 cp "$RIG_OUT/labwc.log" "$TMP/labwc-first.log"
 echo "first rig labwc alive before rig_down: $(kill -0 "$RIG_LABWC_PID" 2>/dev/null && echo yes || echo NO)"
-# A freshly started labwc 0.9.3 rig sometimes segfaults within a second of coming up
-# (seen here with no capture involved), so the restart is tried up to three times.
-fresh_rig() {
+# labwc 0.9.3 (the test build) segfaults on a good share of `rig_output_remove HEADLESS-1`
+# runs, with no client of ours connected (desktop/docker/rig/selftest.sh already
+# tolerates it with `|| true`). Each try is a fresh two-output rig; the layout is read
+# from the first try where the compositor survives the unplug.
+unplug_first_on_fresh_rig() {
   rig_down
   rig_up --trusted --outputs 2 --labwc-config "$TMP/cfg" || return 1
   export XDG_SESSION_TYPE=wayland HOME="$TMP/home"
+  [ "$(wlr-randr --json | jq -r '[.[] | select(.name == "HEADLESS-2") | .position.x] | first')" = 1440 ] || return 1
+  rig_output_remove HEADLESS-1 || return 1
   sleep 1
-  [ "$(wlr-randr --json | jq -r '[.[] | select(.name == "HEADLESS-2") | .position.x] | first')" = 1440 ]
+  [ "$(wlr-randr --json | jq -r 'length')" = 1 ]
 }
-for try in 1 2 3; do
-  fresh_rig && break
-  echo "the compositor did not come up cleanly (try $try of 3)" >&2
-  [ "$try" -lt 3 ] || { echo "no usable rig for the layout check" >&2; exit 1; }
+for try in 1 2 3 4 5 6; do
+  unplug_first_on_fresh_rig && break
+  echo "the compositor did not survive unplugging HEADLESS-1 (try $try of 6)" >&2
+  [ "$try" -lt 6 ] || { echo "labwc kept crashing when HEADLESS-1 was unplugged" >&2; exit 1; }
 done
-rig_output_remove HEADLESS-1
 POS="$(wlr-randr --json | jq -c '[.[] | select(.enabled) | {name, x: .position.x}]')"
 echo "outputs now: $POS"
 EXPECT_X="$(echo "$POS" | jq -r '.[0].x')"
