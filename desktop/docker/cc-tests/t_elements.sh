@@ -157,7 +157,7 @@ rig_assert_eq "$(printf '%s' "$KP" | jq -r '.[0].frame | "\(.x) \(.y) \(.width) 
 echo '{"locked":true}' >"$TMP/guard.json"
 ask '{"op":"elements"}'
 rig_assert_eq "$(printf '%s' "$ANSWER" | jq -r .kind)" error "a locked screen is refused"
-rig_assert_eq "$(printf '%s' "$ANSWER" | jq -r '.value.Failed // .value')" "Your screen is locked, so I stopped." "in plain words"
+rig_assert_eq "$(printf '%s' "$ANSWER" | jq -r '.value.detail')" "Your screen is locked, so I stopped." "in plain words"
 echo '{}' >"$TMP/guard.json"
 
 # ---- window_moved_between_reads_is_read_at_the_new_place

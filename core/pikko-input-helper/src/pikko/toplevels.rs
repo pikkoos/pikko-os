@@ -1,10 +1,14 @@
-//! One-shot read of the compositor's window list over the trusted socket
-//! (`pikko_toplevel_info_v1`). `--selftest` uses it; Task 19 builds the live,
-//! subscribed list on the same protocol.
+//! The compositor's window list over the trusted socket
+//! (`pikko_toplevel_info_v1`): a one-shot `snapshot` (`--selftest` uses it)
+//! and `start_toplevels`, a subscribed list a thread keeps current from the
+//! compositor's events.
 
 use std::collections::HashMap;
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use pikko_agent::computer::Rect;
 use pikko_wl_protocols::toplevel_info::client::pikko_toplevel_info_manager_v1::{self, PikkoToplevelInfoManagerV1};
@@ -13,12 +17,17 @@ use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_registry;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
 
+use pikko_agent::computer::HelperError;
+
+use super::capture::WindowSource;
 use super::windows::CompWindow;
 
 #[derive(Default)]
 struct Pending {
+    /// The window as the events so far describe it (maybe mid-batch).
     win: Option<CompWindow>,
-    done: bool,
+    /// The window as of the last `done`: a whole batch, never a half one.
+    published: Option<CompWindow>,
 }
 
 #[derive(Default)]
@@ -64,7 +73,7 @@ impl Dispatch<PikkoToplevelInfoV1, ()> for State {
             E::Pid { pid } => w.pid = i32::try_from(pid).unwrap_or(0),
             E::Stacking { stacking } => w.stacking = stacking,
             E::State { state: s } => w.state = s,
-            E::Done => p.done = true,
+            E::Done => p.published = p.win.clone(),
             E::Closed => {
                 state.wins.remove(&key);
                 obj.destroy();
@@ -74,9 +83,26 @@ impl Dispatch<PikkoToplevelInfoV1, ()> for State {
     }
 }
 
-/// Every mapped window now, topmost first, or why the list couldn't be read.
-pub fn snapshot(display: &Path) -> Result<Vec<CompWindow>, String> {
+/// The windows of every batch the compositor has finished, topmost first.
+fn published(state: &State) -> Vec<CompWindow> {
+    let mut out: Vec<CompWindow> = state.wins.values().filter_map(|p| p.published.clone()).collect();
+    out.sort_by_key(|w| w.stacking);
+    out
+}
+
+/// A subscribed connection with the first list read.
+struct Link {
+    /// A second handle on the socket, to close it from outside.
+    keep: UnixStream,
+    conn: Connection,
+    queue: wayland_client::EventQueue<State>,
+    manager: PikkoToplevelInfoManagerV1,
+    state: State,
+}
+
+fn connect(display: &Path) -> Result<Link, String> {
     let stream = UnixStream::connect(display).map_err(|e| format!("can't connect to the trusted display: {e}"))?;
+    let keep = stream.try_clone().map_err(|e| format!("can't connect to the trusted display: {e}"))?;
     let conn = Connection::from_socket(stream).map_err(|e| format!("wayland: {e}"))?;
     let (globals, mut queue) = registry_queue_init::<State>(&conn).map_err(|e| format!("wayland registry: {e}"))?;
     let qh = queue.handle();
@@ -89,9 +115,88 @@ pub fn snapshot(display: &Path) -> Result<Vec<CompWindow>, String> {
     for _ in 0..3 {
         queue.roundtrip(&mut state).map_err(|e| format!("wayland: {e}"))?;
     }
-    let mut out: Vec<CompWindow> = state.wins.into_values().filter(|p| p.done).filter_map(|p| p.win).collect();
-    out.sort_by_key(|w| w.stacking);
-    manager.destroy();
-    let _ = conn.flush();
+    Ok(Link { keep, conn, queue, manager, state })
+}
+
+/// Every mapped window now, topmost first, or why the list couldn't be read.
+pub fn snapshot(display: &Path) -> Result<Vec<CompWindow>, String> {
+    let link = connect(display)?;
+    let out = published(&link.state);
+    link.manager.destroy();
+    let _ = link.conn.flush();
     Ok(out)
+}
+
+/// The window list, kept current by a thread that reads the compositor's
+/// events. Dropping it closes the connection and ends the thread.
+pub struct ToplevelFeed {
+    shared: Arc<Mutex<Vec<CompWindow>>>,
+    alive: Arc<AtomicBool>,
+    stream: UnixStream,
+}
+
+impl ToplevelFeed {
+    /// Every mapped window as of the compositor's last finished batch,
+    /// topmost first.
+    pub fn windows(&self) -> Result<Vec<CompWindow>, String> {
+        if !self.alive() {
+            return Err("the window list connection ended".into());
+        }
+        Ok(self.shared.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+
+    /// False once the connection to the compositor has ended.
+    pub fn alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for ToplevelFeed {
+    fn drop(&mut self) {
+        // Wakes the thread out of its read; it sees the end and stops.
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+/// Subscribes to the compositor's window list and keeps a `Vec<CompWindow>`
+/// current from the events (a move, a new title, a close all arrive as a
+/// fresh batch). The first list is complete when this returns.
+pub fn start_toplevels(display: &Path) -> Result<ToplevelFeed, HelperError> {
+    let Link { keep: stream, conn, mut queue, manager, mut state } = connect(display).map_err(HelperError::Failed)?;
+    let shared = Arc::new(Mutex::new(published(&state)));
+    let alive = Arc::new(AtomicBool::new(true));
+    let (thread_shared, thread_alive) = (shared.clone(), alive.clone());
+    std::thread::Builder::new()
+        .name("pikko-toplevels".into())
+        .spawn(move || {
+            let _hold = (conn, manager);
+            while queue.blocking_dispatch(&mut state).is_ok() {
+                *thread_shared.lock().unwrap_or_else(|e| e.into_inner()) = published(&state);
+            }
+            thread_alive.store(false, Ordering::SeqCst);
+        })
+        .map_err(|e| HelperError::Failed(format!("I couldn't start the window list: {e}")))?;
+    Ok(ToplevelFeed { shared, alive, stream })
+}
+
+/// The live window list, started on first use and again if it ended.
+pub struct LiveSource {
+    display: PathBuf,
+    feed: Mutex<Option<ToplevelFeed>>,
+}
+
+impl LiveSource {
+    pub fn new(display: PathBuf) -> Self {
+        Self { display, feed: Mutex::new(None) }
+    }
+}
+
+impl WindowSource for LiveSource {
+    fn windows(&self) -> Result<Vec<CompWindow>, String> {
+        let mut slot = self.feed.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_none_or(|f| !f.alive()) {
+            *slot = Some(start_toplevels(&self.display).map_err(|e| e.to_string())?);
+        }
+        slot.as_ref().map_or_else(|| Err("no window list".into()), ToplevelFeed::windows)
+    }
 }

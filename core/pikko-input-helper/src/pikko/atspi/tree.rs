@@ -72,6 +72,31 @@ impl<R: AtspiRead> AtspiTree<R> {
         &mut self.reader
     }
 
+    /// The tree path of the first node under `roots` that has keyboard focus,
+    /// numbered as `read_app` numbers it (the root's index among `roots`, then
+    /// child indexes), looking at no more than `cap` nodes.
+    pub fn focused_path(&mut self, roots: &[NodeRef], cap: usize) -> Option<Vec<usize>> {
+        let mut stack: Vec<(NodeRef, Vec<usize>)> =
+            roots.iter().enumerate().rev().map(|(i, r)| (r.clone(), vec![i])).collect();
+        let mut looked_at = 0usize;
+        while let Some((n, path)) = stack.pop() {
+            looked_at += 1;
+            if looked_at > cap {
+                return None;
+            }
+            let Some(raw) = self.fetch(&n) else { continue };
+            if raw.states.iter().any(|s| s == "focused") {
+                return Some(path);
+            }
+            for (i, k) in raw.children.iter().enumerate().rev() {
+                let mut p = path.clone();
+                p.push(i);
+                stack.push((k.clone(), p));
+            }
+        }
+        None
+    }
+
     fn fetch(&mut self, n: &NodeRef) -> Option<Raw> {
         if let Some(known) = self.raws.get(n) {
             return known.clone();

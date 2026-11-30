@@ -6,10 +6,15 @@ use pikko_agent::computer::{
     BarState, Capture, ComputerAction, Element, HelperError, HelperEvent, InputHelper, Point, Rect,
 };
 
+use super::a11y_switch::{A11ySwitch, ZbusA11yStatus};
+use super::atspi::{AtspiTree, ZbusAtspi};
 use super::breakflag::BreakFlag;
-use super::capture::{SnapshotSource, WindowSource};
+use super::capture::WindowSource;
 use super::config::PikkoConfig;
+use super::elements::{self, NoShellGuard, Seen, ShellGuard};
 use super::layout::RgbaFrame;
+use super::toplevels::LiveSource;
+use super::windows::proc_scope_app_id;
 use super::wl::WlHandle;
 
 const NOT_WIRED: &str = "Not wired yet.";
@@ -22,10 +27,11 @@ pub struct PikkoHelper {
     pub(super) config: PikkoConfig,
     #[allow(dead_code)] // tripped by the pause latch (Task 22), read by Tasks 29 and 30
     break_flag: BreakFlag,
-    /// A JSON `GuardState` standing in for the shell, re-read on every call.
-    #[cfg(feature = "test-hooks")]
-    #[allow(dead_code)] // read from Task 22
-    fake_guard: Option<std::path::PathBuf>,
+    /// The shell's guard (R5). Until the D-Bus client exists (Task 22) there
+    /// is none, so every read is refused; `--fake-guard` stands one in.
+    guard: Arc<dyn ShellGuard>,
+    /// The AT-SPI reader, connected on first use.
+    atspi: Arc<std::sync::Mutex<Option<AtspiTree<ZbusAtspi>>>>,
     /// Wait between choosing the output and requesting the copy.
     #[cfg(feature = "test-hooks")]
     pub(super) delay_before_copy: Option<std::time::Duration>,
@@ -34,21 +40,21 @@ pub struct PikkoHelper {
     /// The latest screen picture, in memory only and overwritten by the next.
     #[allow(dead_code)] // read by the look pipeline (Tasks 20 and 23)
     pub(super) latest: tokio::sync::Mutex<Option<RgbaFrame>>,
-    /// The window list `capture` follows (Task 19 swaps in the live one).
+    /// The live window list `capture` and `elements` follow.
     pub(super) windows: Arc<dyn WindowSource>,
 }
 
 impl PikkoHelper {
     pub fn new(config: PikkoConfig) -> Self {
-        let windows: Arc<dyn WindowSource> = Arc::new(SnapshotSource(config.display.clone()));
+        let windows: Arc<dyn WindowSource> = Arc::new(LiveSource::new(config.display.clone()));
         Self {
             config,
             wl: tokio::sync::Mutex::new(None),
             latest: tokio::sync::Mutex::new(None),
             windows,
             break_flag: BreakFlag::new(),
-            #[cfg(feature = "test-hooks")]
-            fake_guard: None,
+            guard: Arc::new(NoShellGuard),
+            atspi: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(feature = "test-hooks")]
             delay_before_copy: std::env::var("PIKKO_HELPER_DELAY_BEFORE_COPY_MS")
                 .ok()
@@ -59,8 +65,37 @@ impl PikkoHelper {
 
     #[cfg(feature = "test-hooks")]
     pub fn with_fake_guard(mut self, file: std::path::PathBuf) -> Self {
-        self.fake_guard = Some(file);
+        self.guard = Arc::new(elements::FileGuard(file));
         self
+    }
+
+    /// Uses `guard` to reach the shell.
+    #[allow(dead_code)] // the D-Bus client sets it (Task 22)
+    pub fn with_guard(mut self, guard: Arc<dyn ShellGuard>) -> Self {
+        self.guard = guard;
+        self
+    }
+
+    /// Reads the windows and the accessibility tree once, on a blocking
+    /// thread. The accessibility switch is on for the length of the read and
+    /// put back after (R16).
+    async fn read_seen(&self, screens: Vec<Rect>, want_focus: bool) -> Result<Seen, HelperError> {
+        let windows = self.windows.clone();
+        let atspi = self.atspi.clone();
+        let never_show = self.config.never_show.clone();
+        tokio::task::spawn_blocking(move || {
+            let list = windows.windows().map_err(|_| HelperError::Failed("I can't list the windows right now.".into()))?;
+            let status = ZbusA11yStatus::connect();
+            let _switch = status.as_ref().ok().map(|s| A11ySwitch::on(s));
+            let mut slot = atspi.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                // A bus that can't be reached reads nothing: every window is hidden whole.
+                *slot = ZbusAtspi::connect().ok().map(|r| AtspiTree::new(r, Vec::new()));
+            }
+            Ok(elements::collect(slot.as_mut(), &list, &never_show, &screens, &proc_scope_app_id, want_focus))
+        })
+        .await
+        .map_err(|_| HelperError::Failed("I couldn't read the screen.".into()))?
     }
 
     pub fn config(&self) -> &PikkoConfig {
@@ -88,13 +123,29 @@ impl InputHelper for PikkoHelper {
         self.capture_now(window).await
     }
     async fn elements(&self) -> Result<Vec<Element>, HelperError> {
-        not_wired()
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        // The shell is asked first (R5), before anything is read.
+        let state = elements::check(&*self.guard).await?;
+        let screens = self.screens_now().await?;
+        elements::elements_after_guard(&state, &screens, &self.config.never_show, self.read_seen(screens.clone(), false)).await
     }
-    async fn element_at(&self, _p: Point) -> Result<Option<Element>, HelperError> {
-        not_wired()
+    async fn element_at(&self, p: Point) -> Result<Option<Element>, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        let state = elements::check(&*self.guard).await?;
+        let screens = self.screens_now().await?;
+        elements::element_at_after_guard(&state, &screens, p, self.read_seen(screens.clone(), false)).await
     }
     async fn focused(&self) -> Result<Option<Element>, HelperError> {
-        not_wired()
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        let state = elements::check(&*self.guard).await?;
+        let screens = self.screens_now().await?;
+        elements::focused_after_guard(&state, &screens, self.read_seen(screens.clone(), true)).await
     }
     async fn perform(&self, _a: &ComputerAction) -> Result<(), HelperError> {
         not_wired()

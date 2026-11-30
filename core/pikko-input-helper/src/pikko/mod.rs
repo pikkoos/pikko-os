@@ -1,9 +1,11 @@
 //! The Pikko backend of the input helper: Wayland to `pikko-labwc`, AT-SPI
-//! and the shell. `screens` and `capture` are wired (Task 18); the other
-//! methods answer "Not wired yet." until their own tasks (19, 22, 29, 30).
+//! and the shell. `screens`, `capture` (Task 18) and `elements`, `element_at`
+//! and `focused` (Task 19) are wired; the other methods answer "Not wired
+//! yet." until their own tasks (22, 29, 30).
 
 pub mod breakflag;
 pub mod config;
+pub mod elements;
 
 #[cfg(target_os = "linux")]
 mod capture;
