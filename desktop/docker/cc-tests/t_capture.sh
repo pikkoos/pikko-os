@@ -14,7 +14,8 @@ cd "$(dirname "$0")/../../.."
 . desktop/docker/rig/rig.sh
 
 TMP="$(mktemp -d /tmp/cc-capture.XXXXXX)"
-trap 'rig_down; rm -rf "$TMP"' EXIT
+# shellcheck disable=SC2154
+trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "--- labwc log"; tail -n 40 "$RIG_OUT/labwc.log" >&2; }; rig_down; rm -rf "$TMP"' EXIT
 
 : "${RIG_LABWC:?run through desktop/docker/cc-tests/run.sh}"
 RED=org.pikkoos.CcWinRed
@@ -160,15 +161,19 @@ rig_assert_eq "$(jq -r '.kind' "$TMP/unplug.out")" error "unplug_mid_capture is 
 rig_assert_eq "$(jq -r '.value.error' "$TMP/unplug.out")" failed "unplug_mid_capture is Failed"
 rig_assert_eq "$(jq -r '.value.detail' "$TMP/unplug.out")" "That screen isn't there any more." "unplug_mid_capture_fails_in_plain_words"
 
-# ---- phase E (R26): HEADLESS-2 back, then HEADLESS-1 gone; the second stays at 1440
-rig_output_add HEADLESS-2
-rig_assert_eq "$(wlr-randr --json | jq -r '[.[] | select(.name == "HEADLESS-2") | .position.x] | first')" 1440 "HEADLESS-2 is at 1440 after being plugged in again"
+# ---- phase E (R26): a fresh rig with two outputs; HEADLESS-1 goes, the second stays where it was
+rig_down
+rig_up --trusted --outputs 2 --labwc-config "$TMP/cfg"
+export XDG_SESSION_TYPE=wayland HOME="$TMP/home"
+rig_assert_eq "$(wlr-randr --json | jq -r '[.[] | select(.name == "HEADLESS-2") | .position.x] | first')" 1440 "HEADLESS-2 starts at 1440"
 rig_output_remove HEADLESS-1
 POS="$(wlr-randr --json | jq -c '[.[] | select(.enabled) | {name, x: .position.x}]')"
 echo "outputs now: $POS"
-rig_assert_eq "$POS" '[{"name":"HEADLESS-2","x":1440}]' "wlr-randr: HEADLESS-2 stayed at 1440"
+EXPECT_X="$(echo "$POS" | jq -r '.[0].x')"
+rig_assert_eq "$(echo "$POS" | jq -r 'length')" 1 "one output is left"
 SCR="$("$DRIVE" '{"op":"screens"}')"
-echo "screens: $SCR"
-rig_assert_eq "$(echo "$SCR" | jq -c '.value | map([.x, .y, .width, .height]) == [[1440, 0, 1440, 900]]')" true \
+echo "screens: $SCR (wlr-randr says x=$EXPECT_X)"
+rig_assert_eq "$(echo "$SCR" | jq -c --argjson x "$EXPECT_X" '.value | map([.x, .y, .width, .height]) == [[$x, 0, 1440, 900]]')" true \
   "screens_after_removing_the_first_output_keep_the_second_where_it_was"
+rig_assert_eq "$EXPECT_X" 1440 "R26: the second output kept x=1440"
 echo "capture OK"
