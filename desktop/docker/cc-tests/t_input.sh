@@ -23,7 +23,7 @@ TMP="$(mktemp -d /tmp/cc-input.XXXXXX)"
 SESS_PID=""
 SESS2_PID=""
 # shellcheck disable=SC2154
-trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "--- helper stderr"; tail -n 40 "$TMP/sess.err" "$TMP/sess2.err" >&2 2>/dev/null; echo "--- labwc log"; tail -n 30 "$RIG_OUT/labwc.log" >&2; }; exec 7>&- 8<&- 9>&- 2>/dev/null; [ -z "$SESS_PID" ] || kill "$SESS_PID" 2>/dev/null; [ -z "$SESS2_PID" ] || kill "$SESS2_PID" 2>/dev/null; rig_down; rm -rf "$TMP"' EXIT
+trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "--- helper stderr"; tail -n 40 "$TMP/sess.err" "$TMP/sess2.err" >&2 2>/dev/null; echo "--- labwc log"; tail -n 30 "$RIG_OUT/labwc.log" >&2; }; exec 7>&- 8<&- 9>&- 10<&- 2>/dev/null; [ -z "$SESS_PID" ] || kill "$SESS_PID" 2>/dev/null; [ -z "$SESS2_PID" ] || kill "$SESS2_PID" 2>/dev/null; rig_down; rm -rf "$TMP"' EXIT
 
 : "${RIG_LABWC:?run through desktop/docker/cc-tests/run.sh}"
 PRACTICE=org.pikkoos.CcPractice
@@ -215,7 +215,7 @@ start_slow() {
   PIKKO_HELPER_DRAG_STEP_MS=400 PIKKO_HELPER_KEY_HOLD_MS=1500 \
     python3 desktop/docker/rig/helper_session.py "$HELPER" --fake-guard "$TMP/guard.json" <"$TMP/sess2.in" >"$TMP/sess2.out" 2>"$TMP/sess2.err" &
   SESS2_PID=$!
-  exec 9>"$TMP/sess2.in"
+  exec 9>"$TMP/sess2.in" 10<"$TMP/sess2.out"
 }
 kill_helper() { # kills the helper child of the session script, with SIGKILL
   local kid
@@ -233,7 +233,7 @@ grep -qx 'press:1' "$TMP/win.log" || rig_wait 'grep -qx "press:1" "$TMP/win.log"
 kill_helper
 wait_zero vbuttons_down "killed during a drag"
 rig_wait 'grep -qx "release:1" "$TMP/win.log"' 1 || { echo "killed during a drag: the window log never showed the release" >&2; cat "$TMP/win.log" >&2; exit 1; }
-exec 9>&-
+exec 9>&- 10<&-
 kill "$SESS2_PID" 2>/dev/null || true; wait "$SESS2_PID" 2>/dev/null || true
 
 start_slow
