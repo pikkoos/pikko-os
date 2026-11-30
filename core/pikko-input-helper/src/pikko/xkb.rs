@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn xkb_lookup_matches_the_fixture_layouts() {
-        let us = XkbLookup::new("evdev", "pc105", "us", "", None).unwrap();
+        let us = XkbLookup::new("evdev", "pc104", "us", "", None).unwrap();
         matches(&us, &qwerty(), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890-=!@#$%^&*()_+[]{};:'\",<>./? ");
         let fr = XkbLookup::new("evdev", "pc105", "fr", "", None).unwrap();
         matches(&fr, &azerty(), "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ &é\"'(-è_çà)=,;:!?./§°+$£");
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn tamil_is_not_on_a_latin_layout() {
-        let us = XkbLookup::new("evdev", "pc105", "us", "", None).unwrap();
+        let us = XkbLookup::new("evdev", "pc104", "us", "", None).unwrap();
         assert_eq!(us.key_for('த'), None);
     }
 }
