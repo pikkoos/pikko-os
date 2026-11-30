@@ -116,15 +116,40 @@ fn no_printers_found_says_so() {
 }
 
 #[cfg(unix)]
+fn fake_tool(name: &str, script: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("pikko-hwcheck-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
 #[test]
-fn real_run_reports_failure_as_no_answer() {
+fn real_run_sleep_test_failure_is_no_answer() {
     use pikko_hwcheck::Sys;
     use pikko_hwcheck::tools::RealSys;
-    // A program that starts but exits nonzero (like rtcwake with no RTC) is no answer.
-    assert_eq!(RealSys.run(&["sh", "-c", "exit 1"]), None);
-    assert_eq!(RealSys.run(&["sh", "-c", "echo hi; exit 3"]), None);
+    // rtcwake that starts but exits nonzero (no RTC) must not look like a pass.
+    let bad = fake_tool("rtcwake", "echo woke; exit 1");
+    assert_eq!(RealSys.run(&[&bad]), None);
+    let good = fake_tool("rtcwake", "echo woke");
+    assert_eq!(RealSys.run(&[&good]).as_deref(), Some("woke\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn real_run_keeps_output_of_nonzero_exit_for_other_tools() {
+    use pikko_hwcheck::Sys;
+    use pikko_hwcheck::tools::RealSys;
+    // smartctl exits nonzero (bit 3) for a failing disk but still prints JSON.
+    let t = fake_tool(
+        "smartctl",
+        r#"echo '{"smart_status":{"passed":false}}'; exit 8"#,
+    );
     assert_eq!(
-        RealSys.run(&["sh", "-c", "echo hi"]).as_deref(),
-        Some("hi\n")
+        RealSys.run(&[&t]).as_deref(),
+        Some("{\"smart_status\":{\"passed\":false}}\n")
     );
 }

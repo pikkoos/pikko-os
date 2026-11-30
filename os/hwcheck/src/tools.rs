@@ -72,7 +72,12 @@ impl Sys for RealSys {
             .spawn()
             .ok()?;
         // Sleep and wake takes 10 s plus waking; everything else is quick.
-        let limit = if *prog == "rtcwake" { 60 } else { 20 };
+        let name = std::path::Path::new(prog)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let is_rtcwake = name == "rtcwake";
+        let limit = if is_rtcwake { 60 } else { 20 };
         let start = Instant::now();
         let mut out = child.stdout.take()?;
         let reader = std::thread::spawn(move || {
@@ -80,11 +85,13 @@ impl Sys for RealSys {
             let _ = out.read_to_string(&mut s);
             s
         });
-        // A program that started but failed (nonzero exit) or had to be killed
-        // gave no answer; only a clean exit counts.
+        // A program that had to be killed gave no answer. A nonzero exit is a
+        // failure only for rtcwake (the sleep test); other tools such as
+        // smartctl report findings through the exit code and still print
+        // their answer.
         let ok = loop {
             match child.try_wait() {
-                Ok(Some(status)) => break status.success(),
+                Ok(Some(status)) => break status.success() || !is_rtcwake,
                 Ok(None) if start.elapsed() > Duration::from_secs(limit) => {
                     let _ = child.kill();
                     let _ = child.wait();
