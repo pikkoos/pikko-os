@@ -3,6 +3,7 @@
   atspi.py dump                       JSON tree of the calamares app: role, name, states
   atspi.py state NAMEREGEX            prints enabled|disabled|missing for the first push button
   atspi.py press NAMEREGEX            do_action(0) on the first ENABLED push button; exit 1 if none
+  atspi.py filltext N TEXT | fillpw N TEXT   the Nth showing plain / password entry
   atspi.py fill INDEX TEXT            set the INDEXth showing text/password entry to TEXT
   atspi.py entries                    list the showing entries (index, role, name)
   atspi.py select NAMEREGEX           select the first list item whose name matches
@@ -76,6 +77,8 @@ def main():
     if cmd == "summary":
         for n in walk(a):
             r = n.get_role_name()
+            if r == "list item" or "showing" not in states(n):
+                continue
             if r in ("filler", "panel", "frame", "application", "layered pane", "scroll pane", "viewport", "split pane"):
                 continue
             print("%s|%r|%s" % (r, n.get_name() or "", ",".join(x for x in states(n) if x in ("showing", "visible", "enabled", "editable", "focused"))))
@@ -95,6 +98,11 @@ def main():
         for i, n in enumerate(showing_entries()):
             print(i, n.get_role_name(), repr(n.get_name()))
         return 0
+    if cmd in ("filltext", "fillpw"):
+        role = "text" if cmd == "filltext" else "password text"
+        ents = [e for e in showing_entries() if e.get_role_name() == role]
+        n = ents[int(sys.argv[2])]
+        return 0 if Atspi.EditableText.set_text_contents(n, sys.argv[3]) else 1
     if cmd == "fill":
         ents = showing_entries()
         n = ents[int(sys.argv[2])]

@@ -99,15 +99,15 @@ drive_install() { # NAME : welcome -> locale -> keyboard -> users -> pikkoview -
   sleep 1
   next_page "$n-3-keyboard" || return 1
   sleep 1
-  rig_wait '[ "$("${ATSPI[@]}" entries | wc -l)" -ge 5 ]' 30 || echo "users entries not found"
+  rig_wait '[ "$("${ATSPI[@]}" entries | wc -l)" -ge 4 ]' 30 || echo "users entries not found"
   "${ATSPI[@]}" entries >"$OUT/entries-$n.txt" 2>&1
   echo "-- entries on the users page ($n)"; cat "$OUT/entries-$n.txt"
   echo "-- a11y summary of the users page ($n)"; "${ATSPI[@]}" summary 2>&1 | head -n 120
-  "${ATSPI[@]}" fill 0 "Test User"
-  "${ATSPI[@]}" fill 1 "tester"
-  "${ATSPI[@]}" fill 2 "pikko-spike"
-  "${ATSPI[@]}" fill 3 "$PW"
-  "${ATSPI[@]}" fill 4 "$PW"
+  "${ATSPI[@]}" filltext 0 "Test User"
+  "${ATSPI[@]}" filltext 1 "tester"
+  "${ATSPI[@]}" filltext 2 "pikko-spike" || echo "no third plain entry (hostname field absent)"
+  "${ATSPI[@]}" fillpw 0 "$PW"
+  "${ATSPI[@]}" fillpw 1 "$PW"
   sleep 1
   next_page "$n-4-users" || return 1
   sleep 2
@@ -236,7 +236,7 @@ if python3 - "$OUT" <<'PY'
 import glob, json, sys
 names = set()
 def walk(n):
-    if n["name"] and n["role"] in ("push button", "check box", "text", "password text", "entry", "label"):
+    if n["name"] and n["role"] in ("push button", "button", "check box", "text", "password text", "entry", "label"):
         names.add((n["role"], n["name"]))
     for c in n.get("children", []):
         walk(c)
@@ -246,8 +246,8 @@ for f in glob.glob(sys.argv[1] + "/page-standard-*.json"):
         walk(json.load(open(f)))
     except Exception:
         pass
-btn = [n for r, n in names if r == "push button"]
-print("P6 named widgets:", sorted(names))
+btn = [n for r, n in names if r in ("push button", "button")]
+print("P6 named widgets:", sorted(x for x in names if x[0] != "label")[:30])
 sys.exit(0 if any("Next" in b or "Install" in b for b in btn) else 1)
 PY
 then note P6 "Qt exposes accessible names (see the printed list, page-*.json)"; else note P6 "no accessible names found for push buttons"; fi
