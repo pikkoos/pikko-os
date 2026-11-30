@@ -81,7 +81,7 @@ xz 1M is smallest, only 0.7% below zstd-19 1M, which decompresses faster. The bo
 image (16 MB) = squashfs + 116 MB. The spike set is 1,193,177,088 bytes, so the room left for **everything the
 real image adds** (labwc, the shell and its WebKitGTK, Calamares, OnlyOffice, Mozilla Firefox, the Pikko
 packages, fonts, drivers) is **806,822,912 bytes**, before trims. The trims in the table below are worth up
-to about 217 MB more (docs, man, info 105 MB; locales up to 112 MB). The full set cannot be measured here
+to about 112 MB more (docs, man, info 105 MB; the locales add only about 7 MB on top). The full set cannot be measured here
 (its packages do not exist yet); the real number comes from Task 17's floor build. What the spike does say is
 that the base alone is 54% of the gate, and that `usr/lib/firmware` is 709,690,285 bytes of the rootfs
 (already compressed files, so no squashfs setting shrinks it): the firmware set is the single largest block.
@@ -145,7 +145,7 @@ Measured on the spike set with the chosen xz 1M squashfs (base 1,077,006,336 byt
 
 | trim step | squashfs bytes saved |
 |---|---|
-| compressor and block size (xz 1M vs the others) | 8,003,584 vs zstd-19 1M; 10,526,720 vs xz 256K; 18,000,000 vs zstd-19 256K (the table above) |
+| compressor and block size (xz 1M vs the others) | 8,003,584 vs zstd-19 1M; 10,526,720 vs xz 256K; 19,066,880 vs zstd-19 256K (the table above) |
 | exclude `usr/share/doc`, `man`, `info` | 105,447,424 |
 | also exclude locales except `en*` (upper bound; the installer's real list will keep some) | 112,168,960 in total versus base (so about 6.7 MB beyond docs/man/info), see note |
 | `linux-generic` instead of the HWE kernel | 112,427,008 (already the choice; HWE would cost this much) |
@@ -158,8 +158,8 @@ big block no listed step touches (709,690,285 bytes uncompressed in the rootfs).
 
 ## Other checks
 - **No snapd.** `dpkg -s snapd`: not installed. `apt-get -s install <spike set>` mentions snapd 0 times.
-  `apt-get -s install snapd` is possible afterwards (it prints nothing here only because the apt lists are
-  removed in the image; nothing blocks installing it later, see the plan's decisions).
+  `apt-get -s install snapd` printed no `Inst` lines in the image because mmdebstrap leaves no apt lists;
+  that was not re-checked after an `apt-get update`, so "snapd installs later" is not shown by this spike.
 - Signed files present in the rootfs: `shimx64.efi.signed` (alternatives link), `grubx64.efi.signed`,
   `mmx64.efi`.
 - The guest reports `systemctl is-system-running` = `starting` when READY is printed (the unit runs early).
