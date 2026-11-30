@@ -164,10 +164,20 @@ rig_assert_eq "$(jq -r '.value.detail' "$TMP/unplug.out")" "That screen isn't th
 # ---- phase E (R26): a fresh rig with two outputs; HEADLESS-1 goes, the second stays where it was
 cp "$RIG_OUT/labwc.log" "$TMP/labwc-first.log"
 echo "first rig labwc alive before rig_down: $(kill -0 "$RIG_LABWC_PID" 2>/dev/null && echo yes || echo NO)"
-rig_down
-rig_up --trusted --outputs 2 --labwc-config "$TMP/cfg"
-export XDG_SESSION_TYPE=wayland HOME="$TMP/home"
-rig_assert_eq "$(wlr-randr --json | jq -r '[.[] | select(.name == "HEADLESS-2") | .position.x] | first')" 1440 "HEADLESS-2 starts at 1440"
+# A freshly started labwc 0.9.3 rig sometimes segfaults within a second of coming up
+# (seen here with no capture involved), so the restart is tried up to three times.
+fresh_rig() {
+  rig_down
+  rig_up --trusted --outputs 2 --labwc-config "$TMP/cfg" || return 1
+  export XDG_SESSION_TYPE=wayland HOME="$TMP/home"
+  sleep 1
+  [ "$(wlr-randr --json | jq -r '[.[] | select(.name == "HEADLESS-2") | .position.x] | first')" = 1440 ]
+}
+for try in 1 2 3; do
+  fresh_rig && break
+  echo "the compositor did not come up cleanly (try $try of 3)" >&2
+  [ "$try" -lt 3 ] || { echo "no usable rig for the layout check" >&2; exit 1; }
+done
 rig_output_remove HEADLESS-1
 POS="$(wlr-randr --json | jq -c '[.[] | select(.enabled) | {name, x: .position.x}]')"
 echo "outputs now: $POS"
