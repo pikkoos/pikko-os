@@ -140,8 +140,17 @@ impl Host {
     /// trusted socket, from trusted.env) and keeps [`Host::toplevels`]
     /// up to date from its events.
     pub fn start_wayland_worker(self: &Rc<Self>) {
-        let display = match std::env::var("WAYLAND_DISPLAY") {
-            Ok(d) if !d.is_empty() => d,
+        // Test hooks only: the worker may use another compositor than GTK
+        // (the rig kills that one to check the disconnect path).
+        #[cfg(feature = "test-hooks")]
+        let display = std::env::var("PIKKO_TEST_WL_DISPLAY")
+            .ok()
+            .filter(|d| !d.is_empty())
+            .or_else(|| std::env::var("WAYLAND_DISPLAY").ok());
+        #[cfg(not(feature = "test-hooks"))]
+        let display = std::env::var("WAYLAND_DISPLAY").ok();
+        let display = match display {
+            Some(d) if !d.is_empty() => d,
             _ => {
                 eprintln!("pikko-shell: WAYLAND_DISPLAY is not set; windows are not tracked");
                 return;
@@ -151,15 +160,31 @@ impl Host {
         *self.wl.borrow_mut() = Some(handle);
         let host = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
+            // Disconnected, or the channel closed (the thread never started
+            // or died): either way the worker is gone.
             while let Ok(event) = events.recv().await {
                 let Some(host) = host.upgrade() else {
                     return;
                 };
                 match event {
                     WlEvent::Toplevel(ev) => host.windows.borrow_mut().apply(ev),
+                    WlEvent::Disconnected => break,
                 }
             }
+            if let Some(host) = host.upgrade() {
+                host.wayland_gone();
+            }
         });
+    }
+
+    /// The worker ended: its windows can no longer be seen or acted on, so
+    /// they are forgotten (no ghost windows) and commands go nowhere. The
+    /// worker does not come back; the session restarts the shell with the
+    /// compositor.
+    fn wayland_gone(&self) {
+        eprintln!("pikko-shell: Wayland worker disconnected; windows are no longer tracked");
+        self.windows.borrow_mut().clear();
+        *self.wl.borrow_mut() = None;
     }
 
     /// The app windows open now, in the order they were first seen.

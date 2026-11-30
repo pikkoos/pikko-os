@@ -11,8 +11,12 @@
 //!
 //! Events go to the main loop over an `async_channel`; commands come back
 //! through [`WorkerHandle::send`], which wakes the thread through a socket
-//! pair. The thread ends when the compositor goes away (the event channel
-//! closes), when the receiver is dropped, or when every handle is dropped.
+//! pair. The thread ends when the compositor goes away, when the receiver
+//! is dropped, or when every handle is dropped; whatever the reason, its
+//! last event is [`WlEvent::Disconnected`] (and the channel then closes).
+//! The worker does not reconnect: a compositor that goes away ends the
+//! session, and restarting the shell with a new one is the session's job
+//! (`pikko-shell.service` is part of the graphical session).
 
 pub mod toplevel;
 
@@ -34,6 +38,10 @@ pub use pikko_shell_core::toplevel::{Toplevel, ToplevelEvent, ToplevelId};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WlEvent {
     Toplevel(ToplevelEvent),
+    /// The worker has ended (the compositor went away or the connection
+    /// failed). No `Closed` follows for the windows it reported: forget
+    /// them all. Commands sent from now on go nowhere.
+    Disconnected,
 }
 
 /// What the main loop asks of the compositor. Ids are [`ToplevelId`]s
@@ -100,10 +108,13 @@ impl Worker {
         let started = std::thread::Builder::new()
             .name("pikko-wl".into())
             .spawn(move || {
-                if let Err(e) = run(&display, events_tx, commands_rx, wake_rx) {
+                if let Err(e) = run(&display, events_tx.clone(), commands_rx, wake_rx) {
                     eprintln!("pikko-shell: Wayland worker stopped: {e}");
                 }
+                let _ = events_tx.send_blocking(WlEvent::Disconnected);
             });
+        // A thread that never started dropped its sender: the receiver
+        // closes, which the main loop takes as Disconnected.
         if let Err(e) = started {
             eprintln!("pikko-shell: Wayland worker not started: {e}");
         }
@@ -211,17 +222,23 @@ fn run(
         if state.receiver_gone {
             return Ok(());
         }
-        match conn.flush() {
-            Ok(()) => {}
-            Err(WaylandError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {}
+        // A full socket buffer: wait until it can be written as well.
+        let want_write = match conn.flush() {
+            Ok(()) => false,
+            Err(WaylandError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => true,
             Err(e) => return Err(wl_err("the compositor connection ended", e)),
-        }
+        };
         let Some(guard) = conn.prepare_read() else {
             continue;
         };
         let (wayland_ready, wake_ready) = {
+            let wayland_flags = if want_write {
+                PollFlags::IN | PollFlags::OUT
+            } else {
+                PollFlags::IN
+            };
             let mut fds = [
-                PollFd::from_borrowed_fd(guard.connection_fd(), PollFlags::IN),
+                PollFd::from_borrowed_fd(guard.connection_fd(), wayland_flags),
                 PollFd::new(&wake, PollFlags::IN),
             ];
             match poll(&mut fds, None) {
@@ -229,8 +246,13 @@ fn run(
                 Err(rustix::io::Errno::INTR) => continue,
                 Err(e) => return Err(e.into()),
             }
-            (!fds[0].revents().is_empty(), !fds[1].revents().is_empty())
+            let wl = fds[0].revents();
+            (
+                wl.intersects(PollFlags::IN | PollFlags::ERR | PollFlags::HUP),
+                !fds[1].revents().is_empty(),
+            )
         };
+        // Writable only: drop the guard; the next turn flushes again.
         if wayland_ready {
             match guard.read() {
                 Ok(_) => {}
@@ -303,10 +325,11 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
             wl_registry::Event::GlobalRemove { name } => {
                 // The name stays known: an output_leave for a window on it
                 // may still arrive after the output is gone.
-                if let Some(output) = state.outputs.remove(&name)
-                    && output.version() >= 3
-                {
-                    output.release();
+                if let Some(output) = state.outputs.remove(&name) {
+                    state.toplevels.output_gone(&output.id());
+                    if output.version() >= 3 {
+                        output.release();
+                    }
                 }
             }
             _ => {}
@@ -324,7 +347,11 @@ impl Dispatch<wl_output::WlOutput, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         if let wl_output::Event::Name { name } = event {
-            state.output_names.insert(output.id(), name);
+            state.output_names.insert(output.id(), name.clone());
+            // Windows that entered it before its name was known.
+            for ev in state.toplevels.output_named(&output.id(), &name) {
+                state.emit(WlEvent::Toplevel(ev));
+            }
         }
     }
 }

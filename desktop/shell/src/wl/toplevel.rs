@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use pikko_shell_core::toplevel::{ToplevelId, ToplevelTracker};
+use pikko_shell_core::toplevel::{ToplevelEvent, ToplevelId, ToplevelTracker};
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_seat;
@@ -25,9 +25,44 @@ pub struct Windows {
     tracker: ToplevelTracker,
     handles: HashMap<ToplevelId, ZwlrForeignToplevelHandleV1>,
     ids: HashMap<ObjectId, ToplevelId>,
+    /// `output_enter`s for outputs whose name had not arrived yet.
+    unnamed: Vec<(ToplevelId, ObjectId)>,
 }
 
 impl Windows {
+    /// An output got its name: windows that entered it before then get it
+    /// now (see `ToplevelTracker::output_named`).
+    pub fn output_named(&mut self, output: &ObjectId, name: &str) -> Vec<ToplevelEvent> {
+        let mut events = Vec::new();
+        let mut i = 0;
+        while i < self.unnamed.len() {
+            if &self.unnamed[i].1 == output {
+                let (id, _) = self.unnamed.remove(i);
+                events.extend(self.tracker.output_named(id, name.to_owned()));
+            } else {
+                i += 1;
+            }
+        }
+        events
+    }
+
+    /// An output went away before it was named: forget the waiting entries.
+    pub fn output_gone(&mut self, output: &ObjectId) {
+        self.unnamed.retain(|(_, o)| o != output);
+    }
+
+    /// The manager finished: every handle is destroyed and forgotten, with
+    /// `Closed` for each window reported.
+    fn finish(&mut self) -> Vec<ToplevelEvent> {
+        for (_, handle) in self.handles.drain() {
+            handle.destroy();
+        }
+        self.ids.clear();
+        self.unnamed.clear();
+        self.manager = None;
+        self.tracker.close_all()
+    }
+
     /// Runs a command on its window's handle. Unknown ids (a window that
     /// closed meanwhile) are ignored; Activate needs the seat.
     pub fn command(&self, cmd: WlCommand, seat: Option<&wl_seat::WlSeat>) {
@@ -85,7 +120,9 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for State {
             }
             zwlr_foreign_toplevel_manager_v1::Event::Finished => {
                 eprintln!("pikko-shell: the compositor stopped reporting windows");
-                state.toplevels.manager = None;
+                for ev in state.toplevels.finish() {
+                    state.emit(WlEvent::Toplevel(ev));
+                }
             }
             _ => {}
         }
@@ -123,14 +160,19 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
                 None
             }
             Event::OutputEnter { output } => {
-                if let Some(name) = state.output_name(&output) {
-                    state.toplevels.tracker.output_enter(id, name);
+                match state.output_name(&output) {
+                    Some(name) => state.toplevels.tracker.output_enter(id, name),
+                    None => state.toplevels.unnamed.push((id, output.id())),
                 }
                 None
             }
             Event::OutputLeave { output } => {
-                if let Some(name) = state.output_name(&output) {
-                    state.toplevels.tracker.output_leave(id, &name);
+                match state.output_name(&output) {
+                    Some(name) => state.toplevels.tracker.output_leave(id, &name),
+                    None => {
+                        let key = (id, output.id());
+                        state.toplevels.unnamed.retain(|e| *e != key);
+                    }
                 }
                 None
             }
@@ -139,6 +181,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
                 let w = &mut state.toplevels;
                 w.ids.remove(&handle.id());
                 w.handles.remove(&id);
+                w.unnamed.retain(|(x, _)| *x != id);
                 handle.destroy();
                 w.tracker.closed(id)
             }

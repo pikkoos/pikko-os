@@ -9,9 +9,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A window's id: a per-session counter in the shell, starting at 1, never
-/// reused. It is a `u32` (not `u64`) so it crosses the bridge as a plain
-/// JavaScript number; four billion windows in one session is out of reach.
+/// A window's id: a per-session counter in the shell, starting at 1. It is
+/// a `u32` (not `u64`) so it crosses the bridge as a plain JavaScript
+/// number. Four billion windows in one session is out of reach; should the
+/// counter pass `u32::MAX` it starts again at 1, skipping 0 and every id of
+/// a window still open, so two open windows never share an id.
 pub type ToplevelId = u32;
 
 /// One app window.
@@ -89,10 +91,15 @@ pub struct ToplevelTracker {
 }
 
 impl ToplevelTracker {
-    /// A new window handle: its id (1, 2, 3, … for the session). After
-    /// `u32::MAX` the counter would start again at 1, skipping 0.
+    /// A new window handle: its id (1, 2, 3, … for the session; see
+    /// [`ToplevelId`] for the wrap).
     pub fn add(&mut self) -> ToplevelId {
-        self.last_id = self.last_id.checked_add(1).unwrap_or(1);
+        loop {
+            self.last_id = self.last_id.checked_add(1).unwrap_or(1);
+            if !self.windows.iter().any(|w| w.pending.id == self.last_id) {
+                break;
+            }
+        }
         let id = self.last_id;
         self.windows.push(Tracked {
             pending: Toplevel {
@@ -102,6 +109,12 @@ impl ToplevelTracker {
             sent: None,
         });
         id
+    }
+
+    /// Tests only: sets the counter, as if `last` ids had been handed out.
+    #[doc(hidden)]
+    pub fn skip_to(&mut self, last: ToplevelId) {
+        self.last_id = last;
     }
 
     fn get(&mut self, id: ToplevelId) -> Option<&mut Tracked> {
@@ -141,6 +154,34 @@ impl ToplevelTracker {
         if let Some(w) = self.get(id) {
             w.pending.outputs.retain(|o| o != output);
         }
+    }
+
+    /// An output the window entered earlier got its name only now (its
+    /// `output_enter` came before the name). The name joins the pending
+    /// state and, for a window already reported, the reported one at once:
+    /// `Changed` with only that difference (a half-sent batch still waits
+    /// for `done`). Nothing for a window not yet reported, or no change.
+    pub fn output_named(&mut self, id: ToplevelId, output: String) -> Option<ToplevelEvent> {
+        let w = self.get(id)?;
+        if !w.pending.outputs.contains(&output) {
+            w.pending.outputs.push(output.clone());
+        }
+        let sent = w.sent.as_mut()?;
+        if sent.outputs.contains(&output) {
+            return None;
+        }
+        sent.outputs.push(output);
+        Some(ToplevelEvent::Changed(sent.clone()))
+    }
+
+    /// The compositor stopped reporting windows (the manager's `finished`):
+    /// forgets every window, with `Closed` for each one reported.
+    pub fn close_all(&mut self) -> Vec<ToplevelEvent> {
+        std::mem::take(&mut self.windows)
+            .into_iter()
+            .filter(|w| w.sent.is_some())
+            .map(|w| ToplevelEvent::Closed(w.pending.id))
+            .collect()
     }
 
     /// `done`: `New` the first time, `Changed` when something differs from
@@ -190,6 +231,11 @@ impl Toplevels {
             }
             ToplevelEvent::Closed(id) => self.list.retain(|x| x.id != id),
         }
+    }
+
+    /// Forgets every window (the worker's connection is gone).
+    pub fn clear(&mut self) {
+        self.list.clear();
     }
 
     pub fn all(&self) -> &[Toplevel] {

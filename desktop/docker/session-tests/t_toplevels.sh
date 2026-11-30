@@ -5,7 +5,9 @@
 # "Tax <U+202E>gpj.exe" (a right-to-left override); the shell reports it
 # (New) with that exact title and app id org.pikkoos.TestApp. Activate moves
 # focus to it, maximise and minimise round-trip, and Close closes it (the
-# window is gone and the app exits).
+# window is gone and the app exits). When the worker's compositor goes away
+# (a second labwc the worker alone uses, through the test-hooks override
+# PIKKO_TEST_WL_DISPLAY), its windows leave the list and the shell lives on.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -98,3 +100,46 @@ sleep 0.5
 kill -0 "$APP_B" || rig_assert_eq "exited" "running" "the second app is untouched"
 rig_assert_eq "$(shell_json '[t["id"] for t in s["toplevels"]]')" "[$B]" "still one window"
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"
+
+# The compositor goes away under the worker: a second headless labwc that
+# only the worker talks to (the shell's GTK stays on the first one).
+kill "$SHELL_PID"
+rig_wait '! kill -0 "$SHELL_PID"' 10
+rig_wait '! rig_bus_has session org.pikkoos.Shell' 10
+sockets() { # the wayland-N sockets in the runtime folder, by name
+  local f
+  for f in "$RIG_RUNTIME"/wayland-[0-9]*; do
+    if [ -S "$f" ]; then echo "${f##*/}"; fi
+  done | sort
+}
+before="$(sockets)"
+rig_spawn labwc -C "$RIG_RUNTIME/labwc" >"$RIG_OUT/labwc-2.log" 2>&1
+LABWC2="$RIG_LAST_PID"
+second() { sockets | grep -vxF "$before" | head -n 1; }
+if ! rig_wait '[ -n "$(second)" ] && WAYLAND_DISPLAY="$(second)" wlr-randr' 15; then
+  cat "$RIG_OUT/labwc-2.log"
+  rig_assert_eq "no socket" "a socket" "a second labwc"
+fi
+DISPLAY2="$(second)"
+PIKKO_TEST_WL_DISPLAY="$DISPLAY2" shell_start
+WAYLAND_DISPLAY="$DISPLAY2" rig_spawn python3 "$TESTAPP" "On the second compositor" >"$RIG_OUT/testapp-c.log" 2>&1
+C_WHERE='t["title"] == "On the second compositor"'
+if ! rig_wait '[ -n "$(toplevel id "$C_WHERE")" ]' 30; then
+  cat "$RIG_OUT/shell.log" "$RIG_OUT/testapp-c.log"
+  rig_assert_eq "$(shell_json 's["toplevels"]')" "the window on the second compositor" "the worker uses its own display"
+fi
+rig_assert_eq "$(shell_json 'len(s["toplevels"])')" 1 "only the second compositor's window"
+C="$(toplevel id "$C_WHERE")"
+
+kill "$LABWC2"
+if ! rig_wait '[ "$(shell_json '"'"'s["toplevels"]'"'"')" = "[]" ]' 10; then
+  cat "$RIG_OUT/shell.log"
+  rig_assert_eq "$(shell_json 's["toplevels"]')" "[]" "no ghost windows once the compositor is gone"
+fi
+# Commands after that go nowhere, and the shell is fine.
+window Activate "$C"
+window Close "$C"
+sleep 0.5
+kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell outlives the worker's compositor"
+shell_bus_up || rig_assert_eq "silent" "answering" "the shell still answers"
+rig_assert_eq "$(grep -c 'Wayland worker disconnected' "$RIG_OUT/shell.log" || true)" 1 "the disconnect is logged once"
