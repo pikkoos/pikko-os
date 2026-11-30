@@ -28,10 +28,10 @@ ATSPI=(python3 "$PROBE/atspi.py")
 NEXT_RX='^&?(Next|Install)'
 
 echo "== environment"
-calamares --version 2>&1 | head -n 3
+QT_QPA_PLATFORM=offscreen calamares --version 2>&1 | head -n 3
 dpkg -s calamares | grep -E '^(Package|Version):'
 echo "-- calamares --help"
-calamares --help 2>&1 | head -n 30
+QT_QPA_PLATFORM=offscreen calamares --help 2>&1 | head -n 30
 echo "-- test tools on the installed system"
 command -v loadmodule testmodule.py calamares_test 2>&1 || echo "no loadmodule / testmodule.py in the package (build-tree tools)"
 echo "-- installed modules"
@@ -60,6 +60,7 @@ start_session() {
   rm -rf "$CFG"
   cp -R "$PROBE/config" "$CFG"
   cp "$PROBE/config/settings-$settings.conf" "$CFG/settings.conf"
+  cp -R /usr/share/calamares/qml "$CFG/qml" # -c names an app-data dir, which must hold qml/
   python3 - "$CFG/branding/pikko/logo.png" <<'PY'
 import sys
 from PIL import Image
@@ -77,7 +78,7 @@ PY
 }
 
 win_ok() { rig_shot "win-$1" && [ "$(colour_count "$RIG_OUT/win-$1.png" "#FF8A66")" -gt 20000 ]; }
-wait_window() { rig_wait "win_ok $1" 120; } # NAME
+wait_window() { rig_wait "win_ok $1 || ! pgrep -x calamares >/dev/null" 120 && win_ok "$1"; } # NAME (stops early if calamares died)
 
 next_page() { # NAME : wait for an enabled Next/Install, shoot, dump, press
   if ! rig_wait '"${ATSPI[@]}" state "$NEXT_RX" | grep -qx enabled' 90; then
