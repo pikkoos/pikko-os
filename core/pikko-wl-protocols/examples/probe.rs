@@ -43,6 +43,27 @@ fn main() {
     linux::run();
 }
 
+/// A binding of pikko_shell_control_manager_v1 whose window argument is the
+/// wrong kind of object on purpose (see probe-not-a-window.xml).
+#[cfg(target_os = "linux")]
+#[allow(dead_code, non_camel_case_types, unused_imports, clippy::all)]
+mod not_a_window {
+    pub mod client {
+        use wayland_client;
+        use wayland_client::protocol::*;
+        use wayland_protocols_wlr::foreign_toplevel::v1::client::*;
+
+        pub mod __interfaces {
+            use wayland_client::backend as wayland_backend;
+            use wayland_protocols_wlr::foreign_toplevel::v1::client::__interfaces::*;
+            wayland_scanner::generate_interfaces!("examples/probe-not-a-window.xml");
+        }
+        use self::__interfaces::*;
+
+        wayland_scanner::generate_client_code!("examples/probe-not-a-window.xml");
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use pikko_wl_protocols::toplevel_info::client::pikko_toplevel_info_manager_v1::{
@@ -283,6 +304,23 @@ mod linux {
             _: &mut Self,
             _: &PikkoShellControlManagerV1,
             _: pikko_shell_control_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        Dispatch<
+            crate::not_a_window::client::pikko_shell_control_manager_v1::PikkoShellControlManagerV1,
+            (),
+        > for State
+    {
+        fn event(
+            _: &mut Self,
+            _: &crate::not_a_window::client::pikko_shell_control_manager_v1::PikkoShellControlManagerV1,
+            _: crate::not_a_window::client::pikko_shell_control_manager_v1::Event,
             _: &(),
             _: &Connection,
             _: &QueueHandle<Self>,
@@ -635,8 +673,6 @@ mod linux {
 
     /// Sends window_action and reports the compositor's answer on stdout.
     fn shell_action(app: &str, action: u32, target: Target) -> Result<(), String> {
-        use wayland_client::backend::protocol::{Argument, Message};
-        use wayland_client::backend::smallvec;
         use wayland_client::{Proxy, WEnum};
         let (globals, mut queue, mut state) = connect()?;
         let qh = queue.handle();
@@ -661,23 +697,13 @@ mod linux {
             }
         }
         if target == Target::NotAWindow {
-            // The typed request only takes a window handle: write it raw.
-            // Opcode 1 is window_action (0 is destroy).
-            let backend = ctl.backend().upgrade().ok_or("the connection is gone")?;
-            backend
-                .send_request(
-                    Message {
-                        sender_id: ctl.id(),
-                        opcode: 1,
-                        args: smallvec::smallvec![
-                            Argument::Object(list.id()),
-                            Argument::Uint(action),
-                        ],
-                    },
-                    None,
-                    None,
-                )
-                .map_err(|e| format!("send: {e}"))?;
+            // The typed request only takes a window handle: a second binding
+            // of the same global sends the foreign-toplevel manager instead.
+            let wrong: crate::not_a_window::client::pikko_shell_control_manager_v1::PikkoShellControlManagerV1 =
+                globals
+                    .bind(&qh, 1..=1, ())
+                    .map_err(|_| "cannot bind pikko_shell_control_manager_v1 twice".to_string())?;
+            wrong.window_action(&list, action);
         } else {
             // Any number, also one that is not an action (the error test).
             ctl.send_request(pikko_shell_control_manager_v1::Request::WindowAction {
