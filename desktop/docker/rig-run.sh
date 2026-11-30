@@ -55,7 +55,14 @@ fi
 # masked /proc paths (systempaths=unconfined, so bwrap can mount a fresh /proc
 # and use --disable-userns) are lifted. No capabilities are added.
 # The named volumes are handed to that user before dropping root.
-exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} \
+# On GitHub's hosted runners only (throwaway, dispatch-only), Docker's default
+# AppArmor profile blocks the mounts WebKit's own bubblewrap sandbox needs.
+# Lift it there; WebKit's sandbox stays on. Local runs are unchanged.
+CONFINE=()
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+  CONFINE=(--security-opt apparmor=unconfined)
+fi
+exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} ${CONFINE[@]+"${CONFINE[@]}"} \
   --security-opt seccomp=unconfined \
   --security-opt systempaths=unconfined \
   --security-opt no-new-privileges \
