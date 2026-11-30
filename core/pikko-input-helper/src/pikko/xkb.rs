@@ -16,6 +16,9 @@ const EVDEV_OFFSET: u32 = 8;
 /// The highest evdev code looked at: the main block, not media keys.
 const LAST_EVDEV: u32 = 0x58;
 
+/// KEY_KPASTERISK and KEY_KP7 to KEY_KPDOT.
+const KEYPAD: &[u32] = &[55, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83];
+
 pub struct XkbLookup {
     chars: HashMap<char, (u32, Mods)>,
     keymap_text: String,
@@ -53,6 +56,11 @@ impl XkbLookup {
             .ok_or_else(|| HelperError::Failed("I can't read the keyboard layout.".into()))?;
         let mut chars: HashMap<char, (u32, Mods)> = HashMap::new();
         for evdev in 1..=LAST_EVDEV {
+            // The keypad makes the same characters as the main block, but its
+            // keys mean other things with Num Lock off: type with the main block.
+            if KEYPAD.contains(&evdev) {
+                continue;
+            }
             let key = xkb::Keycode::new(evdev + EVDEV_OFFSET);
             let levels = keymap.num_levels_for_key(key, 0);
             for level in 0..levels.min(4) {
