@@ -19,6 +19,7 @@
     <gap>0</gap>
     <reuseOutputMode>yes</reuseOutputMode>
   </core>
+  <windowSwitcher><osd show="yes" /></windowSwitcher>
   <placement>
     <policy>cascade</policy>
   </placement>
@@ -27,8 +28,13 @@
     <raiseOnFocus>no</raiseOnFocus>
   </focus>
   <theme>
-    <cornerRadius>8</cornerRadius>
+    <name>Pikko</name>
+    <cornerRadius>12</cornerRadius>
     <dropShadows>yes</dropShadows>
+    <font place="ActiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
+    <font place="InactiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
+    <font place="MenuItem"><name>Inter</name><size>10</size></font>
+    <font place="OnScreenDisplay"><name>Inter</name><size>10</size></font>
   </theme>
   <keyboard>
     <!-- A Super tap (pressed and let go alone) focuses the ask bar. -->

@@ -58,6 +58,7 @@ fn launch_paths() -> (PathBuf, PathBuf, PathBuf) {
 /// in case it was killed. Each step is harmless when already done.
 fn backstop(runtime: &Path) {
     let _ = std::fs::remove_file(trusted_env_path(runtime));
+    let _ = std::fs::remove_file(pikko_session::env::apps_env_path(runtime));
     let dirs = AutostartDirs::from_env(|_| None);
     match session_manager(Vec::new(), dirs, runtime) {
         Ok(m) => {

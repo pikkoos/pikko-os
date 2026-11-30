@@ -7,6 +7,10 @@
      takes HEADLESS-1 once it is the last output. -->
 <labwc_config>
   <keyboard>
+    <!-- Root menu without a pointer click (rig_key cannot click). -->
+    <keybind key="W-F10">
+      <action name="ShowMenu" menu="root-menu" />
+    </keybind>
     <keybind key="W-F11">
       <action name="VirtualOutputAdd" output_name="HEADLESS-2" />
     </keybind>

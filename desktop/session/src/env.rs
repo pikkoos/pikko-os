@@ -93,6 +93,13 @@ pub fn trusted_env_path(runtime_dir: &Path) -> PathBuf {
     pikko_dir(runtime_dir).join("trusted.env")
 }
 
+/// `$XDG_RUNTIME_DIR/pikko/apps.env`: `WAYLAND_DISPLAY=wayland-<N>`, the
+/// apps' restricted socket. `pikko-shellctl open-terminal` reads it so the
+/// terminal it starts (with the shell dead) never gets the real socket.
+pub fn apps_env_path(runtime_dir: &Path) -> PathBuf {
+    pikko_dir(runtime_dir).join("apps.env")
+}
+
 /// Where the real socket is for a `WAYLAND_DISPLAY` value: an absolute
 /// path is used as it is (pikko-labwc), a name is looked up in the runtime
 /// folder (stock labwc), as libwayland does.

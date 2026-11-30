@@ -2,22 +2,74 @@
 //! verb is exactly one `org.pikkoos.Shell1` method; there are no other
 //! arguments. labwc's key bindings run it (`Super` → `focus-ask-bar`).
 //!
-//! Exit codes: 0 done, 1 the shell didn't answer, 2 not a verb (clap).
+//! `open-terminal` is the exception: labwc's root menu offers it as the safe
+//! desktop's fallback, so it works with the shell dead. It starts the first
+//! installed terminal of a fixed list by desktop id (GIO, its own scope) with
+//! `WAYLAND_DISPLAY` set to the apps' socket from `pikko/apps.env`; the real
+//! socket labwc's child inherited never reaches the terminal.
+//!
+//! Exit codes: 0 done, 1 the shell didn't answer / no terminal started,
+//! 2 not a verb (clap).
 
 use clap::Parser;
 use clap::builder::PossibleValuesParser;
-use pikko_shell_core::shellctl::{BUS_NAME, INTERFACE, PATH, Verb};
+use gtk4::gio;
+use gtk4::gio::prelude::*;
+use pikko_shell_core::shellctl::{
+    BUS_NAME, INTERFACE, OPEN_TERMINAL, PATH, Verb, apps_display, first_terminal, terminal_env,
+};
 
 #[derive(Parser)]
 #[command(name = "pikko-shellctl", about = "Ask Pikko's shell to do one thing")]
 struct Args {
     /// What to do.
-    #[arg(value_parser = PossibleValuesParser::new(Verb::ALL.iter().map(|v| v.name())))]
+    #[arg(value_parser = PossibleValuesParser::new(
+        Verb::ALL.iter().map(|v| v.name()).chain([OPEN_TERMINAL])
+    ))]
     verb: String,
+}
+
+fn fail(msg: &str) -> std::process::ExitCode {
+    eprintln!("pikko-shellctl: {msg}");
+    std::process::ExitCode::from(1)
+}
+
+fn open_terminal() -> std::process::ExitCode {
+    let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) else {
+        return fail("XDG_RUNTIME_DIR is not set");
+    };
+    let path = std::path::Path::new(&runtime).join("pikko/apps.env");
+    let Some(display) = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| apps_display(&t))
+    else {
+        return fail("can't find the apps' screen socket, so no terminal was started");
+    };
+    let apps = gio::AppInfo::all();
+    let find = |id: &str| apps.iter().find(|a| a.id().is_some_and(|i| i == id));
+    let Some((id, info)) =
+        first_terminal(|id| find(id).is_some()).and_then(|id| find(id).map(|i| (id, i)))
+    else {
+        return fail("no terminal is installed (Ptyxis, GNOME Terminal or foot)");
+    };
+    let base: Vec<(String, String)> = std::env::vars().collect();
+    let ctx = gio::AppLaunchContext::new();
+    for (k, v) in terminal_env(&base, &display) {
+        if !base.iter().any(|(bk, bv)| *bk == k && *bv == v) {
+            ctx.setenv(&k, &v);
+        }
+    }
+    match info.launch(&[], Some(&ctx)) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => fail(&format!("can't start {id}: {e}")),
+    }
 }
 
 fn main() -> std::process::ExitCode {
     let args = Args::parse();
+    if args.verb == OPEN_TERMINAL {
+        return open_terminal();
+    }
     let Some(verb) = Verb::from_name(&args.verb) else {
         return std::process::ExitCode::from(2);
     };
@@ -29,9 +81,6 @@ fn main() -> std::process::ExitCode {
     });
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("pikko-shellctl: Pikko's shell didn't answer: {e}");
-            std::process::ExitCode::from(1)
-        }
+        Err(e) => fail(&format!("Pikko's shell didn't answer: {e}")),
     }
 }

@@ -47,3 +47,99 @@ impl Verb {
         Verb::ALL.iter().copied().find(|v| v.method() == method)
     }
 }
+
+/// `pikko-shellctl open-terminal` is not a `Shell1` method: it is the safe
+/// desktop's fallback (labwc's root menu) and must work with the shell dead,
+/// so the tool itself starts the terminal.
+pub const OPEN_TERMINAL: &str = "open-terminal";
+
+/// The terminals `open-terminal` tries, in order, by desktop id.
+pub const TERMINALS: [&str; 3] = [
+    "org.gnome.Ptyxis.desktop",
+    "org.gnome.Terminal.desktop",
+    "foot.desktop",
+];
+
+/// The first of [`TERMINALS`] that `installed` accepts.
+pub fn first_terminal(installed: impl Fn(&str) -> bool) -> Option<&'static str> {
+    TERMINALS.iter().copied().find(|id| installed(id))
+}
+
+/// The apps' socket name in `pikko/apps.env` (`WAYLAND_DISPLAY=wayland-<N>`,
+/// written by pikko-session-start). Anything else is refused, so a damaged
+/// file never yields a path or another socket.
+pub fn apps_display(apps_env: &str) -> Option<String> {
+    let name = apps_env
+        .trim_end_matches('\n')
+        .strip_prefix("WAYLAND_DISPLAY=")?;
+    let n = name.strip_prefix("wayland-")?;
+    (!n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| name.to_string())
+}
+
+/// The environment a terminal gets: BASE with `WAYLAND_DISPLAY` set to the
+/// apps' socket. The real socket labwc's child inherited never reaches it.
+pub fn terminal_env(base: &[(String, String)], apps_display: &str) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = base
+        .iter()
+        .filter(|(k, _)| k != "WAYLAND_DISPLAY")
+        .cloned()
+        .collect();
+    env.push(("WAYLAND_DISPLAY".into(), apps_display.into()));
+    env
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_gets_the_apps_socket_not_the_real_one() {
+        let base = vec![
+            (
+                "WAYLAND_DISPLAY".to_string(),
+                "/run/user/1000/pikko-wl/real".to_string(),
+            ),
+            ("HOME".to_string(), "/home/u".to_string()),
+        ];
+        let env = terminal_env(&base, "wayland-1");
+        let wl: Vec<_> = env.iter().filter(|(k, _)| k == "WAYLAND_DISPLAY").collect();
+        assert_eq!(wl.len(), 1);
+        assert_eq!(wl[0].1, "wayland-1");
+        assert!(env.iter().any(|(k, v)| k == "HOME" && v == "/home/u"));
+        assert!(!env.iter().any(|(_, v)| v.contains("pikko-wl")));
+    }
+
+    #[test]
+    fn apps_display_accepts_only_a_socket_name() {
+        assert_eq!(
+            apps_display("WAYLAND_DISPLAY=wayland-1\n").as_deref(),
+            Some("wayland-1")
+        );
+        for bad in [
+            "",
+            "WAYLAND_DISPLAY=\n",
+            "WAYLAND_DISPLAY=/run/x/wayland-1",
+            "WAYLAND_DISPLAY=wayland-0/../x",
+            "WAYLAND_DISPLAY=wayland-",
+            "X=wayland-1",
+            "WAYLAND_DISPLAY=wayland-1\nFOO=1",
+        ] {
+            assert_eq!(apps_display(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn first_installed_terminal_wins_in_preference_order() {
+        assert_eq!(first_terminal(|_| true), Some("org.gnome.Ptyxis.desktop"));
+        assert_eq!(
+            first_terminal(|id| id != "org.gnome.Ptyxis.desktop"),
+            Some("org.gnome.Terminal.desktop")
+        );
+        assert_eq!(
+            first_terminal(|id| id == "foot.desktop"),
+            Some("foot.desktop")
+        );
+        assert_eq!(first_terminal(|_| false), None);
+    }
+}

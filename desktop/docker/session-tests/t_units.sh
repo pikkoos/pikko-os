@@ -83,7 +83,7 @@ python3 - "$D/labwc/rc.xml" "$D/labwc/menu.xml" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 
-VERBS = {"focus-ask-bar"}
+VERBS = {"focus-ask-bar", "open-terminal"}
 local = lambda tag: tag.rsplit("}", 1)[-1]
 rc = ET.parse(sys.argv[1]).getroot()
 for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):

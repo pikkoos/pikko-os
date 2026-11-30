@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use pikko_session::env::{
-    SESSION_TARGET, ensure_private_dir, imported_env, pikko_dir, real_display_path,
+    SESSION_TARGET, apps_env_path, ensure_private_dir, imported_env, pikko_dir, real_display_path,
     trusted_env_contents, trusted_env_path, write_private_file,
 };
 use pikko_session::seccontext;
@@ -46,6 +46,7 @@ fn end_session(msg: &str, trusted: Option<&Path>) -> ! {
     log(&format!("{msg}; ending the session"));
     if let Some(t) = trusted {
         let _ = std::fs::remove_file(t);
+        let _ = std::fs::remove_file(t.with_file_name("apps.env"));
     }
     if let Some(pid) = labwc_pid() {
         // SAFETY: kill has no memory-safety preconditions.
@@ -105,6 +106,14 @@ fn main() {
     if let Err(e) = write_private_file(&trusted_path, &trusted) {
         end_session(
             &format!("can't write {}: {e}", trusted_path.display()),
+            Some(&trusted_path),
+        );
+    }
+
+    let apps_path = apps_env_path(&runtime);
+    if let Err(e) = write_private_file(&apps_path, &format!("WAYLAND_DISPLAY={}\n", apps.name())) {
+        end_session(
+            &format!("can't write {}: {e}", apps_path.display()),
             Some(&trusted_path),
         );
     }
@@ -171,5 +180,6 @@ fn main() {
         log(&format!("can't unset the session environment: {e}"));
     }
     let _ = std::fs::remove_file(&trusted_path);
+    let _ = std::fs::remove_file(&apps_path);
     drop(apps);
 }
