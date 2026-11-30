@@ -85,7 +85,7 @@ exec 7>"$TMP/sess.in" 8<"$TMP/sess.out"
 ask() { printf '%s\n' "$1" >&7; IFS= read -r -t 60 ANSWER <&8; }
 pw_frame() { # the listed password box's frame: "x y w h"
   ask '{"op":"elements"}' || return 1
-  printf '%s' "$ANSWER" | jq -r '.value[]? | select(.role == "AXSecureTextField") | "\(.frame.x) \(.frame.y) \(.frame.width) \(.frame.height)"' | head -n 1
+  printf '%s' "$ANSWER" | jq -r '.value[]? | select(.role == "AXSecureTextField") | "\(.frame.x + 0) \(.frame.y + 0) \(.frame.width + 0) \(.frame.height + 0)"' | head -n 1
 }
 want_pw_frame() { echo "$(( $(field "$PRACTICE" x) + REL_X )) $(( $(field "$PRACTICE" y) + REL_Y )) $REL_W $REL_H"; }
 
@@ -150,7 +150,7 @@ KP="$(printf '%s' "$ANSWER" | jq -c --arg b "$KEEPASS" '[.value[] | select(.app_
 rig_assert_eq "$(printf '%s' "$KP" | jq length)" 1 "the KeePassXC-id window is one element"
 rig_assert_eq "$(printf '%s' "$KP" | jq -r '.[0].secure')" true "and it is must-hide"
 rig_assert_eq "$(printf '%s' "$KP" | jq -r '.[0].role')" AXWindow "it stands for the whole window"
-rig_assert_eq "$(printf '%s' "$KP" | jq -r '.[0].frame | "\(.x) \(.y) \(.width) \(.height)"')" \
+rig_assert_eq "$(printf '%s' "$KP" | jq -r '.[0].frame | "\(.x + 0) \(.y + 0) \(.width + 0) \(.height + 0)"')" \
   "$(field "$KEEPASS" x) $(field "$KEEPASS" y) $(field "$KEEPASS" width) $(field "$KEEPASS" height)" "its frame is the window's compositor rect"
 
 # ---- a locked guard refuses in plain words (and the file is read again each call)
