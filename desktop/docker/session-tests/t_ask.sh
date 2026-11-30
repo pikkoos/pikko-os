@@ -67,7 +67,7 @@ gsettings set org.pikkoos.shell pinned-apps "['firefox.desktop', 'org.pikkoos.Te
 # systemd's user manager: StartUnit, StartTransientUnit and the apps'
 # environment (an apps' socket that isn't the shell's own).
 rig_mock_systemd
-ln -s "$RIG_RUNTIME/wayland-0" "$RIG_RUNTIME/wayland-1"
+ln -s "$(rig_real_display)" "$RIG_RUNTIME/wayland-1"
 gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
   -m org.freedesktop.DBus.Mock.AddMethod org.freedesktop.systemd1.Manager \
   StartTransientUnit 'ssa(sv)a(sa(sv))' o 'ret = "/org/freedesktop/systemd1/job/2"' >/dev/null
