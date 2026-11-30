@@ -327,23 +327,28 @@ impl DockAgent {
     /// Ask `seq` ended: its card, or `None` when a newer ask started since
     /// (or it already ended). What it says is noted either way.
     pub fn finish(&mut self, seq: u64, r: Result<Response, AgentDown>) -> Option<AgentCard> {
-        let card = self.settle(r);
+        self.note_change(&r);
         if seq != self.seq || self.settled {
+            // Never shown, so its question (if any) is never on the dock.
             return None;
         }
         self.settled = true;
-        Some(card)
+        Some(self.settle(r))
+    }
+
+    fn note_change(&mut self, r: &Result<Response, AgentDown>) {
+        if let Ok(Response::Done {
+            change_id: Some(c), ..
+        }) = r
+        {
+            self.latest_change = Some(*c);
+        }
     }
 
     /// The card for an approve's or an undo's answer, noting a change it
     /// made (the latest one) or a new question it asks (now on the dock).
     pub fn settle(&mut self, r: Result<Response, AgentDown>) -> AgentCard {
-        if let Ok(Response::Done {
-            change_id: Some(c), ..
-        }) = &r
-        {
-            self.latest_change = Some(*c);
-        }
+        self.note_change(&r);
         let card = card_for(r);
         if let AgentCard::NeedsApproval { id, .. } = &card {
             self.offered.insert(*id);

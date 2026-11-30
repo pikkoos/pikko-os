@@ -522,6 +522,21 @@ fn approve_and_undo_answers_never_drop_an_ask() {
     assert!(agent.finish(seq, done(None)).is_some());
 }
 
+/// A stale ask's answer is never shown, so its question is never on the
+/// dock either.
+#[test]
+fn a_stale_asks_approval_is_not_offered() {
+    let mut agent = DockAgent::new();
+    let old = agent.begin();
+    let new = agent.begin();
+    assert_eq!(agent.finish(old, Ok(approval(8))), None);
+    assert_eq!(agent.approve(id(8)), Err(NOT_OFFERED));
+    // Its change still counts as the latest, though.
+    assert_eq!(agent.finish(old, done(Some(5))), None);
+    assert!(agent.finish(new, done(None)).is_some());
+    assert!(agent.undo(id(5)).unwrap());
+}
+
 #[test]
 fn pushed_approvals_show_as_cards() {
     let mut agent = DockAgent::new();

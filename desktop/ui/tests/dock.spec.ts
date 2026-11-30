@@ -417,6 +417,35 @@ test("approving a pushed approval answers in its place", async ({ page }) => {
   await expect(card(page).getByRole("button", { name: "Undo" })).toBeVisible();
 });
 
+test("pushed cards say who's asking", async ({ page }) => {
+  await open(page, [pushed(APPROVAL)], { agent_approve: { ok: DONE.data } });
+  const asker = card(page).locator('[data-part="asker"]');
+  await expect(asker).toHaveText("Pikko is asking on its own");
+  // Part of the card's name, so a screen reader says it first.
+  await expect(page.getByRole("region", { name: /^Pikko is asking on its own/ })).toBeVisible();
+  // Its answer still says so.
+  await ready(page);
+  await approve(page).click();
+  await expect(card(page)).toContainText("Done. 22 GB is free.");
+  await expect(asker).toHaveText("Pikko is asking on its own");
+  // The answer to the user's own ask doesn't.
+  await emit(page, APPROVAL);
+  await expect(card(page)).toContainText("I'll free up 22 GB.");
+  await expect(card(page).locator('[data-part="asker"]')).toHaveCount(0);
+  await expect(page.getByRole("region", { name: /Pikko is asking on its own/ })).toHaveCount(0);
+});
+
+test("a long summary says there is more", async ({ page }) => {
+  const summary = "I'll clean up these old files and folders now. ".repeat(40);
+  await open(page, [{ event: "agent_card", data: { ...APPROVAL.data, summary } } as Event]);
+  const heading = card(page).locator("h2");
+  const cue = card(page).locator('[data-part="summary-more"]');
+  await expect(cue).toBeVisible();
+  await expect(heading).toHaveAttribute("tabindex", "0");
+  await heading.evaluate((h) => h.scrollTo(0, h.scrollHeight));
+  await expect(cue).toHaveCount(0);
+});
+
 test("long approvals hide nothing", async ({ page }) => {
   const details = Array.from({ length: 30 }, (_, i) => `Item ${i + 1}: old file number ${i + 1}, 120 MB`);
   const summary = `I'll clean up ${"a lot of old files ".repeat(30)}`.slice(0, 500);

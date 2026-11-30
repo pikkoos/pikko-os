@@ -256,6 +256,14 @@ impl Host {
             glib::Propagation::Proceed
         });
         window.add_controller(keys);
+        // A dock that closes (its screen went) holds nothing any more.
+        let host = Rc::downgrade(self);
+        window.connect_close_request(move |_| {
+            if let Some(host) = host.upgrade() {
+                host.dock_engaged.set(false);
+            }
+            glib::Propagation::Proceed
+        });
         // A dock page that dies gives the keyboard back too.
         if let Some((_, Some(view))) = self.dock_window() {
             let host = Rc::downgrade(self);
@@ -668,13 +676,27 @@ impl Host {
     }
 
     /// Takes back the keyboard the host gave the dock (Esc, a second Super
-    /// tap), telling the page.
+    /// tap), telling the page. The screen comes back too, without waiting
+    /// for the page (it may be stuck): the surface shrinks to the dock's
+    /// strip and takes clicks only there; a page that is fine asks again
+    /// for whatever room its card needs.
     pub fn release_dock_keyboard(&self) {
         if !self.dock_engaged.replace(false) {
             return;
         }
         if let Some((window, view)) = self.dock_window() {
             release_keyboard(&window);
+            let width = window.default_width().max(1);
+            window.set_default_size(width, DOCK_HEIGHT as i32);
+            layer::set_input_rects(
+                &window,
+                &[pikko_bridge::Rect {
+                    x: 0,
+                    y: 0,
+                    width: width.unsigned_abs(),
+                    height: DOCK_HEIGHT,
+                }],
+            );
             if let Some(v) = &view {
                 view::emit(v, &Event::KeyboardReleased);
             }

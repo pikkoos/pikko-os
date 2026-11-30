@@ -30,7 +30,7 @@
 // `keyboard_released`), the surface covers the screen with a clear layer
 // that takes that click: windows can't take the keyboard while the dock
 // holds it, and the host can't see clicks on them.
-import { render, type ComponentChildren, type Ref } from "preact";
+import { render, type ComponentChildren, type RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
 import "./dock.css";
@@ -60,12 +60,15 @@ const CHIPS = ["Make the text bigger", "Free up space", "Pause the music"];
 const ALREADY_ANSWERED = "You already answered this.";
 const ALREADY_UNDONE = "That's already being put back.";
 const NOT_STARTED = "Pikko's assistant didn't start. Try again in a moment.";
+/** What a card agentd raised by itself says, in the shell's own words. */
+const PUSHED_ASKER = "Pikko is asking on its own";
 
 type Busy = "approve" | "undo" | "start" | null;
 /** Where a card came from: the user's ask, an approve's or undo's answer,
  * or agentd by itself. Only an ask's error offers Try again. */
 type Origin = "ask" | "answer" | "push";
-type Shown = { card: AgentCard; key: number; origin: Origin };
+/** `pushed`: agentd raised it (or it answers one it raised). */
+type Shown = { card: AgentCard; key: number; origin: Origin; pushed: boolean };
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -166,12 +169,18 @@ function Dock() {
     quietFocus.current = false;
   };
 
-  const make = (card: AgentCard, origin: Origin): Shown => ({ card, key: ++keyRef.current, origin });
+  const make = (card: AgentCard, origin: Origin, pushed = origin === "push"): Shown => ({
+    card,
+    key: ++keyRef.current,
+    origin,
+    pushed,
+  });
 
   /** The card with `key` becomes `card` (an approve's or undo's answer); if
    * that card is gone, the answer still shows (in front, or queued). */
   const replace = (key: number, card: AgentCard) => {
-    const next = make(card, "answer");
+    const was = ownRef.current?.key === key ? ownRef.current : queueRef.current.find((s) => s.key === key);
+    const next = make(card, "answer", was?.pushed ?? false);
     if (ownRef.current?.key === key) {
       setOwn(next);
     } else if (queueRef.current.some((s) => s.key === key)) {
@@ -522,6 +531,7 @@ function Dock() {
               note={note?.key === shown.key ? note.text : null}
               headingRef={headingRef}
               canRetry={shown.origin === "ask" && lastAsk.current !== null}
+              asker={shown.pushed ? PUSHED_ASKER : undefined}
               onDown={() => {
                 downRef.current = shown.key;
               }}
@@ -631,14 +641,15 @@ type CardProps = {
   armed: boolean;
   busy: Busy;
   note: string | null;
-  headingRef: Ref<HTMLHeadingElement>;
+  headingRef: RefObject<HTMLHeadingElement | null>;
   canRetry: boolean;
+  asker?: string;
   onDown(): void;
   act(key: number, fn: () => void): (e: MouseEvent) => void;
   on: Handlers;
 };
 
-function CardView({ card, cardKey, armed, busy, note, headingRef, canRetry, onDown, act, on }: CardProps) {
+function CardView({ card, cardKey, armed, busy, note, headingRef, canRetry, asker, onDown, act, on }: CardProps) {
   const k = cardKey;
   /** A card button: unavailable (and dimmed) until the card is armed. */
   const btn = (label: string, fn: () => void, opts: { primary?: boolean; working?: boolean } = {}) => (
@@ -664,7 +675,17 @@ function CardView({ card, cardKey, armed, busy, note, headingRef, canRetry, onDo
     actions?: ComponentChildren,
     place?: Where | null,
   ) => (
-    <Card kind={kind} place={place} heading={heading} headingRef={headingRef} actions={actions} armed={armed} onDown={onDown}>
+    <Card
+      kind={kind}
+      place={place}
+      heading={heading}
+      headingRef={headingRef}
+      actions={actions}
+      armed={armed}
+      onDown={onDown}
+      asker={asker}
+      clamp={kind === "needs_approval"}
+    >
       {body}
     </Card>
   );

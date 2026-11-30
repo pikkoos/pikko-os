@@ -277,6 +277,39 @@ body {
   border-color: var(--mist);
 }
 
+.card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* A card agentd raised by itself: said in the shell's words, in peach,
+   with a peach edge, so it never passes for the answer to an ask. */
+.card.pushed {
+  border-color: rgba(255, 226, 190, 0.55);
+  box-shadow:
+    inset 3px 0 0 var(--peach),
+    0 30px 80px -20px rgba(0, 0, 0, 0.7);
+}
+.asker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: rgba(255, 226, 190, 0.16);
+  color: var(--peach);
+  font: 600 12px var(--font-ui);
+}
+.asker::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--peach);
+}
+
 .where {
   align-self: flex-start;
   padding: 3px 10px;
@@ -323,10 +356,18 @@ body {
 }
 
 /* An approval's summary never pushes its list away: at most six lines,
-   the rest scrolls. */
-.card[data-kind="needs_approval"] .card-heading {
+   the rest scrolls, with a fade and a cue while there is more. */
+.card-heading.clamped {
   max-height: calc(1.3em * 6);
   overflow-y: auto;
+}
+.card-heading.more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.3em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.3em), transparent);
+}
+.card-heading.clamped:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .details,

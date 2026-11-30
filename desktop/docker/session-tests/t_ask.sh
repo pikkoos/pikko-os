@@ -16,7 +16,9 @@
 # - Review focus 1: agentd dies with an ask in flight; the card and the
 #   indicator say so and recover by themselves.
 # - The keyboard the dock takes on a Super tap always comes back: a second
-#   tap, Esc, or opening an app from the dock. Only the dock answers
+#   tap, Esc, or opening an app from the dock; with the page stuck, Esc
+#   still frees the keyboard and the screen (a real click, through a
+#   virtual pointer, reaches the window below). Only the dock answers
 #   approvals, and only ones it was shown.
 # Read through the AT-SPI tree, as a screen reader would.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
@@ -311,4 +313,47 @@ rig_wait '[ "$(indicator)" = "AI on device" ]' 8 ||
 if ! rig_wait '! has "isn'"'"'t running"' 10; then
   rig_assert_eq "shown" "gone" "the card goes by itself"
 fi
+kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"
+
+# The keyboard (and the screen) come back even when the dock's page is
+# stuck. Two windows: "Below" maximised, "Front" on top of it. The dock
+# takes the keyboard (its page grows over the whole screen to catch the
+# click that gives it back), then its page stops answering, then Esc: the
+# host itself gives back the keyboard and the screen, so a click on
+# "Below" reaches it and raises it over "Front".
+cargo build -q --manifest-path desktop/Cargo.toml -p rig-probe --bin rig-click
+CLICK="$PWD/desktop/target/debug/rig-click"
+pkill -f 'testapp.py Launched' || true
+rig_wait '[ "$(shell_json "len(s[\"toplevels\"])")" = 0 ]' 10 || true
+rig_spawn python3 "$PWD/desktop/docker/rig/testapp.py" Below >"$RIG_OUT/below.log" 2>&1
+rig_wait '[ "$(shell_json "[t[\"title\"] for t in s[\"toplevels\"]]")" = "['"'"'Below'"'"']" ]' 20 ||
+  rig_assert_eq "$(shell_json 's["toplevels"]')" "Below" "the Below window opens"
+BELOW="$(shell_json '[t["id"] for t in s["toplevels"] if t["title"] == "Below"][0]')"
+shell_test Window Maximise "$BELOW"
+rig_spawn python3 "$PWD/desktop/docker/rig/testapp.py" Front >"$RIG_OUT/front.log" 2>&1
+front_active() { shell_json '[t["title"] for t in s["toplevels"] if t["activated"]]'; }
+rig_wait '[ "$(front_active)" = "['"'"'Front'"'"']" ]' 20 ||
+  rig_assert_eq "$(front_active)" "['Front']" "Front opens on top, with the keyboard"
+# A click on Below works at all (and Front again, for the real check).
+"$CLICK" 1300 400
+rig_wait '[ "$(front_active)" = "['"'"'Below'"'"']" ]' 10 ||
+  rig_assert_eq "$(front_active)" "['Below']" "rig-click reaches the Below window"
+FRONT="$(shell_json '[t["id"] for t in s["toplevels"] if t["title"] == "Front"][0]')"
+shell_test Window Activate "$FRONT"
+rig_wait '[ "$(front_active)" = "['"'"'Front'"'"']" ]' 10 || true
+
+rig_key super
+sleep 1.5 # the page grows over the screen and takes every click
+WEB_PIDS="$(shell_json '" ".join(str(p) for p in s["web_process_pids"])')"
+# shellcheck disable=SC2086 # one or more pids
+kill -STOP $WEB_PIDS
+rig_key Escape
+sleep 0.5
+"$CLICK" 1300 400
+ok=0
+rig_wait '[ "$(front_active)" = "['"'"'Below'"'"']" ]' 10 && ok=1
+# shellcheck disable=SC2086
+kill -CONT $WEB_PIDS
+[ "$ok" = 1 ] ||
+  rig_assert_eq "$(front_active)" "['Below']" "with the page stuck, Esc frees the screen: a click reaches the window below"
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"
