@@ -512,17 +512,12 @@ impl ModelChooser {
     }
 
     fn models_path(&self) -> Option<PathBuf> {
-        self.models_file.clone().or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|h| !h.is_empty())
-                .map(|h| PathBuf::from(h).join(".config/pikko/models.toml"))
-        })
+        self.models_file.clone().or_else(crate::models_cmd::default_models_file)
     }
 
     fn configured_model(&self, key: &str) -> Option<String> {
-        let text = std::fs::read_to_string(self.models_path()?).ok()?;
-        let table: toml::Table = text.parse().ok()?;
-        table.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+        let m = crate::models_cmd::read_models(&self.models_path()?).ok()?;
+        if key == "local_vision_model" { m.local_vision_model } else { m.cloud_vision_model }
     }
 
     /// Picks the screen-reading model: the one on this device in "This device

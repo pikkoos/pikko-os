@@ -4,6 +4,7 @@ pub mod executor;
 pub mod guard;
 pub mod ipc;
 pub mod model;
+pub mod models_cmd;
 pub mod paths;
 pub mod platform;
 pub mod router;

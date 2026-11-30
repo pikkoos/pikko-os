@@ -1437,6 +1437,7 @@ dependencies = [
  "pikko-agent",
  "serde_json",
  "tempfile",
+ "tokio",
  "uuid",
 ]
 

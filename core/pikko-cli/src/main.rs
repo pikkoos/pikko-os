@@ -13,6 +13,7 @@ use pikko_agent::ipc::{Request, Response};
 use pikko_agent::paths::{SocketPathError, default_socket};
 use uuid::Uuid;
 
+mod models_cli;
 mod updates_cmd;
 
 #[derive(Parser)]
@@ -54,6 +55,17 @@ enum Cmd {
         #[command(subcommand)]
         action: Option<UpdatesCmd>,
     },
+    /// Show or choose the model that reads your screen.
+    Models {
+        #[command(subcommand)]
+        action: Option<ModelsCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ModelsCmd {
+    /// For example: pikko models set cloud_vision_model <id>
+    Set { key: String, id: String },
 }
 
 #[derive(Subcommand)]
@@ -186,6 +198,13 @@ fn main() -> ExitCode {
         };
         return ExitCode::from(updates_cmd::run(on));
     }
+    // Model choices are a local file too.
+    if let Cmd::Models { action } = &cli.command {
+        return ExitCode::from(match action {
+            None => models_cli::show(),
+            Some(ModelsCmd::Set { key, id }) => models_cli::set(key, id),
+        });
+    }
     let socket = match cli.socket.map(Ok).unwrap_or_else(default_socket) {
         Ok(s) => s,
         Err(SocketPathError::NotFound) => {
@@ -207,7 +226,7 @@ fn main() -> ExitCode {
         Cmd::History => Request::History,
         Cmd::Tiers { action: None } => Request::Tiers,
         Cmd::Tiers { action: Some(TierCmd::Ok) } => Request::ClearSafeMode,
-        Cmd::Updates { .. } => unreachable!("handled above"),
+        Cmd::Updates { .. } | Cmd::Models { .. } => unreachable!("handled above"),
         Cmd::Tiers { action: Some(TierCmd::Set { action, tier }) } => {
             let Some(tier) = parse_tier(&tier) else {
                 eprintln!("Pick one of: just_does_it, asks_first, off.");
