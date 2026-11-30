@@ -5,6 +5,7 @@
 # expected coordinate is read from `wlr-randr --json` and the
 # `probe toplevels` geometry (R26): the unplug layouts are not assumed.
 #   window_returns_to_a_replugged_monitor
+#   window_returns_to_a_monitor_replugged_at_a_new_position
 #   removing_the_first_output_returns_windows_when_it_is_replugged
 #   window_the_user_moved_stays
 #   replug_with_no_remembered_windows_changes_nothing
@@ -80,6 +81,34 @@ echo "HEADLESS-2 is back at x=$X2"
 rig_wait '[ "$(field "$ON2" output)" = HEADLESS-2 ] && [ "$(rel "$ON2" HEADLESS-2)" = "$BEFORE" ]' 2 \
   || fail "window_returns_to_a_replugged_monitor: want '$BEFORE' on HEADLESS-2, got '$(rel "$ON2" HEADLESS-2)' on $(field "$ON2" output): $(geo "$ON2")"
 echo "ok: window_returns_to_a_replugged_monitor: $(geo "$ON2")"
+
+# ---- window_returns_to_a_monitor_replugged_at_a_new_position
+# The case labwc's own layout memory gets wrong: it remembers the window in
+# layout coordinates, so when the monitor comes back somewhere else in the
+# layout the window stays at the old coordinates, now on another output.
+# While HEADLESS-2 is unplugged, HEADLESS-1 moves to x=1440 (where HEADLESS-2
+# was); HEADLESS-2 is then plugged in without rig_output_place, so labwc puts
+# it at the right of the layout, not at its old x.
+fresh "$ON2"
+rig_assert_eq "$(field "$ON2" output)" HEADLESS-2 "the window rule put it on HEADLESS-2"
+OLD_X2="$(out_x HEADLESS-2)"
+BEFORE="$(rel "$ON2" HEADLESS-2)"
+echo "on HEADLESS-2 (relative to it): $BEFORE; HEADLESS-2 is at x=$OLD_X2"
+rig_output_remove HEADLESS-2
+rig_wait '[ "$(field "$ON2" output)" = HEADLESS-1 ]' 10 || fail "the window did not move to HEADLESS-1 after the unplug: $(geo "$ON2")"
+wlr-randr --output HEADLESS-1 --pos "$OLD_X2,0"
+rig_wait '[ "$(out_x HEADLESS-1)" = "$OLD_X2" ]' 10 || fail "HEADLESS-1 did not move to x=$OLD_X2"
+sleep 1
+echo "HEADLESS-1 moved to x=$(out_x HEADLESS-1); the window: $(geo "$ON2")"
+rig_key super+alt+F2
+rig_wait 'rig_output_names | grep -qx HEADLESS-2' 10 || fail "HEADLESS-2 would not plug back in"
+rig_wait '[ -n "$(out_x HEADLESS-2)" ]' 10 || fail "HEADLESS-2 has no position"
+NEW_X2="$(out_x HEADLESS-2)"
+echo "HEADLESS-2 is back at x=$NEW_X2 (it was at x=$OLD_X2)"
+[ "$NEW_X2" != "$OLD_X2" ] || fail "HEADLESS-2 came back at its old x=$OLD_X2, so this case proves nothing"
+rig_wait '[ "$(field "$ON2" output)" = HEADLESS-2 ] && [ "$(rel "$ON2" HEADLESS-2)" = "$BEFORE" ]' 2 \
+  || fail "window_returns_to_a_monitor_replugged_at_a_new_position: want '$BEFORE' on HEADLESS-2 (x=$NEW_X2), got '$(rel "$ON2" HEADLESS-2)' on $(field "$ON2" output): $(geo "$ON2")"
+echo "ok: window_returns_to_a_monitor_replugged_at_a_new_position: $(geo "$ON2")"
 
 # ---- window_the_user_moved_stays (HEADLESS-2 has never crashed on unplug)
 fresh "$ON2"
