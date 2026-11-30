@@ -81,22 +81,9 @@ rel() { # APP OUTPUT
   echo "$(( $(field "$1" x) - $(out_x "$2") )) $(field "$1" y) $(field "$1" width) $(field "$1" height)"
 }
 
-# ---- window_returns_to_a_replugged_monitor
-fresh "$ON2"
-rig_assert_eq "$(field "$ON2" output)" HEADLESS-2 "the window rule put it on HEADLESS-2"
-BEFORE="$(rel "$ON2" HEADLESS-2)"
-echo "on HEADLESS-2 (relative to it): $BEFORE; HEADLESS-2 is at x=$(out_x HEADLESS-2)"
-rig_output_remove HEADLESS-2
-rig_wait '[ "$(field "$ON2" output)" = HEADLESS-1 ]' 10 || fail "the window did not move to HEADLESS-1 after the unplug: $(geo "$ON2")"
-echo "after the unplug: $(geo "$ON2")"
-rig_output_add HEADLESS-2
-X2="$(out_x HEADLESS-2)"
-echo "HEADLESS-2 is back at x=$X2"
-rig_wait '[ "$(field "$ON2" output)" = HEADLESS-2 ] && [ "$(rel "$ON2" HEADLESS-2)" = "$BEFORE" ]' 2 \
-  || fail "window_returns_to_a_replugged_monitor: want '$BEFORE' on HEADLESS-2, got '$(rel "$ON2" HEADLESS-2)' on $(field "$ON2" output): $(geo "$ON2")"
-echo "ok: window_returns_to_a_replugged_monitor: $(geo "$ON2")"
+# WINRET_CASES="name ..." runs only those cases (all by default).
+want() { [ -z "${WINRET_CASES:-}" ] || [[ " $WINRET_CASES " == *" $1 "* ]]; }
 
-# ---- window_returns_to_a_monitor_replugged_at_a_new_position
 # The case labwc's own layout memory gets wrong: it remembers the window in
 # layout coordinates, so when the monitor comes back somewhere else in the
 # layout the window stays at the old coordinates, now on another output.
@@ -127,6 +114,7 @@ replug_elsewhere() { # APP [1440x900]
     rig_wait '[ "$(out_box HEADLESS-2)" = "$want" ]' 10 || fail "HEADLESS-2 did not take mode $2: $(out_box HEADLESS-2)"
   fi
 }
+
 # Waits up to 2 s for the window to be on HEADLESS-2 at "$BEFORE" relative to it.
 expect_back_on_2() { # APP CASE
   local app="$1"
@@ -135,116 +123,150 @@ expect_back_on_2() { # APP CASE
   echo "ok: $2: $(geo "$app")"
 }
 
-fresh "$ON2"
-rig_assert_eq "$(field "$ON2" output)" HEADLESS-2 "the window rule put it on HEADLESS-2"
-BEFORE="$(rel "$ON2" HEADLESS-2)"
-echo "on HEADLESS-2 (relative to it): $BEFORE; HEADLESS-2 is at x=$(out_x HEADLESS-2)"
-replug_elsewhere "$ON2"
-expect_back_on_2 "$ON2" window_returns_to_a_monitor_replugged_at_a_new_position
-
-# ---- snapped_window_returns_to_a_monitor_replugged_at_a_new_position
-# Snapped by pikko_shell_control (left half): it comes back snapped, to the
-# left half of HEADLESS-2.
-fresh "$ON2"
-rig_assert_eq "$("$PROBE" shell-action "$ON2" 1 2>>"$TMP/probe.err")" ok "action 1 is accepted"
-rig_wait '[ "$(field "$ON2" width)" != 400 ]' 8 || fail "action 1 did not snap the window: $(geo "$ON2")"
-sleep 1
-rig_assert_eq "$(field "$ON2" output)" HEADLESS-2 "the snapped window is on HEADLESS-2"
-BEFORE="$(rel "$ON2" HEADLESS-2)"
-echo "snapped on HEADLESS-2 (relative to it): $BEFORE"
-replug_elsewhere "$ON2" 1440x900
-expect_back_on_2 "$ON2" snapped_window_returns_to_a_monitor_replugged_at_a_new_position
-
-# ---- maximized_window_returns_to_a_monitor_replugged_at_a_new_position
-fresh "$ON2"
-rig_key super+m
-rig_wait '[ "$(field "$ON2" width)" != 400 ]' 8 || fail "super+m did not maximize the window: $(geo "$ON2")"
-sleep 1
-rig_assert_eq "$(field "$ON2" output)" HEADLESS-2 "the maximized window is on HEADLESS-2"
-BEFORE="$(rel "$ON2" HEADLESS-2)"
-echo "maximized on HEADLESS-2 (relative to it): $BEFORE"
-replug_elsewhere "$ON2" 1440x900
-expect_back_on_2 "$ON2" maximized_window_returns_to_a_monitor_replugged_at_a_new_position
-
-# ---- window_returns_inside_a_monitor_that_comes_back_smaller
-# The window sits near the bottom right of a 2560x1440 HEADLESS-2. That
-# output comes back as the virtual output's 1920x1080, where the remembered
-# place would be off it: the window comes back to HEADLESS-2, kept inside it.
-fresh "$BIG" 2560x1440
-rig_assert_eq "$(field "$BIG" output)" HEADLESS-2 "the window rule put it on the big HEADLESS-2"
-echo "on the big HEADLESS-2: $(geo "$BIG"); HEADLESS-2 is $(out_box HEADLESS-2)"
-rig_output_remove HEADLESS-2
-rig_wait '[ "$(field "$BIG" output)" = HEADLESS-1 ]' 10 || fail "the window did not move to HEADLESS-1 after the unplug: $(geo "$BIG")"
-rig_key super+alt+F2
-rig_wait 'rig_output_names | grep -qx HEADLESS-2' 10 || fail "HEADLESS-2 would not plug back in"
-rig_wait '[ -n "$(out_box HEADLESS-2)" ]' 10 || fail "HEADLESS-2 has no position"
-read -r BX BY BW BH <<<"$(out_box HEADLESS-2)"
-echo "HEADLESS-2 is back as $BX $BY ${BW}x$BH"
-[ "$BW" -lt 2560 ] || fail "HEADLESS-2 came back at ${BW}x$BH, not smaller, so this case proves nothing"
 inside() { # APP: the window's client area lies inside HEADLESS-2
   local x y w h
   read -r x y w h _ <<<"$(geo "$1")"
   [ "$(field "$1" output)" = HEADLESS-2 ] && [ "$x" -ge "$BX" ] && [ "$y" -ge "$BY" ] \
     && [ $((x + w)) -le $((BX + BW)) ] && [ $((y + h)) -le $((BY + BH)) ]
 }
-rig_wait 'inside "$BIG"' 2 || fail "window_returns_inside_a_monitor_that_comes_back_smaller: want it inside HEADLESS-2 ($BX $BY ${BW}x$BH), got $(geo "$BIG")"
-echo "ok: window_returns_inside_a_monitor_that_comes_back_smaller: $(geo "$BIG")"
+
+# ---- window_returns_to_a_replugged_monitor
+if want window_returns_to_a_replugged_monitor; then
+  fresh "$ON2"
+  rig_assert_eq "$(field "$ON2" output)" HEADLESS-2 "the window rule put it on HEADLESS-2"
+  BEFORE="$(rel "$ON2" HEADLESS-2)"
+  echo "on HEADLESS-2 (relative to it): $BEFORE; HEADLESS-2 is at x=$(out_x HEADLESS-2)"
+  rig_output_remove HEADLESS-2
+  rig_wait '[ "$(field "$ON2" output)" = HEADLESS-1 ]' 10 || fail "the window did not move to HEADLESS-1 after the unplug: $(geo "$ON2")"
+  echo "after the unplug: $(geo "$ON2")"
+  rig_output_add HEADLESS-2
+  X2="$(out_x HEADLESS-2)"
+  echo "HEADLESS-2 is back at x=$X2"
+  rig_wait '[ "$(field "$ON2" output)" = HEADLESS-2 ] && [ "$(rel "$ON2" HEADLESS-2)" = "$BEFORE" ]' 2 \
+    || fail "window_returns_to_a_replugged_monitor: want '$BEFORE' on HEADLESS-2, got '$(rel "$ON2" HEADLESS-2)' on $(field "$ON2" output): $(geo "$ON2")"
+  echo "ok: window_returns_to_a_replugged_monitor: $(geo "$ON2")"
+fi
+
+# ---- window_returns_to_a_monitor_replugged_at_a_new_position
+if want window_returns_to_a_monitor_replugged_at_a_new_position; then
+  fresh "$ON2"
+  rig_assert_eq "$(field "$ON2" output)" HEADLESS-2 "the window rule put it on HEADLESS-2"
+  BEFORE="$(rel "$ON2" HEADLESS-2)"
+  echo "on HEADLESS-2 (relative to it): $BEFORE; HEADLESS-2 is at x=$(out_x HEADLESS-2)"
+  replug_elsewhere "$ON2"
+  expect_back_on_2 "$ON2" window_returns_to_a_monitor_replugged_at_a_new_position
+fi
+
+# ---- snapped_window_returns_to_a_monitor_replugged_at_a_new_position
+# Snapped by pikko_shell_control (left half): it comes back snapped, to the
+# left half of HEADLESS-2.
+if want snapped_window_returns_to_a_monitor_replugged_at_a_new_position; then
+  fresh "$ON2"
+  rig_assert_eq "$("$PROBE" shell-action "$ON2" 1 2>>"$TMP/probe.err")" ok "action 1 is accepted"
+  rig_wait '[ "$(field "$ON2" width)" != 400 ]' 8 || fail "action 1 did not snap the window: $(geo "$ON2")"
+  sleep 1
+  rig_assert_eq "$(field "$ON2" output)" HEADLESS-2 "the snapped window is on HEADLESS-2"
+  BEFORE="$(rel "$ON2" HEADLESS-2)"
+  echo "snapped on HEADLESS-2 (relative to it): $BEFORE"
+  replug_elsewhere "$ON2" 1440x900
+  expect_back_on_2 "$ON2" snapped_window_returns_to_a_monitor_replugged_at_a_new_position
+fi
+
+# ---- maximized_window_returns_to_a_monitor_replugged_at_a_new_position
+if want maximized_window_returns_to_a_monitor_replugged_at_a_new_position; then
+  fresh "$ON2"
+  rig_key super+m
+  rig_wait '[ "$(field "$ON2" width)" != 400 ]' 8 || fail "super+m did not maximize the window: $(geo "$ON2")"
+  sleep 1
+  rig_assert_eq "$(field "$ON2" output)" HEADLESS-2 "the maximized window is on HEADLESS-2"
+  BEFORE="$(rel "$ON2" HEADLESS-2)"
+  echo "maximized on HEADLESS-2 (relative to it): $BEFORE"
+  replug_elsewhere "$ON2" 1440x900
+  expect_back_on_2 "$ON2" maximized_window_returns_to_a_monitor_replugged_at_a_new_position
+fi
+
+# ---- window_returns_inside_a_monitor_that_comes_back_smaller
+# The window sits near the bottom right of a 2560x1440 HEADLESS-2. That
+# output comes back as the virtual output's 1920x1080, where the remembered
+# place would be off it: the window comes back to HEADLESS-2, kept inside it.
+if want window_returns_inside_a_monitor_that_comes_back_smaller; then
+  fresh "$BIG" 2560x1440
+  rig_assert_eq "$(field "$BIG" output)" HEADLESS-2 "the window rule put it on the big HEADLESS-2"
+  echo "on the big HEADLESS-2: $(geo "$BIG"); HEADLESS-2 is $(out_box HEADLESS-2)"
+  rig_output_remove HEADLESS-2
+  rig_wait '[ "$(field "$BIG" output)" = HEADLESS-1 ]' 10 || fail "the window did not move to HEADLESS-1 after the unplug: $(geo "$BIG")"
+  rig_key super+alt+F2
+  rig_wait 'rig_output_names | grep -qx HEADLESS-2' 10 || fail "HEADLESS-2 would not plug back in"
+  rig_wait '[ -n "$(out_box HEADLESS-2)" ]' 10 || fail "HEADLESS-2 has no position"
+  read -r BX BY BW BH <<<"$(out_box HEADLESS-2)"
+  echo "HEADLESS-2 is back as $BX $BY ${BW}x$BH"
+  [ "$BW" -lt 2560 ] || fail "HEADLESS-2 came back at ${BW}x$BH, not smaller, so this case proves nothing"
+  rig_wait 'inside "$BIG"' 2 || fail "window_returns_inside_a_monitor_that_comes_back_smaller: want it inside HEADLESS-2 ($BX $BY ${BW}x$BH), got $(geo "$BIG")"
+  echo "ok: window_returns_inside_a_monitor_that_comes_back_smaller: $(geo "$BIG")"
+fi
 
 # ---- window_the_user_moved_stays (HEADLESS-2 has never crashed on unplug)
-fresh "$ON2"
-rig_output_remove HEADLESS-2
-rig_wait '[ "$(field "$ON2" output)" = HEADLESS-1 ]' 10 || fail "the window did not move to HEADLESS-1 after the unplug: $(geo "$ON2")"
-PLACED="$(geo "$ON2")"
-# The user's own move, with no other output left: action 7 has nowhere to go
-# (it does nothing, and is not an error), then the left third (action 3) is the
-# move. Not centring: the unplug already leaves the window centred on
-# HEADLESS-1, so centring would not move it. The third keeps it floating, the
-# kind of window the placement memory would otherwise bring back.
-rig_assert_eq "$("$PROBE" shell-action "$ON2" 7 2>>"$TMP/probe.err")" ok "action 7 with one output is accepted"
-rig_assert_eq "$("$PROBE" shell-action "$ON2" 3 2>>"$TMP/probe.err")" ok "action 3 is accepted"
-rig_wait '[ "$(geo "$ON2")" != "$PLACED" ]' 8 || fail "the left third did not move the window from $PLACED"
-sleep 1
-MOVED="$(geo "$ON2")"
-echo "the user's own move: $PLACED -> $MOVED"
-rig_output_add HEADLESS-2
-sleep 3
-rig_assert_eq "$(geo "$ON2")" "$MOVED" "window_the_user_moved_stays (not pulled back to HEADLESS-2)"
-echo "ok: window_the_user_moved_stays: $(geo "$ON2")"
+if want window_the_user_moved_stays; then
+  fresh "$ON2"
+  rig_output_remove HEADLESS-2
+  rig_wait '[ "$(field "$ON2" output)" = HEADLESS-1 ]' 10 || fail "the window did not move to HEADLESS-1 after the unplug: $(geo "$ON2")"
+  PLACED="$(geo "$ON2")"
+  # The user's own move, with no other output left: action 7 has nowhere to go
+  # (it does nothing, and is not an error), then the left third (action 3) is the
+  # move. Not centring: the unplug already leaves the window centred on
+  # HEADLESS-1, so centring would not move it. The third keeps it floating, the
+  # kind of window the placement memory would otherwise bring back.
+  rig_assert_eq "$("$PROBE" shell-action "$ON2" 7 2>>"$TMP/probe.err")" ok "action 7 with one output is accepted"
+  rig_assert_eq "$("$PROBE" shell-action "$ON2" 3 2>>"$TMP/probe.err")" ok "action 3 is accepted"
+  rig_wait '[ "$(geo "$ON2")" != "$PLACED" ]' 8 || fail "the left third did not move the window from $PLACED"
+  sleep 1
+  MOVED="$(geo "$ON2")"
+  echo "the user's own move: $PLACED -> $MOVED"
+  rig_output_add HEADLESS-2
+  sleep 3
+  rig_assert_eq "$(geo "$ON2")" "$MOVED" "window_the_user_moved_stays (not pulled back to HEADLESS-2)"
+  echo "ok: window_the_user_moved_stays: $(geo "$ON2")"
+fi
 
 # ---- replug_with_no_remembered_windows_changes_nothing
-fresh "$ON1"
-SAME="$(geo "$ON1")"
-rig_assert_eq "$(field "$ON1" output)" HEADLESS-1 "the window rule put it on HEADLESS-1"
-rig_output_remove HEADLESS-2
-sleep 1
-rig_output_add HEADLESS-2
-sleep 3
-rig_assert_eq "$(geo "$ON1")" "$SAME" "replug_with_no_remembered_windows_changes_nothing"
-echo "ok: replug_with_no_remembered_windows_changes_nothing: $(geo "$ON1")"
+if want replug_with_no_remembered_windows_changes_nothing; then
+  fresh "$ON1"
+  SAME="$(geo "$ON1")"
+  rig_assert_eq "$(field "$ON1" output)" HEADLESS-1 "the window rule put it on HEADLESS-1"
+  rig_output_remove HEADLESS-2
+  sleep 1
+  rig_output_add HEADLESS-2
+  sleep 3
+  rig_assert_eq "$(geo "$ON1")" "$SAME" "replug_with_no_remembered_windows_changes_nothing"
+  echo "ok: replug_with_no_remembered_windows_changes_nothing: $(geo "$ON1")"
+fi
 
 # ---- removing_the_first_output_returns_windows_when_it_is_replugged
 # labwc 0.9.3 segfaults on a good share of `rig_output_remove HEADLESS-1` runs
 # (see t_capture.sh), so each try is a fresh rig and only a survivor counts.
-unplug_first() {
-  fresh "$ON1" || return 1
-  rig_assert_eq "$(field "$ON1" output)" HEADLESS-1 "the window rule put it on HEADLESS-1"
-  BEFORE1="$(rel "$ON1" HEADLESS-1)"
-  [ "$(out_x HEADLESS-2)" = 1440 ] || return 1
-  rig_output_remove HEADLESS-1 || return 1
-  sleep 1
-  alive || return 1
-  [ "$(wlr-randr --json | jq -r 'length')" = 1 ] || return 1
-  rig_wait '[ "$(field "$ON1" output)" = HEADLESS-2 ]' 10
-}
-for try in 1 2 3 4 5 6; do
-  unplug_first && break
-  echo "the compositor did not survive unplugging HEADLESS-1, or the window did not follow (try $try of 6)" >&2
-  [ "$try" -lt 6 ] || fail "labwc kept failing when HEADLESS-1 was unplugged"
-done
-echo "HEADLESS-2 stayed at x=$(out_x HEADLESS-2) and the window is on it: $(geo "$ON1")"
-rig_output_add HEADLESS-1 || fail "HEADLESS-1 would not plug back in"
-echo "HEADLESS-1 is back at x=$(out_x HEADLESS-1)"
-rig_wait '[ "$(field "$ON1" output)" = HEADLESS-1 ] && [ "$(rel "$ON1" HEADLESS-1)" = "$BEFORE1" ]' 2 \
-  || fail "removing_the_first_output_returns_windows_when_it_is_replugged: want '$BEFORE1' on HEADLESS-1, got '$(rel "$ON1" HEADLESS-1)' on $(field "$ON1" output): $(geo "$ON1")"
-echo "ok: removing_the_first_output_returns_windows_when_it_is_replugged: $(geo "$ON1")"
+if want removing_the_first_output_returns_windows_when_it_is_replugged; then
+  unplug_first() {
+    fresh "$ON1" || return 1
+    rig_assert_eq "$(field "$ON1" output)" HEADLESS-1 "the window rule put it on HEADLESS-1"
+    BEFORE1="$(rel "$ON1" HEADLESS-1)"
+    [ "$(out_x HEADLESS-2)" = 1440 ] || return 1
+    rig_output_remove HEADLESS-1 || return 1
+    sleep 1
+    alive || return 1
+    [ "$(wlr-randr --json | jq -r 'length')" = 1 ] || return 1
+    rig_wait '[ "$(field "$ON1" output)" = HEADLESS-2 ]' 10
+  }
+  for try in 1 2 3 4 5 6; do
+    unplug_first && break
+    echo "the compositor did not survive unplugging HEADLESS-1, or the window did not follow (try $try of 6)" >&2
+    [ "$try" -lt 6 ] || fail "labwc kept failing when HEADLESS-1 was unplugged"
+  done
+  echo "HEADLESS-2 stayed at x=$(out_x HEADLESS-2) and the window is on it: $(geo "$ON1")"
+  rig_output_add HEADLESS-1 || fail "HEADLESS-1 would not plug back in"
+  echo "HEADLESS-1 is back at x=$(out_x HEADLESS-1)"
+  rig_wait '[ "$(field "$ON1" output)" = HEADLESS-1 ] && [ "$(rel "$ON1" HEADLESS-1)" = "$BEFORE1" ]' 2 \
+    || fail "removing_the_first_output_returns_windows_when_it_is_replugged: want '$BEFORE1' on HEADLESS-1, got '$(rel "$ON1" HEADLESS-1)' on $(field "$ON1" output): $(geo "$ON1")"
+  echo "ok: removing_the_first_output_returns_windows_when_it_is_replugged: $(geo "$ON1")"
+fi
+
 echo "window_return OK"
