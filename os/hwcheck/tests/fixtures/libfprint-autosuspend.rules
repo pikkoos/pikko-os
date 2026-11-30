@@ -1,0 +1,6 @@
+# Do not edit: generated from the libfprint driver list (fixture copy).
+ACTION=="remove", GOTO="libfprint_rules_end"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="009a", ATTR{power/control}="auto"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="27c6", ATTRS{idProduct}=="55b4", ATTR{power/control}="auto"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="04f3", ATTRS{idProduct}=="0c4c", ATTR{power/control}="auto"
+LABEL="libfprint_rules_end"

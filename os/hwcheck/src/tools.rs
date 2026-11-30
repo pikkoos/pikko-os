@@ -1,0 +1,97 @@
+//! Every program the check starts, as fixed argv. Nothing is built from
+//! user or device text except a disk name that passed `safe_disk_name`.
+
+use crate::verdict::{Fix, Sys};
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+pub const LSBLK: &[&str] = &["lsblk", "-J", "-o", "NAME,TYPE,SIZE,RM,ROTA"];
+pub const LSPCI: &[&str] = &["lspci", "-nn"];
+pub const LIBINPUT: &[&str] = &["libinput", "list-devices"];
+pub const SB_STATE: &[&str] = &["mokutil", "--sb-state"];
+pub const FWUPD: &[&str] = &["fwupdmgr", "get-updates", "--json"];
+/// Limited to five seconds.
+pub const PRINTERS: &[&str] = &["timeout", "5", "avahi-browse", "-t", "-r", "_ipp._tcp"];
+/// Sleep and wake, only on request: suspend, wake after ten seconds.
+pub const RTCWAKE: &[&str] = &["rtcwake", "-m", "mem", "-s", "10"];
+
+/// `smartctl -H -j /dev/<name>` for a disk name from `lsblk`.
+pub fn smartctl(disk: &str) -> Option<Vec<String>> {
+    safe_disk_name(disk).then(|| {
+        vec![
+            "smartctl".into(),
+            "-H".into(),
+            "-j".into(),
+            format!("/dev/{disk}"),
+        ]
+    })
+}
+
+pub fn safe_disk_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 32
+        && n.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// What the installer runs to apply a fix. The only two it knows.
+pub fn fix_argv(f: Fix) -> &'static [&'static str] {
+    match f {
+        Fix::NvidiaDriver => &["ubuntu-drivers", "install"],
+        // Task 3 chose `linux-generic`; the newer kernel is its HWE meta-package.
+        Fix::NewerKernel => &["apt-get", "install", "-y", "linux-generic-hwe-26.04"],
+    }
+}
+
+/// The real machine.
+pub struct RealSys;
+
+impl Sys for RealSys {
+    fn read(&self, path: &str) -> Option<String> {
+        let p = std::path::Path::new(path);
+        if p.is_dir() {
+            let mut names: Vec<String> = std::fs::read_dir(p)
+                .ok()?
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            return Some(names.join("\n"));
+        }
+        std::fs::read_to_string(p).ok()
+    }
+
+    fn run(&self, argv: &[&str]) -> Option<String> {
+        let (prog, args) = argv.split_first()?;
+        let mut child = Command::new(prog)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        // Sleep and wake takes 10 s plus waking; everything else is quick.
+        let limit = if *prog == "rtcwake" { 60 } else { 20 };
+        let start = Instant::now();
+        let mut out = child.stdout.take()?;
+        let reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = out.read_to_string(&mut s);
+            s
+        });
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if start.elapsed() > Duration::from_secs(limit) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                Err(_) => return None,
+            }
+        }
+        reader.join().ok()
+    }
+}

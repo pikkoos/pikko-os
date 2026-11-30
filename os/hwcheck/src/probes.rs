@@ -1,0 +1,416 @@
+//! One probe per part. Each reads the machine through `Sys` and answers in
+//! plain words. A probe that cannot look says "Couldn't check", never a pass.
+
+use crate::tools;
+use crate::verdict::{Fix, Part, PartResult, Sys, Verdict};
+use serde_json::Value;
+
+/// 8 GB, in bytes (decimal, as on the box). A machine sold as 8 GB reports
+/// a little more than this once the hardware's own share is counted.
+const MIN_MEMORY_BYTES: u64 = 8_000_000_000;
+
+const FPRINT_RULES: [&str; 2] = [
+    "/usr/lib/udev/rules.d/60-libfprint-2-autosuspend.rules",
+    "/lib/udev/rules.d/60-libfprint-2-autosuspend.rules",
+];
+
+/// Every part except sleep and wake is looked at; sleep and wake says it
+/// runs only when asked.
+pub fn check(s: &dyn Sys) -> Vec<PartResult> {
+    let mut v = base(s);
+    v.insert(10, PartResult::new(
+        Part::SleepWake,
+        Verdict::WontWorkYet,
+        "Couldn't check yet. Sleep and wake is tested only when you ask, because the computer goes to sleep for a few seconds.",
+    ));
+    v
+}
+
+/// As `check`, and also puts the computer to sleep for ten seconds.
+pub fn check_with_sleep(s: &dyn Sys) -> Vec<PartResult> {
+    let mut v = base(s);
+    v.insert(10, sleep_wake(s));
+    v
+}
+
+/// The fourteen parts that need no sleep, in `Part::ALL` order minus SleepWake.
+fn base(s: &dyn Sys) -> Vec<PartResult> {
+    vec![
+        cpu(s),
+        memory(s),
+        storage(s),
+        wifi(s),
+        bluetooth(s),
+        sound(s),
+        camera(s),
+        touchpad(s),
+        displays(s),
+        graphics(s),
+        fingerprint(s),
+        printers(s),
+        secure_boot(s),
+        firmware(s),
+    ]
+}
+
+fn ok(p: Part, w: impl Into<String>) -> PartResult {
+    PartResult::new(p, Verdict::Works, w)
+}
+fn no(p: Part, w: impl Into<String>) -> PartResult {
+    PartResult::new(p, Verdict::WontWorkYet, w)
+}
+
+fn dir_entries(s: &dyn Sys, path: &str) -> Option<Vec<String>> {
+    s.read(path).map(|t| {
+        t.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect()
+    })
+}
+
+fn cpu(s: &dyn Sys) -> PartResult {
+    let Some(t) = s.read("/proc/cpuinfo") else {
+        return PartResult::unknown(Part::Cpu);
+    };
+    let cores = t.lines().filter(|l| l.starts_with("processor")).count();
+    let name = t
+        .lines()
+        .find(|l| l.starts_with("model name"))
+        .and_then(|l| l.split_once(':'))
+        .map(|(_, n)| n.trim().to_string())
+        .unwrap_or_else(|| "this processor".into());
+    let is_64 = t
+        .lines()
+        .find(|l| l.starts_with("flags"))
+        .map(|l| l.split_whitespace().any(|f| f == "lm"))
+        .unwrap_or(false);
+    if cores == 0 {
+        PartResult::unknown(Part::Cpu)
+    } else if is_64 {
+        ok(
+            Part::Cpu,
+            format!("{name}, {cores} processing units. Works."),
+        )
+    } else {
+        no(
+            Part::Cpu,
+            "This is an older 32-bit processor. Pikko OS needs a 64-bit one.",
+        )
+    }
+}
+
+fn memory(s: &dyn Sys) -> PartResult {
+    let kb = s.read("/proc/meminfo").and_then(|t| {
+        t.lines()
+            .find(|l| l.starts_with("MemTotal:"))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|n| n.parse::<u64>().ok())
+    });
+    let Some(kb) = kb else {
+        return PartResult::unknown(Part::Memory);
+    };
+    let bytes = kb * 1024;
+    let gb = bytes as f64 / 1e9;
+    if bytes >= MIN_MEMORY_BYTES {
+        ok(Part::Memory, format!("{gb:.0} GB of memory. Plenty."))
+    } else {
+        no(
+            Part::Memory,
+            format!("This computer has {gb:.1} GB of memory. Pikko OS needs at least 8 GB."),
+        )
+    }
+}
+
+fn storage(s: &dyn Sys) -> PartResult {
+    let Some(j) = s
+        .run(tools::LSBLK)
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
+        return PartResult::unknown(Part::Storage);
+    };
+    let disks: Vec<&Value> = j["blockdevices"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|d| d["type"] == "disk" && d["rm"] != true)
+                .collect()
+        })
+        .unwrap_or_default();
+    let Some(d) = disks.first() else {
+        return no(Part::Storage, "No disk found inside this computer.");
+    };
+    let name = d["name"].as_str().unwrap_or("");
+    let size = d["size"].as_str().unwrap_or("unknown size");
+    let health = tools::smartctl(name)
+        .and_then(|a| s.run(&a.iter().map(String::as_str).collect::<Vec<_>>()))
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["smart_status"]["passed"].as_bool());
+    match health {
+        Some(false) => no(
+            Part::Storage,
+            format!(
+                "The {size} disk says it is failing. Back up your files before you do anything else."
+            ),
+        ),
+        Some(true) => ok(
+            Part::Storage,
+            format!("{size} disk, and it reports being healthy."),
+        ),
+        None => ok(
+            Part::Storage,
+            format!("{size} disk. Its health couldn't be read."),
+        ),
+    }
+}
+
+fn pci_lines<'a>(t: &'a str, class: &str) -> Vec<&'a str> {
+    t.lines().filter(|l| l.contains(class)).collect()
+}
+
+fn wifi(s: &dyn Sys) -> PartResult {
+    let Some(nets) = dir_entries(s, "/sys/class/net") else {
+        return PartResult::unknown(Part::Wifi);
+    };
+    let has = nets
+        .iter()
+        .any(|n| s.read(&format!("/sys/class/net/{n}/wireless")).is_some());
+    if has {
+        return ok(Part::Wifi, "Wi-Fi found.");
+    }
+    let chip = s
+        .run(tools::LSPCI)
+        .map(|t| !pci_lines(&t, "[0280]").is_empty())
+        .unwrap_or(false);
+    if chip {
+        PartResult::new(
+            Part::Wifi,
+            Verdict::WorksAfterFix(Fix::NewerKernel),
+            "There is a Wi-Fi chip, but it needs newer system software. Pikko OS can fetch it while installing, if you connect with a cable.",
+        )
+    } else {
+        no(Part::Wifi, "No Wi-Fi found. A cable still works.")
+    }
+}
+
+fn bluetooth(s: &dyn Sys) -> PartResult {
+    match dir_entries(s, "/sys/class/bluetooth") {
+        None => PartResult::unknown(Part::Bluetooth),
+        Some(v) if v.is_empty() => no(Part::Bluetooth, "No Bluetooth found."),
+        Some(_) => ok(Part::Bluetooth, "Bluetooth found."),
+    }
+}
+
+fn sound(s: &dyn Sys) -> PartResult {
+    match s.read("/proc/asound/cards") {
+        None => PartResult::unknown(Part::Sound),
+        Some(t) if t.trim().is_empty() || t.contains("no soundcards") => {
+            no(Part::Sound, "No sound found.")
+        }
+        Some(_) => ok(Part::Sound, "Sound found."),
+    }
+}
+
+fn camera(s: &dyn Sys) -> PartResult {
+    match dir_entries(s, "/sys/class/video4linux") {
+        None => PartResult::unknown(Part::Camera),
+        Some(v) if v.is_empty() => no(Part::Camera, "No camera found."),
+        Some(_) => ok(Part::Camera, "Camera found."),
+    }
+}
+
+fn touchpad(s: &dyn Sys) -> PartResult {
+    let Some(t) = s.run(tools::LIBINPUT) else {
+        return PartResult::unknown(Part::Touchpad);
+    };
+    let found = t.lines().any(|l| {
+        let l = l.to_lowercase();
+        (l.starts_with("device:") && l.contains("touchpad"))
+            || (l.starts_with("tap-to-click:") && !l.contains("n/a"))
+    });
+    if found {
+        ok(Part::Touchpad, "Touchpad found.")
+    } else {
+        no(Part::Touchpad, "No touchpad found. A mouse works.")
+    }
+}
+
+fn displays(s: &dyn Sys) -> PartResult {
+    let Some(entries) = dir_entries(s, "/sys/class/drm") else {
+        return PartResult::unknown(Part::Displays);
+    };
+    let connected = entries
+        .iter()
+        .filter(|e| e.contains('-'))
+        .filter(|e| {
+            s.read(&format!("/sys/class/drm/{e}/status"))
+                .is_some_and(|t| t.trim() == "connected")
+        })
+        .count();
+    match connected {
+        0 => no(Part::Displays, "No screen found."),
+        1 => ok(Part::Displays, "1 screen found."),
+        n => ok(Part::Displays, format!("{n} screens found.")),
+    }
+}
+
+fn graphics(s: &dyn Sys) -> PartResult {
+    let Some(t) = s.run(tools::LSPCI) else {
+        return PartResult::unknown(Part::Graphics);
+    };
+    let cards: Vec<&str> = t
+        .lines()
+        .filter(|l| ["[0300]", "[0302]", "[0380]"].iter().any(|c| l.contains(c)))
+        .collect();
+    if cards.is_empty() {
+        return PartResult::unknown(Part::Graphics);
+    }
+    if cards.iter().any(|l| l.contains("[10de:")) {
+        PartResult::new(
+            Part::Graphics,
+            Verdict::WorksAfterFix(Fix::NvidiaDriver),
+            "NVIDIA graphics. It works as it is, and runs best with NVIDIA's own driver, which Pikko OS can add while installing.",
+        )
+    } else {
+        ok(Part::Graphics, "Graphics found. Works.")
+    }
+}
+
+fn sleep_wake(s: &dyn Sys) -> PartResult {
+    match s.run(tools::RTCWAKE) {
+        Some(_) => ok(
+            Part::SleepWake,
+            "The computer went to sleep and woke up again.",
+        ),
+        None => no(
+            Part::SleepWake,
+            "The computer couldn't go to sleep and wake up again.",
+        ),
+    }
+}
+
+/// `(vendor, product)` pairs from the libfprint udev list.
+fn fprint_ids(rules: &str) -> Vec<(String, String)> {
+    fn quoted(line: &str, key: &str) -> Option<String> {
+        let i = line.find(key)?;
+        let rest = &line[i + key.len()..];
+        let q = rest.find('"')?;
+        let rest = &rest[q + 1..];
+        Some(rest[..rest.find('"')?].to_lowercase())
+    }
+    rules
+        .lines()
+        .filter_map(|l| Some((quoted(l, "idVendor")?, quoted(l, "idProduct")?)))
+        .collect()
+}
+
+fn fingerprint(s: &dyn Sys) -> PartResult {
+    let Some(rules) = FPRINT_RULES.iter().find_map(|p| s.read(p)) else {
+        return PartResult::unknown(Part::Fingerprint);
+    };
+    let Some(devs) = dir_entries(s, "/sys/bus/usb/devices") else {
+        return PartResult::unknown(Part::Fingerprint);
+    };
+    let known = fprint_ids(&rules);
+    if known.is_empty() {
+        return PartResult::unknown(Part::Fingerprint);
+    }
+    let attached: Vec<(String, String)> = devs
+        .iter()
+        .filter_map(|d| {
+            let v = s.read(&format!("/sys/bus/usb/devices/{d}/idVendor"))?;
+            let p = s.read(&format!("/sys/bus/usb/devices/{d}/idProduct"))?;
+            Some((v.trim().to_lowercase(), p.trim().to_lowercase()))
+        })
+        .collect();
+    if attached.iter().any(|a| known.contains(a)) {
+        ok(
+            Part::Fingerprint,
+            "Fingerprint reader found, and it is supported.",
+        )
+    } else {
+        no(Part::Fingerprint, "No supported fingerprint reader found.")
+    }
+}
+
+fn printers(s: &dyn Sys) -> PartResult {
+    let Some(t) = s.run(tools::PRINTERS) else {
+        return PartResult::unknown(Part::NetworkPrinters);
+    };
+    let n = t.lines().filter(|l| l.starts_with('=')).count();
+    match n {
+        0 => no(Part::NetworkPrinters, "No printers found on your network."),
+        1 => ok(Part::NetworkPrinters, "1 printer found on your network."),
+        n => ok(
+            Part::NetworkPrinters,
+            format!("{n} printers found on your network."),
+        ),
+    }
+}
+
+fn secure_boot(s: &dyn Sys) -> PartResult {
+    let Some(t) = s.run(tools::SB_STATE) else {
+        return PartResult::unknown(Part::SecureBoot);
+    };
+    let t = t.to_lowercase();
+    if t.contains("enabled") {
+        ok(
+            Part::SecureBoot,
+            "Secure Boot is on. Pikko OS works with it on.",
+        )
+    } else if t.contains("disabled") {
+        ok(
+            Part::SecureBoot,
+            "Secure Boot is off. Pikko OS works either way. You can turn it on in the computer's settings for extra safety.",
+        )
+    } else {
+        ok(Part::SecureBoot, "This computer doesn't use Secure Boot.")
+    }
+}
+
+fn firmware(s: &dyn Sys) -> PartResult {
+    let Some(t) = s.run(tools::FWUPD) else {
+        return PartResult::unknown(Part::FirmwareUpdates);
+    };
+    let n = serde_json::from_str::<Value>(&t)
+        .ok()
+        .and_then(|v| v["Devices"].as_array().map(Vec::len))
+        .unwrap_or(0);
+    match n {
+        0 => ok(Part::FirmwareUpdates, "Nothing to update."),
+        1 => ok(
+            Part::FirmwareUpdates,
+            "1 update is available. Pikko OS offers it once you are installed and plugged in.",
+        ),
+        n => ok(
+            Part::FirmwareUpdates,
+            format!(
+                "{n} updates are available. Pikko OS offers them once you are installed and plugged in."
+            ),
+        ),
+    }
+}
+
+fn verdict_label(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Works => "Works",
+        Verdict::WorksAfterFix(_) => "Works after a fix",
+        Verdict::WontWorkYet => "Won't work yet",
+    }
+}
+
+/// Plain text for "Save results".
+pub fn results_text(r: &[PartResult]) -> String {
+    let mut out = String::from("Pikko OS hardware check\n\n");
+    for x in r {
+        out.push_str(&format!(
+            "{}: {}\n  {}\n",
+            x.part.label(),
+            verdict_label(x.verdict),
+            x.words
+        ));
+    }
+    out.push_str("\nThese results stayed on this computer.\n");
+    out
+}
