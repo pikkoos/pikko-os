@@ -63,7 +63,7 @@ SESS0="$(sessions)"
 TREE0="$(tree_hash)"
 log "sessions offered before: $(echo "$SESS0" | tr '\n' ' ')"
 echo "$SESS0" | grep -q '^ubuntu.desktop$' || fail "no ubuntu.desktop session in a real Ubuntu desktop?"
-echo "$SESS0" | grep -q '^gnome.desktop$' || log "note: no gnome.desktop in this release"
+echo "$SESS0" | grep -q '^gnome.desktop$' || log "note: Ubuntu 26.04 ships only ubuntu.desktop (no gnome*.desktop, no xsessions)"
 
 # ---- convert ------------------------------------------------------------------------------
 "$H" apply || fail "convert (apply) failed"
@@ -86,7 +86,8 @@ for f in $(echo "$SESS0" | grep -v '^pikko'); do
   done
 done
 DIV="$(dpkg-divert --list | grep -c 'pikko-diverted' || true)"
-[ "$DIV" -ge 2 ] || fail "expected at least ubuntu.desktop and gnome.desktop diverted, saw $DIV"
+WANT_DIV="$(find /usr/share/wayland-sessions /usr/share/xsessions -maxdepth 1 -name '*.pikko-diverted' | wc -l)"
+[ "$DIV" -ge 1 ] && [ "$DIV" = "$WANT_DIV" ] || fail "diverted $DIV in dpkg-divert --list but $WANT_DIV files moved"
 [ -e /usr/share/wayland-sessions/pikko-preview.desktop ] || fail "Pikko's own session vanished"
 echo "ok: session files diverted ($DIV), Pikko's session kept"
 
