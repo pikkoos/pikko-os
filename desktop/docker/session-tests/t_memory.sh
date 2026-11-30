@@ -48,11 +48,24 @@ rig_mock_start upower networkmanager
 rig_mock_start_file "$PWD/desktop/docker/rig/logind_mock.py" org.freedesktop.login1
 rig_mock_systemd
 
-rig_spawn "$PWD/core/target/release/agentd" --fake-system >"$RIG_OUT/agentd.log" 2>&1
+# Transparent huge pages: Ubuntu's default is "madvise", but Docker
+# Desktop's VM says "always", which fills whole 2 MB pages for every thread
+# stack and malloc arena (the shell read ~440 MB there, ~290 MB on a CI
+# runner). The measured processes opt out (PR_SET_THP_DISABLE, inherited by
+# WebKit's processes), so the reading is Ubuntu's on either host. Only
+# under rig_spawn: it execs, so rig_spawn's PID is the program's own.
+no_thp() {
+  exec python3 -c 'import ctypes, os, sys
+if ctypes.CDLL(None, use_errno=True).prctl(41, 1, 0, 0, 0) != 0:  # PR_SET_THP_DISABLE
+    sys.exit("prctl(PR_SET_THP_DISABLE) failed")
+os.execv(sys.argv[1], sys.argv[1:])' "$@"
+}
+
+rig_spawn no_thp "$PWD/core/target/release/agentd" --fake-system >"$RIG_OUT/agentd.log" 2>&1
 rig_wait '[ -S "$XDG_RUNTIME_DIR/pikko/agentd.sock" ]' 20 ||
   { cat "$RIG_OUT/agentd.log"; rig_assert_eq "no socket" "agentd.sock" "agentd starts"; }
 
-rig_spawn "$REL/pikko-shell" >"$RIG_OUT/shell.log" 2>&1
+rig_spawn no_thp "$REL/pikko-shell" >"$RIG_OUT/shell.log" 2>&1
 SHELL_PID="$RIG_LAST_PID"
 rig_wait "rig_bus_has session $SHELL_BUS_NAME" 30 ||
   { cat "$RIG_OUT/shell.log"; rig_assert_eq "not on the bus" "$SHELL_BUS_NAME" "the release shell starts"; }
@@ -67,16 +80,14 @@ if ! rig_wait '[ "$(group_kb web_pages)" -gt 0 ] && [ "$(group_kb web_network)" 
 fi
 
 sleep 20
-kill -0 "$SHELL_PID" || { cat "$RIG_OUT/shell.log"; rig_assert_eq "gone" "running" "the shell is still up"; }
+[ "$(cat "/proc/$SHELL_PID/comm")" = pikko-shell ] || { cat "$RIG_OUT/shell.log"; rig_assert_eq "gone" "running" "the shell is still up"; }
 
 "$MEM" --json >"$RIG_OUT/memory.json"
 rc=0
 out="$("$MEM" --gate "shell+compositor=$GATE_MB" 2>&1)" || rc=$?
-# Where it was measured: huge pages set to "always" (Docker Desktop's VM)
-# fill whole 2 MB pages and read higher than Ubuntu's default (madvise).
 {
   echo "$out"
-  echo "(release build, rig, $(uname -m), transparent huge pages: $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo unknown))"
+  echo "(release build, rig, $(uname -m), transparent huge pages off for the shell and agentd; host setting: $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo unknown))"
 } >"$RIG_OUT/memory.txt"
 echo "$out"
 rig_assert_eq "$rc" 0 "pikko-mem --gate shell+compositor=$GATE_MB"
