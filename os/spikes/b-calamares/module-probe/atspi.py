@@ -58,7 +58,8 @@ def showing_entries():
     out = []
     for n in walk(app()):
         if n.get_role_name() in ("text", "entry", "password text"):
-            if n.get_state_set().contains(Atspi.StateType.SHOWING):
+            ss = n.get_state_set()
+            if ss.contains(Atspi.StateType.SHOWING) or ss.contains(Atspi.StateType.VISIBLE):
                 out.append(n)
     return out
 
@@ -71,6 +72,13 @@ def main():
     cmd = sys.argv[1]
     if cmd == "dump":
         print(json.dumps(tree(a)))
+        return 0
+    if cmd == "summary":
+        for n in walk(a):
+            r = n.get_role_name()
+            if r in ("filler", "panel", "frame", "application", "layered pane", "scroll pane", "viewport", "split pane"):
+                continue
+            print("%s|%r|%s" % (r, n.get_name() or "", ",".join(x for x in states(n) if x in ("showing", "visible", "enabled", "editable", "focused"))))
         return 0
     if cmd == "state":
         for b in buttons(sys.argv[2]):

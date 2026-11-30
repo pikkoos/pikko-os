@@ -101,6 +101,8 @@ drive_install() { # NAME : welcome -> locale -> keyboard -> users -> pikkoview -
   sleep 1
   rig_wait '[ "$("${ATSPI[@]}" entries | wc -l)" -ge 5 ]' 30 || echo "users entries not found"
   "${ATSPI[@]}" entries >"$OUT/entries-$n.txt" 2>&1
+  echo "-- entries on the users page ($n)"; cat "$OUT/entries-$n.txt"
+  echo "-- a11y summary of the users page ($n)"; "${ATSPI[@]}" summary 2>&1 | head -n 120
   "${ATSPI[@]}" fill 0 "Test User"
   "${ATSPI[@]}" fill 1 "tester"
   "${ATSPI[@]}" fill 2 "pikko-spike"
@@ -245,7 +247,7 @@ for f in glob.glob(sys.argv[1] + "/page-standard-*.json"):
     except Exception:
         pass
 btn = [n for r, n in names if r == "push button"]
-print("P6 named widgets:", sorted(names)[:40])
+print("P6 named widgets:", sorted(names))
 sys.exit(0 if any("Next" in b or "Install" in b for b in btn) else 1)
 PY
 then note P6 "Qt exposes accessible names (see the printed list, page-*.json)"; else note P6 "no accessible names found for push buttons"; fi
