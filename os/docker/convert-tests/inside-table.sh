@@ -28,7 +28,13 @@ tree_dump() {
       [ -e "$d" ] && find "$d" \( -type f -o -type l \) -print0
     done | sort -z | while IFS= read -r -d '' f; do
       if [ -L "$f" ]; then
-        printf 'L %s -> %s\n' "$f" "$(readlink "$f")"
+        # systemctl enable writes the resolved unit path (/usr/lib/systemd/system/gdm.service) where
+        # the package scripts wrote the alias path (/lib/systemd/system/gdm3.service): the same unit,
+        # so links under etc/systemd compare by where they resolve to.
+        case "$f" in
+          etc/systemd/*) printf 'L %s -> %s\n' "$f" "$(readlink -f "$f")" ;;
+          *) printf 'L %s -> %s\n' "$f" "$(readlink "$f")" ;;
+        esac
       else
         printf 'F %s %s %s\n' "$f" "$(stat -c %a "$f")" "$(sha256sum <"$f" | cut -d' ' -f1)"
       fi
