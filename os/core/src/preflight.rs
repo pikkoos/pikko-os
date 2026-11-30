@@ -159,20 +159,25 @@ fn free_mb(root: &Path) -> io::Result<u64> {
 }
 
 /// True when another process holds the lock file. A missing file is not locked.
+///
+/// dpkg and apt take POSIX record locks (`fcntl(F_SETLK)`), which on Linux do
+/// not conflict with `flock(2)`. So ask with `F_GETLK` and a write-lock probe:
+/// it reports a conflicting lock held by another process and takes nothing.
 #[cfg(unix)]
 fn lock_held(path: &Path) -> bool {
     use std::os::unix::io::AsRawFd;
     let Ok(f) = fs::OpenOptions::new().read(true).open(path) else {
         return false;
     };
-    // SAFETY: valid descriptor owned by `f`.
-    let r = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if r == 0 {
-        unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
-        false
-    } else {
-        io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock
-    }
+    // SAFETY: zeroed `flock` is a valid initial value for the probe.
+    let mut fl: libc::flock = unsafe { std::mem::zeroed() };
+    fl.l_type = libc::F_WRLCK as _;
+    fl.l_whence = libc::SEEK_SET as _;
+    fl.l_start = 0;
+    fl.l_len = 0; // whole file
+    // SAFETY: valid descriptor owned by `f`; `fl` is a valid in/out pointer.
+    let r = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETLK, &mut fl) };
+    r == 0 && fl.l_type != libc::F_UNLCK as libc::c_short
 }
 
 fn root_fstype(root: &Path) -> String {
