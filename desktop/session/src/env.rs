@@ -72,13 +72,33 @@ pub fn wants_dark_scheme(writable: &str, current: &str) -> bool {
 /// the user has chosen one. Fixed argv, no shell. Returns whether it set it.
 pub fn set_default_dark_scheme() -> io::Result<bool> {
     let run = |args: &[&str]| -> io::Result<String> {
-        let out = Command::new(GSETTINGS)
+        let mut child = Command::new(GSETTINGS)
             .args(args)
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()?;
-        if !out.status.success() {
-            return Err(io::Error::other(format!("gsettings {} failed", args[0])));
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        // A hung settings daemon must not hold up the session: 3 s.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let status = loop {
+            if let Some(st) = child.try_wait()? {
+                break st;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::other(format!("gsettings {} timed out", args[0])));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let out = child.wait_with_output()?;
+        if !status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(io::Error::other(format!(
+                "gsettings {} failed: {}",
+                args[0],
+                err.trim()
+            )));
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     };

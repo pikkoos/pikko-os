@@ -33,6 +33,8 @@ done
 export PIKKO_UI_DIST="${PIKKO_UI_DIST:-$PWD/desktop/ui/dist}"
 cargo build -q --manifest-path desktop/Cargo.toml -p pikko-shell --bin pikko-shellctl
 SHELLCTL="$PWD/desktop/target/debug/pikko-shellctl"
+# The fallback tool stays light: GIO, no GTK or WebKit.
+! readelf -d "$SHELLCTL" | grep -Eq 'libgtk|libwebkit|libadwaita' || rig_assert_eq "links GTK" "GIO only" "pikko-shellctl's libraries"
 
 LABWC_DIR="$(mktemp -d /tmp/pikko-labwc.XXXXXX)"
 cp -R "$D/labwc/." "$LABWC_DIR/"
@@ -51,6 +53,8 @@ Exec=sleep 600.25
 DESKTOP
 export GIO_USE_VFS=local
 
+# As pikko-session does: labwc's children can see where the real socket is.
+export PIKKO_WL_DIR=/tmp/pikko-wl-real-socket-folder
 rig_up --labwc-config "$LABWC_DIR"
 export XDG_CURRENT_DESKTOP=Pikko:wlroots
 mkdir -p "$RIG_RUNTIME/pikko"
@@ -156,8 +160,17 @@ rig_wait 'pgrep -f "sleep 600.25"' 15 || rig_assert_eq "none" "a terminal" "the 
 TPID="$(pgrep -f 'sleep 600.25' | head -n 1)"
 tenv="$(tr '\0' '\n' <"/proc/$TPID/environ")"
 grep -qxF 'WAYLAND_DISPLAY=wayland-7' <<<"$tenv" || rig_assert_eq "$(grep '^WAYLAND_DISPLAY=' <<<"$tenv")" "WAYLAND_DISPLAY=wayland-7" "the terminal sees the apps socket"
+# The terminal's WHOLE environment: nothing names the real socket or the
+# compositor's private variables (it is an allowlist, not labwc's environment).
 real="$(basename "$(rig_real_display)")"
-! grep -qF "$real" <<<"$(grep '^WAYLAND_DISPLAY=' <<<"$tenv")" || rig_assert_eq "real" "apps" "the terminal does not see the real socket"
+grep -qF "$real" <<<"$tenv" && rig_assert_eq "names $real" "clean" "the terminal's environment holds no real socket name"
+grep -qF "$RIG_RUNTIME/$real" <<<"$tenv" && rig_assert_eq "names the path" "clean" "the terminal's environment holds no real socket path"
+grep -qF 'pikko-wl' <<<"$tenv" && rig_assert_eq "pikko-wl" "clean" "the terminal's environment holds no real-socket folder"
+for v in PIKKO_WL_DIR WAYLAND_SOCKET LABWC_PID; do
+  grep -q "^$v=" <<<"$tenv" && rig_assert_eq "$v set" "unset" "the terminal does not get $v"
+done
+grep -q '^HOME=' <<<"$tenv" || rig_assert_eq "no HOME" "HOME" "the terminal keeps the ordinary session variables"
+grep -q '^XDG_RUNTIME_DIR=' <<<"$tenv" || rig_assert_eq "none" "XDG_RUNTIME_DIR" "the terminal can find the apps socket"
 pkill -f 'sleep 600.25' || true
 
 # No terminal installed: a plain error, exit 1.

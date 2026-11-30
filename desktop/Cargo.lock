@@ -873,6 +873,7 @@ dependencies = [
  "async-channel",
  "clap",
  "futures-util",
+ "gio",
  "gtk4",
  "gtk4-layer-shell",
  "pikko-bridge",
