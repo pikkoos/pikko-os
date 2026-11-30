@@ -86,7 +86,7 @@ for f in $(echo "$SESS0" | grep -v '^pikko'); do
   done
 done
 DIV="$(dpkg-divert --list | grep -c 'pikko-diverted' || true)"
-WANT_DIV="$(find /usr/share/wayland-sessions /usr/share/xsessions -maxdepth 1 -name '*.pikko-diverted' | wc -l)"
+WANT_DIV="$(find /usr/share/wayland-sessions /usr/share/xsessions -maxdepth 1 -name '*.pikko-diverted' 2>/dev/null | wc -l || true)"
 [ "$DIV" -ge 1 ] && [ "$DIV" = "$WANT_DIV" ] || fail "diverted $DIV in dpkg-divert --list but $WANT_DIV files moved"
 [ -e /usr/share/wayland-sessions/pikko-preview.desktop ] || fail "Pikko's own session vanished"
 echo "ok: session files diverted ($DIV), Pikko's session kept"
