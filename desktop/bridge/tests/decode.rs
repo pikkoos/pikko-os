@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
     AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
-    IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NativeSlot, NetworkKind, PowerAction, Rect,
-    Reply, ShellTarget, Surface, TextScale, WifiView, WindowAction, allowed, decode,
+    IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NativeSlot, NetworkKind,
+    PowerAction, Rect, Reply, ShellTarget, Surface, TextScale, WifiView, WindowAction, allowed,
+    decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -732,7 +733,7 @@ fn no_call_takes_a_path_or_command() {
     // Each variant is one arm of Call's union.
     let call_inline = &types[0].1;
     let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 18, "{call_inline}");
+    assert_eq!(variants.len(), 19, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -1178,7 +1179,11 @@ fn native_slots_are_a_closed_list_and_signin_surfaces_are_fenced() {
             assert!(decode(s, &slot(name)).is_ok(), "{s:?} {name}");
         }
         for bad in ["Password", "pin", "", "password "] {
-            assert_eq!(decode(s, &slot(bad)), Err(BridgeError::Malformed), "{bad:?}");
+            assert_eq!(
+                decode(s, &slot(bad)),
+                Err(BridgeError::Malformed),
+                "{bad:?}"
+            );
         }
     }
     // No field names what to type or where it goes.
@@ -1210,7 +1215,10 @@ fn native_slots_are_a_closed_list_and_signin_surfaces_are_fenced() {
             );
             assert_eq!(allowed(s, ns), own, "{s:?} / {ns:?}");
         }
-        assert!(!allowed(s, Namespace::Net), "{s:?} may not reach the network list");
+        assert!(
+            !allowed(s, Namespace::Net),
+            "{s:?} may not reach the network list"
+        );
     }
     // Nobody else reaches the sign-in namespaces.
     for s in ALL_SURFACES {

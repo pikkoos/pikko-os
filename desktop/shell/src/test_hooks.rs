@@ -34,6 +34,14 @@ const XML: &str = r#"<node>
       <arg name="action" type="s" direction="in"/>
       <arg name="id" type="u" direction="in"/>
     </method>
+    <method name="DomInputTypes">
+      <arg name="surface" type="s" direction="in"/>
+      <arg name="types" type="as" direction="out"/>
+    </method>
+    <method name="NativeSlotState">
+      <arg name="surface" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
     <method name="CallAs">
       <arg name="surface" type="s" direction="in"/>
       <arg name="envelope" type="s" direction="in"/>
@@ -63,6 +71,8 @@ pub fn register(
             }
             "GlassSlice" => glass_slice(&params, invocation),
             "CallAs" => call_as(&host, &params, invocation),
+            "DomInputTypes" => dom_input_types(&host, &params, invocation),
+            "NativeSlotState" => native_slot_state(&host, &params, invocation),
             "Window" => window(&host, &params, invocation),
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
@@ -176,6 +186,96 @@ fn call_as(host: &Rc<Host>, params: &glib::Variant, invocation: gio::DBusMethodI
         let json = serde_json::to_string(&reply).unwrap_or_default();
         invocation.return_value(Some(&(json,).to_variant()));
     });
+}
+
+/// The bridge surface named in a one-string call, or a D-Bus error.
+fn surface_arg(params: &glib::Variant, invocation: &gio::DBusMethodInvocation) -> Option<Surface> {
+    let name = params.get::<(String,)>().map(|(n,)| n).unwrap_or_default();
+    let parsed = serde_json::from_value::<Surface>(serde_json::Value::String(name.clone()));
+    if parsed.is_err() {
+        invocation.return_dbus_error(
+            "org.pikkoos.ShellTest1.Error.UnknownSurface",
+            &format!("no surface named {name:?}"),
+        );
+    }
+    parsed.ok()
+}
+
+/// `DomInputTypes(surface) -> as`: the `type` of every `<input>` in that
+/// surface's page. The lock, greeter and first-run pages must never have a
+/// `password` one (Global Constraints: secrets never enter web code).
+fn dom_input_types(host: &Rc<Host>, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    use webkit6::prelude::*;
+    let Some(surface) = surface_arg(params, &invocation) else {
+        return;
+    };
+    let Some(view) = host.view_of(surface) else {
+        invocation.return_dbus_error(
+            "org.pikkoos.ShellTest1.Error.NotOpen",
+            "that surface is not open",
+        );
+        return;
+    };
+    view.call_async_javascript_function(
+        "return JSON.stringify([...document.querySelectorAll('input')].map(i => i.type));",
+        None,
+        None,
+        None,
+        gio::Cancellable::NONE,
+        move |result| match result {
+            Ok(value) => {
+                let types: Vec<String> =
+                    serde_json::from_str(value.to_str().as_str()).unwrap_or_default();
+                invocation.return_value(Some(&(types,).to_variant()));
+            }
+            Err(e) => {
+                invocation.return_dbus_error("org.pikkoos.ShellTest1.Error.Script", &e.to_string())
+            }
+        },
+    );
+}
+
+/// `NativeSlotState(surface) -> s`: JSON `{slots: [{slot, x, y, width,
+/// height, label}], submits, last_submit_len, entry_len}`. Positions are in
+/// the surface's window pixels. Lengths only, never the text.
+fn native_slot_state(
+    host: &Rc<Host>,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    use crate::host::native::label;
+    use pikko_bridge::NativeSlot;
+    let Some(surface) = surface_arg(params, &invocation) else {
+        return;
+    };
+    let Some(native) = host.native_of(surface) else {
+        invocation.return_dbus_error(
+            "org.pikkoos.ShellTest1.Error.NotOpen",
+            "that surface has no native fields",
+        );
+        return;
+    };
+    let mut slots = Vec::new();
+    let mut entry_len = 0;
+    for slot in [NativeSlot::Password, NativeSlot::Key] {
+        let (Some(field), Some(r)) = (native.field(slot), native.slots().rect_of(slot)) else {
+            continue;
+        };
+        entry_len += field.entry().text().chars().count();
+        slots.push(serde_json::json!({
+            "slot": serde_json::to_value(slot).unwrap_or_default(),
+            "x": r.x, "y": r.y, "width": r.width, "height": r.height,
+            "label": label(slot),
+        }));
+    }
+    let json = serde_json::json!({
+        "slots": slots,
+        "submits": native.counts.submits.get(),
+        "last_submit_len": native.counts.last_submit_len.get(),
+        "entry_len": entry_len,
+    })
+    .to_string();
+    invocation.return_value(Some(&(json,).to_variant()));
 }
 
 /// PIDs of the WebKitWebProcess processes descended from this one (its

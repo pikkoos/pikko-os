@@ -19,6 +19,12 @@ pub enum Surface {
     BinWindow,
     Dialog,
     WallpaperPicker,
+    /// The lock screen, one per output (SP3).
+    Lock,
+    /// The login greeter (SP3).
+    Greeter,
+    /// First-run, a full-screen surface of the shell (SP3).
+    FirstRun,
     TestPage,
 }
 
@@ -45,6 +51,9 @@ pub enum Namespace {
     Bin,
     Displays,
     Wallpaper,
+    Lock,
+    Greeter,
+    FirstRun,
 }
 
 /// Whether surface `s` may make calls in namespace `ns`. Anything not
@@ -76,6 +85,11 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
         Surface::BinWindow => matches!(ns, N::Surface | N::Bin | N::Agent),
         Surface::Dialog => matches!(ns, N::Surface | N::Power | N::Displays),
         Surface::WallpaperPicker => matches!(ns, N::Surface | N::Wallpaper),
+        // The sign-in surfaces reach only their own namespace: the host, not
+        // the page, talks to PAM, greetd and agentd.
+        Surface::Lock => matches!(ns, N::Surface | N::Lock),
+        Surface::Greeter => matches!(ns, N::Surface | N::Greeter),
+        Surface::FirstRun => matches!(ns, N::Surface | N::FirstRun),
         Surface::TestPage => matches!(ns, N::Surface),
     }
 }

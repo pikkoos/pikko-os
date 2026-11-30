@@ -24,6 +24,7 @@ gio = "~0.22"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 gtk4.workspace = true
 gtk4-layer-shell.workspace = true
+secrecy.workspace = true
 serde_json = "1"
 rustix = { version = "1", features = ["event"] }
 uuid = "~1.29"

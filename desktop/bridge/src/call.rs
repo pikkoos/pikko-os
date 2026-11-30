@@ -64,6 +64,13 @@ pub enum Call {
     /// puts it in the dock's ask bar until Esc or a click elsewhere). A page
     /// can only give the keyboard up, never take it.
     SurfaceReleaseKeyboard,
+    /// Where the page wants a native field drawn over it (the password or the
+    /// key). The host draws and places the widget; the page never sees what
+    /// is typed into it. The rectangle is clamped into the window.
+    SurfaceSetNativeSlot {
+        slot: NativeSlot,
+        rect: Rect,
+    },
 
     /// Ask the assistant. agentd decides whether it runs, asks first or refuses.
     AgentAsk {
@@ -119,6 +126,15 @@ pub enum Call {
     },
 }
 
+/// The native fields a page may ask the host to place over it: a closed list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum NativeSlot {
+    Password,
+    Key,
+}
+
 /// What [`Call::WindowsAct`] may do to a window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -164,7 +180,8 @@ impl Call {
             | Call::SurfaceSetInputRects { .. }
             | Call::SurfaceRequestHeight { .. }
             | Call::SurfaceClose
-            | Call::SurfaceReleaseKeyboard => Namespace::Surface,
+            | Call::SurfaceReleaseKeyboard
+            | Call::SurfaceSetNativeSlot { .. } => Namespace::Surface,
             Call::AgentAsk { .. }
             | Call::AgentApprove { .. }
             | Call::AgentDecline { .. }

@@ -28,6 +28,8 @@ use webkit6::prelude::*;
 
 pub use pikko_web_host::{layer, scheme, view};
 
+pub mod native;
+
 use crate::assistant::{self, Assistant};
 use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
 use crate::services::clock::{self, ClockNews};
@@ -43,6 +45,8 @@ pub struct OpenSurface {
     pub surface: Surface,
     pub window: gtk4::Window,
     pub view: Option<WebView>,
+    /// The native fields the page may ask for (lock, greeter, first-run).
+    pub native: Option<Rc<native::NativeSurface>>,
 }
 
 pub struct Host {
@@ -143,7 +147,17 @@ impl Host {
             surface,
             handler(Rc::downgrade(self), surface, Some(window.downgrade())),
         );
-        window.set_child(Some(&view));
+        // A surface that may ask for native fields shows its page in an
+        // overlay, so the fields can be drawn above it.
+        let native = if native::has_native_slots(surface) {
+            let overlay = gtk4::Overlay::new();
+            overlay.set_child(Some(&view));
+            window.set_child(Some(&overlay));
+            Some(Rc::new(native::NativeSurface::new(&overlay)))
+        } else {
+            window.set_child(Some(&view));
+            None
+        };
         view::present_when_loaded(&view, &window);
         // A page that dies can't give back a keyboard the host gave it.
         let w = window.downgrade();
@@ -164,6 +178,7 @@ impl Host {
             surface,
             window: window.clone(),
             view: Some(view.clone()),
+            native,
         });
         view.load_uri(&format!("{}{query}", scheme::surface_prefix(surface)));
         window
@@ -846,6 +861,45 @@ impl Host {
         handler(Rc::downgrade(self), surface, window)
     }
 
+    /// Draws the native entry for `slot` on `window`'s surface (refused for a
+    /// surface that has none).
+    fn set_native_slot(
+        &self,
+        window: &gtk4::Window,
+        slot: pikko_bridge::NativeSlot,
+        rect: pikko_bridge::Rect,
+    ) -> Result<(), String> {
+        let native = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == window)
+            .and_then(|o| o.native.clone())
+            .ok_or("This surface has no native fields.")?;
+        native.set_slot(window, slot, rect);
+        Ok(())
+    }
+
+    /// The native fields of the open surface `surface`, for the test hooks.
+    #[cfg(feature = "test-hooks")]
+    pub fn native_of(&self, surface: Surface) -> Option<Rc<native::NativeSurface>> {
+        self.open
+            .borrow()
+            .iter()
+            .find(|o| o.surface == surface)
+            .and_then(|o| o.native.clone())
+    }
+
+    /// The web view of the open surface `surface`, for the test hooks.
+    #[cfg(feature = "test-hooks")]
+    pub fn view_of(&self, surface: Surface) -> Option<WebView> {
+        self.open
+            .borrow()
+            .iter()
+            .find(|o| o.surface == surface)
+            .and_then(|o| o.view.clone())
+    }
+
     /// What is open, for the test hooks.
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn surfaces(&self) -> Vec<SurfaceInfo> {
@@ -925,6 +979,12 @@ async fn handle(
         Call::SurfaceClose => {
             let w = window.ok_or(NOT_OPEN)?;
             w.close();
+            Ok(json!(true))
+        }
+        Call::SurfaceSetNativeSlot { slot, rect } => {
+            let w = window.ok_or(NOT_OPEN)?;
+            let host = host.ok_or(NOT_OPEN)?;
+            host.set_native_slot(&w, slot, rect)?;
             Ok(json!(true))
         }
         Call::SurfaceReleaseKeyboard => {

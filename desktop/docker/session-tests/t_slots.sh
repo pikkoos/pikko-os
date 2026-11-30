@@ -22,8 +22,7 @@ cd "$(dirname "$0")/../../.."
 trap rig_down EXIT
 
 INK="#0B1520"
-# The slot rect the test page reports (see desktop/ui/src/surfaces/testpage).
-SLOT='{"x":40,"y":100,"width":300,"height":40}'
+# The slot rect the test page reports is x=40 y=100 300x40 (desktop/ui/src/surfaces/testpage).
 
 shell_build
 cargo build -q --manifest-path desktop/Cargo.toml -p pikko-web-host --tests
@@ -32,12 +31,14 @@ PIKKO_TESTPAGE_PROBE=slot shell_start
 shell_test OpenTestPage
 
 slot_state() { shell_test NativeSlotState test_page; }
-if ! rig_wait 'slot_state 2>/dev/null | grep -q "\"password\""' 30; then
+slot_rect() {
+  json_get "$(slot_state)" 'j["slots"][0]["slot"], j["slots"][0]["x"], j["slots"][0]["y"], j["slots"][0]["width"], j["slots"][0]["height"]'
+}
+WANT_RECT="('password', 40, 100, 300, 40)"
+if ! rig_wait '[ "$(slot_rect 2>/dev/null)" = "$WANT_RECT" ]' 30; then
   cat "$RIG_OUT/shell.log"
-  rig_assert_eq "$(slot_state 2>&1)" "a password slot" "the page's slot call places the native entry"
+  rig_assert_eq "$(slot_rect 2>&1)" "$WANT_RECT" "the native entry is at the rect the page reported"
 fi
-got="$(json_get "$(slot_state)" 'j["slots"][0]["slot"], j["slots"][0]["x"], j["slots"][0]["y"], j["slots"][0]["width"], j["slots"][0]["height"]')"
-rig_assert_eq "$got" "('password', 40, 100, 300, 40)" "the native entry is at the rect the page reported"
 rig_assert_eq "$(json_get "$(slot_state)" 'j["slots"][0]["label"]')" Password "the entry's accessible label"
 
 # Pixels: inside the entry is not the page's ink; outside it still is.

@@ -1202,6 +1202,7 @@ dependencies = [
  "pikko-shell-core",
  "pikko-web-host",
  "rustix",
+ "secrecy",
  "serde_json",
  "tokio",
  "uuid",
@@ -1242,6 +1243,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "pikko-bridge",
+ "secrecy",
  "serde_json",
  "webkit6",
 ]
