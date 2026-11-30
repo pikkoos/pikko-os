@@ -9,6 +9,10 @@ import io.calamares.ui 1.0
 
 Item {
     id: root
+    // Candidate gating hooks, bound to the checkbox; the qmlgate session ticks it and watches Next.
+    property bool nextEnabled: ack.checked
+    property bool isNextEnabled: ack.checked
+    property bool nextButtonEnabled: ack.checked
     Rectangle { anchors.fill: parent; color: "#FFF3EE" }
     Column {
         anchors.centerIn: parent
@@ -31,7 +35,8 @@ Item {
         seen.text = "fullname=" + name
         console.log("PROBE qml saw fullname=" + name + " username=" + Global.value("username"))
         console.log("PROBE qml Global members: " + names(Global))
-        console.log("PROBE qml ViewManager members: " + names(ViewManager))
+        var vm = names(ViewManager).split(",")
+        console.log("PROBE qml ViewManager props: " + vm.filter(function (m) { return /next|back|cancel|quit|enabled|visible/i.test(m) }).join(","))
         console.log("PROBE qml nextEnabled=" + ViewManager.nextEnabled)
         attempt("Global.insert", function () { Global.insert("pikkoViewSaw", name); return "" })
         attempt("ViewManager.nextEnabled=false", function () { ViewManager.nextEnabled = false; return ViewManager.nextEnabled })

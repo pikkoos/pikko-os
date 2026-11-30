@@ -73,8 +73,9 @@ PY
   export PIKKO_PROBE_MODE="$mode" PIKKO_PROBE_EVENTS="$EVENTS" PIKKO_PROBE_PW_SHA="$PW_SHA"
   export QML_XHR_ALLOW_FILE_WRITE=1
   rm -f /tmp/pikko-qml-choice.json
-  export XDG_CACHE_HOME="$OUT/cache-$name"
+  export XDG_CACHE_HOME="/tmp/cache-$name"
   mkdir -p "$XDG_CACHE_HOME"
+  export MESA_SHADER_CACHE_DISABLE=true
   LOG="$OUT/calamares-$name.log"
   rig_spawn calamares -d -c "$CFG" >"$LOG" 2>&1
 }
@@ -124,38 +125,35 @@ drive_install() { # NAME : welcome -> locale -> keyboard -> users -> pikkoview -
   return 0
 }
 
-end_session() { rig_down; }
+end_session() { cp "$XDG_CACHE_HOME/calamares/session.log" "$OUT/session-$1.log" 2>/dev/null || true; rig_down; }
 
 # ---------------------------------------------------------------- run 1: standard (ok)
 echo "== run standard (P1 P2 P3 P4 P5 P6)"
 start_session standard standard ok
 STD_OK=0
 drive_install standard && STD_OK=1
-cp "$HOME/.cache/calamares/session.log" "$OUT/session-standard.log" 2>/dev/null \
-  || cp "$XDG_CACHE_HOME/calamares/session.log" "$OUT/session-standard.log" 2>/dev/null || true
-end_session
+end_session standard
 
 # ---------------------------------------------------------------- run 2: advanced
 echo "== run advanced (P4b)"
 start_session advanced advanced ok
 ADV_OK=0
 drive_install advanced && ADV_OK=1
-end_session
+end_session advanced
 
 # ---------------------------------------------------------------- run 3: failing job
 echo "== run failing job (P2 failure path)"
 start_session failing standard fail
 FAIL_OK=0
 drive_install failing && FAIL_OK=1
-end_session
+end_session failing
 
 # ---------------------------------------------------------------- run 4: Next gating via packagechooser
 echo "== run gate (P3 Next gating)"
 start_session gate gate ok
 GATE_BEFORE=none
 GATE_AFTER=none
-if wait_window gate; then
-  rig_wait '"${ATSPI[@]}" state "$NEXT_RX" | grep -qE "enabled|disabled"' 60 || true
+if rig_wait '"${ATSPI[@]}" state "$NEXT_RX" | grep -qE "enabled|disabled"' 90; then
   GATE_BEFORE="$("${ATSPI[@]}" state "$NEXT_RX")"
   rig_shot gate-before; dump_to gate-before
   "${ATSPI[@]}" select 'understand' || echo "gate: could not select the item"
@@ -167,7 +165,23 @@ if wait_window gate; then
 fi
 echo "-- gate log"; grep -a -i -E 'packagechooser|pikkochoice|ERROR|WARNING:|gate' "$LOG" | grep -v -a AtSpi | cut -c1-260 | head -n 40
 echo "-- events-gate.json"; cat "$EVENTS" 2>&1 | head -n 60
-end_session
+end_session gate
+
+# ---------------------------------------------------------------- run 5: can a QML view gate Next
+echo "== run qmlgate (P3 QML gating)"
+start_session qmlgate qmlgate ok
+QG_BEFORE=none; QG_AFTER=none
+if rig_wait '"${ATSPI[@]}" state "$NEXT_RX" | grep -qE "enabled|disabled"' 90; then
+  sleep 2
+  QG_BEFORE="$("${ATSPI[@]}" state "$NEXT_RX")"
+  "${ATSPI[@]}" select 'understand' || echo "qmlgate: could not tick the checkbox"
+  sleep 1
+  QG_AFTER="$("${ATSPI[@]}" state "$NEXT_RX")"
+  rig_shot qmlgate-after
+fi
+echo "-- qmlgate: Next before ticking=$QG_BEFORE after=$QG_AFTER"
+grep -a -E 'PROBE qml' "$LOG" | cut -c1-300 | head -n 12
+end_session qmlgate
 
 # ---------------------------------------------------------------- diagnostics
 echo "== diagnostics"
@@ -215,7 +229,7 @@ fi
 SAW="$(grep -a -o 'PROBE qml saw fullname=Test User' "$OUT/calamares-standard.log" | head -1 | sed 's/.*fullname=//')"
 QML_NOTE="$(grep -h 'PROBE qml' "$OUT/calamares-standard.log" | sed 's/^.*PROBE/PROBE/' | tr '\n' ';')"
 if [ "$SAW" = "Test User" ]; then
-  pass P3 "QML view (notesqml instance, QML from branding dir) rendered and read gs fullname=$SAW; qml log: $QML_NOTE; view Next state=$(cat "$OUT/view-next-state-standard.txt" 2>/dev/null); packagechooser required gate: before=$GATE_BEFORE after=$GATE_AFTER"
+  pass P3 "QML view (notesqml instance, QML from branding dir) rendered and read gs fullname=$SAW; qml log: $QML_NOTE; view Next state=$(cat "$OUT/view-next-state-standard.txt" 2>/dev/null); packagechooser required gate: Next before=$GATE_BEFORE after=$GATE_AFTER; QML gate probe (properties nextEnabled/isNextEnabled bound to a checkbox): Next before=$QG_BEFORE after=$QG_AFTER"
 else
   fail P3 "view did not hand back fullname (got '$SAW'); qml log: $QML_NOTE"
 fi
