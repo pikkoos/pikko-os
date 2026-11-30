@@ -163,7 +163,16 @@ if wait_window gate; then
 fi
 end_session
 
-# ---------------------------------------------------------------- evaluate
+# ---------------------------------------------------------------- diagnostics
+echo "== diagnostics"
+for e in standard advanced failing; do
+  echo "-- events-$e.json"; cat "$OUT/events-$e.json" 2>&1 | head -n 80
+done
+echo "-- gate"; echo "before=$GATE_BEFORE after=$GATE_AFTER"
+echo "-- calamares-standard.log (qml / view / module lines)"
+grep -a -i -E 'pikkoview|notesqml|PROBE|qml|ERROR|WARNING|exec|JobQueue|rootMountPoint' "$OUT/calamares-standard.log" | cut -c1-260 | head -n 120
+echo "-- view next state"; cat "$OUT/view-next-state-standard.txt" 2>&1
+echo "-- evaluate"
 echo "== evaluate"
 ev() { python3 - "$@" <<'PY'
 import json, sys
