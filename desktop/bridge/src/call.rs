@@ -1,8 +1,10 @@
 //! What a web surface may ask the host to do.
 //!
 //! Rules for every call added here (and in later tasks):
-//! - no field names a command, program, path or URL; files and apps are
-//!   referred to only by tokens or desktop ids the host issued;
+//! - no field names a command, program, path or URL; files, apps and
+//!   Wi-Fi networks are referred to only by tokens or desktop ids the host
+//!   issued (a token is scoped to the surface it was issued to and valid
+//!   for that surface's latest list only);
 //! - no field carries a secret (passwords and keys are typed into native
 //!   fields that never touch web code);
 //! - the variant name starts with its namespace, and `namespace()` maps it;
@@ -117,6 +119,22 @@ pub enum Call {
         id: u32,
         action: WindowAction,
     },
+
+    /// The Wi-Fi networks in range, as an `Event::Wifi` (also the reply).
+    /// Each network comes with a token the host issued for this surface;
+    /// a new list makes the old tokens invalid.
+    NetWifiList,
+    /// Turns Wi-Fi on or off (NetworkManager's `WirelessEnabled`).
+    NetWifiSetEnabled {
+        on: bool,
+    },
+    /// Joins the network the token names (one from this surface's latest
+    /// list). The call never carries a password: when the network needs
+    /// one, NetworkManager asks the shell, whose native prompt (above the
+    /// web view, outside web code) hands it straight back.
+    NetWifiConnect {
+        ap_token: String,
+    },
 }
 
 /// What [`Call::WindowsAct`] may do to a window.
@@ -177,6 +195,9 @@ impl Call {
             Call::PowerRequest { .. } => Namespace::Power,
             Call::AppsList | Call::AppsLaunch { .. } => Namespace::Apps,
             Call::WindowsAct { .. } => Namespace::Windows,
+            Call::NetWifiList | Call::NetWifiSetEnabled { .. } | Call::NetWifiConnect { .. } => {
+                Namespace::Net
+            }
         }
     }
 }

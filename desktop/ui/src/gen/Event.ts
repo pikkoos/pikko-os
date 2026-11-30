@@ -4,6 +4,7 @@ import type { BatteryView } from "./BatteryView";
 import type { DockApp } from "./DockApp";
 import type { IndicatorView } from "./IndicatorView";
 import type { NetworkKind } from "./NetworkKind";
+import type { WifiNet } from "./WifiNet";
 import type { WifiView } from "./WifiView";
 
-export type Event = { "event": "indicator", "data": { state: IndicatorView, } } | { "event": "agent_card", "data": AgentCard } | { "event": "agent_card_pushed", "data": AgentCard } | { "event": "a11y", "data": { high_contrast: boolean, reduce_motion: boolean, text_scale: number, } } | { "event": "menu_bar", "data": { front_app: string | null, front_detail: string | null, clock: string, wifi: WifiView | null, network: NetworkKind, battery: BatteryView | null, } } | { "event": "glass", "data": { version: number, } } | { "event": "dock", "data": { pinned: Array<DockApp>, running: Array<DockApp>, } } | { "event": "ask_bar_focus", "data": { placeholder: string, } } | { "event": "keyboard_released" };
+export type Event = { "event": "indicator", "data": { state: IndicatorView, } } | { "event": "agent_card", "data": AgentCard } | { "event": "agent_card_pushed", "data": AgentCard } | { "event": "a11y", "data": { high_contrast: boolean, reduce_motion: boolean, text_scale: number, } } | { "event": "menu_bar", "data": { front_app: string | null, front_detail: string | null, clock: string, wifi: WifiView | null, network: NetworkKind, battery: BatteryView | null, } } | { "event": "glass", "data": { version: number, } } | { "event": "dock", "data": { pinned: Array<DockApp>, running: Array<DockApp>, } } | { "event": "ask_bar_focus", "data": { placeholder: string, } } | { "event": "keyboard_released" } | { "event": "wifi", "data": { enabled: boolean, networks: Array<WifiNet>, } };

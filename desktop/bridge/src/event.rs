@@ -225,6 +225,23 @@ pub struct WifiView {
     pub strength: u8,
 }
 
+/// One Wi-Fi network in range, for the control centre's list. `token` is
+/// the host's name for it, valid for this surface's latest list only;
+/// `ssid` is outside text, made plain and short by the host (shown as a
+/// text node only, never sent to agentd).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct WifiNet {
+    pub token: String,
+    pub ssid: String,
+    /// Signal strength, 0 to 100.
+    pub strength: u8,
+    /// It needs a password (or another secret) to join.
+    pub secure: bool,
+    /// The shell's computer is connected to it now.
+    pub active: bool,
+}
+
 /// The connection in use, for the menu bar (NetworkManager's primary one).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -323,4 +340,10 @@ pub enum Event {
     /// The host took back the keyboard it gave the dock (Esc, a second
     /// Super tap): the page stops holding it.
     KeyboardReleased,
+    /// Wi-Fi on or off, and the networks in range (strongest first, the
+    /// one in use at the top). Joined with `NetWifiConnect` by token.
+    Wifi {
+        enabled: bool,
+        networks: Vec<WifiNet>,
+    },
 }

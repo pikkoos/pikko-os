@@ -13,3 +13,4 @@ pub mod menubar;
 pub mod shellctl;
 pub mod test_state;
 pub mod toplevel;
+pub mod wifi;

@@ -21,6 +21,6 @@ pub use call::{Call, Envelope, PowerAction, Rect, ShellTarget, WindowAction};
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
 pub use event::{
     AgentCard, BatteryView, DEFAULT_APPROVE_LABEL, DockApp, Event, IndicatorKind, IndicatorView,
-    NetworkKind, Reply, TextScale, WhereTs, WifiView,
+    NetworkKind, Reply, TextScale, WhereTs, WifiNet, WifiView,
 };
 pub use surface::{Namespace, Surface, allowed};

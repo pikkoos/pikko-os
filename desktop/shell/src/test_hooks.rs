@@ -18,6 +18,7 @@ use crate::host::{Host, view};
 use crate::native::wallpaper::Wallpapers;
 use crate::wl::WlCommand;
 use pikko_web_host::stats;
+use webkit6::prelude::*;
 
 pub const PATH: &str = "/org/pikkoos/ShellTest1";
 pub const INTERFACE: &str = "org.pikkoos.ShellTest1";
@@ -34,6 +35,7 @@ const XML: &str = r#"<node>
       <arg name="action" type="s" direction="in"/>
       <arg name="id" type="u" direction="in"/>
     </method>
+    <method name="DomInputTypes"><arg name="json" type="s" direction="out"/></method>
     <method name="CallAs">
       <arg name="surface" type="s" direction="in"/>
       <arg name="envelope" type="s" direction="in"/>
@@ -64,6 +66,7 @@ pub fn register(
             "GlassSlice" => glass_slice(&params, invocation),
             "CallAs" => call_as(&host, &params, invocation),
             "Window" => window(&host, &params, invocation),
+            "DomInputTypes" => dom_input_types(&host, invocation),
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
                 &format!("no method {method}"),
@@ -136,6 +139,34 @@ fn open_test_page(host: &Rc<Host>) {
         namespace: "pikko-testpage",
     };
     host.open_web(Surface::TestPage, &spec, (480, 320), &query);
+}
+
+/// `DomInputTypes()`: `{"views": n, "types": [...]}`, the `type` of every
+/// `<input>` in every open web view's page (read in a world of its own, so
+/// a page can't change what it reports). Passwords belong in the native
+/// prompt: no page may hold a password field.
+fn dom_input_types(host: &Host, invocation: gio::DBusMethodInvocation) {
+    const SCRIPT: &str =
+        "JSON.stringify(Array.from(document.querySelectorAll('input'), (i) => i.type))";
+    let views = host.web_views();
+    glib::MainContext::default().spawn_local(async move {
+        let mut types: Vec<String> = Vec::new();
+        for v in &views {
+            match v
+                .evaluate_javascript_future(SCRIPT, Some("pikko-test-hooks"), None)
+                .await
+            {
+                Ok(value) => {
+                    let found: Vec<String> =
+                        serde_json::from_str(value.to_str().as_str()).unwrap_or_default();
+                    types.extend(found);
+                }
+                Err(e) => types.push(format!("error: {e}")),
+            }
+        }
+        let json = serde_json::json!({ "views": views.len(), "types": types }).to_string();
+        invocation.return_value(Some(&(json,).to_variant()));
+    });
 }
 
 /// The glass slice `pikko://shell/<key>` would serve (`glass/<output>/menubar.png`),

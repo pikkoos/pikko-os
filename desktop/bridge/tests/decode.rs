@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use pikko_bridge::{
     AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
     IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NetworkKind, PowerAction, Rect,
-    Reply, ShellTarget, Surface, TextScale, WifiView, WindowAction, allowed, decode,
+    Reply, ShellTarget, Surface, TextScale, WifiNet, WifiView, WindowAction, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -362,6 +362,86 @@ fn dock_events_have_the_documented_shape() {
     );
 }
 
+/// Wi-Fi is the control centre's: it lists networks, turns Wi-Fi on and
+/// off, and joins a network by the token the host issued for it in its
+/// latest list. A call never names a network, nor carries its password
+/// (that is typed into the shell's native prompt).
+#[test]
+fn only_the_control_centre_joins_wifi() {
+    let connect = body(serde_json::json!({"call":"net_wifi_connect","args":{"ap_token":"t"}}));
+    let list = body(serde_json::json!({"call":"net_wifi_list"}));
+    let off = body(serde_json::json!({"call":"net_wifi_set_enabled","args":{"on":false}}));
+    for raw in [&connect, &list, &off] {
+        assert!(decode(Surface::ControlCentre, raw).is_ok(), "{raw}");
+        for s in ALL_SURFACES
+            .into_iter()
+            .filter(|s| *s != Surface::ControlCentre)
+        {
+            assert_eq!(
+                decode(s, raw),
+                Err(BridgeError::NotAllowed(Namespace::Net)),
+                "{s:?}: {raw}"
+            );
+        }
+    }
+    for bad in [
+        serde_json::json!({"call":"net_wifi_connect","args":{"ap_token":"t","psk":"hunter22"}}),
+        serde_json::json!({"call":"net_wifi_connect","args":{"ap_token":"t","password":"x"}}),
+        serde_json::json!({"call":"net_wifi_connect","args":{"ssid":"Home"}}),
+        serde_json::json!({"call":"net_wifi_connect","args":{"ap_token":7}}),
+        serde_json::json!({"call":"net_wifi_connect","args":{}}),
+        serde_json::json!({"call":"net_wifi_list","args":{}}),
+        serde_json::json!({"call":"net_wifi_list","args":{"device":"wlan0"}}),
+        serde_json::json!({"call":"net_wifi_set_enabled","args":{"on":1}}),
+        serde_json::json!({"call":"net_wifi_set_enabled","args":{}}),
+    ] {
+        assert_eq!(
+            decode(Surface::ControlCentre, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+}
+
+/// The Wi-Fi list: each network by a host-issued token, its name already
+/// made plain and short by the host (outside text, shown as a text node).
+#[test]
+fn wifi_event_has_the_documented_shape() {
+    let ev = Event::Wifi {
+        enabled: true,
+        networks: vec![
+            WifiNet {
+                token: "w3-0".into(),
+                ssid: "Home-5G".into(),
+                strength: 74,
+                secure: true,
+                active: false,
+            },
+            WifiNet {
+                token: "w3-1".into(),
+                ssid: "Library".into(),
+                strength: 40,
+                secure: false,
+                active: true,
+            },
+        ],
+    };
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event":"wifi","data":{"enabled":true,"networks":[
+            {"token":"w3-0","ssid":"Home-5G","strength":74,"secure":true,"active":false},
+            {"token":"w3-1","ssid":"Library","strength":40,"secure":false,"active":true}]}})
+    );
+    assert_eq!(
+        serde_json::to_value(Event::Wifi {
+            enabled: false,
+            networks: vec![]
+        })
+        .unwrap(),
+        serde_json::json!({"event":"wifi","data":{"enabled":false,"networks":[]}})
+    );
+}
+
 #[test]
 fn shell_targets_and_power_actions_are_closed_sets() {
     let wire = |ts: String| {
@@ -568,10 +648,33 @@ fn every_call_decodes_and_names_its_namespace() {
             },
             Namespace::Windows,
         ),
+        (
+            serde_json::json!({"call":"net_wifi_list"}),
+            Call::NetWifiList,
+            Namespace::Net,
+        ),
+        (
+            serde_json::json!({"call":"net_wifi_set_enabled","args":{"on":false}}),
+            Call::NetWifiSetEnabled { on: false },
+            Namespace::Net,
+        ),
+        (
+            serde_json::json!({"call":"net_wifi_connect","args":{"ap_token":"w1-0"}}),
+            Call::NetWifiConnect {
+                ap_token: "w1-0".into(),
+            },
+            Namespace::Net,
+        ),
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
-        let env = decode(Surface::CommandBar, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        // The command bar may make every call but the control centre's own.
+        let s = if ns == Namespace::Net {
+            Surface::ControlCentre
+        } else {
+            Surface::CommandBar
+        };
+        let env = decode(s, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
         assert_eq!(env.body, call);
         assert_eq!(env.body.namespace(), ns);
         // What the host would send back to a mock bridge round-trips exactly.
@@ -710,7 +813,7 @@ fn no_call_takes_a_path_or_command() {
     // Each variant is one arm of Call's union.
     let call_inline = &types[0].1;
     let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 18, "{call_inline}");
+    assert_eq!(variants.len(), 21, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -720,7 +823,15 @@ fn no_call_takes_a_path_or_command() {
         }
     }
     // The scanner really sees fields (so a silent pass means something).
-    for expected in ["call", "args", "text", "change_id", "rects", "width"] {
+    for expected in [
+        "call",
+        "args",
+        "text",
+        "change_id",
+        "rects",
+        "width",
+        "ap_token",
+    ] {
         assert!(
             seen_fields.iter().any(|f| f == expected),
             "{expected}: {seen_fields:?}"

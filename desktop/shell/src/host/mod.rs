@@ -22,6 +22,7 @@ use pikko_shell_core::dock::{DOCK_HEIGHT, DockAgent};
 use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder};
 use pikko_shell_core::test_state::SurfaceInfo;
 use pikko_shell_core::toplevel::Toplevels;
+use pikko_shell_core::wifi::{WifiTokens, networks};
 use serde_json::{Value, json};
 use webkit6::WebView;
 use webkit6::prelude::*;
@@ -29,9 +30,10 @@ use webkit6::prelude::*;
 pub use pikko_web_host::{layer, scheme, view};
 
 use crate::assistant::{self, Assistant};
+use crate::native::secret_prompt;
 use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
 use crate::services::clock::{self, ClockNews};
-use crate::services::{apps, logind, status, systemd};
+use crate::services::{apps, logind, nm, status, systemd};
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::wl::{Toplevel, WlCommand, WlEvent, Worker, WorkerHandle};
@@ -87,6 +89,8 @@ pub struct Host {
     glass_version: Cell<u32>,
     /// Kept: its `changed` signal stops when the last reference goes.
     app_monitor: RefCell<Option<gio::AppInfoMonitor>>,
+    /// The Wi-Fi tokens each surface was given with its latest list.
+    wifi_tokens: RefCell<WifiTokens>,
 }
 
 impl Host {
@@ -122,6 +126,7 @@ impl Host {
             clock_timer: RefCell::new(None),
             app_monitor: RefCell::new(None),
             glass_version: Cell::new(0),
+            wifi_tokens: RefCell::new(WifiTokens::default()),
         }))
     }
 
@@ -752,6 +757,40 @@ impl Host {
         Ok(())
     }
 
+    /// The Wi-Fi networks for `surface`, with fresh tokens (its earlier
+    /// ones stop working), sent to it as an `Event::Wifi` and returned as
+    /// that event's data.
+    async fn wifi_list(&self, surface: Surface) -> Result<Value, String> {
+        let (enabled, aps) = nm::list().await?;
+        let networks = self.wifi_tokens.borrow_mut().issue(surface, networks(&aps));
+        let ev = Event::Wifi { enabled, networks };
+        self.emit_to(surface, &ev);
+        let mut v = serde_json::to_value(&ev).map_err(|e| e.to_string())?;
+        Ok(v["data"].take())
+    }
+
+    /// Joins the network `token` stands for in `surface`'s latest list.
+    async fn wifi_connect(&self, surface: Surface, token: &str) -> Result<Value, String> {
+        let target = self
+            .wifi_tokens
+            .borrow()
+            .resolve(surface, token)
+            .cloned()
+            .ok_or(STALE_WIFI_LIST)?;
+        nm::connect(&target).await?;
+        Ok(json!(true))
+    }
+
+    /// The web views open now (the test hooks look into them).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn web_views(&self) -> Vec<WebView> {
+        self.open
+            .borrow()
+            .iter()
+            .filter_map(|o| o.view.clone())
+            .collect()
+    }
+
     /// The indicator's label as shown.
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn indicator_label(&self) -> &'static str {
@@ -856,6 +895,15 @@ impl Host {
             visible: w.window().is_mapped(),
             has_view: false,
         });
+        let prompt = secret_prompt::current().map(|w| SurfaceInfo {
+            kind: "secret_prompt".to_owned(),
+            output: layer::layer_monitor(&w)
+                .and_then(|m| m.connector())
+                .map(|c| c.to_string())
+                .unwrap_or_default(),
+            visible: w.is_mapped(),
+            has_view: false,
+        });
         self.open
             .borrow()
             .iter()
@@ -872,6 +920,7 @@ impl Host {
                 has_view: o.view.is_some(),
             })
             .chain(wallpapers)
+            .chain(prompt)
             .collect()
     }
 }
@@ -895,6 +944,8 @@ const NOT_OPEN: &str = "This surface isn't open.";
 const NOT_ON_DOCK: &str = "Approvals are answered on the dock.";
 /// For things a later part of Pikko adds.
 const NOT_YET: &str = "That isn't in this preview of Pikko yet.";
+/// A Wi-Fi token that isn't in the surface's latest list.
+const STALE_WIFI_LIST: &str = "That list of networks is out of date. Look again.";
 
 async fn handle(
     host: Option<Rc<Host>>,
@@ -998,6 +1049,18 @@ async fn handle(
             | PowerAction::Lock
             | PowerAction::Sleep => Err(NOT_YET.to_owned()),
         },
+        Call::NetWifiList => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.wifi_list(surface).await
+        }
+        Call::NetWifiSetEnabled { on } => nm::set_enabled(on)
+            .await
+            .map(|()| json!(true))
+            .map_err(str::to_owned),
+        Call::NetWifiConnect { ap_token } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.wifi_connect(surface, &ap_token).await
+        }
     }
 }
 

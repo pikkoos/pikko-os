@@ -67,6 +67,7 @@ fn main() -> glib::ExitCode {
         );
         #[cfg(not(feature = "test-hooks"))]
         let (wallpapers, menubars, docks) = (true, true, true);
+        services::nm_agent::start();
         shell.start_assistant();
         shell.start_menu_bar_state();
         shell.watch_outputs(wallpapers, menubars, docks);
