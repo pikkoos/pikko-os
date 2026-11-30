@@ -50,16 +50,18 @@ fi
 # WebKit's bubblewrap sandbox stays on: an unprivileged user may create the
 # namespaces it needs once Docker's seccomp filter (seccomp=unconfined) and its
 # masked /proc paths (systempaths=unconfined, so bwrap can mount a fresh /proc
-# and use --disable-userns) are lifted. No capabilities are added. Where the
-# host runs AppArmor (GitHub's Ubuntu runners), Docker's default profile
-# refuses bwrap's mounts, so the container runs unconfined by AppArmor too;
-# such a host must also allow unprivileged user namespaces
-# (sysctl kernel.apparmor_restrict_unprivileged_userns=0, as CI does).
+# and use --disable-userns) are lifted. No capabilities are added.
 # The named volumes are handed to that user before dropping root.
-exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} \
+# On GitHub's hosted runners only (throwaway, dispatch-only), Docker's default
+# AppArmor profile blocks the mounts WebKit's own bubblewrap sandbox needs.
+# Lift it there; WebKit's sandbox stays on. Local runs are unchanged.
+CONFINE=()
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+  CONFINE=(--security-opt apparmor=unconfined)
+fi
+exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} ${CONFINE[@]+"${CONFINE[@]}"} \
   --security-opt seccomp=unconfined \
   --security-opt systempaths=unconfined \
-  --security-opt apparmor=unconfined \
   --security-opt no-new-privileges \
   --shm-size=512m \
   -v "$REPO:/src" \

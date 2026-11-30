@@ -110,7 +110,10 @@ check_with "$REAL" wayland-1             # an absolute path (what pikko-labwc gi
 
 # A name another server holds (its lock is taken) is skipped; a stale
 # socket file whose lock is free is replaced, as libwayland does.
-rig_spawn flock "$XDG_RUNTIME_DIR/wayland-1.lock" sleep 600
+# The holder is one process (bash execs into sleep with the lock's fd), so
+# rig_down's kill ends it: no orphaned sleep keeps run.sh's output pipe open.
+rig_spawn bash -c 'exec 9>"$1" && flock 9 && exec sleep 600' lock-holder \
+  "$XDG_RUNTIME_DIR/wayland-1.lock" </dev/null >/dev/null 2>&1
 rig_wait '[ -f "$XDG_RUNTIME_DIR/wayland-1.lock" ]' 5
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/wayland-2"
 check_with "$REAL" wayland-2
