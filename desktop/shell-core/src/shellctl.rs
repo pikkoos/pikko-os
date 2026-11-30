@@ -91,6 +91,17 @@ pub const TERMINAL_ENV_KEEP: &[&str] = &[
     "LANG",
     "LANGUAGE",
     "TERM",
+    "COLORTERM",
+    "EDITOR",
+    "VISUAL",
+    "PAGER",
+    // Agents and input methods (Tamil and other users need these).
+    "SSH_AUTH_SOCK",
+    "GPG_AGENT_INFO",
+    "GTK_IM_MODULE",
+    "QT_IM_MODULE",
+    "XMODIFIERS",
+    "SDL_IM_MODULE",
     "DBUS_SESSION_BUS_ADDRESS",
     // Xwayland's display, which pikko-session-start imports too.
     "DISPLAY",
@@ -102,6 +113,16 @@ pub const TERMINAL_ENV_KEEP: &[&str] = &[
 pub const TERMINAL_ENV_PREFIXES: &[&str] = &["LC_", "XDG_", "XCURSOR_"];
 /// `XDG_*` names that are one-time tokens, never inherited.
 const TERMINAL_ENV_DROP: &[&str] = &["XDG_ACTIVATION_TOKEN"];
+
+/// The process environment as text pairs; an entry that is not valid UTF-8
+/// (name or value) is skipped, never a panic.
+pub fn utf8_env(
+    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(String, String)> {
+    vars.into_iter()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
+}
 
 /// Whether a terminal gets the variable NAME from labwc's environment.
 pub fn terminal_env_keeps(name: &str) -> bool {
@@ -183,6 +204,16 @@ mod tests {
             ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus"),
             ("DISPLAY", ":0"),
             ("XCURSOR_SIZE", "24"),
+            ("SSH_AUTH_SOCK", "/run/user/1000/keyring/ssh"),
+            ("GPG_AGENT_INFO", "x"),
+            ("GTK_IM_MODULE", "ibus"),
+            ("QT_IM_MODULE", "ibus"),
+            ("XMODIFIERS", "@im=ibus"),
+            ("SDL_IM_MODULE", "ibus"),
+            ("COLORTERM", "truecolor"),
+            ("EDITOR", "vi"),
+            ("VISUAL", "vi"),
+            ("PAGER", "less"),
         ]);
         let env = terminal_env(&base, "wayland-1").unwrap();
         let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
@@ -210,6 +241,21 @@ mod tests {
         ] {
             assert!(names.contains(&kept), "{kept} must stay");
         }
+    }
+
+    #[test]
+    fn a_non_utf8_environment_entry_is_skipped() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let vars = vec![
+            (OsString::from("HOME"), OsString::from("/home/u")),
+            (
+                OsString::from("BAD"),
+                OsString::from_vec(vec![0x66, 0xff, 0x6f]),
+            ),
+            (OsString::from_vec(vec![0xfe, 0x41]), OsString::from("v")),
+        ];
+        assert_eq!(utf8_env(vars), kv(&[("HOME", "/home/u")]));
     }
 
     #[test]

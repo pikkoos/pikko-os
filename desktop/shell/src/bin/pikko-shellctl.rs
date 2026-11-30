@@ -16,6 +16,7 @@ use clap::builder::PossibleValuesParser;
 use gio::prelude::*;
 use pikko_shell_core::shellctl::{
     BUS_NAME, INTERFACE, OPEN_TERMINAL, PATH, Verb, apps_display, first_terminal, terminal_env,
+    utf8_env,
 };
 
 #[derive(Parser)]
@@ -51,7 +52,7 @@ fn open_terminal() -> std::process::ExitCode {
     else {
         return fail("no terminal is installed (Ptyxis, GNOME Terminal or foot)");
     };
-    let base: Vec<(String, String)> = std::env::vars().collect();
+    let base: Vec<(String, String)> = utf8_env(std::env::vars_os());
     let env = match terminal_env(&base, &display) {
         Ok(env) => env,
         Err(why) => return fail(&format!("{why}, so no terminal was started")),
@@ -59,8 +60,11 @@ fn open_terminal() -> std::process::ExitCode {
     // The terminal gets the allowlisted environment only: whatever else
     // labwc's child inherited is removed from the launch.
     let ctx = gio::AppLaunchContext::new();
-    for (k, _) in &base {
-        if !env.iter().any(|(ek, _)| ek == k) {
+    for (k, _) in std::env::vars_os() {
+        if !k
+            .to_str()
+            .is_some_and(|k| env.iter().any(|(ek, _)| ek == k))
+        {
             ctx.unsetenv(k);
         }
     }
