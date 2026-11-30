@@ -9,8 +9,10 @@
 #   action 6 centre, 1 snap left half, 2 snap right half, 3/4/5 thirds,
 #   7 next output (HEADLESS-2), 8 previous output (HEADLESS-1)
 #   an action number that is not an action: protocol error invalid_action
-#   the handle of a window that has closed: protocol error unknown_window
+#   the handle of a window that has closed: ignored, the connection lives on
+#   an object that is not a window handle at all: protocol error unknown_window
 #   the apps socket (a security-context socket) has no such global
+#   with <gap> set, the thirds keep the gap at the edges and between them
 # shellcheck disable=SC2016,SC2034,SC2154
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
@@ -137,14 +139,19 @@ for bad in 0 9 99; do
   rig_assert_eq "$out" "protocol_error code=0 interface=$IFACE" "action $bad is the invalid_action error"
 done
 
-# The handle of a window that has closed is the unknown_window protocol error (code 1).
+# An object that is not a window handle is the unknown_window protocol error (code 1).
+out="$("$PROBE" shell-action-not-window "$APP" 6 2>>"$TMP/probe.err")"
+rig_assert_eq "$out" "protocol_error code=1 interface=$IFACE" "an object that is not a window handle is the unknown_window error"
+
+# The handle of a window that has closed (the user closed it while the shell
+# was acting) is ignored: no error, and the connection is still alive.
 start_win "$APP2" 0000FF CcTwo
 rig_spawn "$PROBE" shell-action-stale "$APP2" 6 >"$TMP/stale.out" 2>>"$TMP/probe.err"
 STALE_PID=$RIG_LAST_PID
 rig_wait 'grep -q "^ready" "$TMP/stale.out"' 15 || { echo "the stale-handle probe never got the handle" >&2; exit 1; }
 rig_key super+c # APP2 is the focused window
 rig_wait '! kill -0 "$STALE_PID" 2>/dev/null' 15 || { echo "the stale-handle probe did not finish" >&2; cat "$TMP/stale.out" >&2; exit 1; }
-rig_assert_eq "$(tail -n 1 "$TMP/stale.out")" "protocol_error code=1 interface=$IFACE" "a closed window's handle is the unknown_window error"
+rig_assert_eq "$(tail -n 1 "$TMP/stale.out")" ok "a closed window's handle is ignored and the connection lives on"
 
 # The apps socket: a security-context socket is what an ordinary app gets.
 APPS="$RIG_RUNTIME/wayland-apps"
@@ -159,4 +166,32 @@ if grep -qx "$IFACE" "$TMP/apps.globals"; then
   exit 1
 fi
 echo "ok: $IFACE is on the trusted socket and not on the apps socket"
+
+# ---- the gap: labwc's halves keep rc.gap at the edges and between them; the
+# thirds do the same. Split points W*k/3, half the gap either side of one.
+GAP=10
+cat >"$TMP/cfg/rc.xml" <<XML
+<?xml version="1.0"?>
+<labwc_config>
+  <core><gap>$GAP</gap></core>
+  <windowRules>
+    <windowRule identifier="$APP" serverDecoration="no">
+      <action name="MoveTo" x="100" y="120"/>
+    </windowRule>
+  </windowRules>
+</labwc_config>
+XML
+rig_down
+rig_up --trusted --outputs 2 --labwc-config "$TMP/cfg"
+: >"$TMP/probe.out"
+rig_spawn "$PROBE" toplevels >"$TMP/probe.out" 2>"$TMP/probe.err"
+start_win "$APP" FF0000 CcWin
+act "$APP" 1
+expect_geo "$APP" "action 1 with gap $GAP" "$((OX1 + GAP))" "$((OY1 + GAP))" "$(((W - GAP) / 2 - GAP))" "$((H - 2 * GAP))" HEADLESS-1
+for k in 0 1 2; do
+  x1=$(( k == 0 ? GAP : (2 * (W * k / 3) + GAP) / 2 ))
+  x2=$(( k == 2 ? W - GAP : (2 * (W * (k + 1) / 3) - GAP) / 2 ))
+  act "$APP" "$((3 + k))"
+  expect_geo "$APP" "action $((3 + k)) with gap $GAP" "$((OX1 + x1))" "$((OY1 + GAP))" "$((x2 - x1))" "$((H - 2 * GAP))" HEADLESS-1
+done
 echo "shell_control OK"

@@ -20,7 +20,11 @@
 //!   probe shell-action-stale APP_ID ACTION  the same with a handle whose
 //!                            window has closed: prints `ready` once it holds
 //!                            the handle, waits for the window to close, then
-//!                            sends the action
+//!                            sends the action; `ok` means the compositor
+//!                            ignored it and the connection is still alive
+//!   probe shell-action-not-window APP_ID ACTION  the same, but the object sent
+//!                            as the window is the zwlr_foreign_toplevel_manager_v1
+//!                            (a live object that is not a window handle)
 //!   probe globals            the interface name of every global, one per line
 //!   probe sandbox-socket PATH  listens on PATH as a security-context socket
 //!                            (an app's restricted socket), prints `ready`
@@ -621,18 +625,29 @@ mod linux {
         }
     }
 
+    /// What `shell_action` sends as the window.
+    #[derive(PartialEq)]
+    enum Target {
+        Live,
+        Closed,
+        NotAWindow,
+    }
+
     /// Sends window_action and reports the compositor's answer on stdout.
-    fn shell_action(app: &str, action: u32, stale: bool) -> Result<(), String> {
+    fn shell_action(app: &str, action: u32, target: Target) -> Result<(), String> {
+        use wayland_client::backend::protocol::{Argument, Message};
+        use wayland_client::backend::smallvec;
+        use wayland_client::{Proxy, WEnum};
         let (globals, mut queue, mut state) = connect()?;
         let qh = queue.handle();
-        let _list: ZwlrForeignToplevelManagerV1 = globals
+        let list: ZwlrForeignToplevelManagerV1 = globals
             .bind(&qh, 1..=3, ())
             .map_err(|_| "this compositor does not offer zwlr_foreign_toplevel_manager_v1 (trusted socket only)".to_string())?;
         let ctl: PikkoShellControlManagerV1 = globals
             .bind(&qh, 1..=1, ())
             .map_err(|_| "this compositor does not offer pikko_shell_control_manager_v1 (is the trusted socket in WAYLAND_DISPLAY, and is this pikko-labwc?)".to_string())?;
         let handle = find_handle(&mut queue, &mut state, app)?;
-        if stale {
+        if target == Target::Closed {
             emit("ready");
             // Keep the handle; wait until its window has closed.
             loop {
@@ -645,8 +660,37 @@ mod linux {
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
-        ctl.window_action(&handle, action);
-        match queue.roundtrip(&mut state) {
+        if target == Target::NotAWindow {
+            // The typed request only takes a window handle: write it raw.
+            // Opcode 1 is window_action (0 is destroy).
+            let backend = ctl.backend().upgrade().ok_or("the connection is gone")?;
+            backend
+                .send_request(
+                    Message {
+                        sender_id: ctl.id(),
+                        opcode: 1,
+                        args: smallvec::smallvec![
+                            Argument::Object(list.id()),
+                            Argument::Uint(action),
+                        ],
+                    },
+                    None,
+                    None,
+                )
+                .map_err(|e| format!("send: {e}"))?;
+        } else {
+            // Any number, also one that is not an action (the error test).
+            ctl.send_request(pikko_shell_control_manager_v1::Request::WindowAction {
+                toplevel: handle.clone(),
+                action: WEnum::from(action),
+            })
+            .map_err(|e| format!("send: {e}"))?;
+        }
+        // Two roundtrips: the second shows the connection is still alive.
+        match queue
+            .roundtrip(&mut state)
+            .and_then(|_| queue.roundtrip(&mut state))
+        {
             Ok(_) => emit("ok"),
             Err(DispatchError::Backend(WaylandError::Protocol(p))) => emit(&format!(
                 "protocol_error code={} interface={}",
@@ -713,17 +757,22 @@ mod linux {
                 let code = num(args.get(1), "KEYCODE")?;
                 vkbd_hold(code, clean_arg(&args[2.min(args.len())..])?)
             })(),
-            Some("shell-action") | Some("shell-action-stale") => (|| {
+            Some("shell-action") | Some("shell-action-stale") | Some("shell-action-not-window") => (|| {
                 let app = args.get(1).ok_or("APP_ID is missing")?;
                 let action = num(args.get(2), "ACTION")?;
-                shell_action(app, action, args[0] == "shell-action-stale")
+                let target = match args[0].as_str() {
+                    "shell-action-stale" => Target::Closed,
+                    "shell-action-not-window" => Target::NotAWindow,
+                    _ => Target::Live,
+                };
+                shell_action(app, action, target)
             })(),
             Some("globals") => globals_list(),
             Some("sandbox-socket") => args
                 .get(1)
                 .ok_or_else(|| "PATH is missing".to_string())
                 .and_then(|p| sandbox_socket(p)),
-            _ => Err("usage: probe toplevels | activity | last | vptr-move X Y [W H] | vptr-hold [clean MS] | vkbd-hold KEYCODE [clean MS] | shell-action APP_ID ACTION | shell-action-stale APP_ID ACTION | globals | sandbox-socket PATH".to_string()),
+            _ => Err("usage: probe toplevels | activity | last | vptr-move X Y [W H] | vptr-hold [clean MS] | vkbd-hold KEYCODE [clean MS] | shell-action APP_ID ACTION | shell-action-stale APP_ID ACTION | shell-action-not-window APP_ID ACTION | globals | sandbox-socket PATH".to_string()),
         };
         if let Err(e) = result {
             eprintln!("probe: {e}");
