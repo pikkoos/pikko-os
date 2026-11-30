@@ -176,6 +176,14 @@ rig_assert_eq "$(echo "$POS" | jq -r 'length')" 1 "one output is left"
 SCR="$("$DRIVE" '{"op":"screens"}')"
 echo "screens: $SCR (wlr-randr says x=$EXPECT_X)"
 rig_assert_eq "$(echo "$SCR" | jq -c --argjson x "$EXPECT_X" '.value | map([.x, .y, .width, .height]) == [[$x, 0, 1440, 900]]')" true \
-  "screens_after_removing_the_first_output_keep_the_second_where_it_was"
-rig_assert_eq "$EXPECT_X" 1440 "R26: the second output kept x=1440"
+  "screens_after_removing_the_first_output_keep_the_second_where_it_was (as wlr-randr reports it, R26)"
+
+# R26 says to read, not assume: labwc 0.9.3 lays the lone output out at 0,0 on its own.
+# A screen that does not start at zero is pinned by putting it back at 1440.
+wlr-randr --output HEADLESS-2 --pos 1440,0
+rig_wait '[ "$(wlr-randr --json | jq -r ".[0].position.x")" = 1440 ]' 10 || { echo "HEADLESS-2 would not move to 1440" >&2; exit 1; }
+SCR2="$("$DRIVE" '{"op":"screens"}')"
+echo "screens after moving it: $SCR2"
+rig_assert_eq "$(echo "$SCR2" | jq -c '.value | map([.x, .y, .width, .height]) == [[1440, 0, 1440, 900]]')" true \
+  "a screen that does not start at zero is reported where it is"
 echo "capture OK"
