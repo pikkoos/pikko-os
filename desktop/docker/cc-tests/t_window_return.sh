@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Window placement memory (Task 38, patch P4): a window whose output is
+# unplugged goes to the other output; when the output is plugged back in the
+# window returns to the place it had on it. Windows are `ccwin.py`; every
+# expected coordinate is read from `wlr-randr --json` and the
+# `probe toplevels` geometry (R26): the unplug layouts are not assumed.
+#   window_returns_to_a_replugged_monitor
+#   removing_the_first_output_returns_windows_when_it_is_replugged
+#   window_the_user_moved_stays
+#   replug_with_no_remembered_windows_changes_nothing
+# shellcheck disable=SC2016,SC2034,SC2154
+# shellcheck source-path=SCRIPTDIR
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+# shellcheck source=../rig/rig.sh
+. desktop/docker/rig/rig.sh
+
+TMP="$(mktemp -d /tmp/cc-winret.XXXXXX)"
+trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "--- probe stderr"; cat "$TMP/probe.err" >&2; echo "--- probe stdout"; tail -n 30 "$TMP/probe.out" >&2; echo "--- labwc log"; tail -n 40 "$RIG_OUT/labwc.log" >&2; }; rig_down; rm -rf "$TMP"' EXIT
+
+: "${RIG_LABWC:?run through desktop/docker/cc-tests/run.sh}"
+ON2=org.pikkoos.CcWinTwo   # maps on HEADLESS-2, 60 px in from its left edge
+ON1=org.pikkoos.CcWinOne   # maps on HEADLESS-1, 60 px in from its left edge
+
+cargo build --quiet --manifest-path core/Cargo.toml -p pikko-wl-protocols --example probe
+PROBE="$PWD/core/target/debug/examples/probe"
+
+# HEADLESS-2 sits at x=1440 when the rig starts (rig_output_place).
+mkdir -p "$TMP/cfg"
+cat >"$TMP/cfg/rc.xml" <<XML
+<?xml version="1.0"?>
+<labwc_config>
+  <windowRules>
+    <windowRule identifier="$ON2"><action name="MoveTo" x="1500" y="100"/></windowRule>
+    <windowRule identifier="$ON1"><action name="MoveTo" x="60" y="100"/></windowRule>
+  </windowRules>
+  <keyboard>
+    <keybind key="W-c"><action name="Close"/></keybind>
+  </keyboard>
+</labwc_config>
+XML
+
+out_x() { wlr-randr --json | jq -r --arg n "$1" '[.[] | select(.enabled and .name == $n) | .position.x] | first // empty'; }
+last_win() { jq -c --arg a "$1" 'select(.app_id == $a and (.closed | not))' "$TMP/probe.out" 2>/dev/null | tail -n 1; }
+field() { last_win "$1" | jq -r ".$2"; }
+geo() { echo "$(field "$1" x) $(field "$1" y) $(field "$1" width) $(field "$1" height) $(field "$1" output)"; }
+
+# A fresh two-output rig with the probe running; the window $1 up and focused.
+fresh() { # APP
+  local app="$1"
+  rig_down
+  rig_up --trusted --outputs 2 --labwc-config "$TMP/cfg" || return 1
+  rig_assert_eq "$(rig_output_names | sort | tr '\n' ' ')" "HEADLESS-1 HEADLESS-2 " "two outputs"
+  : >"$TMP/probe.out"; : >"$TMP/probe.err"
+  rig_spawn "$PROBE" toplevels >"$TMP/probe.out" 2>"$TMP/probe.err"
+  rig_spawn python3 desktop/docker/rig/ccwin.py --app-id "$app" --title Win --colour 3366CC --size 400x300 >"$TMP/win.out"
+  rig_wait 'grep -q "^ready pid=" "$TMP/win.out"' 20 || { cat "$TMP/win.out" >&2; echo "$app did not start" >&2; return 1; }
+  rig_wait '[ -n "$(last_win "$app")" ] && [ "$(( $(field "$app" state) & 1 ))" -eq 1 ]' 20 || { echo "$app never showed up" >&2; return 1; }
+  sleep 1
+}
+fail() { echo "$*" >&2; cat "$TMP/probe.out" >&2; exit 1; }
+alive() { kill -0 "$RIG_LABWC_PID" 2>/dev/null; }
+
+# The window's place relative to HEADLESS-N, as "dx y w h" (dx = x - the output's x).
+rel() { # APP OUTPUT
+  echo "$(( $(field "$1" x) - $(out_x "$2") )) $(field "$1" y) $(field "$1" width) $(field "$1" height)"
+}
+
+# ---- window_returns_to_a_replugged_monitor
+fresh "$ON2"
+rig_assert_eq "$(field "$ON2" output)" HEADLESS-2 "the window rule put it on HEADLESS-2"
+BEFORE="$(rel "$ON2" HEADLESS-2)"
+echo "on HEADLESS-2 (relative to it): $BEFORE; HEADLESS-2 is at x=$(out_x HEADLESS-2)"
+rig_output_remove HEADLESS-2
+rig_wait '[ "$(field "$ON2" output)" = HEADLESS-1 ]' 10 || fail "the window did not move to HEADLESS-1 after the unplug: $(geo "$ON2")"
+echo "after the unplug: $(geo "$ON2")"
+rig_output_add HEADLESS-2
+X2="$(out_x HEADLESS-2)"
+echo "HEADLESS-2 is back at x=$X2"
+rig_wait '[ "$(field "$ON2" output)" = HEADLESS-2 ] && [ "$(rel "$ON2" HEADLESS-2)" = "$BEFORE" ]' 2 \
+  || fail "window_returns_to_a_replugged_monitor: want '$BEFORE' on HEADLESS-2, got '$(rel "$ON2" HEADLESS-2)' on $(field "$ON2" output): $(geo "$ON2")"
+echo "ok: window_returns_to_a_replugged_monitor: $(geo "$ON2")"
+
+# ---- window_the_user_moved_stays (HEADLESS-2 has never crashed on unplug)
+fresh "$ON2"
+rig_output_remove HEADLESS-2
+rig_wait '[ "$(field "$ON2" output)" = HEADLESS-1 ]' 10 || fail "the window did not move to HEADLESS-1 after the unplug: $(geo "$ON2")"
+PLACED="$(geo "$ON2")"
+# The user's own move, with no other output left: action 7 has nowhere to go
+# (it does nothing, and is not an error), then centring (action 6) is the move.
+rig_assert_eq "$("$PROBE" shell-action "$ON2" 7 2>>"$TMP/probe.err")" ok "action 7 with one output is accepted"
+rig_assert_eq "$("$PROBE" shell-action "$ON2" 6 2>>"$TMP/probe.err")" ok "action 6 is accepted"
+rig_wait '[ "$(geo "$ON2")" != "$PLACED" ]' 8 || fail "centring did not move the window from $PLACED"
+MOVED="$(geo "$ON2")"
+echo "the user's own move: $PLACED -> $MOVED"
+rig_output_add HEADLESS-2
+sleep 3
+rig_assert_eq "$(geo "$ON2")" "$MOVED" "window_the_user_moved_stays (not pulled back to HEADLESS-2)"
+echo "ok: window_the_user_moved_stays: $(geo "$ON2")"
+
+# ---- replug_with_no_remembered_windows_changes_nothing
+fresh "$ON1"
+SAME="$(geo "$ON1")"
+rig_assert_eq "$(field "$ON1" output)" HEADLESS-1 "the window rule put it on HEADLESS-1"
+rig_output_remove HEADLESS-2
+sleep 1
+rig_output_add HEADLESS-2
+sleep 3
+rig_assert_eq "$(geo "$ON1")" "$SAME" "replug_with_no_remembered_windows_changes_nothing"
+echo "ok: replug_with_no_remembered_windows_changes_nothing: $(geo "$ON1")"
+
+# ---- removing_the_first_output_returns_windows_when_it_is_replugged
+# labwc 0.9.3 segfaults on a good share of `rig_output_remove HEADLESS-1` runs
+# (see t_capture.sh), so each try is a fresh rig and only a survivor counts.
+unplug_first() {
+  fresh "$ON1" || return 1
+  rig_assert_eq "$(field "$ON1" output)" HEADLESS-1 "the window rule put it on HEADLESS-1"
+  BEFORE1="$(rel "$ON1" HEADLESS-1)"
+  [ "$(out_x HEADLESS-2)" = 1440 ] || return 1
+  rig_output_remove HEADLESS-1 || return 1
+  sleep 1
+  alive || return 1
+  [ "$(wlr-randr --json | jq -r 'length')" = 1 ] || return 1
+  rig_wait '[ "$(field "$ON1" output)" = HEADLESS-2 ]' 10
+}
+for try in 1 2 3 4 5 6; do
+  unplug_first && break
+  echo "the compositor did not survive unplugging HEADLESS-1, or the window did not follow (try $try of 6)" >&2
+  [ "$try" -lt 6 ] || fail "labwc kept failing when HEADLESS-1 was unplugged"
+done
+echo "HEADLESS-2 stayed at x=$(out_x HEADLESS-2) and the window is on it: $(geo "$ON1")"
+rig_output_add HEADLESS-1 || fail "HEADLESS-1 would not plug back in"
+echo "HEADLESS-1 is back at x=$(out_x HEADLESS-1)"
+rig_wait '[ "$(field "$ON1" output)" = HEADLESS-1 ] && [ "$(rel "$ON1" HEADLESS-1)" = "$BEFORE1" ]' 2 \
+  || fail "removing_the_first_output_returns_windows_when_it_is_replugged: want '$BEFORE1' on HEADLESS-1, got '$(rel "$ON1" HEADLESS-1)' on $(field "$ON1" output): $(geo "$ON1")"
+echo "ok: removing_the_first_output_returns_windows_when_it_is_replugged: $(geo "$ON1")"
+echo "window_return OK"

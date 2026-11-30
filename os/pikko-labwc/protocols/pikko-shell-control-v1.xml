@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="pikko_shell_control_v1">
+  <copyright>
+    Copyright 2026 Pikko OS contributors.
+    Licensed under the GNU General Public License, version 2 only, as labwc is.
+  </copyright>
+
+  <description summary="window actions for Pikko's shell">
+    Lets Pikko's shell and computer control place a window: snap it to a half
+    or a third of its output, centre it, or send it to another output. It is
+    advertised only to clients on the trusted socket; clients with a security
+    context never see it. Each action runs the compositor's own placement
+    code on the window, exactly as the matching keyboard action would.
+  </description>
+
+  <interface name="pikko_shell_control_manager_v1" version="1">
+    <description summary="runs window actions">
+      The window is named by the zwlr_foreign_toplevel_handle_v1 the client
+      already holds. The compositor checks that the object really is a live
+      window handle, so a handle whose window has closed is an error.
+    </description>
+
+    <enum name="error">
+      <entry name="invalid_action" value="0"
+        summary="the action number is not one of the listed actions"/>
+      <entry name="unknown_window" value="1"
+        summary="the object is not a live zwlr_foreign_toplevel_handle_v1"/>
+    </enum>
+
+    <enum name="action">
+      <entry name="snap_left" value="1" summary="left half of the output"/>
+      <entry name="snap_right" value="2" summary="right half of the output"/>
+      <entry name="third_left" value="3" summary="left third, full height"/>
+      <entry name="third_middle" value="4" summary="middle third, full height"/>
+      <entry name="third_right" value="5" summary="right third, full height"/>
+      <entry name="centre" value="6" summary="centre at the current size"/>
+      <entry name="next_output" value="7" summary="move to the next output"/>
+      <entry name="previous_output" value="8" summary="move to the previous output"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager"/>
+    </request>
+
+    <request name="window_action">
+      <description summary="run an action on a window">
+        Runs the action (see the action enum) on the window. A window that
+        is fullscreen, or an action with nowhere to go (the next output when
+        there is only one), does nothing and is not an error. A number that is
+        not an action is the invalid_action protocol error; an object that
+        is not a live window handle is the unknown_window protocol error.
+      </description>
+      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"
+        summary="the window"/>
+      <arg name="action" type="uint" summary="the action number"/>
+    </request>
+  </interface>
+</protocol>

@@ -50,6 +50,32 @@ pub mod input_activity {
     }
 }
 
+/// `pikko_shell_control_v1`: window actions (snap, thirds, centre, other
+/// output). Served by pikko-labwc on the trusted socket only.
+pub mod shell_control {
+    /// Client side of the protocol.
+    pub mod client {
+        use wayland_client;
+        #[allow(unused_imports)]
+        use wayland_client::protocol::*;
+        // The window handle the requests name comes from wlr-foreign-toplevel.
+        use wayland_protocols_wlr::foreign_toplevel::v1::client::*;
+
+        pub mod __interfaces {
+            use wayland_client::backend as wayland_backend;
+            use wayland_protocols_wlr::foreign_toplevel::v1::client::__interfaces::*;
+            wayland_scanner::generate_interfaces!(
+                "../../os/pikko-labwc/protocols/pikko-shell-control-v1.xml"
+            );
+        }
+        use self::__interfaces::*;
+
+        wayland_scanner::generate_client_code!(
+            "../../os/pikko-labwc/protocols/pikko-shell-control-v1.xml"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::toplevel_info::client::pikko_toplevel_info_v1::Event;
@@ -126,5 +152,22 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["last", "hardware_input"]);
+    }
+
+    /// The action numbers are the protocol's: the shell and the compositor
+    /// must agree on them.
+    #[test]
+    fn shell_control_actions_are_numbered_as_the_protocol_says() {
+        use super::shell_control::client::pikko_shell_control_manager_v1::{Action, Error};
+        assert_eq!(u32::from(Action::SnapLeft), 1);
+        assert_eq!(u32::from(Action::SnapRight), 2);
+        assert_eq!(u32::from(Action::ThirdLeft), 3);
+        assert_eq!(u32::from(Action::ThirdMiddle), 4);
+        assert_eq!(u32::from(Action::ThirdRight), 5);
+        assert_eq!(u32::from(Action::Centre), 6);
+        assert_eq!(u32::from(Action::NextOutput), 7);
+        assert_eq!(u32::from(Action::PreviousOutput), 8);
+        assert_eq!(u32::from(Error::InvalidAction), 0);
+        assert_eq!(u32::from(Error::UnknownWindow), 1);
     }
 }

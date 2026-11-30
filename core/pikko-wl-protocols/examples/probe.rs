@@ -13,6 +13,18 @@
 //!                            sleeping, prints `destroyed` and exits
 //!   probe vkbd-hold KEYCODE [clean MS]  the same with a virtual keyboard
 //!                            holding the evdev key KEYCODE (30 is `a`)
+//!   probe shell-action APP_ID ACTION  runs pikko_shell_control window action
+//!                            ACTION (1..8) on the window with that app id,
+//!                            prints `ok`, or `protocol_error code=N
+//!                            interface=I` if the compositor refused it
+//!   probe shell-action-stale APP_ID ACTION  the same with a handle whose
+//!                            window has closed: prints `ready` once it holds
+//!                            the handle, waits for the window to close, then
+//!                            sends the action
+//!   probe globals            the interface name of every global, one per line
+//!   probe sandbox-socket PATH  listens on PATH as a security-context socket
+//!                            (an app's restricted socket), prints `ready`
+//!                            and sleeps; used to look at what apps may bind
 //!
 //! Connects to $WAYLAND_DISPLAY (an absolute path works), so on the trusted
 //! socket it sees the pikko_* globals and the virtual-input managers.
@@ -41,10 +53,27 @@ mod linux {
     use pikko_wl_protocols::input_activity::client::pikko_input_activity_v1::{
         self, PikkoInputActivityV1,
     };
+    use pikko_wl_protocols::shell_control::client::pikko_shell_control_manager_v1::{
+        self, PikkoShellControlManagerV1,
+    };
     use std::collections::HashMap;
     use std::io::Write;
     use std::os::fd::AsFd;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+    use wayland_client::backend::WaylandError;
+    use wayland_client::DispatchError;
+    use wayland_protocols::wp::security_context::v1::client::wp_security_context_manager_v1::{
+        self, WpSecurityContextManagerV1,
+    };
+    use wayland_protocols::wp::security_context::v1::client::wp_security_context_v1::{
+        self, WpSecurityContextV1,
+    };
+    use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_handle_v1::{
+        self, ZwlrForeignToplevelHandleV1,
+    };
+    use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_manager_v1::{
+        self, ZwlrForeignToplevelManagerV1,
+    };
     use wayland_client::globals::GlobalListContents;
     use wayland_client::protocol::wl_pointer::ButtonState;
     use wayland_client::protocol::wl_seat::{self, WlSeat};
@@ -78,8 +107,16 @@ mod linux {
         state: u32,
     }
 
+    /// A wlr-foreign-toplevel window handle as the shell-action commands see it.
+    struct Handle {
+        proxy: ZwlrForeignToplevelHandleV1,
+        app_id: String,
+        closed: bool,
+    }
+
     struct State {
         wins: HashMap<u32, Win>, // keyed by the protocol object's id
+        handles: Vec<Handle>,
     }
 
     fn esc(s: &str) -> String {
@@ -190,6 +227,86 @@ mod linux {
                 }
                 _ => {}
             }
+        }
+    }
+
+    impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for State {
+        fn event(
+            state: &mut Self,
+            _: &ZwlrForeignToplevelManagerV1,
+            event: zwlr_foreign_toplevel_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let zwlr_foreign_toplevel_manager_v1::Event::Toplevel { toplevel } = event {
+                state.handles.push(Handle {
+                    proxy: toplevel,
+                    app_id: String::new(),
+                    closed: false,
+                });
+            }
+        }
+
+        event_created_child!(State, ZwlrForeignToplevelManagerV1, [
+            zwlr_foreign_toplevel_manager_v1::EVT_TOPLEVEL_OPCODE => (ZwlrForeignToplevelHandleV1, ()),
+        ]);
+    }
+
+    impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
+        fn event(
+            state: &mut Self,
+            obj: &ZwlrForeignToplevelHandleV1,
+            event: zwlr_foreign_toplevel_handle_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            use zwlr_foreign_toplevel_handle_v1::Event as E;
+            let Some(h) = state.handles.iter_mut().find(|h| &h.proxy == obj) else {
+                return;
+            };
+            match event {
+                E::AppId { app_id } => h.app_id = app_id,
+                E::Closed => h.closed = true,
+                _ => {}
+            }
+        }
+    }
+
+    impl Dispatch<PikkoShellControlManagerV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &PikkoShellControlManagerV1,
+            _: pikko_shell_control_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<WpSecurityContextManagerV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &WpSecurityContextManagerV1,
+            _: wp_security_context_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<WpSecurityContextV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &WpSecurityContextV1,
+            _: wp_security_context_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
         }
     }
 
@@ -319,6 +436,7 @@ mod linux {
             queue,
             State {
                 wins: HashMap::new(),
+                handles: Vec::new(),
             },
         ))
     }
@@ -473,11 +591,107 @@ mod linux {
         manager.subscribe();
         let mut state = State {
             wins: HashMap::new(),
+            handles: Vec::new(),
         };
         loop {
             queue
                 .blocking_dispatch(&mut state)
                 .map_err(|e| format!("dispatch: {e}"))?;
+        }
+    }
+
+    /// The handle of the window with `app`, once the compositor lists it.
+    fn find_handle(
+        queue: &mut EventQueue<State>,
+        state: &mut State,
+        app: &str,
+    ) -> Result<ZwlrForeignToplevelHandleV1, String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            queue
+                .roundtrip(state)
+                .map_err(|e| format!("roundtrip: {e}"))?;
+            if let Some(h) = state.handles.iter().find(|h| h.app_id == app && !h.closed) {
+                return Ok(h.proxy.clone());
+            }
+            if Instant::now() > deadline {
+                return Err(format!("no window with app id {app}"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Sends window_action and reports the compositor's answer on stdout.
+    fn shell_action(app: &str, action: u32, stale: bool) -> Result<(), String> {
+        let (globals, mut queue, mut state) = connect()?;
+        let qh = queue.handle();
+        let _list: ZwlrForeignToplevelManagerV1 = globals
+            .bind(&qh, 1..=3, ())
+            .map_err(|_| "this compositor does not offer zwlr_foreign_toplevel_manager_v1 (trusted socket only)".to_string())?;
+        let ctl: PikkoShellControlManagerV1 = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|_| "this compositor does not offer pikko_shell_control_manager_v1 (is the trusted socket in WAYLAND_DISPLAY, and is this pikko-labwc?)".to_string())?;
+        let handle = find_handle(&mut queue, &mut state, app)?;
+        if stale {
+            emit("ready");
+            // Keep the handle; wait until its window has closed.
+            loop {
+                queue
+                    .roundtrip(&mut state)
+                    .map_err(|e| format!("roundtrip: {e}"))?;
+                if state.handles.iter().any(|h| h.proxy == handle && h.closed) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        ctl.window_action(&handle, action);
+        match queue.roundtrip(&mut state) {
+            Ok(_) => emit("ok"),
+            Err(DispatchError::Backend(WaylandError::Protocol(p))) => emit(&format!(
+                "protocol_error code={} interface={}",
+                p.code, p.object_interface
+            )),
+            Err(e) => return Err(format!("roundtrip: {e}")),
+        }
+        Ok(())
+    }
+
+    fn globals_list() -> Result<(), String> {
+        let (globals, _queue, _state) = connect()?;
+        globals.contents().with_list(|list| {
+            for g in list {
+                emit(&g.interface);
+            }
+        });
+        Ok(())
+    }
+
+    /// Listens on `path` as a security-context socket and sleeps. Clients on
+    /// it are what an ordinary app is: the compositor hides the private
+    /// globals from them.
+    fn sandbox_socket(path: &str) -> Result<(), String> {
+        let (globals, mut queue, mut state) = connect()?;
+        let qh = queue.handle();
+        let manager: WpSecurityContextManagerV1 = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|_| "this compositor does not offer wp_security_context_manager_v1 (trusted socket only)".to_string())?;
+        let _ = std::fs::remove_file(path);
+        let listener = std::os::unix::net::UnixListener::bind(path)
+            .map_err(|e| format!("cannot listen on {path}: {e}"))?;
+        // The compositor stops serving the socket when our end of this pair closes.
+        let (ours, theirs) =
+            std::os::unix::net::UnixStream::pair().map_err(|e| format!("socketpair: {e}"))?;
+        let ctx = manager.create_listener(listener.as_fd(), theirs.as_fd(), &qh, ());
+        ctx.set_sandbox_engine("org.pikkoos.probe".to_string());
+        ctx.commit();
+        queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("roundtrip: {e}"))?;
+        emit("ready");
+        let _keep = (listener, ours, theirs);
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
         }
     }
 
@@ -499,7 +713,17 @@ mod linux {
                 let code = num(args.get(1), "KEYCODE")?;
                 vkbd_hold(code, clean_arg(&args[2.min(args.len())..])?)
             })(),
-            _ => Err("usage: probe toplevels | activity | last | vptr-move X Y [W H] | vptr-hold [clean MS] | vkbd-hold KEYCODE [clean MS]".to_string()),
+            Some("shell-action") | Some("shell-action-stale") => (|| {
+                let app = args.get(1).ok_or("APP_ID is missing")?;
+                let action = num(args.get(2), "ACTION")?;
+                shell_action(app, action, args[0] == "shell-action-stale")
+            })(),
+            Some("globals") => globals_list(),
+            Some("sandbox-socket") => args
+                .get(1)
+                .ok_or_else(|| "PATH is missing".to_string())
+                .and_then(|p| sandbox_socket(p)),
+            _ => Err("usage: probe toplevels | activity | last | vptr-move X Y [W H] | vptr-hold [clean MS] | vkbd-hold KEYCODE [clean MS] | shell-action APP_ID ACTION | shell-action-stale APP_ID ACTION | globals | sandbox-socket PATH".to_string()),
         };
         if let Err(e) = result {
             eprintln!("probe: {e}");
