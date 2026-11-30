@@ -69,11 +69,12 @@ fn helper_starts_on_linux_and_answers_over_fd3() {
     BufReader::new(ours.try_clone().unwrap()).read_line(&mut answer).unwrap();
     assert_eq!(answer, "{\"id\":7,\"kind\":\"error\",\"value\":{\"error\":\"unreachable\"}}\n");
 
-    // Every other method answers "Not wired yet." until its own task lands.
+    // Events come from the shell (Task 22); with no shell on the bus the
+    // helper says so in plain words.
     ours.write_all(b"{\"id\":8,\"op\":\"events\"}\n").unwrap();
     let mut answer = String::new();
     BufReader::new(ours.try_clone().unwrap()).read_line(&mut answer).unwrap();
-    assert!(answer.contains("Not wired yet."), "{answer}");
+    assert!(answer.contains("I can't reach the Pikko desktop's guard, so I stopped."), "{answer}");
 
     drop(ours);
     if wait_for_exit(&mut child, Duration::from_secs(5)).is_none() {
@@ -177,5 +178,5 @@ fn drive_prints_one_json_line_per_request() {
         assert_eq!(v["kind"], "error", "{line}");
     }
     assert!(lines[0].contains("unreachable"), "{}", lines[0]);
-    assert!(lines[1].contains("Not wired yet."), "{}", lines[1]);
+    assert!(lines[1].contains("I can't reach the Pikko desktop's guard, so I stopped."), "{}", lines[1]);
 }
