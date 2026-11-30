@@ -5,9 +5,17 @@ use std::path::Path;
 
 fn sample() -> Journal {
     let mut j = Journal::new(Profile::Converted, 1_700_000_000);
-    j.snapshot = Some(SnapshotRef { path: "/.snapshots/pre-pikko".into() });
-    j.steps.push(Entry { step: Step::Test("a".into()), status: StepStatus::Done });
-    j.steps.push(Entry { step: Step::Test("b".into()), status: StepStatus::Intent });
+    j.snapshot = Some(SnapshotRef {
+        path: "/.snapshots/pre-pikko".into(),
+    });
+    j.steps.push(Entry {
+        step: Step::Divert { path: "/a".into() },
+        status: StepStatus::Done,
+    });
+    j.steps.push(Entry {
+        step: Step::Divert { path: "/b".into() },
+        status: StepStatus::Intent,
+    });
     j
 }
 
@@ -46,11 +54,21 @@ fn save_is_atomic_and_fsynced() {
 
     let mut newer = old.clone();
     newer.state = JournalState::Applied;
-    let fs = Failing { fail_rename: true, log: RefCell::new(vec![]) };
+    let fs = Failing {
+        fail_rename: true,
+        log: RefCell::new(vec![]),
+    };
     assert!(newer.save_with(&path, &fs).is_err());
-    assert_eq!(Journal::load(&path).unwrap().unwrap(), old, "old file intact");
+    assert_eq!(
+        Journal::load(&path).unwrap().unwrap(),
+        old,
+        "old file intact"
+    );
 
-    let fs = Failing { fail_rename: false, log: RefCell::new(vec![]) };
+    let fs = Failing {
+        fail_rename: false,
+        log: RefCell::new(vec![]),
+    };
     newer.save_with(&path, &fs).unwrap();
     assert_eq!(*fs.log.borrow(), ["write_synced", "rename", "sync_dir"]);
     assert_eq!(Journal::load(&path).unwrap().unwrap(), newer);
@@ -60,7 +78,10 @@ fn save_is_atomic_and_fsynced() {
 #[test]
 fn intent_entries_are_undone_too() {
     let mut j = sample();
-    j.steps.push(Entry { step: Step::Test("c".into()), status: StepStatus::Reverted });
+    j.steps.push(Entry {
+        step: Step::Divert { path: "/c".into() },
+        status: StepStatus::Reverted,
+    });
     assert_eq!(j.pending_undo(), vec![1, 0]);
 }
 
@@ -83,7 +104,10 @@ fn journal_never_stores_secrets() {
             serde_json::Value::Object(m) => {
                 for (k, val) in m {
                     let l = k.to_lowercase();
-                    if ["password", "secret", "key", "token"].iter().any(|w| l.contains(w)) {
+                    if ["password", "secret", "key", "token"]
+                        .iter()
+                        .any(|w| l.contains(w))
+                    {
                         bad.push(k.clone());
                     }
                     walk(val, bad);
@@ -103,11 +127,29 @@ fn target_rejects_relative_and_dotdot_and_metachar_paths() {
     let dir = tempdir("target");
     assert!(Target::root(&dir).is_ok());
     assert!(Target::root("/").is_ok(), "library allows /");
-    assert_eq!(Target::root_from_command_line("/"), Err(TargetError::RootRefusedOnCommandLine));
+    assert_eq!(
+        Target::root_from_command_line("/"),
+        Err(TargetError::RootRefusedOnCommandLine)
+    );
     assert_eq!(Target::root("relative/dir"), Err(TargetError::NotAbsolute));
-    assert_eq!(Target::root("/tmp/../etc"), Err(TargetError::ParentComponent));
-    assert_eq!(Target::root("/nonexistent-pikko-dir"), Err(TargetError::DoesNotExist));
-    for bad in ["/tmp/a;b", "/tmp/a b", "/tmp/$HOME", "/tmp/`x`", "/tmp/a|b", "/tmp/a&b", "/tmp/*", "/tmp/a\nb"] {
+    assert_eq!(
+        Target::root("/tmp/../etc"),
+        Err(TargetError::ParentComponent)
+    );
+    assert_eq!(
+        Target::root("/nonexistent-pikko-dir"),
+        Err(TargetError::DoesNotExist)
+    );
+    for bad in [
+        "/tmp/a;b",
+        "/tmp/a b",
+        "/tmp/$HOME",
+        "/tmp/`x`",
+        "/tmp/a|b",
+        "/tmp/a&b",
+        "/tmp/*",
+        "/tmp/a\nb",
+    ] {
         assert!(
             matches!(Target::root(bad), Err(TargetError::ShellMetacharacter(_))),
             "{bad:?} accepted"
@@ -119,8 +161,16 @@ fn target_rejects_relative_and_dotdot_and_metachar_paths() {
 #[test]
 fn recorder_records_argv() {
     let r = Recorder::new();
-    assert!(r.run(&["systemctl", "--root=/x", "enable", "greetd"]).unwrap().status.success());
-    assert_eq!(r.calls(), vec![vec!["systemctl", "--root=/x", "enable", "greetd"]]);
+    assert!(
+        r.run(&["systemctl", "--root=/x", "enable", "greetd"])
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(
+        r.calls(),
+        vec![vec!["systemctl", "--root=/x", "enable", "greetd"]]
+    );
 }
 
 fn tempdir(tag: &str) -> std::path::PathBuf {

@@ -23,6 +23,7 @@ fn good() -> SystemFacts {
         apt_working: true,
         existing_journal: None,
         in_gnome_session: true,
+        session_files: BTreeSet::new(),
     }
 }
 

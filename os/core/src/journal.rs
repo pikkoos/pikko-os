@@ -39,13 +39,7 @@ pub struct SnapshotRef {
     pub path: String,
 }
 
-/// Placeholder: the real enum is defined in Task 8. Without the `test-steps`
-/// feature (enabled only for this crate's own tests) it has no values.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Step {
-    #[cfg(any(test, feature = "test-steps"))]
-    Test(String),
-}
+pub use crate::steps::Step;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {

@@ -36,6 +36,8 @@ pub struct SystemFacts {
     pub apt_working: bool,
     pub existing_journal: Option<JournalState>,
     pub in_gnome_session: bool,
+    /// Session files from `diverted-sessions.list` that exist in the root.
+    pub session_files: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,5 +234,10 @@ pub fn facts_from_root(root: &Path, r: &dyn Runner) -> io::Result<SystemFacts> {
         apt_working,
         existing_journal,
         in_gnome_session,
+        session_files: crate::steps::diverted_sessions()
+            .into_iter()
+            .filter(|p| root.join(p.trim_start_matches('/')).exists())
+            .map(String::from)
+            .collect(),
     })
 }

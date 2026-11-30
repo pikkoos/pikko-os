@@ -4,15 +4,16 @@
 pub mod journal;
 pub mod power;
 pub mod preflight;
+pub mod steps;
 pub mod tools;
 
 pub use journal::{
-    Entry, FsOps, JOURNAL_PATH, Journal, JournalState, Profile, RealFs, SnapshotRef, Step,
-    StepStatus,
+    Entry, FsOps, JOURNAL_PATH, Journal, JournalState, Profile, RealFs, SnapshotRef, StepStatus,
 };
 pub use power::{PowerFacts, on_power, power_facts_from, power_ok};
 pub use preflight::{
     NEED_FREE_MB, OTHER_DESKTOPS, OTHER_DISPLAY_MANAGERS, Refusal, SystemFacts, facts_from_root,
     preflight,
 };
+pub use steps::{Direction, Step, argv, diverted_sessions, plan};
 pub use tools::{Recorder, Runner, SystemRunner, Target, TargetError};
