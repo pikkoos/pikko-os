@@ -26,6 +26,9 @@
 #                                              calls go to $RIG_OUT/mock-<basename without _mock>.calls
 # rig_mock_systemd                             session-bus systemd1 mock; calls go to $RIG_SYSTEMD_CALLS
 # rig_assert_eq A B MSG                        exit 1 with MSG unless A = B
+# rig_real_display                             absolute path of the real (trusted) compositor
+#                                              socket in either layout: $RIG_REAL_DISPLAY when
+#                                              set (trusted layout), else $RIG_RUNTIME/wayland-0
 #
 # Limits: outputs are plugged and unplugged by name, HEADLESS-1 to HEADLESS-4
 # only (labwc-test/rc.xml has one binding pair per name); adding a name that
@@ -54,6 +57,14 @@ rig_wait() {
     fi
     sleep 0.1
   done
+}
+
+rig_real_display() {
+  if [ -n "${RIG_REAL_DISPLAY:-}" ]; then
+    echo "$RIG_REAL_DISPLAY"
+  else
+    echo "$RIG_RUNTIME/wayland-0"
+  fi
 }
 
 rig_assert_eq() {

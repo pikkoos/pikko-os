@@ -70,5 +70,11 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
            --component rustfmt,clippy \
  && chown -R ubuntu:ubuntu "$CARGO_HOME"
 
+# Session plumbing (SP1 Task 6): desktop-file-validate for the login-screen
+# entry (systemd-analyze and wayland-info are already in the image).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends desktop-file-utils \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /src
 CMD ["bash"]

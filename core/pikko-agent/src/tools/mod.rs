@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod display;
+pub mod media;
 pub mod storage;
 
 use std::path::PathBuf;
@@ -40,9 +41,14 @@ pub(crate) fn tool_error(platform: Platform, e: UndoError, fallback: Option<&str
     ToolError::Failed(fallback.map(str::to_string).unwrap_or_else(|| e.to_string()))
 }
 
-/// All built-in tools. Storage cleanup is included when a home folder is known.
+/// All built-in tools on the real system. Storage cleanup is included when a
+/// home folder is known; music controls on Linux.
 pub fn default_registry(runner: Arc<dyn CommandRunner>, staging: PathBuf) -> Registry {
-    default_registry_for(Platform::current(), runner, staging)
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut reg = default_registry_for(Platform::current(), runner, staging);
+    #[cfg(target_os = "linux")]
+    media::register(&mut reg, Arc::new(media::MprisControl));
+    reg
 }
 
 pub fn default_registry_for(

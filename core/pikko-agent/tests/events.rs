@@ -75,6 +75,7 @@ fn service_with(e: &Env, policy: Policy, secrets: Arc<dyn SecretStore>) -> Servi
             secrets,
             Arc::new(SpendTracker::new(0.0)),
         ),
+        Arc::new(pikko_agent::lock::NeverLocked),
     )
 }
 

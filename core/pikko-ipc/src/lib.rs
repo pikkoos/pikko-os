@@ -50,6 +50,24 @@ impl std::fmt::Debug for SecretString {
     }
 }
 
+/// The secret is overwritten before its memory is given back.
+impl Drop for SecretString {
+    fn drop(&mut self) {
+        wipe(std::mem::take(&mut self.0));
+    }
+}
+
+/// Overwrites a string's bytes with zeros, then frees it. For text that held
+/// a secret, such as the request line it arrived in.
+pub fn wipe(s: String) {
+    let mut bytes = s.into_bytes();
+    for b in bytes.iter_mut() {
+        // SAFETY: `b` is a valid, aligned, exclusive reference. A volatile
+        // write is never optimised away, though the memory is freed next.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }

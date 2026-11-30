@@ -9,6 +9,10 @@
      is active, which is how the rig plugs an output while locked (RIG_HOTPLUG_LOCKED=keybind). -->
 <labwc_config>
   <keyboard>
+    <!-- Root menu without a pointer click (rig_key cannot click). -->
+    <keybind key="W-F10">
+      <action name="ShowMenu" menu="root-menu" />
+    </keybind>
     <keybind key="W-F11" allowWhenLocked="yes">
       <action name="VirtualOutputAdd" output_name="HEADLESS-2" />
     </keybind>

@@ -79,3 +79,19 @@ fn the_artefact_noun_must_follow_the_verb_closely() {
         assert_eq!(route(text, false), Route::Cloud, "{text}");
     }
 }
+
+#[test]
+fn router_media_patterns() {
+    for text in ["play", "Play music", "please resume the music", "resume", "play the music."] {
+        assert_eq!(route(text, false), direct("media.play", json!({})), "{text}");
+    }
+    for text in ["pause", "Pause the music", "stop music", "please stop the music!"] {
+        assert_eq!(route(text, false), direct("media.pause", json!({})), "{text}");
+    }
+    for text in ["next song", "skip this track", "please skip the song", "Next track"] {
+        assert_eq!(route(text, false), direct("media.next", json!({})), "{text}");
+    }
+    for text in ["play the slides", "stop", "pause the video", "next", "play some jazz"] {
+        assert!(!matches!(route(text, false), Route::Direct(_)), "{text} must not be a music command");
+    }
+}

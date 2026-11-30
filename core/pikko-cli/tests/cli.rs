@@ -18,6 +18,14 @@ impl Drop for Daemon {
 }
 
 fn agentd_binary() -> PathBuf {
+    // Built once for the whole test run: seven tests each running their own
+    // `cargo build` at the same moment queue on cargo's lock and can relink
+    // the daemon under each other, which a slow hosted Mac turns into a stall.
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT.get_or_init(build_agentd).clone()
+}
+
+fn build_agentd() -> PathBuf {
     // The daemon lives in another package, so make sure it is built.
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let status = Command::new(cargo)
@@ -33,17 +41,25 @@ fn agentd_binary() -> PathBuf {
 fn start() -> Daemon {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("run").join("agentd.sock");
-    let child = Command::new(agentd_binary())
+    let log = dir.path().join("agentd.log");
+    let mut child = Command::new(agentd_binary())
         .arg("--socket")
         .arg(&socket)
         .arg("--fake-system")
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(std::fs::File::create(&log).expect("agentd log"))
         .spawn()
         .expect("start agentd");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !socket.exists() {
-        assert!(Instant::now() < deadline, "agentd did not start");
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("agentd exited early ({status}): {}", std::fs::read_to_string(&log).unwrap_or_default());
+        }
+        assert!(
+            Instant::now() < deadline,
+            "agentd did not start: {}",
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     Daemon { child, socket, _dir: dir }
@@ -156,7 +172,7 @@ fn control_sequences_from_the_daemon_never_reach_the_terminal() {
     let d = start();
     let downloads = d.socket.parent().unwrap().join("fake-home/Downloads");
     // The daemon seeds its pretend home just after it starts listening.
-    let seeded = Instant::now() + Duration::from_secs(10);
+    let seeded = Instant::now() + Duration::from_secs(30);
     while !downloads.join("setup.deb").exists() {
         assert!(Instant::now() < seeded, "fake home was not seeded");
         std::thread::sleep(Duration::from_millis(20));

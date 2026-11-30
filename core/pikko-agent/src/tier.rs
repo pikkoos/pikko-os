@@ -28,6 +28,7 @@ const DEFAULTS: &[(&str, Tier)] = &[
     ("bluetooth.*", Tier::JustDoesIt),
     ("text.size", Tier::JustDoesIt),
     ("printers.*", Tier::JustDoesIt),
+    ("media.*", Tier::JustDoesIt),
     // Asks first.
     ("storage.delete", Tier::AsksFirst),
     ("storage.purge", Tier::AsksFirst),
