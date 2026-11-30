@@ -20,7 +20,7 @@ pkg_list() { dpkg-query -W -f='${Package} ${Version} ${db:Status-Abbrev}\n' | so
 alt_query() { update-alternatives --query default.plymouth 2>&1 || true; }
 sessions() { find /usr/share/wayland-sessions /usr/share/xsessions -maxdepth 1 -name '*.desktop' -printf '%f\n' 2>/dev/null | sort -u || true; }
 grubd() { find /etc/default/grub.d -type f -printf '%p %m\n' 2>/dev/null | sort || true; }
-tree_hash() {
+tree_dump() {
   (
     cd /
     for d in etc/systemd usr/share/wayland-sessions usr/share/xsessions etc/alternatives \
@@ -34,8 +34,9 @@ tree_hash() {
       fi
     done
     dpkg-divert --list
-  ) | sha256sum | cut -d' ' -f1
+  )
 }
+tree_hash() { tree_dump | sha256sum | cut -d' ' -f1; }
 enabled() { systemctl --root=/ is-enabled "$1" 2>/dev/null || true; }
 # On Ubuntu 26.04 the unit file is gdm.service and gdm3.service is a symlink to it; the
 # display-manager.service alias points at whichever name was enabled.
@@ -62,6 +63,7 @@ ALT0="$(alt_query)"
 GRUBD0="$(grubd)"
 SESS0="$(sessions)"
 TREE0="$(tree_hash)"
+tree_dump >/tmp/tree0.txt
 log "sessions offered before: $(echo "$SESS0" | tr '\n' ' ')"
 echo "$SESS0" | grep -q '^ubuntu.desktop$' || fail "no ubuntu.desktop session in a real Ubuntu desktop?"
 echo "$SESS0" | grep -q '^gnome.desktop$' || log "note: Ubuntu 26.04 ships only ubuntu.desktop (no gnome*.desktop, no xsessions)"
@@ -134,7 +136,11 @@ case "$(dm_target)" in gdm.service | gdm3.service) ;; *) fail "after undo: displ
 [ "$(grubd)" = "$GRUBD0" ] || fail "after undo: /etc/default/grub.d differs"
 [ "$(home_hash)" = "$HOME0" ] || fail "after undo: a home file changed"
 [ "$(pkg_list)" = "$PKGS0" ] || fail "after undo: packages differ"
-[ "$(tree_hash)" = "$TREE0" ] || fail "after undo: the pre-state tree hash did not return"
+if [ "$(tree_hash)" != "$TREE0" ]; then
+  tree_dump >/tmp/tree1.txt
+  diff /tmp/tree0.txt /tmp/tree1.txt >&2 || true
+  fail "after undo: the pre-state tree hash did not return"
+fi
 grep -q '"state": "Undone"' /var/lib/pikko/conversion.json || fail "journal is not Undone"
 echo "ok: undo returns the pre-state tree"
 
