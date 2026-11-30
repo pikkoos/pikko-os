@@ -34,6 +34,9 @@ use super::windows::CompWindow;
 use super::wl::{State, WlHandle};
 
 const NO_CAPTURE: &str = "This computer can't share its screen with me.";
+/// No screen-capture global at all: the helper is on the apps' restricted
+/// socket, not the trusted one, so it never gets a frame.
+const NOT_HERE: &str = "I can't see the screen from here.";
 
 /// Why a capture did not give a picture.
 pub enum Fail {
@@ -135,7 +138,7 @@ pub fn start_capture(
         eprintln!("capture: wlr-screencopy");
         job.sc_frame = Some(mgr.capture_output(0, output, qh, id));
     } else {
-        return Err(NO_CAPTURE);
+        return Err(NOT_HERE);
     }
     if state.shm.is_none() {
         job.destroy();
