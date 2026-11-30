@@ -4,6 +4,7 @@
   atspi.py state NAMEREGEX            prints enabled|disabled|missing for the first push button
   atspi.py press NAMEREGEX            do_action(0) on the first ENABLED push button; exit 1 if none
   atspi.py filltext N TEXT | fillpw N TEXT   the Nth showing plain / password entry
+  atspi.py focustext N | focuspw N    give the Nth showing entry keyboard focus (then type with wtype)
   atspi.py fill INDEX TEXT            set the INDEXth showing text/password entry to TEXT
   atspi.py entries                    list the showing entries (index, role, name)
   atspi.py select NAMEREGEX           select the first list item whose name matches
@@ -81,7 +82,12 @@ def main():
                 continue
             if r in ("filler", "panel", "frame", "application", "layered pane", "scroll pane", "viewport", "split pane"):
                 continue
-            print("%s|%r|%s" % (r, n.get_name() or "", ",".join(x for x in states(n) if x in ("showing", "visible", "enabled", "editable", "focused"))))
+            extra = ""
+            if r == "text":
+                extra = " value=%r" % Atspi.Text.get_text(n, 0, -1)
+            elif r == "password text":
+                extra = " length=%d" % Atspi.Text.get_character_count(n)
+            print("%s|%r%s|%s" % (r, n.get_name() or "", extra, ",".join(x for x in states(n) if x in ("showing", "visible", "enabled", "editable", "focused"))))
         return 0
     if cmd == "state":
         for b in buttons(sys.argv[2]):
@@ -98,6 +104,10 @@ def main():
         for i, n in enumerate(showing_entries()):
             print(i, n.get_role_name(), repr(n.get_name()))
         return 0
+    if cmd in ("focustext", "focuspw"):
+        role = "text" if cmd == "focustext" else "password text"
+        ents = [e for e in showing_entries() if e.get_role_name() == role]
+        return 0 if ents[int(sys.argv[2])].get_component_iface().grab_focus() else 1
     if cmd in ("filltext", "fillpw"):
         role = "text" if cmd == "filltext" else "password text"
         ents = [e for e in showing_entries() if e.get_role_name() == role]

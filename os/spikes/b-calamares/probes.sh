@@ -103,11 +103,13 @@ drive_install() { # NAME : welcome -> locale -> keyboard -> users -> pikkoview -
   "${ATSPI[@]}" entries >"$OUT/entries-$n.txt" 2>&1
   echo "-- entries on the users page ($n)"; cat "$OUT/entries-$n.txt"
   echo "-- a11y summary of the users page ($n)"; "${ATSPI[@]}" summary 2>&1 | head -n 120
-  "${ATSPI[@]}" filltext 0 "Test User"
-  "${ATSPI[@]}" filltext 1 "tester"
-  "${ATSPI[@]}" filltext 2 "pikko-spike" || echo "no third plain entry (hostname field absent)"
-  "${ATSPI[@]}" fillpw 0 "$PW"
-  "${ATSPI[@]}" fillpw 1 "$PW"
+  # AT-SPI set_text_contents does not emit textEdited, so the users view never derives login and
+  # hostname from it and keeps Next disabled; real key events (wtype) do.
+  type_into() { "${ATSPI[@]}" "$1" "$2" && sleep 0.5 && rig_type "$3" && sleep 0.5; }
+  type_into focustext 0 "Test User"
+  type_into focuspw 0 "$PW"
+  type_into focuspw 1 "$PW"
+  "${ATSPI[@]}" summary 2>&1 | grep -a -E '^(text|password text|button)' | head -n 12
   sleep 1
   next_page "$n-4-users" || return 1
   sleep 2
