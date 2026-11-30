@@ -114,3 +114,17 @@ fn no_printers_found_says_so() {
         p.words
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn real_run_reports_failure_as_no_answer() {
+    use pikko_hwcheck::Sys;
+    use pikko_hwcheck::tools::RealSys;
+    // A program that starts but exits nonzero (like rtcwake with no RTC) is no answer.
+    assert_eq!(RealSys.run(&["sh", "-c", "exit 1"]), None);
+    assert_eq!(RealSys.run(&["sh", "-c", "echo hi; exit 3"]), None);
+    assert_eq!(
+        RealSys.run(&["sh", "-c", "echo hi"]).as_deref(),
+        Some("hi\n")
+    );
+}

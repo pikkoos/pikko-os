@@ -80,18 +80,21 @@ impl Sys for RealSys {
             let _ = out.read_to_string(&mut s);
             s
         });
-        loop {
+        // A program that started but failed (nonzero exit) or had to be killed
+        // gave no answer; only a clean exit counts.
+        let ok = loop {
             match child.try_wait() {
-                Ok(Some(_)) => break,
+                Ok(Some(status)) => break status.success(),
                 Ok(None) if start.elapsed() > Duration::from_secs(limit) => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    break;
+                    break false;
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(50)),
                 Err(_) => return None,
             }
-        }
-        reader.join().ok()
+        };
+        let out = reader.join().ok()?;
+        ok.then_some(out)
     }
 }
