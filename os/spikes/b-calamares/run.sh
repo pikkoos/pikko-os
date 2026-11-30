@@ -31,7 +31,7 @@ FROM pikko-rig
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends calamares qml6-module-qtquick-controls \
-      qt6-wayland xdotool \
+      qt6-wayland tzdata \
  && rm -rf /var/lib/apt/lists/*
 DOCKERFILE
 
