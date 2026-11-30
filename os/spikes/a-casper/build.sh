@@ -315,10 +315,11 @@ stage_trim() {
     echo "== apt-cache search kernel meta-packages =="
     chroot "$copy" apt-cache search --names-only '^linux-(image-)?generic' 2>&1
   } >"$WORK/kernel-policy.txt"
-  if chroot "$copy" apt-get -y -qq install linux-generic-hwe-26.04 >"$WORK/trim-hwe.log" 2>&1; then
+  if timeout 1200 chroot "$copy" apt-get -y -qq install linux-generic-hwe-26.04 >"$WORK/trim-hwe.log" 2>&1; then
     chroot "$copy" apt-get -y -qq purge linux-generic linux-image-generic >>"$WORK/trim-hwe.log" 2>&1 || true
     chroot "$copy" apt-get -y -qq autoremove --purge >>"$WORK/trim-hwe.log" 2>&1 || true
     chroot "$copy" apt-get -y -qq clean
+    umount_chroot "$copy" # measure only after /proc and /dev are gone (mksquashfs must not walk them)
     ROOT_SAVE="$ROOT"
     ROOT="$copy"
     # shellcheck disable=SC2086
@@ -336,8 +337,9 @@ stage_trim() {
   mount_chroot "$copy"
   cp /etc/resolv.conf "$copy/etc/resolv.conf"
   chroot "$copy" apt-get -qq update >/dev/null 2>&1 || true
-  if chroot "$copy" apt-get -y -qq install fwupd >"$WORK/trim-fwupd.log" 2>&1; then
+  if timeout 900 chroot "$copy" apt-get -y -qq install fwupd >"$WORK/trim-fwupd.log" 2>&1; then
     chroot "$copy" apt-get -y -qq clean
+    umount_chroot "$copy"
     ROOT_SAVE="$ROOT"
     ROOT="$copy"
     # shellcheck disable=SC2086
@@ -361,6 +363,9 @@ T0="$(now)"
 for s in rootfs checks squash iso; do
   if want "$s"; then "stage_$s"; touch "$MARK/$s"; fi
 done
-if [ "${DO_TRIM:-1}" = 1 ] && want trim; then stage_trim; touch "$MARK/trim"; fi
+if [ "${DO_TRIM:-1}" = 1 ] && want trim; then
+  # Measurement only: a failure here must not stop the boots, so it is recorded, not fatal.
+  if stage_trim; then touch "$MARK/trim"; else res "TRIM_STAGE=failed"; umount_chroot "${ROOT}.trim"; fi
+fi
 res "BUILD_SECONDS_this_run=$(($(now) - T0))"
 log "done: $(stat -c %s "$ISO" 2>/dev/null) bytes"
