@@ -110,6 +110,13 @@ dump_results() {
     cat "$f"
   done
   ls -l "$WORK"/*.iso 2>/dev/null || true
+  echo "----- host: $(uname -m), $(nproc) cpus, kvm=$([ -e /dev/kvm ] && echo present || echo absent), QEMU_ALLOW_KVM=${QEMU_ALLOW_KVM:-0}"
+  for f in "$OUT"/serial-*.log; do
+    [ -e "$f" ] || continue
+    echo "----- guest facts from $f"
+    # shellcheck disable=SC2016
+    tr -d '\r' <"$f" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -a -E '^PIKKO (CMDLINE|EFI|SB|ROOT|LOOP|USER|SYSTEMD):|Secure Boot|secureboot|Linux version' | sort -u | cut -c1-300
+  done
 }
 
 phase_run() {
