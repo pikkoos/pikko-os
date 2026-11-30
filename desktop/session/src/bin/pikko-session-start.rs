@@ -118,6 +118,13 @@ fn main() {
         );
     }
 
+    // Apps follow the dark look, unless the user chose a scheme themselves.
+    match pikko_session::env::set_default_dark_scheme() {
+        Ok(true) => log("colour scheme set to prefer-dark"),
+        Ok(false) => {}
+        Err(e) => log(&format!("can't set the colour scheme: {e}")),
+    }
+
     let imported = imported_env(apps.name(), var);
     let dirs = AutostartDirs::from_env(var);
     let mgr = session_manager(imported.clone(), dirs.clone(), &runtime).unwrap_or_else(|e| {

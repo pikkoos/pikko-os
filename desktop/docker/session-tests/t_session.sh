@@ -33,6 +33,8 @@ export PIKKO_SESSION_LABWC="${RIG_LABWC:-labwc}"
 export PIKKO_SESSION_LABWC_CONFIG="$PWD/desktop/session/data/labwc"
 export PIKKO_SESSION_START="$BIN/pikko-session-start"
 export PIKKO_SESSION_NO_SYSTEMD=1
+# GNOME settings in a private keyfile; a forced GTK theme must not reach labwc.
+export GSETTINGS_BACKEND=keyfile GTK_THEME=forced-by-the-login
 TRUSTED="$RT/pikko/trusted.env"
 CALLS="$RT/pikko/systemd.calls"
 
@@ -80,6 +82,9 @@ if grep -q '\[ERROR\]' "$RIG_OUT/pikko-session.log"; then
 fi
 rig_assert_eq "$(stat -c %a "$RT/pikko-wl")" 700 "pikko-wl is a private folder"
 labwc_env="$(tr '\0' '\n' <"/proc/$LABWC_PID/environ")"
+grep -q '^GTK_THEME=' <<<"$labwc_env" && rig_assert_eq "set" "unset" "labwc's GTK_THEME (the colour scheme decides)"
+# Never chosen: pikko-session-start sets the dark scheme for GTK apps.
+rig_assert_eq "$(gsettings get org.gnome.desktop.interface color-scheme)" "'prefer-dark'" "the colour scheme defaults to dark"
 for kv in "PIKKO_WL_DIR=$RT/pikko-wl" XDG_CURRENT_DESKTOP=Pikko:wlroots XDG_SESSION_DESKTOP=pikko \
   MOZ_ENABLE_WAYLAND=1 'QT_QPA_PLATFORM=wayland;xcb' ELECTRON_OZONE_PLATFORM_HINT=auto \
   LABWC_UPDATE_ACTIVATION_ENV=false; do
@@ -163,3 +168,10 @@ rig_assert_eq "$(grep -c '^start_target\|^launch_scope' "$CALLS" || true)" 0 "no
 rig_assert_eq "$([ -e "$TRUSTED" ] && echo present || echo gone)" gone "trusted.env is removed"
 grep -q "environment import failed" "$RIG_OUT/pikko-session.log" ||
   { cat "$RIG_OUT/pikko-session.log"; rig_assert_eq "no reason" "a reason" "the log says why the session ended"; }
+
+# A scheme the user chose is never overwritten.
+gsettings set org.gnome.desktop.interface color-scheme prefer-light
+start_session
+kill -TERM "$SPID"
+stop_wait
+rig_assert_eq "$(gsettings get org.gnome.desktop.interface color-scheme)" "'prefer-light'" "a chosen colour scheme is kept"

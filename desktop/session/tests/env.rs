@@ -173,3 +173,16 @@ fn apps_socket_never_takes_the_real_sockets_name() {
             .collect();
     assert_eq!(c, vec!["wayland-1"]);
 }
+
+#[test]
+fn dark_scheme_is_set_only_when_writable_and_never_chosen() {
+    use pikko_session::env::wants_dark_scheme;
+    assert!(wants_dark_scheme("true\n", "'default'\n"));
+    // The user chose a scheme (light or dark): never touched.
+    assert!(!wants_dark_scheme("true\n", "'prefer-light'\n"));
+    assert!(!wants_dark_scheme("true\n", "'prefer-dark'\n"));
+    // Locked by an administrator, or not readable: left alone.
+    assert!(!wants_dark_scheme("false\n", "'default'\n"));
+    assert!(!wants_dark_scheme("", ""));
+    assert!(!wants_dark_scheme("true\n", "No such schema\n"));
+}

@@ -56,6 +56,41 @@ pub fn gnome_input_sources() -> Option<String> {
     String::from_utf8(out.stdout).ok()
 }
 
+const GSETTINGS: &str = "/usr/bin/gsettings";
+const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
+
+/// Whether Pikko may set the dark colour scheme: the key is writable (not
+/// locked) and still at its default, `'default'`, so the user never chose
+/// one. Both arguments are `gsettings writable` and `gsettings get` output.
+/// (A user who picked "default" explicitly looks the same as one who never
+/// chose; that is how the brief defines it.)
+pub fn wants_dark_scheme(writable: &str, current: &str) -> bool {
+    writable.trim() == "true" && current.trim() == "'default'"
+}
+
+/// Sets `color-scheme` to `prefer-dark` for GTK and libadwaita apps unless
+/// the user has chosen one. Fixed argv, no shell. Returns whether it set it.
+pub fn set_default_dark_scheme() -> io::Result<bool> {
+    let run = |args: &[&str]| -> io::Result<String> {
+        let out = Command::new(GSETTINGS)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()?;
+        if !out.status.success() {
+            return Err(io::Error::other(format!("gsettings {} failed", args[0])));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let writable = run(&["writable", INTERFACE_SCHEMA, "color-scheme"])?;
+    let current = run(&["get", INTERFACE_SCHEMA, "color-scheme"])?;
+    if !wants_dark_scheme(&writable, &current) {
+        return Ok(false);
+    }
+    run(&["set", INTERFACE_SCHEMA, "color-scheme", "prefer-dark"])?;
+    Ok(true)
+}
+
 /// The keyboard layout from GNOME's setting, if any.
 pub fn gnome_xkb_layout() -> Option<XkbLayout> {
     xkb_from_gnome_sources(&gnome_input_sources()?)

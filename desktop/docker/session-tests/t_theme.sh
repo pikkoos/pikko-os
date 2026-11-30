@@ -30,6 +30,7 @@ for item in 'label="Terminal"' 'command="/usr/bin/pikko-shellctl open-terminal"'
   grep -q "$item" "$D/labwc/menu.xml" || rig_assert_eq "missing" "$item" "the root menu"
 done
 
+export PIKKO_UI_DIST="${PIKKO_UI_DIST:-$PWD/desktop/ui/dist}"
 cargo build -q --manifest-path desktop/Cargo.toml -p pikko-shell --bin pikko-shellctl
 SHELLCTL="$PWD/desktop/target/debug/pikko-shellctl"
 

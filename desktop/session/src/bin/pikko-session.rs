@@ -99,7 +99,9 @@ fn main() {
         .arg(&config)
         .arg("-s")
         .arg(&start)
-        .envs(env.iter().map(|(k, v)| (k, v)));
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        // A forced GTK theme would defeat the colour scheme.
+        .env_remove("GTK_THEME");
     // SAFETY: the closure calls only prctl and getppid, both
     // async-signal-safe, and allocates nothing.
     unsafe {
