@@ -56,9 +56,17 @@ pub fn plan(profile: Profile, f: &SystemFacts) -> Vec<Step> {
         Profile::Image => plan_image(),
         Profile::Converted => {
             let mut v = Vec::new();
-            if matches!(f.display_manager.as_deref(), Some("gdm3" | "gdm")) {
+            // Ubuntu enables GDM under the name gdm3.service (a symlink to gdm.service) and
+            // the display-manager.service alias records that name, so disable and undo use
+            // it too: undo then puts the alias back byte for byte (found by t_table).
+            let gdm = match f.display_manager.as_deref() {
+                Some("gdm3") => Some("gdm3.service"),
+                Some("gdm") => Some("gdm.service"),
+                _ => None,
+            };
+            if let Some(unit) = gdm {
                 v.push(Step::UnitDisable {
-                    unit: "gdm.service".into(),
+                    unit: unit.into(),
                     was_enabled: true,
                 });
             }

@@ -49,7 +49,7 @@ fn plan_order_is_dm_then_sessions_then_boot_theme() {
     assert_eq!(
         p[0],
         Step::UnitDisable {
-            unit: "gdm.service".into(),
+            unit: "gdm3.service".into(),
             was_enabled: true
         }
     );

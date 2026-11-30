@@ -73,12 +73,14 @@ Alias=display-manager.service
 WantedBy=graphical.target
 UNIT
 done
+# Like Ubuntu 26.04: the unit file is gdm.service and gdm3.service is a symlink to it.
+ln -s gdm.service "$TREE/usr/lib/systemd/system/gdm3.service"
 echo /usr/sbin/gdm3 >"$TREE/etc/X11/default-display-manager"
 for f in wayland-sessions/ubuntu wayland-sessions/gnome xsessions/ubuntu xsessions/gnome-xorg; do
   printf '[Desktop Entry]\nName=Fake session\nExec=/bin/true\nType=Application\n' \
     >"$TREE/usr/share/$f.desktop"
 done
-systemctl --root="$TREE" enable gdm.service >/dev/null 2>&1
+systemctl --root="$TREE" enable gdm3.service >/dev/null 2>&1
 
 run_in_ns() { unshare --mount --propagation private "$@"; }
 tree_hash() {
@@ -105,7 +107,7 @@ JOURNAL="$TREE/var/lib/pikko/conversion.json"
 no_mounts() { ! grep -q " $TREE/" /proc/self/mountinfo || fail "a bind mount leaked into the host namespace"; }
 
 PRE="$(tree_hash)"
-[ "$(dm_target)" = gdm.service ] || fail "pre-state: display manager is $(dm_target)"
+[ "$(dm_target)" = gdm3.service ] || fail "pre-state: display manager is $(dm_target)"
 log "pre-state hash $PRE"
 
 crashes=0
@@ -135,7 +137,7 @@ for n in $(seq 0 20); do
   run_in_ns "$BIN/convert-crash-harness" undo "$TREE" 2>"$T/undo.log" || { cat "$T/undo.log" >&2; fail "undo after step $n failed"; }
   no_mounts
   [ "$(tree_hash)" = "$PRE" ] || fail "crash at $n then undo: tree differs from the pre-state"
-  [ "$(dm_target)" = gdm.service ] || fail "after undo at $n: display manager is $(dm_target)"
+  [ "$(dm_target)" = gdm3.service ] || fail "after undo at $n: display manager is $(dm_target)"
   grep -q '"state": "Undone"' "$JOURNAL" || fail "after undo at $n: journal is not Undone"
   if grep -q '"Done"\|"Intent"' "$JOURNAL"; then fail "after undo at $n: journal still has live entries"; fi
   # Idempotent: a second undo changes nothing.
@@ -148,7 +150,7 @@ echo "crash_at_every_step_then_undo_restores_state: ok ($crashes crash points)"
 
 # The image-only entry point on a tree without GDM, the way the image build uses it.
 log "pikko-image-steps"
-systemctl --root="$TREE" disable gdm.service >/dev/null 2>&1
+systemctl --root="$TREE" disable gdm3.service >/dev/null 2>&1
 rc=0
 "$BIN/pikko-image-steps" apply --root / 2>/dev/null || rc=$?
 [ "$rc" = 2 ] || fail "pikko-image-steps accepted / (exit $rc)"
