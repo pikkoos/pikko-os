@@ -131,19 +131,17 @@ pub fn validate_cell_input(input: &str, sheet_names: &[&str]) -> Result<(), DocE
                 }
                 let starts_alpha = w.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
                 match toks.get(i + 1) {
-                    Some(Tok::Other('(')) if starts_alpha => {
-                        if !ALLOWED_FUNCTIONS.contains(&up.as_str()) {
-                            return Err(refused(format!(
-                                "a formula uses {up}, which is not supported"
-                            )));
-                        }
+                    Some(Tok::Other('('))
+                        if starts_alpha && !ALLOWED_FUNCTIONS.contains(&up.as_str()) =>
+                    {
+                        return Err(refused(format!(
+                            "a formula uses {up}, which is not supported"
+                        )));
                     }
-                    Some(Tok::Other('!')) => {
-                        if !sheet_exists(w, sheet_names) {
-                            return Err(refused(format!(
-                                "a formula points at a sheet called {w}, which does not exist"
-                            )));
-                        }
+                    Some(Tok::Other('!')) if !sheet_exists(w, sheet_names) => {
+                        return Err(refused(format!(
+                            "a formula points at a sheet called {w}, which does not exist"
+                        )));
                     }
                     _ => {}
                 }
