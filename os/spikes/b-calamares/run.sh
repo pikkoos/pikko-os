@@ -30,7 +30,7 @@ docker build -t "$IMAGE" - >&2 <<'DOCKERFILE'
 FROM pikko-rig
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
- && apt-get install -y --no-install-recommends calamares qml6-module-qtquick-controls \
+ && apt-get install -y --no-install-recommends calamares qml6-module-qtquick-controls qml6-module-qtcore \
       qt6-wayland tzdata \
  && rm -rf /var/lib/apt/lists/*
 DOCKERFILE

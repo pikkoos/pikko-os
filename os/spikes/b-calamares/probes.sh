@@ -37,6 +37,7 @@ command -v loadmodule testmodule.py calamares_test 2>&1 || echo "no loadmodule /
 echo "-- installed modules"
 find /usr/lib/*/calamares/modules /usr/share/calamares/modules -maxdepth 1 -mindepth 1 2>/dev/null | sed 's|.*/||' | sort | tr '\n' ' '
 echo
+dpkg -s qml6-module-qtcore 2>&1 | grep -E '^(Package|Version|Status)'
 echo "-- calamares headers / dev package"
 dpkg -l | grep -E 'calamares' | awk '{print $2, $3}'
 apt-cache search 'libcalamares|calamares-dev' | head
