@@ -10,7 +10,8 @@
 # back to "Assistant off" when agentd goes. Log out goes to logind's
 # TerminateSession for this session only.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
-# A cable reads "Connected by cable", not "Wi-Fi: not connected", and after
+# A cable reads "Connected by cable", any other connection "Connected", and
+# only no connection "Wi-Fi: not connected"; after
 # a wallpaper change the bar's glass is cut again from the new picture.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -258,6 +259,38 @@ if ! rig_wait 'shell_names | grep -qx "button:Connected by cable"' 10; then
   rig_assert_eq "$(shell_names | grep -c '^button:Connected by cable$' || true)" 1 "a cable reads Connected by cable"
 fi
 rig_assert_eq "$(shell_names | grep -c 'Wi-Fi' || true)" 0 "and not as Wi-Fi"
+# Anything else in use is still a connection: Bluetooth tethering, and
+# Wi-Fi whose access point isn't known.
+connect_as() { # NAME TYPE [DEVICE]: a connection of TYPE becomes the primary one
+  python3 - "$@" <<'PY'
+import sys
+import uuid
+
+import dbus
+
+name, kind = sys.argv[1], sys.argv[2]
+devices = sys.argv[3:]
+bus = dbus.SystemBus()
+NM_PATH = "/org/freedesktop/NetworkManager"
+nm = dbus.Interface(bus.get_object("org.freedesktop.NetworkManager", NM_PATH), "org.freedesktop.DBus.Mock")
+settings = dbus.Interface(
+    bus.get_object("org.freedesktop.NetworkManager", NM_PATH + "/Settings"),
+    "org.freedesktop.NetworkManager.Settings",
+)
+con = settings.AddConnection(dbus.Dictionary({
+    "connection": dbus.Dictionary({"id": name, "type": kind, "uuid": str(uuid.uuid4())}, signature="sv"),
+}, signature="sa{sv}"))
+active = nm.AddActiveConnection(dbus.Array(devices, signature="s"), con, "/", name, dbus.UInt32(2))
+nm.SetProperty(NM_PATH, "org.freedesktop.NetworkManager", "PrimaryConnection", dbus.ObjectPath(active))
+PY
+}
+connect_as Mock_BT bluetooth
+rig_wait 'shell_names | grep -qx "button:Connected"' 10 ||
+  rig_assert_eq "$(shell_names | grep -c '^button:Connected$' || true)" 1 "Bluetooth reads Connected"
+connect_as Mock_NoAP 802-11-wireless /org/freedesktop/NetworkManager/Devices/mock_wifi0
+rig_wait 'shell_names | grep -qx "button:Connected"' 10 ||
+  rig_assert_eq "$(shell_names | grep -c '^button:Connected$' || true)" 1 "Wi-Fi without a known access point reads Connected"
+rig_assert_eq "$(shell_names | grep -c 'not connected' || true)" 0 "never not connected while connected"
 # No connection at all: only then "not connected".
 python3 - <<'PY'
 import dbus

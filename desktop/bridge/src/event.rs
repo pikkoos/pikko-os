@@ -225,6 +225,21 @@ pub struct WifiView {
     pub strength: u8,
 }
 
+/// The connection in use, for the menu bar (NetworkManager's primary one).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum NetworkKind {
+    /// No connection at all.
+    #[default]
+    Offline,
+    Wifi,
+    /// Ethernet.
+    Cable,
+    /// Anything else in use (mobile broadband, Bluetooth, a bridge, a VPN…).
+    Other,
+}
+
 /// The battery, for the menu bar (none on a computer without one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../ui/src/gen/")]
@@ -252,14 +267,14 @@ pub enum Event {
     /// the name of the app in front (`None`: the desktop); `front_detail`
     /// its real app id and window title, for hover only. Both are outside
     /// text, made plain and short by the host, and never sent to agentd.
-    /// `wired`: the connection in use is a cable (`wifi` is then `None`);
-    /// with neither, the computer is not connected.
+    /// `network`: the kind of connection in use; `wifi` names the access
+    /// point when it is Wi-Fi and the access point is known.
     MenuBar {
         front_app: Option<String>,
         front_detail: Option<String>,
         clock: String,
         wifi: Option<WifiView>,
-        wired: bool,
+        network: NetworkKind,
         battery: Option<BatteryView>,
     },
     /// The wallpaper was drawn again: glass slices

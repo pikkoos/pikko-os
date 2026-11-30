@@ -22,12 +22,25 @@ import { Menu } from "../../lib/components/Menu";
 import { MenuButton } from "../../lib/components/MenuButton";
 
 type BarState = Extract<Event, { event: "menu_bar" }>["data"];
-type Popup = { kind: "menu"; start: "first" | "last" } | { kind: "about"; name: string; version: string };
+type Popup =
+  | { kind: "menu"; start: "first" | "last" }
+  | { kind: "about"; name: string; version: string }
+  /** The host's refusal, in its own plain words. */
+  | { kind: "notice"; text: string };
 
 const BAR_HEIGHT = 32;
+/** How long a refusal stays on screen. */
+const NOTICE_MS = 5000;
 const MENU_ID = "pikko-menu";
 
-const EMPTY: BarState = { front_app: null, front_detail: null, clock: "", wifi: null, wired: false, battery: null };
+const EMPTY: BarState = {
+  front_app: null,
+  front_detail: null,
+  clock: "",
+  wifi: null,
+  network: "offline",
+  battery: null,
+};
 
 /** The glass behind the bar: this screen's blurred wallpaper slice, at the
  * host's latest `glass` version (a new version is a new picture). */
@@ -38,8 +51,14 @@ function glassUrl(version: number): string | null {
   return version > 0 ? `${url}?v=${version}` : url;
 }
 
-function open(target: ShellTarget): Promise<unknown> {
-  return call({ call: "shell_open", args: { target } }).catch(() => undefined);
+/** What a call came back with: its value, or the host's refusal in words. */
+type Outcome = { ok: unknown } | { err: string };
+
+function settle(p: Promise<unknown>): Promise<Outcome> {
+  return p.then(
+    (ok) => ({ ok }),
+    (e: unknown) => ({ err: e instanceof Error ? e.message : String(e) }),
+  );
 }
 
 function MenuBar() {
@@ -102,7 +121,8 @@ function MenuBar() {
       if (e.key === "Escape") {
         e.preventDefault();
         setPopup(null);
-        markRef.current?.focus();
+        // A notice never took focus; the menu and the card give it back.
+        if (popup.kind !== "notice") markRef.current?.focus();
       }
     };
     document.addEventListener("pointerdown", outside);
@@ -120,19 +140,39 @@ function MenuBar() {
     markRef.current?.focus();
   };
 
+  // A refusal is shown, never swallowed; it goes by itself after a while.
+  const noticeTimer = useRef<number | undefined>(undefined);
+  const notice = (text: string) => {
+    window.clearTimeout(noticeTimer.current);
+    setPopup({ kind: "notice", text });
+    noticeTimer.current = window.setTimeout(
+      () => setPopup((p) => (p?.kind === "notice" ? null : p)),
+      NOTICE_MS,
+    );
+  };
+
+  const open = async (target: ShellTarget) => {
+    const r = await settle(call({ call: "shell_open", args: { target } }));
+    if ("err" in r) notice(r.err);
+    return r;
+  };
+
+  // The menu stays until the reply is here, then turns into the card: the
+  // surface never shrinks and grows again in between.
   const about = async () => {
-    setPopup(null);
-    const info = (await open("about")) as { name?: unknown; version?: unknown } | undefined;
+    const r = await open("about");
+    const info = "ok" in r ? (r.ok as { name?: unknown; version?: unknown } | null) : null;
     if (typeof info?.name === "string" && typeof info.version === "string") {
       setPopup({ kind: "about", name: info.name, version: info.version });
-    } else {
-      markRef.current?.focus();
+    } else if ("ok" in r) {
+      close();
     }
   };
 
-  const logOut = () => {
+  const logOut = async () => {
     setPopup(null);
-    void call({ call: "power_request", args: { action: "log_out" } }).catch(() => undefined);
+    const r = await settle(call({ call: "power_request", args: { action: "log_out" } }));
+    if ("err" in r) notice(r.err);
   };
 
   const onMarkKey = (e: KeyboardEvent) => {
@@ -145,21 +185,40 @@ function MenuBar() {
   const menuOpen = popup?.kind === "menu";
   const glass = glassUrl(glassVersion);
   const front = bar.front_app ?? "Desktop";
-  const wifiName = bar.wifi ? `Wi-Fi: ${bar.wifi.ssid || "hidden network"}` : "Wi-Fi: not connected";
-  const network = bar.wired ? (
-    <MenuButton class="wired" aria-label="Connected by cable" onClick={() => void open("control_centre")}>
-      <Icon name="cable" />
-    </MenuButton>
-  ) : (
-    <MenuButton
-      class={bar.wifi ? "wifi" : "wifi off"}
-      aria-label={wifiName}
-      title={bar.wifi?.ssid || undefined}
-      onClick={() => void open("control_centre")}
-    >
-      <WifiIcon strength={bar.wifi ? bar.wifi.strength : null} />
-    </MenuButton>
-  );
+  const network = (() => {
+    const panel = () => void open("control_centre");
+    switch (bar.network) {
+      case "cable":
+        return (
+          <MenuButton class="wired" aria-label="Connected by cable" onClick={panel}>
+            <Icon name="cable" />
+          </MenuButton>
+        );
+      case "wifi":
+        // Wi-Fi with its access point named; else just connected.
+        return bar.wifi ? (
+          <MenuButton class="wifi" aria-label={`Wi-Fi: ${bar.wifi.ssid || "hidden network"}`} title={bar.wifi.ssid || undefined} onClick={panel}>
+            <WifiIcon strength={bar.wifi.strength} />
+          </MenuButton>
+        ) : (
+          <MenuButton class="wifi" aria-label="Connected" onClick={panel}>
+            <WifiIcon strength={100} />
+          </MenuButton>
+        );
+      case "other":
+        return (
+          <MenuButton class="linked" aria-label="Connected" onClick={panel}>
+            <Icon name="link" />
+          </MenuButton>
+        );
+      case "offline":
+        return (
+          <MenuButton class="wifi off" aria-label="Wi-Fi: not connected" onClick={panel}>
+            <WifiIcon strength={null} />
+          </MenuButton>
+        );
+    }
+  })();
 
   return (
     <>
@@ -197,7 +256,7 @@ function MenuBar() {
               {`${bar.battery.percent}%`}
             </span>
           )}
-          <MenuButton class="clock" onClick={() => void open("notifications")}>
+          <MenuButton class="clock" aria-label={`${bar.clock}, notifications`} onClick={() => void open("notifications")}>
             {bar.clock}
           </MenuButton>
           <MenuButton aria-label="Control centre" onClick={() => void open("control_centre")}>
@@ -206,8 +265,12 @@ function MenuBar() {
         </div>
       </header>
       {popup && (
-        <div class="popup" ref={popupRef}>
-          {popup.kind === "menu" ? (
+        <div class={popup.kind === "notice" ? "popup end" : "popup"} ref={popupRef}>
+          {popup.kind === "notice" ? (
+            <p class="notice" role="alert">
+              {popup.text}
+            </p>
+          ) : popup.kind === "menu" ? (
             <Menu
               id={MENU_ID}
               label="Pikko menu"
@@ -215,7 +278,7 @@ function MenuBar() {
               onClose={close}
               items={[
                 { label: "About", onSelect: () => void about() },
-                { label: "Log out", onSelect: logOut },
+                { label: "Log out", onSelect: () => void logOut() },
               ]}
             />
           ) : (

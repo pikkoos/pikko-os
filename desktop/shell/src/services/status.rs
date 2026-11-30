@@ -1,8 +1,10 @@
-//! Battery and Wi-Fi for the menu bar, from the system bus: UPower's
+//! Battery and network for the menu bar, from the system bus: UPower's
 //! DisplayDevice (`Type`, `IsPresent`, `Percentage`, `State`) and
-//! NetworkManager's `PrimaryConnection` (a Wi-Fi connection's access point:
-//! `Ssid`, `Strength`). Both are read when the shell starts and again when
-//! the service says something changed, or comes back after a restart.
+//! NetworkManager's `PrimaryConnection` (its type, and for Wi-Fi the access
+//! point's `Ssid` and `Strength`). Both are read when the shell starts and
+//! again when the service says something changed, or comes back after a
+//! restart. Without a system bus, or when its connection ends, it says so
+//! once and tries again with a backoff ([`system_bus_loop`]).
 //!
 //! Read only: nothing here changes a setting. The SSID is outside text and
 //! is made plain and short (`menubar::wifi_view`) before it leaves here.
@@ -11,8 +13,9 @@ use std::time::Duration;
 
 use futures_util::{FutureExt, StreamExt};
 use gtk4::glib;
-use pikko_bridge::{BatteryView, WifiView};
-use pikko_shell_core::menubar::{battery_view, is_wired, wifi_view};
+use pikko_bridge::{BatteryView, NetworkKind, WifiView};
+use pikko_shell_core::agent::Backoff;
+use pikko_shell_core::menubar::{battery_view, network_kind, wifi_view};
 use zbus::message::Type as MessageType;
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath};
@@ -22,7 +25,6 @@ const NM: &str = "org.freedesktop.NetworkManager";
 /// How long to wait for more changes before reading again: NetworkManager
 /// sends bursts (every access point's strength after a scan).
 const SETTLE: Duration = Duration::from_millis(300);
-const WIRELESS: &str = "802-11-wireless";
 
 #[zbus::proxy(
     interface = "org.freedesktop.UPower.Device",
@@ -76,21 +78,53 @@ trait AccessPoint {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Status {
     Battery(Option<BatteryView>),
-    /// The connection in use: Wi-Fi (its access point), a cable, or none.
+    /// The connection in use, and its access point when it is Wi-Fi and
+    /// the access point is known.
     Network {
+        kind: NetworkKind,
         wifi: Option<WifiView>,
-        wired: bool,
     },
 }
 
-/// The system bus, or `None` (logged once) where there is none.
-pub async fn system_bus() -> Option<Connection> {
-    match Connection::system().await {
-        Ok(c) => Some(c),
-        Err(e) => {
-            eprintln!("pikko-shell: no system bus ({e}); battery and Wi-Fi are not shown");
-            None
+/// How one run of a system-bus follower ended.
+pub enum Follow {
+    /// Its listener is gone (the shell is going away): stop for good.
+    Stop,
+    /// The connection or its signals ended: connect again.
+    Ended,
+}
+
+/// Runs `follow` on a system-bus connection, again and again: when there is
+/// no system bus, or a run ends, it waits (0.5 s doubling to 5 s; a run
+/// that got going starts the backoff again) and connects anew. Each kind of
+/// trouble is logged once, not at every retry. `what` names the follower.
+pub async fn system_bus_loop<F, Fut>(what: &str, mut follow: F)
+where
+    F: FnMut(Connection) -> Fut,
+    Fut: Future<Output = Follow>,
+{
+    let mut backoff = Backoff::new();
+    let (mut said_no_bus, mut said_ended) = (false, false);
+    loop {
+        match Connection::system().await {
+            Ok(conn) => {
+                backoff.reset();
+                match follow(conn).await {
+                    Follow::Stop => return,
+                    Follow::Ended if !said_ended => {
+                        said_ended = true;
+                        eprintln!("pikko-shell: lost the system bus for {what}; trying again");
+                    }
+                    Follow::Ended => {}
+                }
+            }
+            Err(e) if !said_no_bus => {
+                said_no_bus = true;
+                eprintln!("pikko-shell: no system bus ({e}) for {what}; trying again");
+            }
+            Err(_) => {}
         }
+        glib::timeout_future(backoff.next_delay()).await;
     }
 }
 
@@ -108,32 +142,27 @@ pub async fn battery(conn: &Connection) -> Option<BatteryView> {
     battery_view(kind, present, percentage, state)
 }
 
-/// The connection in use now: NetworkManager's primary connection, as Wi-Fi
-/// (its access point) or a cable. Neither without NetworkManager or offline.
+/// The connection in use now: NetworkManager's primary connection, by
+/// kind, with the access point when it is Wi-Fi. Offline without
+/// NetworkManager or without a connection.
 pub async fn network(conn: &Connection) -> Status {
-    let none = Status::Network {
-        wifi: None,
-        wired: false,
-    };
     let Some(active) = primary(conn).await else {
-        return none;
-    };
-    let Ok(kind) = active.kind().await else {
-        return none;
-    };
-    if is_wired(&kind) {
         return Status::Network {
+            kind: NetworkKind::Offline,
             wifi: None,
-            wired: true,
         };
-    }
-    if kind != WIRELESS {
-        return none;
-    }
-    Status::Network {
-        wifi: wifi(conn, &active).await,
-        wired: false,
-    }
+    };
+    // A connection whose type can't be read is still a connection.
+    let kind = match active.kind().await {
+        Ok(t) => network_kind(Some(&t)),
+        Err(_) => NetworkKind::Other,
+    };
+    let wifi = if kind == NetworkKind::Wifi {
+        wifi(conn, &active).await
+    } else {
+        None
+    };
+    Status::Network { kind, wifi }
 }
 
 /// The access point of a Wi-Fi connection.
@@ -196,22 +225,19 @@ async fn changes(
     Ok(futures_util::stream::select(props, owner).map(|_| ()))
 }
 
-/// Calls `send` with the battery and the Wi-Fi now, then again whenever
+/// Calls `send` with the battery and the network now, then again whenever
 /// UPower or NetworkManager reports a change, for as long as `send`
 /// returns true.
 pub async fn watch(send: impl Fn(Status) -> bool) {
-    let Some(conn) = system_bus().await else {
-        return;
-    };
+    system_bus_loop("battery and network", |conn| follow(conn, &send)).await;
+}
+
+async fn follow(conn: Connection, send: &impl Fn(Status) -> bool) -> Follow {
     let (Ok(up), Ok(nm)) = (changes(&conn, UPOWER).await, changes(&conn, NM).await) else {
-        eprintln!(
-            "pikko-shell: can't follow UPower or NetworkManager; battery and Wi-Fi may go stale"
-        );
-        let _ = send(Status::Battery(battery(&conn).await)) && send(network(&conn).await);
-        return;
+        return Follow::Ended;
     };
     if !send(Status::Battery(battery(&conn).await)) || !send(network(&conn).await) {
-        return;
+        return Follow::Stop;
     }
     enum Which {
         Up,
@@ -231,10 +257,11 @@ pub async fn watch(send: impl Fn(Status) -> bool) {
             mark(w);
         }
         if up && !send(Status::Battery(battery(&conn).await)) {
-            return;
+            return Follow::Stop;
         }
         if nm && !send(network(&conn).await) {
-            return;
+            return Follow::Stop;
         }
     }
+    Follow::Ended
 }

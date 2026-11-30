@@ -1,7 +1,8 @@
+use pikko_bridge::NetworkKind;
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::menubar::{
     ABOUT_NAME, ClockFormat, FrontTracker, LocalTime, MAX_APP_NAME, MAX_DETAIL, MAX_SSID,
-    ask_placeholder, battery_view, clock_text, front_app, is_wired, plain_text, wifi_view,
+    ask_placeholder, battery_view, clock_text, front_app, network_kind, plain_text, wifi_view,
 };
 use pikko_shell_core::toplevel::Toplevel;
 use unicode_segmentation::UnicodeSegmentation;
@@ -46,6 +47,14 @@ fn plain_text_drops_controls_and_bidi_overrides() {
         plain_text("<b>x</b><img src=http://a/b>", 64),
         "<b>x</b><img src=http://a/b>"
     );
+}
+
+#[test]
+fn plain_text_drops_line_separators_and_invisible_marks() {
+    // Line and paragraph separators, LRM/RLM/ALM and the interlinear
+    // annotation marks are invisible or reflow text: dropped.
+    let s = "a\u{2028}b\u{2029}c\u{200e}d\u{200f}e\u{061c}f\u{fff9}g\u{fffa}h\u{fffb}i";
+    assert_eq!(plain_text(s, 64), "abcdefghi");
 }
 
 #[test]
@@ -115,10 +124,24 @@ fn a_zwj_emoji_title_is_cut_between_characters() {
 }
 
 #[test]
-fn only_an_ethernet_connection_is_wired() {
-    assert!(is_wired("802-3-ethernet"));
-    for other in ["802-11-wireless", "vpn", "bluetooth", "gsm", "", "loopback"] {
-        assert!(!is_wired(other), "{other}");
+fn every_connection_type_has_an_honest_kind() {
+    assert_eq!(network_kind(None), NetworkKind::Offline);
+    assert_eq!(network_kind(Some("802-11-wireless")), NetworkKind::Wifi);
+    assert_eq!(network_kind(Some("802-3-ethernet")), NetworkKind::Cable);
+    // Anything else in use is still a connection, never "not connected".
+    for other in [
+        "gsm",
+        "cdma",
+        "bluetooth",
+        "bridge",
+        "bond",
+        "vlan",
+        "vpn",
+        "wireguard",
+        "pppoe",
+        "x",
+    ] {
+        assert_eq!(network_kind(Some(other)), NetworkKind::Other, "{other}");
     }
 }
 

@@ -24,7 +24,7 @@ pub use pikko_web_host::{layer, scheme, view};
 
 use crate::assistant::{self, Assistant};
 use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
-use crate::services::{logind, status};
+use crate::services::{clock, logind, status};
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::wl::{Toplevel, WlCommand, WlEvent, Worker, WorkerHandle};
 use layer::LayerSpec;
@@ -60,6 +60,10 @@ pub struct Host {
     /// "Ask to change". It stays in the shell; agentd never sees it.
     ask_placeholder: RefCell<String>,
     clock_settings: RefCell<Option<gio::Settings>>,
+    /// The system's time zone (timedated); `None`: local time.
+    clock_zone: RefCell<Option<glib::TimeZone>>,
+    /// The timer for the next turn of the minute.
+    clock_timer: RefCell<Option<glib::SourceId>>,
     /// Grows each time a wallpaper is drawn again: surfaces reload their
     /// glass slice with `?v=<it>`.
     glass_version: Cell<u32>,
@@ -91,6 +95,8 @@ impl Host {
             assistant: RefCell::new(None),
             ask_placeholder: RefCell::new(ask_placeholder(None)),
             clock_settings: RefCell::new(None),
+            clock_zone: RefCell::new(None),
+            clock_timer: RefCell::new(None),
             app_monitor: RefCell::new(None),
             glass_version: Cell::new(0),
         }))
@@ -254,6 +260,20 @@ impl Host {
         }
         *self.clock_settings.borrow_mut() = settings;
         self.tick();
+        // The time zone, and waking from sleep: the minute timer runs on the
+        // monotonic clock, which stops while the computer sleeps.
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            clock::watch(|zone| {
+                let Some(host) = host.upgrade() else {
+                    return false;
+                };
+                *host.clock_zone.borrow_mut() = menubar::time_zone(zone.as_deref());
+                host.tick();
+                true
+            })
+            .await;
+        });
 
         let host = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
@@ -291,29 +311,26 @@ impl Host {
         *self.app_monitor.borrow_mut() = Some(apps);
     }
 
-    /// Redraws the clock and sets a timer for the next minute.
+    /// Redraws the clock and sets the timer for the next turn of the minute
+    /// (replacing any timer already set).
     fn tick(self: &Rc<Self>) {
         let format = menubar::clock_format(self.clock_settings.borrow().as_ref());
-        let (text, left) = menubar::now(format);
+        let (text, left) = menubar::now(format, self.clock_zone.borrow().as_ref());
         if self.menubar.borrow_mut().set_clock(text) {
             self.menubar_changed();
         }
-        // One pending timer at a time: a format change redraws at once and
-        // leaves the minute timer to the existing one.
-        thread_local! {
-            static ARMED: Cell<bool> = const { Cell::new(false) };
+        if let Some(old) = self.clock_timer.take() {
+            old.remove();
         }
-        if ARMED.get() {
-            return;
-        }
-        ARMED.set(true);
         let host = Rc::downgrade(self);
-        glib::timeout_add_seconds_local_once(left, move || {
-            ARMED.set(false);
+        let id = glib::timeout_add_seconds_local_once(left, move || {
             if let Some(host) = host.upgrade() {
+                // This timer is done; forget it rather than remove it.
+                let _done = host.clock_timer.take();
                 host.tick();
             }
         });
+        *self.clock_timer.borrow_mut() = Some(id);
     }
 
     /// The windows changed: the front app may have.

@@ -2,6 +2,7 @@
 import type { AgentCard } from "./AgentCard";
 import type { BatteryView } from "./BatteryView";
 import type { IndicatorView } from "./IndicatorView";
+import type { NetworkKind } from "./NetworkKind";
 import type { WifiView } from "./WifiView";
 
-export type Event = { "event": "indicator", "data": { state: IndicatorView, } } | { "event": "agent_card", "data": AgentCard } | { "event": "a11y", "data": { high_contrast: boolean, reduce_motion: boolean, text_scale: number, } } | { "event": "menu_bar", "data": { front_app: string | null, front_detail: string | null, clock: string, wifi: WifiView | null, wired: boolean, battery: BatteryView | null, } } | { "event": "glass", "data": { version: number, } };
+export type Event = { "event": "indicator", "data": { state: IndicatorView, } } | { "event": "agent_card", "data": AgentCard } | { "event": "a11y", "data": { high_contrast: boolean, reduce_motion: boolean, text_scale: number, } } | { "event": "menu_bar", "data": { front_app: string | null, front_detail: string | null, clock: string, wifi: WifiView | null, network: NetworkKind, battery: BatteryView | null, } } | { "event": "glass", "data": { version: number, } };

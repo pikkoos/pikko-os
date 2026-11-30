@@ -6,7 +6,7 @@
 //! bounded length) before they reach a surface, and the surface still shows
 //! them as text nodes only. None of them is ever sent to agentd.
 
-use pikko_bridge::{BatteryView, WifiView};
+use pikko_bridge::{BatteryView, NetworkKind, WifiView};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::appmatch::{AppEntry, match_app};
@@ -21,16 +21,17 @@ pub const MAX_DETAIL: usize = 120;
 /// The longest Wi-Fi name shown (an SSID is at most 32 bytes anyway).
 pub const MAX_SSID: usize = 32;
 
-/// `s` as plain text of at most `max_chars` characters: control characters
-/// and the bidi embedding, override and isolate controls removed (so a
-/// title can't make "gpj.exe" read as "exe.jpg"), surrounding white space
+/// `s` as plain text of at most `max_chars` characters: control characters,
+/// the bidi embedding, override and isolate controls (so a title can't make
+/// "gpj.exe" read as "exe.jpg"), and invisible marks and line separators
+/// ([`is_invisible`]) removed, surrounding white space
 /// trimmed, and cut with "…" when too long. Characters are what a reader
 /// sees as one (extended grapheme clusters): a cut never splits a Tamil
 /// syllable from its vowel sign, nor an emoji sequence joined by ZWJ.
 pub fn plain_text(s: &str, max_chars: usize) -> String {
     let clean: String = s
         .chars()
-        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+        .filter(|c| !c.is_control() && !is_bidi_control(*c) && !is_invisible(*c))
         .collect();
     let clean = clean.trim();
     if clean.graphemes(true).count() <= max_chars {
@@ -43,6 +44,16 @@ pub fn plain_text(s: &str, max_chars: usize) -> String {
     out.truncate(out.trim_end().len());
     out.push('…');
     out
+}
+
+/// Invisible or reflowing: the line and paragraph separators (U+2028,
+/// U+2029), the directional marks LRM, RLM and ALM (U+200E, U+200F,
+/// U+061C) and the interlinear annotation marks (U+FFF9–U+FFFB).
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{fff9}'..='\u{fffb}'
+    )
 }
 
 /// U+202A–U+202E (embeddings, overrides, pop) and U+2066–U+2069 (isolates).
@@ -216,11 +227,18 @@ pub fn battery_view(kind: u32, present: bool, percentage: f64, state: u32) -> Op
     })
 }
 
-/// NetworkManager's connection type for a cable.
+/// NetworkManager's connection types (`Connection.Active.Type`) for Wi-Fi
+/// and a cable.
+const NM_WIFI: &str = "802-11-wireless";
 const NM_ETHERNET: &str = "802-3-ethernet";
 
-/// Whether a NetworkManager connection type (`Connection.Active.Type`) is a
-/// cable: the menu bar then says "Connected by cable", not Wi-Fi.
-pub fn is_wired(conn_type: &str) -> bool {
-    conn_type == NM_ETHERNET
+/// What the menu bar calls the primary connection, from its type (`None`:
+/// there is none). Every other type in use is still a connection.
+pub fn network_kind(conn_type: Option<&str>) -> NetworkKind {
+    match conn_type {
+        None => NetworkKind::Offline,
+        Some(NM_WIFI) => NetworkKind::Wifi,
+        Some(NM_ETHERNET) => NetworkKind::Cable,
+        Some(_) => NetworkKind::Other,
+    }
 }

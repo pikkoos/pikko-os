@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
     AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, Envelope, Event,
-    IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, PowerAction, Rect, Reply,
-    ShellTarget, Surface, TextScale, WifiView, allowed, decode,
+    IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NetworkKind, PowerAction, Rect,
+    Reply, ShellTarget, Surface, TextScale, WifiView, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -261,6 +261,10 @@ fn shell_targets_and_power_actions_are_closed_sets() {
             "notifications",
             "wallpaper_picker"
         ]
+    );
+    assert_eq!(
+        wire(NetworkKind::inline(&Config::new())),
+        ["cable", "offline", "other", "wifi"]
     );
     assert_eq!(
         wire(PowerAction::inline(&Config::new())),
@@ -785,7 +789,7 @@ fn menu_bar_event_has_the_documented_shape() {
             ssid: "Home".into(),
             strength: 74,
         }),
-        wired: false,
+        network: NetworkKind::Wifi,
         battery: Some(BatteryView {
             percent: 82,
             charging: false,
@@ -796,7 +800,7 @@ fn menu_bar_event_has_the_documented_shape() {
         serde_json::json!({"event":"menu_bar","data":{
             "front_app":"Firefox","front_detail":"org.mozilla.firefox · Pikko OS",
             "clock":"Fri 27 Nov  10:42",
-            "wifi":{"ssid":"Home","strength":74},"wired":false,
+            "wifi":{"ssid":"Home","strength":74},"network":"wifi",
             "battery":{"percent":82,"charging":false}}})
     );
     let bare = Event::MenuBar {
@@ -804,14 +808,14 @@ fn menu_bar_event_has_the_documented_shape() {
         front_detail: None,
         clock: "Fri 27 Nov  10:42".into(),
         wifi: None,
-        wired: true,
+        network: NetworkKind::Cable,
         battery: None,
     };
     assert_eq!(
         serde_json::to_value(&bare).unwrap(),
         serde_json::json!({"event":"menu_bar","data":{
             "front_app":null,"front_detail":null,"clock":"Fri 27 Nov  10:42",
-            "wifi":null,"wired":true,"battery":null}})
+            "wifi":null,"network":"cable","battery":null}})
     );
     // The wallpaper changed: glass slices are new (the number only grows).
     assert_eq!(

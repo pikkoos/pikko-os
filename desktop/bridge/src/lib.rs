@@ -20,7 +20,7 @@ mod surface;
 pub use call::{Call, Envelope, PowerAction, Rect, ShellTarget};
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
 pub use event::{
-    AgentCard, BatteryView, DEFAULT_APPROVE_LABEL, Event, IndicatorKind, IndicatorView, Reply,
-    TextScale, WhereTs, WifiView,
+    AgentCard, BatteryView, DEFAULT_APPROVE_LABEL, Event, IndicatorKind, IndicatorView,
+    NetworkKind, Reply, TextScale, WhereTs, WifiView,
 };
 pub use surface::{Namespace, Surface, allowed};

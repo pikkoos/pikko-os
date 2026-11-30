@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer};
-use pikko_bridge::{BatteryView, Event, WifiView};
+use pikko_bridge::{BatteryView, Event, NetworkKind, WifiView};
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::menubar::{
     ClockFormat, FrontApp, FrontTracker, LocalTime, clock_text, front_app,
@@ -65,7 +65,7 @@ pub struct MenuBarState {
     apps: Option<Vec<AppEntry>>,
     clock: String,
     wifi: Option<WifiView>,
-    wired: bool,
+    network: NetworkKind,
     battery: Option<BatteryView>,
 }
 
@@ -77,7 +77,7 @@ impl MenuBarState {
             front_detail: self.front_app.as_ref().map(|f| f.detail.clone()),
             clock: self.clock.clone(),
             wifi: self.wifi.clone(),
-            wired: self.wired,
+            network: self.network,
             battery: self.battery,
         }
     }
@@ -119,10 +119,10 @@ impl MenuBarState {
                 self.battery = b;
                 changed
             }
-            Status::Network { wifi, wired } => {
-                let changed = wifi != self.wifi || wired != self.wired;
+            Status::Network { kind, wifi } => {
+                let changed = wifi != self.wifi || kind != self.network;
                 self.wifi = wifi;
-                self.wired = wired;
+                self.network = kind;
                 changed
             }
         }
@@ -193,10 +193,30 @@ pub fn clock_format(settings: Option<&gio::Settings>) -> ClockFormat {
     })
 }
 
-/// The clock's text now, in local time; and how many seconds until the
-/// minute turns.
-pub fn now(format: ClockFormat) -> (String, u32) {
-    let Ok(t) = glib::DateTime::now_local() else {
+/// The time zone named `id` (timedated's `Timezone`), when this system has
+/// it; `None` means local time.
+pub fn time_zone(id: Option<&str>) -> Option<glib::TimeZone> {
+    let id = id?;
+    let plain = !id.is_empty()
+        && !id.starts_with('/')
+        && !id.split('/').any(|p| p.is_empty() || p == "." || p == "..")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'));
+    // GLib quietly gives UTC for a zone it can't find; look first.
+    let known = plain && PathBuf::from("/usr/share/zoneinfo").join(id).is_file();
+    #[allow(deprecated)] // from_identifier needs GLib 2.68 bindings.
+    known.then(|| glib::TimeZone::new(Some(id)))
+}
+
+/// The clock's text now, in `tz` (local time when `None`); and how many
+/// seconds until the minute turns.
+pub fn now(format: ClockFormat, tz: Option<&glib::TimeZone>) -> (String, u32) {
+    let t = match tz {
+        Some(tz) => glib::DateTime::now(tz),
+        None => glib::DateTime::now_local(),
+    };
+    let Ok(t) = t else {
         return (String::new(), 60);
     };
     let local = LocalTime {

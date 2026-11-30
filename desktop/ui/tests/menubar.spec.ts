@@ -24,7 +24,7 @@ const BAR: Event = {
     front_detail: "firefox_firefox · Pikko OS",
     clock: "Fri 27 Nov  10:42",
     wifi: { ssid: "Home", strength: 74 },
-    wired: false,
+    network: "wifi",
     battery: { percent: 82, charging: false },
   },
 };
@@ -184,7 +184,7 @@ test("outside text stays text", async ({ page }) => {
       front_detail: `org.evil · ${hostile}`,
       clock: "Fri 27 Nov  10:42",
       wifi: { ssid: "<b>Home</b>", strength: 10 },
-      wired: false,
+      network: "wifi",
       battery: null,
     },
   });
@@ -201,7 +201,7 @@ test("outside text stays text", async ({ page }) => {
 test("nothing in front shows Desktop and a quiet Wi-Fi", async ({ page }) => {
   await open(page, {
     event: "menu_bar",
-    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, wired: false, battery: null },
+    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "offline", battery: null },
   });
   await expect(page.locator('[data-part="front-app"]')).toHaveText("Desktop");
   await expect(page.getByRole("button", { name: "Wi-Fi: not connected" })).toBeVisible();
@@ -210,7 +210,7 @@ test("nothing in front shows Desktop and a quiet Wi-Fi", async ({ page }) => {
 test("a cable reads as connected, not as no Wi-Fi", async ({ page }) => {
   await open(page, {
     event: "menu_bar",
-    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, wired: true, battery: null },
+    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "cable", battery: null },
   });
   await expect(page.getByRole("button", { name: "Connected by cable" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Wi-Fi/ })).toHaveCount(0);
@@ -247,4 +247,86 @@ test("axe: no serious or critical violations", async ({ page }) => {
   await mark(page).click();
   await expect(page.getByRole("menu")).toBeVisible();
   expect(await serious()).toEqual([]);
+});
+
+test("any other connection reads Connected", async ({ page }) => {
+  const bar = (data: Partial<Extract<Event, { event: "menu_bar" }>["data"]>): Event => ({
+    event: "menu_bar",
+    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "offline", battery: null, ...data },
+  });
+  await open(page, bar({ network: "other" }));
+  await expect(page.getByRole("button", { name: "Connected", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /not connected/ })).toHaveCount(0);
+  // Wi-Fi whose access point isn't known: connected, not "not connected".
+  await emit(page, bar({ network: "wifi", wifi: null }));
+  await expect(page.getByRole("button", { name: "Connected", exact: true })).toBeVisible();
+  await emit(page, bar({ network: "offline" }));
+  await expect(page.getByRole("button", { name: "Wi-Fi: not connected" })).toBeVisible();
+});
+
+test("the focus ring stays inside the 32 px bar", async ({ page }) => {
+  await open(page);
+  const names: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("Tab");
+    const ring = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el || el === document.body) return null;
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const out = Number.parseFloat(cs.outlineOffset) + Number.parseFloat(cs.outlineWidth);
+      return {
+        name: el.getAttribute("aria-label") ?? el.textContent ?? "",
+        style: cs.outlineStyle,
+        top: r.top - out,
+        bottom: r.bottom + out,
+      };
+    });
+    if (!ring) break;
+    names.push(ring.name);
+    expect(ring.style, ring.name).not.toBe("none");
+    expect(ring.top, ring.name).toBeGreaterThanOrEqual(0);
+    expect(ring.bottom, ring.name).toBeLessThanOrEqual(32);
+  }
+  // Every control in the bar: the mark, Ask to change, Wi-Fi, clock, control centre.
+  expect(names.length).toBe(5);
+});
+
+test("the clock is named with what it opens", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".clock")).toHaveAttribute("aria-label", "Fri 27 Nov  10:42, notifications");
+});
+
+test("a refusal from the host is shown in plain words", async ({ page }) => {
+  const words = "That isn't in this preview of Pikko yet.";
+  await mount(page, "menubar", [BAR, indicator("device")], {
+    replies: { shell_open: { err: words }, power_request: { err: "Pikko couldn't log you out. Try again." } },
+  });
+  await page.getByRole("button", { name: "Control centre" }).click();
+  const notice = page.getByRole("alert");
+  await expect(notice).toHaveText(words);
+  // It has room below the bar and takes clicks there while it shows.
+  const made = await calls(page);
+  expect(made.some((c) => c.call === "surface_request_height" && c.args.px > 32)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(notice).toBeHidden();
+  await mark(page).click();
+  await page.getByRole("menuitem", { name: "Log out" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Pikko couldn't log you out. Try again.");
+});
+
+test("about keeps the menu open until the reply comes", async ({ page }) => {
+  await open(page);
+  await mark(page).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await clearCalls(page);
+  await page.getByRole("menuitem", { name: "About" }).click();
+  await expect(page.getByRole("dialog", { name: "About Pikko OS" })).toBeVisible();
+  // Straight from the menu to the card: never shrunk back to the bar.
+  const made = await calls(page);
+  expect(made).not.toContainEqual({ call: "surface_request_height", args: { px: 32 } });
+  expect(made).not.toContainEqual({
+    call: "surface_set_input_rects",
+    args: { rects: [{ x: 0, y: 0, width: 1440, height: 32 }] },
+  });
 });
