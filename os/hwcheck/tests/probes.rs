@@ -21,14 +21,14 @@ fn sleep_runs_only_on_request() {
 #[test]
 fn fingerprint_reader_matched_against_libfprint_list() {
     let supported = Fake::laptop()
-        .file("/sys/bus/usb/devices/1-1/idVendor", "27c6\n")
-        .file("/sys/bus/usb/devices/1-1/idProduct", "55b4\n");
+        .file("/sys/bus/usb/devices/1-1/idVendor", "08ff\n")
+        .file("/sys/bus/usb/devices/1-1/idProduct", "1600\n");
     assert_eq!(
         part(&check(&supported), Part::Fingerprint).verdict,
         Verdict::Works
     );
     let unsupported = Fake::laptop()
-        .file("/sys/bus/usb/devices/1-1/idVendor", "27c6\n")
+        .file("/sys/bus/usb/devices/1-1/idVendor", "08ff\n")
         .file("/sys/bus/usb/devices/1-1/idProduct", "ffff\n");
     assert_eq!(
         part(&check(&unsupported), Part::Fingerprint).verdict,

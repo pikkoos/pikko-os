@@ -67,8 +67,8 @@ impl Fake {
             .file("/sys/bus/usb/devices/1-1/idVendor", "8087\n")
             .file("/sys/bus/usb/devices/1-1/idProduct", "0033\n")
             .file(
-                "/usr/lib/udev/rules.d/60-libfprint-2-autosuspend.rules",
-                include_str!("../fixtures/libfprint-autosuspend.rules"),
+                "/usr/lib/udev/hwdb.d/60-autosuspend-libfprint-2.hwdb",
+                include_str!("../fixtures/libfprint-autosuspend.hwdb"),
             )
             .cmd(&["mokutil", "--sb-state"], "SecureBoot enabled\n")
             .cmd(

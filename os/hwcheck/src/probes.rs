@@ -9,10 +9,8 @@ use serde_json::Value;
 /// a little more than this once the hardware's own share is counted.
 const MIN_MEMORY_BYTES: u64 = 8_000_000_000;
 
-const FPRINT_RULES: [&str; 2] = [
-    "/usr/lib/udev/rules.d/60-libfprint-2-autosuspend.rules",
-    "/lib/udev/rules.d/60-libfprint-2-autosuspend.rules",
-];
+/// The libfprint package's udev id list (found with `dpkg -L libfprint-2-2`).
+const FPRINT_IDS: &str = "/usr/lib/udev/hwdb.d/60-autosuspend-libfprint-2.hwdb";
 
 /// Every part except sleep and wake is looked at; sleep and wake says it
 /// runs only when asked.
@@ -290,23 +288,20 @@ fn sleep_wake(s: &dyn Sys) -> PartResult {
     }
 }
 
-/// `(vendor, product)` pairs from the libfprint udev list.
-fn fprint_ids(rules: &str) -> Vec<(String, String)> {
-    fn quoted(line: &str, key: &str) -> Option<String> {
-        let i = line.find(key)?;
-        let rest = &line[i + key.len()..];
-        let q = rest.find('"')?;
-        let rest = &rest[q + 1..];
-        Some(rest[..rest.find('"')?].to_lowercase())
-    }
-    rules
-        .lines()
-        .filter_map(|l| Some((quoted(l, "idVendor")?, quoted(l, "idProduct")?)))
+/// `(vendor, product)` pairs from the libfprint list: lines `usb:v06CBp009A*`.
+fn fprint_ids(list: &str) -> Vec<(String, String)> {
+    list.lines()
+        .filter_map(|l| {
+            let rest = l.trim().strip_prefix("usb:v")?;
+            let (v, rest) = rest.split_once('p')?;
+            let p = rest.trim_end_matches('*');
+            (v.len() == 4 && p.len() == 4).then(|| (v.to_lowercase(), p.to_lowercase()))
+        })
         .collect()
 }
 
 fn fingerprint(s: &dyn Sys) -> PartResult {
-    let Some(rules) = FPRINT_RULES.iter().find_map(|p| s.read(p)) else {
+    let Some(rules) = s.read(FPRINT_IDS) else {
         return PartResult::unknown(Part::Fingerprint);
     };
     let Some(devs) = dir_entries(s, "/sys/bus/usb/devices") else {
