@@ -49,10 +49,10 @@ pub fn power_facts_from(root: &Path) -> PowerFacts {
                     facts.battery_percent = Some(facts.battery_percent.map_or(c, |o| o.min(c)));
                 }
             }
-            "Mains" | "USB" | "USB_PD" | "USB_C" => {
-                if read_trim(&p.join("online")).as_deref() == Some("1") {
-                    facts.on_ac = true;
-                }
+            "Mains" | "USB" | "USB_PD" | "USB_C"
+                if read_trim(&p.join("online")).as_deref() == Some("1") =>
+            {
+                facts.on_ac = true;
             }
             _ => {}
         }
