@@ -62,7 +62,7 @@ GDM0="$(enabled gdm.service)"
 DM0="$(dm_target)"
 SESS0="$(sessions)"
 HOME0="$(home_hash)"
-SYSD0="$(find /etc/systemd -type l -printf '%p -> %l\n' | sort | sha256sum)"
+find /etc/systemd -type l -printf '%p -> %l\n' | sort >/tmp/sysd0.txt
 log "pre-state: gdm.service is $GDM0, display-manager.service -> $DM0"
 
 # ---- install pikko-os and pikko-convert with the stub dependencies ------------------------
@@ -76,8 +76,19 @@ dpkg -s greetd | grep -q '^Status: install ok installed' || fail "greetd was not
 
 [ "$(enabled gdm.service)" = "$GDM0" ] || fail "installing changed gdm.service: $(enabled gdm.service), was $GDM0"
 [ "$(dm_target)" = "$DM0" ] || fail "installing moved display-manager.service to $(dm_target)"
-[ "$(find /etc/systemd -type l -printf '%p -> %l\n' | sort | sha256sum)" = "$SYSD0" ] ||
-  fail "installing changed the unit links under /etc/systemd"
+find /etc/systemd -type l -printf '%p -> %l\n' | sort >/tmp/sysd1.txt
+# Every unit link that was there is still there and unchanged. Other packages that the
+# metapackage pulls in (snapper, plymouth, greetd) may add links for their own units;
+# those are listed, and none of them may be the display-manager alias.
+if [ -n "$(comm -23 /tmp/sysd0.txt /tmp/sysd1.txt)" ]; then
+  comm -23 /tmp/sysd0.txt /tmp/sysd1.txt >&2
+  fail "installing removed or changed a unit link under /etc/systemd"
+fi
+log "unit links added by the dependencies:"
+comm -13 /tmp/sysd0.txt /tmp/sysd1.txt >&2
+if comm -13 /tmp/sysd0.txt /tmp/sysd1.txt | grep -q 'display-manager'; then
+  fail "installing added a display-manager link"
+fi
 # Nothing under the session directories moved: every file there before is there, unchanged.
 sessions >/tmp/sess1.txt
 while read -r sum path; do
