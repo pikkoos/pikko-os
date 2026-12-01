@@ -169,7 +169,8 @@ fn show(resp: Response) -> u8 {
         | Response::CloudUse { .. }
         | Response::DeviceOnly { .. }
         | Response::MadeApps(_)
-        | Response::Changed { .. } => {
+        | Response::Changed { .. }
+        | Response::ApprovalSettled { .. } => {
             eprintln!("I got an answer I wasn't expecting.");
             1
         }
