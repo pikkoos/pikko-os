@@ -170,6 +170,7 @@ phase_run() {
 
   # ---- 3. a snapshot that cannot boot ------------------------------------------------------------
   gx 'spike-guest break B'
+  gx 'spike-guest report'
   expect env_next_root B "try-once variable points at the broken root"
   local n
   n="$(shell_count)"
