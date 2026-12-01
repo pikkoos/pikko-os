@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
     AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
-    IndicatorKind, IndicatorView, LockAuthState, MAX_MESSAGE_BYTES, Namespace, NativeSlot, NetworkKind,
-    PowerAction, Rect, Reply, ShellTarget, Surface, TextScale, WifiView, WindowAction, allowed,
+    IndicatorKind, IndicatorView, LockAuthState, LockCard, MAX_MESSAGE_BYTES, Namespace, NativeSlot, NetworkKind,
+    PowerAction, Rect, Reply, ShellTarget, SleptCardView, SleptKind, Surface, TextScale, WifiView, WindowAction, allowed,
     decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
@@ -743,7 +743,7 @@ fn no_call_takes_a_path_or_command() {
     // Each variant is one arm of Call's union.
     let call_inline = &types[0].1;
     let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 20, "{call_inline}");
+    assert_eq!(variants.len(), 21, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -1291,4 +1291,55 @@ fn lock_events_and_call_have_the_documented_shape() {
     let extra = serde_json::json!({"id":1,"body":{"call":"lock_focus_password","args":{"text":"x"}}})
         .to_string();
     assert_eq!(decode(Surface::Lock, &extra), Err(BridgeError::Malformed));
+}
+
+/// The lock screen's view and its ask without unlocking (SP3 Task 11): the
+/// view carries a count sentence, never notification text; the ask is the
+/// lock page's own call and carries only the typed words.
+#[test]
+fn lock_view_reply_and_ask_have_the_documented_shape() {
+    let view = Event::LockView {
+        time: "10:42".into(),
+        date: "Friday 27 November".into(),
+        cards: vec![SleptCardView {
+            kind: SleptKind::Updates,
+            text: "3 updates installed. Nothing needs a restart.".into(),
+        }],
+        held: Some("2 notifications are waiting.".into()),
+    };
+    assert_eq!(
+        serde_json::to_value(view).unwrap(),
+        serde_json::json!({"event":"lock_view","data":{
+            "time":"10:42","date":"Friday 27 November",
+            "cards":[{"kind":"updates","text":"3 updates installed. Nothing needs a restart."}],
+            "held":"2 notifications are waiting."}})
+    );
+    for (card, want) in [
+        (LockCard::Working, serde_json::json!({"kind":"working"})),
+        (
+            LockCard::Done { message: "Playing.".into() },
+            serde_json::json!({"kind":"done","message":"Playing."}),
+        ),
+        (
+            LockCard::Refused { message: "No.".into() },
+            serde_json::json!({"kind":"refused","message":"No."}),
+        ),
+    ] {
+        assert_eq!(
+            serde_json::to_value(Event::LockReply(card)).unwrap(),
+            serde_json::json!({"event":"lock_reply","data":want})
+        );
+    }
+    let ask = serde_json::json!({"id":1,"body":{"call":"lock_ask","args":{"text":"pause the music"}}})
+        .to_string();
+    assert_eq!(
+        decode(Surface::Lock, &ask).unwrap().body,
+        Call::LockAsk { text: "pause the music".into() }
+    );
+    assert_eq!(Call::LockAsk { text: String::new() }.namespace(), Namespace::Lock);
+    for s in ALL_SURFACES {
+        if s != Surface::Lock {
+            assert_eq!(decode(s, &ask), Err(BridgeError::NotAllowed(Namespace::Lock)), "{s:?}");
+        }
+    }
 }

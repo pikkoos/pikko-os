@@ -332,6 +332,46 @@ pub enum Event {
     LockCaps {
         on: bool,
     },
+    /// What the lock page shows besides the password: the clock, the "While
+    /// you slept" cards and, when the shell holds notifications back, one
+    /// count sentence (`held`). Never any notification text.
+    LockView {
+        time: String,
+        date: String,
+        cards: Vec<SleptCardView>,
+        held: Option<String>,
+    },
+    /// The answer to an ask made on the lock page.
+    LockReply(LockCard),
+}
+
+/// What kind of "While you slept" card this is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum SleptKind {
+    Updates,
+    Unfinished,
+    Weather,
+}
+
+/// One "While you slept" card: the host's own sentence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct SleptCardView {
+    pub kind: SleptKind,
+    pub text: String,
+}
+
+/// The answer to a lock-screen ask. There is no where-tag (nothing runs in
+/// the cloud while locked) and no approval card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum LockCard {
+    Working,
+    Done { message: String },
+    Refused { message: String },
 }
 
 /// The lock screen's password check, as the page shows it.

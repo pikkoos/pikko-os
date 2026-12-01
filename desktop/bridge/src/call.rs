@@ -128,6 +128,12 @@ pub enum Call {
     /// The lock page asks the host to put the keyboard back in its password
     /// field (after a click on the page). It names no field and carries no text.
     LockFocusPassword,
+    /// The lock page's ask box: what the person typed while locked. agentd
+    /// limits what it will do then (no cloud, no approval cards); the answer
+    /// comes back as `Event::LockReply`.
+    LockAsk {
+        text: String,
+    },
 }
 
 /// The native fields a page may ask the host to place over it: a closed list.
@@ -198,7 +204,7 @@ impl Call {
             Call::PowerRequest { .. } => Namespace::Power,
             Call::AppsList | Call::AppsLaunch { .. } => Namespace::Apps,
             Call::WindowsAct { .. } => Namespace::Windows,
-            Call::LockFocusPassword => Namespace::Lock,
+            Call::LockFocusPassword | Call::LockAsk { .. } => Namespace::Lock,
         }
     }
 }

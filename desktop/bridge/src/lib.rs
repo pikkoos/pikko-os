@@ -21,6 +21,6 @@ pub use call::{Call, Envelope, NativeSlot, PowerAction, Rect, ShellTarget, Windo
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
 pub use event::{
     AgentCard, BatteryView, DEFAULT_APPROVE_LABEL, DockApp, Event, IndicatorKind, IndicatorView,
-    LockAuthState, NetworkKind, Reply, TextScale, WhereTs, WifiView,
+    LockAuthState, LockCard, NetworkKind, Reply, SleptCardView, SleptKind, TextScale, WhereTs, WifiView,
 };
 pub use surface::{Namespace, Surface, allowed};
