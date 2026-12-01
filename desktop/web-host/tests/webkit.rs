@@ -538,6 +538,20 @@ fn main() {
     // That both share one web process is checked on the shell (t_skeleton).
     println!("ok related");
 
+    // --- never zoomed ----------------------------------------------------
+    // A zoom level that isn't a number lays a page out at an impossible
+    // size and draws nothing (seen in the rig for views after the first):
+    // every view is at 1, and anything that isn't a positive number is put
+    // back.
+    for v in [&view_a, &view_b] {
+        assert_eq!(v.zoom_level(), 1.0, "a view starts unzoomed");
+    }
+    for bad in [f64::NAN, 0.0, -2.0, f64::INFINITY] {
+        view_b.set_zoom_level(bad);
+        assert_eq!(view_b.zoom_level(), 1.0, "zoom {bad} is put back to 1");
+    }
+    println!("ok zoom");
+
     // --- layer surfaces --------------------------------------------------
     let app = gtk4::Application::builder()
         .application_id("org.pikkoos.WebHostTest")

@@ -151,10 +151,34 @@ impl ShellViews {
                 .network_session(&self.session),
         };
         let view = builder.build();
+        keep_unzoomed(&view);
         apply_rules(&view, surface_prefix(surface));
         self.live.push(view.downgrade());
         view
     }
+}
+
+/// Pikko never zooms its surfaces. In the rig WebKit has given a view
+/// opened after the first one a zoom level that isn't a number (NaN), which
+/// lays its page out at an impossible size and draws nothing of it (seen
+/// with the control centre next to a menu bar, Task 18). So every view
+/// starts at 1, and a zoom level that isn't a positive number is put back
+/// to 1 whenever it changes and once each page has loaded.
+fn keep_unzoomed(view: &WebView) {
+    fn fix(v: &WebView) {
+        let z = v.zoom_level();
+        if !(z.is_finite() && z > 0.0) {
+            eprintln!("pikko-web-host: a view's zoom level was {z}; set back to 1");
+            v.set_zoom_level(1.0);
+        }
+    }
+    view.set_zoom_level(1.0);
+    view.connect_zoom_level_notify(fix);
+    view.connect_load_changed(|v, event| {
+        if event == webkit6::LoadEvent::Committed || event == webkit6::LoadEvent::Finished {
+            fix(v);
+        }
+    });
 }
 
 /// The settings every view gets.
