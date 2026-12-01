@@ -11,6 +11,7 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use serde_json::json;
+use webkit6::prelude::*;
 
 use crate::Lock;
 
