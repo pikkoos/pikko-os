@@ -1436,6 +1436,7 @@ dependencies = [
  "assert_cmd",
  "clap",
  "pikko-agent",
+ "pikko-ipc",
  "serde_json",
  "tempfile",
  "tokio",
