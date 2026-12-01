@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["rig-probe", "bridge", "lock-probe", "signin-core", "auth", "login", "polkit", "shell-core", "session", "web-host", "shell"]
+members = ["rig-probe", "bridge", "lock-probe", "signin-core", "auth", "login", "polkit", "shell-core", "session", "web-host", "shell", "apps/music-core"]
 
 [workspace.package]
 version = "0.1.0"
