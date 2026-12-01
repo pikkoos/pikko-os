@@ -37,6 +37,7 @@
 .time {
   margin: 0;
   font: 300 168px/168px var(--font-heading);
+  font-variation-settings: "wght" 300;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   min-height: 168px;

@@ -156,7 +156,7 @@ test("the status line and the microphone say what is true", async ({ page }) => 
   const mic = page.getByRole("button", { name: "Voice is coming soon" });
   await expect(mic).toHaveAttribute("aria-disabled", "true");
   await clearCalls(page);
-  await mic.click();
+  await mic.click({ force: true });
   expect((await calls(page)).filter((c) => c.call === "lock_ask")).toEqual([]);
   // Nothing on the page says the cloud or a camera exists.
   const text = await page.locator("body").innerText();
