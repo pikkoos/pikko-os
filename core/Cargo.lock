@@ -1638,6 +1638,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-fidelity-gen"
+version = "0.3.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "pikko-doc",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "pikko-input-helper"
 version = "0.3.0"
 dependencies = [
