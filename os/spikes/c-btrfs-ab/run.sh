@@ -131,11 +131,11 @@ phase_run() {
   gx 'spike-guest prepare A' 1800 || die "prepare A failed"
   echo "prepare_A_seconds=$(($(now) - t0))" >>"$OUT/timings.txt"
   expect prepared A "prepared snapshot"
-  expect env_next_root A "try-once variable set"
   [ "$(gv blocked_update_grub)" -ge 1 ] || die "update-grub inside the chroot was not blocked"
   pass "update-grub inside the chroot was blocked, not run"
   expect grubcfg_unchanged yes "grub.cfg untouched by the update"
   gx 'spike-guest report'
+  expect env_next_root A "try-once variable set"
   expect kdir_@ "$k_at" "@ kernel directory unchanged by the update"
   [ -n "$(gv kdir_A)" ] || die "no kernel directory for A"
   pass "A has its own kernel directory"
