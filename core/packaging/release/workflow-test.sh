@@ -67,7 +67,9 @@ for f in "$wf" "$phase"; do
     if grep -q 'apt-ftparchive' "$f"; then fail "$(basename "$f") builds the repository inline instead of build-apt-site.sh"; fi
     v=$(grep -n 'verify-apt-site.sh ' "$f" | head -n 1 | cut -d: -f1)
     d=$(grep -n 'uses: actions/deploy-pages' "$f" | head -n 1 | cut -d: -f1)
-    [ -n "$v" ] && [ -n "$d" ] && [ "$v" -lt "$d" ] || fail "$(basename "$f"): the site is not verified before deploy-pages"
+    [ -n "$v" ] || fail "$(basename "$f"): no verify step"
+    [ -n "$d" ] || fail "$(basename "$f"): no deploy step"
+    [ "$v" -lt "$d" ] || fail "$(basename "$f"): the site is not verified before deploy-pages"
 done
 # shellcheck disable=SC2016 # the literal text of the workflow
 grep -q 'PIKKO_APT_SIGNING_KEY: ${{ secrets.PIKKO_APT_SIGNING_KEY }}' "$phase" || fail "phase.yml does not pass the signing key to the build"

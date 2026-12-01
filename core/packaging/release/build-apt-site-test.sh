@@ -44,7 +44,8 @@ site="$work/a/site"
 # site_has_phased_field_and_signed_release
 for arch in amd64 arm64; do
     pk="$site/dists/stable/main/binary-$arch/Packages"
-    [ -s "$pk" ] && [ -s "$pk.gz" ] || fail "no Packages for $arch"
+    [ -s "$pk" ] || fail "no Packages for $arch"
+    [ -s "$pk.gz" ] || fail "no Packages.gz for $arch"
     [ "$(grep -c '^Package:' "$pk")" = "$(grep -c '^Phased-Update-Percentage:' "$pk")" ] || fail "$arch: a stanza has no phased field"
 done
 grep -q '^Phased-Update-Percentage: 10$' "$site/dists/stable/main/binary-amd64/Packages" || fail "no 10 in amd64 Packages"
@@ -53,7 +54,8 @@ zcat "$site/dists/stable/main/binary-arm64/Packages.gz" | grep -q '^Phased-Updat
 grep -q '^Origin: Pikko$' "$site/dists/stable/Release" || fail "Release Origin"
 grep -q '^Codename: stable$' "$site/dists/stable/Release" || fail "Release Codename"
 for arch in amd64 arm64; do grep -q "binary-$arch/Packages" "$site/dists/stable/Release" || fail "Release lacks the $arch Packages file"; done
-[ -s "$site/dists/stable/InRelease" ] && [ -s "$site/dists/stable/Release.gpg" ] && [ -s "$site/pikko-archive-keyring.gpg" ] || fail "signing outputs missing"
+for f in dists/stable/InRelease dists/stable/Release.gpg pikko-archive-keyring.gpg; do [ -s "$site/$f" ] || fail "$f missing"; done
+! grep -q "Release$" "$site/dists/stable/Release" || fail "Release lists itself"
 mkdir -m 700 "$work/vh"
 GNUPGHOME="$work/vh" gpgv --keyring "$site/pikko-archive-keyring.gpg" "$site/dists/stable/InRelease" >/dev/null 2>&1 || fail "InRelease does not verify"
 grep -q 'BEGIN PGP SIGNED MESSAGE' "$site/dists/stable/InRelease" || fail "InRelease is not clear-signed"

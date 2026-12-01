@@ -37,7 +37,9 @@ apt-ftparchive \
     -o APT::FTPArchive::Release::Codename=stable \
     -o "APT::FTPArchive::Release::Architectures=amd64 arm64" \
     -o APT::FTPArchive::Release::Components=main \
-    release dists/stable > dists/stable/Release
+    release dists/stable > Release.tmp
+# Written outside dists/stable, so the Release file does not list itself.
+mv Release.tmp dists/stable/Release
 GNUPGHOME=$(mktemp -d)
 export GNUPGHOME
 trap 'rm -rf "$GNUPGHOME"' EXIT

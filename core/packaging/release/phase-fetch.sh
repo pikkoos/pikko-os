@@ -16,7 +16,7 @@ add_debs() { # table percent deb...
     for deb in "$@"; do
         pkg=$(dpkg-deb -f "$deb" Package)
         ver=$(dpkg-deb -f "$deb" Version)
-        [ -n "$pkg" ] && [ -n "$ver" ] || { echo "phase-fetch: cannot read $deb" >&2; exit 1; }
+        if [ -z "$pkg" ] || [ -z "$ver" ]; then echo "phase-fetch: cannot read $deb" >&2; exit 1; fi
         echo "$pkg $ver $pct" >> "$table"
     done
 }

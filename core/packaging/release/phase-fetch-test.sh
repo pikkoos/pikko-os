@@ -63,7 +63,8 @@ for want in "pikko 0.5.0-1 10" "pikko 0.4.0-1 25" "pikko 0.3.0-1 100" "pikko 0.4
     [ "$(grep -cxF "$want" "$table")" = 2 ] || fail "table lacks '$want' for both architectures: $(cat "$table")"
 done
 [ "$(wc -l < "$table" | tr -d ' ')" = 10 ] || fail "unexpected table size"
-[ -f "$pool/pikko_0.5.0-1_arm64.deb" ] && [ -f "$pool/pikko_0.3.0-1_amd64.deb" ] || fail "debs not in the pool"
+[ -f "$pool/pikko_0.5.0-1_arm64.deb" ] || fail "arm64 deb not in the pool"
+[ -f "$pool/pikko_0.3.0-1_amd64.deb" ] || fail "amd64 deb not in the pool"
 
 # phase_skips_drafts_prereleases_unfinished_and_unknown_releases
 rm -rf "$pool" "$table"

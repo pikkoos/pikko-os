@@ -5,7 +5,7 @@
 # "immediate" (the release notes' first line is "Phasing: immediate") -> 100.
 set -eu
 usage() { echo "usage: phase-percent.sh AGE_HOURS [immediate]" >&2; exit 2; }
-[ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
+case "$#" in 1 | 2) ;; *) usage ;; esac
 age=$1
 case "$age" in '' | *[!0-9]*) usage ;; esac
 [ "${#age}" -le 9 ] || usage
