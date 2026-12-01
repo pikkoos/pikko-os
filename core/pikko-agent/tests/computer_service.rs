@@ -226,6 +226,20 @@ async fn device_only_on_refuses_in_words_and_starts_no_helper() {
     assert!(r.computer.pending().is_empty());
 }
 
+#[tokio::test]
+async fn device_only_turned_on_while_waiting_refuses_on_approve_and_sends_nothing() {
+    let r = rig();
+    r.model.push_text("must never be used");
+    let ask = r.computer.look(None).await;
+    let id = approval_id(&ask);
+    r.source.device_only.store(true, SeqCst);
+    let m = refused(r.computer.approve(id).await.expect("ours"));
+    assert_eq!(m, DEVICE_ONLY_WORDS);
+    assert!(r.model.describe_calls().is_empty(), "no screenshot reached the cloud");
+    assert_eq!(r.factory.starts.load(SeqCst), 0);
+    assert!(r.computer.pending().is_empty(), "the question is dropped");
+}
+
 // ------------------------------------------------------------ the service
 
 struct ScriptedChat;

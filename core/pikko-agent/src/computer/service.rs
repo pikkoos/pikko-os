@@ -195,9 +195,13 @@ impl ComputerService {
     /// one of ours (unknown, answered already, or expired).
     pub async fn approve(&self, id: Uuid) -> Option<Response> {
         let (_, what) = self.questions.take(id, self.clock.now())?;
-        // The switch and the lock are read again: they may have changed while it waited.
+        // The switch, the lock and "This device only" are read again: they may have changed while it waited.
         if let Some(refusal) = self.gate() {
             return Some(refusal);
+        }
+        // "This device only" may have been switched on while it waited (R11).
+        if self.vision.device_only() {
+            return Some(Self::refused(DEVICE_ONLY_WORDS));
         }
         Some(match what {
             Question::Look { window, route } => self.do_look(window, route).await,
