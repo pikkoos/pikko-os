@@ -7,7 +7,6 @@
 
 use std::time::Duration;
 
-use gtk4::prelude::*;
 use gtk4::{gio, glib};
 
 pub const NAME: &str = "org.pikkoos.Shell";
