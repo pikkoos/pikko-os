@@ -14,6 +14,7 @@ fi
 
 addr_file="$(mktemp)"
 bus_pid=""
+# shellcheck disable=SC2329  # invoked by the EXIT trap
 cleanup() {
   if [ -n "$bus_pid" ]; then
     kill "$bus_pid" 2>/dev/null || true

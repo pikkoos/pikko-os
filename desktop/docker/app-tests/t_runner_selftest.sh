@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # App test: the rig has what the built-in apps need (GIO, zsh, gvfs, a private
 # session bus helper, desktop-file-utils) and with-bus.sh does its one job.
+# The bus command is single-quoted so the inner shell expands it.
+# shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
