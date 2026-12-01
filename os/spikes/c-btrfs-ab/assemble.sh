@@ -157,7 +157,7 @@ echo 'SNAPPER_CONFIGS="root"' >"$ROOT/etc/default/snapper"
   echo "== kernel files in the rootfs /boot =="
   ls -l "$ROOT/boot"
   echo "== initramfs has btrfs? =="
-  lsinitramfs "$ROOT"/boot/initrd.img-* | grep -E 'btrfs|virtio_blk' | head -n 8 || true
+  chroot "$ROOT" sh -c 'lsinitramfs /boot/initrd.img-*' | grep -E 'btrfs|virtio_blk' | head -n 8 || true
   echo "== kernel hooks that call update-grub =="
   grep -l 'update-grub' "$ROOT"/etc/kernel/postinst.d/* "$ROOT"/etc/kernel/postrm.d/* 2>/dev/null || true
   head -n 30 "$ROOT/etc/kernel/postinst.d/zz-update-grub" 2>/dev/null || echo "(no zz-update-grub hook)"
@@ -170,7 +170,7 @@ echo 'SNAPPER_CONFIGS="root"' >"$ROOT/etc/default/snapper"
 } >>"$CHK" 2>&1
 KVER="$(basename "$(ls "$ROOT"/boot/vmlinuz-* | sort -V | tail -n 1)" | sed 's/^vmlinuz-//')"
 [ -n "$KVER" ] || die "no kernel in the rootfs"
-lsinitramfs "$ROOT/boot/initrd.img-$KVER" | grep -q 'kernel/fs/btrfs/btrfs.ko' || die "the initramfs has no btrfs module"
+[ "$(chroot "$ROOT" lsinitramfs "/boot/initrd.img-$KVER" | grep -c 'kernel/fs/btrfs/btrfs.ko')" -ge 1 ] || die "the initramfs has no btrfs module"
 res "KERNEL_VERSION=$KVER"
 
 # ---- the disk ------------------------------------------------------------------------------------------
