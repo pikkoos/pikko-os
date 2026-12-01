@@ -39,7 +39,8 @@ use webkit6::prelude::*;
 use session::{Action, GdkMonitors, MonitorEvent, MonitorSource, Sink, reconcile};
 
 const EXIT_CANNOT_LOCK: u8 = 2;
-const CSS: &str = "window.pikko-lock { background-color: #0B1520; }";
+// Square corners: a rounded window shows what is behind it at (5,5).
+const CSS: &str = "window.pikko-lock { background-color: #0B1520; border-radius: 0; box-shadow: none; }";
 
 /// One output's lock window (real, or model-only for a fake test monitor).
 struct Entry {
