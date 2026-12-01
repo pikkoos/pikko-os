@@ -909,6 +909,13 @@ name = "pikko-signin-core"
 version = "0.1.0"
 
 [[package]]
+name = "pikko-syscore"
+version = "0.1.0"
+dependencies = [
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "pikko-web-host"
 version = "0.1.0"
 dependencies = [
