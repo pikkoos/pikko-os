@@ -170,8 +170,9 @@ async fn oversized_result_is_dropped_not_truncated_mid_json() {
     let mut rx = ex.events().subscribe();
     let id = ask(&ex, json!({"big": 5000})).await;
     ex.approve(id).await.unwrap();
-    let Some(r @ Response::ApprovalSettled { how, result, .. }) = settled(&mut rx) else { panic!("no event") };
-    assert_eq!(how, Settled::Approved);
+    let r = settled(&mut rx).expect("no event");
+    let Response::ApprovalSettled { how, result, .. } = &r else { panic!("no event") };
+    assert_eq!(*how, Settled::Approved);
     assert!(result.is_none(), "dropped whole");
     // The line on the wire is still valid JSON.
     serde_json::from_str::<Value>(&serde_json::to_string(&r).unwrap()).unwrap();
