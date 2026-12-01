@@ -313,8 +313,10 @@ async fn approve_publishes_changed_with_same_change_id_as_reply() {
         other => panic!("{other:?}"),
     };
     match drain(&mut rx).as_slice() {
-        [Response::Changed { change_id: Some(c), summary }] => {
+        // The change, then how the approval ended (see approval_events.rs).
+        [Response::Changed { change_id: Some(c), summary }, Response::ApprovalSettled { id: sid, change_id: Some(sc), .. }] => {
             assert_eq!(*c, change_id);
+            assert_eq!((*sid, *sc), (id, change_id));
             assert!(summary.starts_with("Moves "), "{summary}");
             // Never a file name.
             assert!(!summary.contains("old.deb"), "{summary}");
