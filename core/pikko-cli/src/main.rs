@@ -9,7 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::{Parser, Subcommand};
 use pikko_agent::Tier;
 use pikko_agent::text::strip_control;
-use pikko_agent::ipc::{Request, Response};
+use pikko_agent::computer::consent::{GsettingsAccess, ScreenAccess};
+use pikko_agent::ipc::{Request, Response, Where};
 use pikko_agent::paths::{SocketPathError, default_socket};
 use uuid::Uuid;
 
@@ -55,6 +56,20 @@ enum Cmd {
         #[command(subcommand)]
         action: Option<UpdatesCmd>,
     },
+    /// Look at the screen and say what is there.
+    Look {
+        /// Only this window.
+        #[arg(long)]
+        window: Option<String>,
+    },
+    /// Show what is waiting for your answer.
+    Pending {
+        /// Print only the ids, one per line.
+        #[arg(long)]
+        ids: bool,
+    },
+    /// Let Pikko see and use the screen, or stop it. Without a word: show which.
+    ScreenAccess { state: Option<ScreenState> },
     /// Show or choose the model that reads your screen.
     Models {
         #[command(subcommand)]
@@ -76,6 +91,13 @@ enum UpdatesCmd {
     On,
     /// Stop automatic updates. On Ubuntu this needs: sudo pikko updates off
     Off,
+}
+
+#[derive(Clone, clap::ValueEnum)]
+enum ScreenState {
+    On,
+    Off,
+    Status,
 }
 
 #[derive(Clone, clap::ValueEnum)]
@@ -208,8 +230,77 @@ fn show(resp: Response) -> u8 {
     }
 }
 
+/// `pikko look`: the description, then where it was read. 3 when it needs an OK.
+fn show_look(resp: Response) -> u8 {
+    match resp {
+        Response::Looked { description, place } => {
+            println!("{}", strip_control(&description, true));
+            match place {
+                Some(Where::Cloud) => println!("(looked using the cloud)"),
+                Some(Where::Device) => println!("(looked on this device)"),
+                None => {}
+            }
+            0
+        }
+        Response::NeedsApproval { id, summary, details, .. } => {
+            println!("{}", strip_control(&summary, false));
+            for d in details.iter().take(8) {
+                println!("  {}", strip_control(d, false));
+            }
+            println!("Run: pikko approve {id}");
+            3
+        }
+        other => show(other),
+    }
+}
+
+/// `pikko pending`: `<id>  <summary>`, details indented below.
+fn show_pending(resp: Response, ids_only: bool) -> u8 {
+    match resp {
+        Response::Pending(items) => {
+            if items.is_empty() {
+                if !ids_only {
+                    println!("Nothing is waiting for you.");
+                }
+                return 0;
+            }
+            for q in items {
+                if ids_only {
+                    println!("{}", q.id);
+                    continue;
+                }
+                println!("{}  {}", q.id, strip_control(&q.summary, false));
+                for d in q.details.iter().take(8) {
+                    println!("  {}", strip_control(d, false));
+                }
+            }
+            0
+        }
+        other => show(other),
+    }
+}
+
+/// The screen-access switch is a setting on this computer, not the daemon's.
+fn screen_access(state: Option<ScreenState>) -> u8 {
+    let access = GsettingsAccess::system();
+    match state.unwrap_or(ScreenState::Status) {
+        ScreenState::Status => {}
+        s => {
+            if access.set(matches!(s, ScreenState::On)).is_err() {
+                eprintln!("I couldn't change that setting.");
+                return 1;
+            }
+        }
+    }
+    println!("Screen access is {}.", if access.allowed() { "on" } else { "off" });
+    0
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Cmd::ScreenAccess { state } = cli.command {
+        return ExitCode::from(screen_access(state));
+    }
     // Update settings are local files; the daemon isn't needed.
     if let Cmd::Updates { action } = &cli.command {
         let on = match action {
@@ -237,7 +328,18 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    let mut ids_only = false;
+    let mut is_look = false;
     let req = match cli.command {
+        Cmd::ScreenAccess { .. } => unreachable!("handled above"),
+        Cmd::Look { window } => {
+            is_look = true;
+            Request::Look { window }
+        }
+        Cmd::Pending { ids } => {
+            ids_only = ids;
+            Request::Pending
+        }
         Cmd::Ask { text } => Request::Ask { text: text.join(" "), stream: false },
         Cmd::Approve { id } => Request::Approve { id },
         Cmd::Decline { id } => Request::Decline { id },
@@ -257,6 +359,8 @@ fn main() -> ExitCode {
         }
     };
     match send(&socket, &req) {
+        Ok(resp) if is_look => ExitCode::from(show_look(resp)),
+        Ok(resp) if matches!(req, Request::Pending) => ExitCode::from(show_pending(resp, ids_only)),
         Ok(resp) => ExitCode::from(show(resp)),
         Err(msg) => {
             eprintln!("{}", strip_control(&msg, true));
