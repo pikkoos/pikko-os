@@ -1147,6 +1147,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-lock"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "chrono",
+ "futures-util",
+ "gio",
+ "gtk4",
+ "gtk4-session-lock",
+ "pikko-auth",
+ "pikko-bridge",
+ "pikko-login",
+ "pikko-shell-core",
+ "pikko-signin-core",
+ "pikko-web-host",
+ "rustix",
+ "secrecy",
+ "serde_json",
+ "webkit6",
+ "zbus",
+]
+
+[[package]]
 name = "pikko-login"
 version = "0.1.0"
 dependencies = [
