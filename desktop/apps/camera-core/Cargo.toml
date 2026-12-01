@@ -1,0 +1,16 @@
+[package]
+name = "pikko-camera-core"
+description = "Pikko Camera: document scan geometry and PDF assembly (GTK-free)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+imageproc = { version = "0.25", default-features = false }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
