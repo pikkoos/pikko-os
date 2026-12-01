@@ -57,6 +57,7 @@ for f in \
   /usr/lib/systemd/user/evolution-calendar-factory.service.d/pikko-skip.conf \
   /usr/lib/systemd/user/evolution-addressbook-factory.service.d/pikko-skip.conf \
   /usr/share/glib-2.0/schemas/org.pikkoos.shell.gschema.xml \
+  /usr/share/glib-2.0/schemas/org.pikkoos.privacy.gschema.xml \
   /usr/share/xdg-desktop-portal/pikko-portals.conf; do
   [ -f "$f" ] || fail "$f is missing"
 done

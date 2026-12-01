@@ -39,6 +39,8 @@ maintainer-scripts = "../packaging/debian/"
 assets = [
   ["target/release/agentd", "usr/bin/", "755"],
   ["target/release/pikko", "usr/bin/", "755"],
+  # Found by ChildLauncher::beside_this_program(): no service, no socket.
+  ["target/release/pikko-input-helper", "usr/bin/", "755"],
   ["../packaging/pikko-agentd.service", "usr/lib/systemd/user/", "644"],
   # A conffile (cargo-deb marks everything under /etc): purge removes it, and
   # `sudo pikko updates off` renaming it aside survives upgrades.

@@ -81,5 +81,6 @@ assets = [
   ["../session/data/units/skip/evolution-calendar-factory.service.d/pikko-skip.conf", "usr/lib/systemd/user/evolution-calendar-factory.service.d/", "644"],
   ["../session/data/units/skip/evolution-addressbook-factory.service.d/pikko-skip.conf", "usr/lib/systemd/user/evolution-addressbook-factory.service.d/", "644"],
   ["../session/data/schemas/org.pikkoos.shell.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
+  ["../session/data/schemas/org.pikkoos.privacy.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
   ["../session/data/portals/pikko-portals.conf", "usr/share/xdg-desktop-portal/", "644"],
 ]

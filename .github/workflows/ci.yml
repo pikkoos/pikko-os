@@ -24,6 +24,8 @@ jobs:
         with:
           workspaces: core
       - run: cargo test --workspace --locked
+      # The helper's own tests, with the test seams its integration tests use.
+      - run: cargo test -p pikko-input-helper --features test-hooks --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test-macos:
@@ -42,6 +44,36 @@ jobs:
           workspaces: core
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  # The pikko .deb (agentd, pikko and pikko-input-helper) for each
+  # architecture, installed and checked in a clean Ubuntu 26.04.
+  core-package:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f core/docker/package.Dockerfile -t pikko-pkg .
+      - run: docker run --rm pikko-pkg
+
+  # No tool attribution in commit messages or tracked files.
+  no-attribution:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sh core/docker/no-attribution-test.sh
+      - run: core/docker/no-attribution.sh "origin/${{ github.base_ref }}..HEAD"
 
   packaging-scripts:
     if: github.event_name != 'schedule'
