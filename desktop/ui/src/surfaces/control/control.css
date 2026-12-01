@@ -1,5 +1,7 @@
 /* The control centre (board: Control). The surface covers its screen's free
-   area; the panel sits at the top right, 360 px wide, over windows, so it is
+   area (900 - 32 - 96 = 772 px tall on the dock's screen at 1440x900; the
+   panel fits in it without scrolling); the panel sits at the top right,
+   360 px wide, over windows, so it is
    a solid ink tint (no blur). Everything else is a transparent click
    catcher. Type: Inter for the interface, Sora for nothing here (no
    headings above 14 px), IBM Plex Mono for numbers. */
@@ -32,7 +34,7 @@ body {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   padding: 16px;
   border-radius: 24px;
   border: 1px solid var(--line);
@@ -57,7 +59,7 @@ body {
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.08);
   color: var(--mist);
-  min-height: 84px;
+  min-height: 72px;
   display: flex;
 }
 .tile[data-on="true"] {
