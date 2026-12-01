@@ -48,8 +48,10 @@ RUN install -d -o ubuntu -g ubuntu -m 0755 /etc/pikko-test \
       'account required pam_permit.so' > /etc/pam.d/pikko-test
 RUN printf '%s\n' \
       '#!/usr/bin/python3 -I' \
-      'import hmac, sys' \
+      'import hmac, os, sys, time' \
       'typed = sys.stdin.buffer.read()' \
+      'if os.path.exists("/etc/pikko-test/slow"):' \
+      '    time.sleep(3)' \
       'if typed.endswith(b"\0"):' \
       '    typed = typed[:-1]' \
       'try:' \

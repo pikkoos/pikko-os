@@ -24,3 +24,11 @@ pub fn power_denied_words(a: GreeterPower, others: &[String]) -> String {
         others.join(", ")
     )
 }
+
+/// The lock screen's plain words (the lock page mirrors them).
+pub const LOCK_WRONG: &str = "That password didn't work. Try again.";
+pub const LOCK_TOO_MANY_TRIES: &str = "Too many tries. Wait a few minutes and try again.";
+pub const LOCK_NEEDS_NEW_PASSWORD: &str =
+    "Your password has expired. Ask an administrator to reset it.";
+pub const LOCK_UNAVAILABLE: &str = "Pikko can't check passwords right now.";
+pub const LOCK_CAPS: &str = "Caps Lock is on.";

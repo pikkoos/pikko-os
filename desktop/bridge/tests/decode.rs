@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
     AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
-    IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NativeSlot, NetworkKind,
+    IndicatorKind, IndicatorView, LockAuthState, MAX_MESSAGE_BYTES, Namespace, NativeSlot, NetworkKind,
     PowerAction, Rect, Reply, ShellTarget, Surface, TextScale, WifiView, WindowAction, allowed,
     decode,
 };
@@ -518,6 +518,11 @@ fn every_call_decodes_and_names_its_namespace() {
             Namespace::Surface,
         ),
         (
+            serde_json::json!({"call":"lock_focus_password"}),
+            Call::LockFocusPassword,
+            Namespace::Lock,
+        ),
+        (
             serde_json::json!({"call":"agent_ask","args":{"text":"hi"}}),
             Call::AgentAsk { text: "hi".into() },
             Namespace::Agent,
@@ -594,7 +599,12 @@ fn every_call_decodes_and_names_its_namespace() {
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
-        let env = decode(Surface::CommandBar, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        let from = if ns == Namespace::Lock {
+            Surface::Lock
+        } else {
+            Surface::CommandBar
+        };
+        let env = decode(from, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
         assert_eq!(env.body, call);
         assert_eq!(env.body.namespace(), ns);
         // What the host would send back to a mock bridge round-trips exactly.
@@ -733,7 +743,7 @@ fn no_call_takes_a_path_or_command() {
     // Each variant is one arm of Call's union.
     let call_inline = &types[0].1;
     let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 19, "{call_inline}");
+    assert_eq!(variants.len(), 20, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -1230,4 +1240,55 @@ fn native_slots_are_a_closed_list_and_signin_surfaces_are_fenced() {
             assert_eq!(allowed(s, ns), s == own, "{s:?} / {ns:?}");
         }
     }
+}
+
+/// The lock screen's events: what the password check came to (never why a
+/// password was wrong, never the text) and Caps Lock. Only the lock page's
+/// own call asks the host to focus the field.
+#[test]
+fn lock_events_and_call_have_the_documented_shape() {
+    for (state, want) in [
+        (LockAuthState::Idle, serde_json::json!({"kind":"idle"})),
+        (LockAuthState::Checking, serde_json::json!({"kind":"checking"})),
+        (
+            LockAuthState::Wrong { attempts: 2 },
+            serde_json::json!({"kind":"wrong","attempts":2}),
+        ),
+        (
+            LockAuthState::TooManyTries,
+            serde_json::json!({"kind":"too_many_tries"}),
+        ),
+        (
+            LockAuthState::NeedsNewPassword,
+            serde_json::json!({"kind":"needs_new_password"}),
+        ),
+        (
+            LockAuthState::Unavailable,
+            serde_json::json!({"kind":"unavailable"}),
+        ),
+    ] {
+        assert_eq!(
+            serde_json::to_value(Event::LockAuth { state }).unwrap(),
+            serde_json::json!({"event":"lock_auth","data":{"state":want}})
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(Event::LockCaps { on: true }).unwrap(),
+        serde_json::json!({"event":"lock_caps","data":{"on":true}})
+    );
+    let focus = serde_json::json!({"id":1,"body":{"call":"lock_focus_password"}}).to_string();
+    assert_eq!(decode(Surface::Lock, &focus).unwrap().body, Call::LockFocusPassword);
+    for s in ALL_SURFACES {
+        if s != Surface::Lock {
+            assert_eq!(
+                decode(s, &focus),
+                Err(BridgeError::NotAllowed(Namespace::Lock)),
+                "{s:?}"
+            );
+        }
+    }
+    // It takes no arguments.
+    let extra = serde_json::json!({"id":1,"body":{"call":"lock_focus_password","args":{"text":"x"}}})
+        .to_string();
+    assert_eq!(decode(Surface::Lock, &extra), Err(BridgeError::Malformed));
 }

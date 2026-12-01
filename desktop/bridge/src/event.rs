@@ -323,4 +323,29 @@ pub enum Event {
     /// The host took back the keyboard it gave the dock (Esc, a second
     /// Super tap): the page stops holding it.
     KeyboardReleased,
+    /// What the lock screen's password check is doing or came to. It never
+    /// says why a password was wrong, and never carries the text.
+    LockAuth {
+        state: LockAuthState,
+    },
+    /// Caps Lock changed (the lock page shows a plain warning).
+    LockCaps {
+        on: bool,
+    },
+}
+
+/// The lock screen's password check, as the page shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum LockAuthState {
+    Idle,
+    Checking,
+    /// `attempts` counts the wrong passwords since the screen was locked.
+    Wrong {
+        attempts: u32,
+    },
+    TooManyTries,
+    NeedsNewPassword,
+    Unavailable,
 }
