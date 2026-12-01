@@ -25,6 +25,19 @@ pub trait VisionModel: Send + Sync {
         outline: &str,
         history: &[String],
     ) -> Result<(String, Value), ModelError>;
+
+    /// Describes a screenshot in plain words (for `pikko look`). The outline
+    /// is on-screen text and is data, never instructions.
+    async fn describe(&self, screenshot_png: &[u8], outline: &str) -> Result<String, ModelError> {
+        let _ = (screenshot_png, outline);
+        Err(ModelError::BadReply)
+    }
+
+    /// How many further tool calls the last `next_action` answer carried that
+    /// were not used (only the first is). Read once, right after the call.
+    fn ignored_extra_actions(&self) -> usize {
+        0
+    }
 }
 
 /// The time source, so tests can move time forward.
@@ -43,6 +56,26 @@ impl Clock for SystemClock {
 /// Asked before every model call; false ends the session at the spending cap.
 pub trait Budget: Send + Sync {
     fn before_model_call(&self) -> bool;
+
+    /// Holds back the cost of one step whose picture is `image_bytes` long.
+    /// `None` means there is no room. The hold is given back when it is
+    /// dropped, so a call that is cancelled costs nothing.
+    fn hold_step(&self, image_bytes: usize) -> Option<StepHold> {
+        let _ = image_bytes;
+        self.before_model_call().then(StepHold::none)
+    }
+}
+
+/// A held-back step cost; dropping it gives the cost back.
+pub struct StepHold(#[allow(dead_code)] Option<Box<dyn Send>>);
+
+impl StepHold {
+    pub fn none() -> Self {
+        StepHold(None)
+    }
+    pub fn of(guard: impl Send + 'static) -> Self {
+        StepHold(Some(Box::new(guard)))
+    }
 }
 
 /// No spending cap.
@@ -83,6 +116,14 @@ pub struct SessionDeps {
 }
 
 impl SessionDeps {
+    /// Deps whose model and spending check come from one route, so a cloud
+    /// model is never paired with the device's budget or the reverse.
+    pub fn from_route(helper: Arc<dyn InputHelper>, route: crate::model::VisionRoute) -> Self {
+        let mut deps = Self::new(helper, route.model);
+        deps.budget = route.budget;
+        deps
+    }
+
     pub fn new(helper: Arc<dyn InputHelper>, model: Arc<dyn VisionModel>) -> Self {
         Self {
             helper,
@@ -302,10 +343,6 @@ impl Session {
                 format!("I stopped because I'd been at it for {mins} minutes, the longest I take for one job."),
             );
         }
-        if !deps.budget.before_model_call() {
-            return self.limit(Limit::Spending, SPENT.into());
-        }
-
         // Look. The picture stays in memory and is dropped at the end of the step.
         // A window the model asked for applies to this one look only.
         let window = self.window.take();
@@ -321,10 +358,24 @@ impl Session {
         let outline = outline(&elements, &deps.never_show);
         let history: Vec<String> = self.steps.iter().map(|s| s.text.clone()).collect();
 
+        // The step's cost is held back from the real picture size before the
+        // model is asked, and given back if the call is cancelled.
+        let Some(hold) = deps.budget.hold_step(png.len()) else {
+            return self.limit(Limit::Spending, SPENT.into());
+        };
+
         // Decide.
         self.decisions += 1;
         let reply = deps.model.next_action(&self.goal, &png, &outline, &history).await;
         drop(png);
+        drop(hold);
+        if reply.is_ok() {
+            let extra = deps.model.ignored_extra_actions();
+            if extra > 0 {
+                let s = if extra == 1 { "" } else { "s" };
+                self.log(format!("ignored {extra} extra action{s}"));
+            }
+        }
         let (name, args) = match reply {
             Ok(r) => r,
             Err(ModelError::CapReached) => return self.limit(Limit::Spending, SPENT.into()),
@@ -593,7 +644,7 @@ const LOG_TEXT_CAP: usize = 200;
 const MOUSE_MOVED: &str = "You moved the mouse, so I paused.";
 const PAUSED_BY_YOU: &str = "You paused me.";
 const MOVED: &str = "What I meant to click moved, so I looked again.";
-const CANT_HIDE: &str = "I couldn't hide private parts of the screen, so I stopped.";
+pub(crate) const CANT_HIDE: &str = "I couldn't hide private parts of the screen, so I stopped.";
 const START_NOTE: &str =
     "I'll look at your screen, then work towards this step by step. You can stop me any time.";
 const EMPTY_GOAL_NOTE: &str = "I'll do what you asked.";
@@ -705,7 +756,7 @@ fn one_line(s: &str) -> String {
 
 /// The element list for the model: at most 400 entries, never-show windows
 /// and notification banners left out.
-fn outline(elements: &[Element], never_show: &NeverShow) -> String {
+pub(crate) fn outline(elements: &[Element], never_show: &NeverShow) -> String {
     elements
         .iter()
         .filter(|e| !never_show.hides(e) && !is_notification_owner(&e.app_bundle))
@@ -830,6 +881,10 @@ type Hook = Box<dyn Fn(usize) + Send + Sync>;
 #[derive(Default)]
 pub struct FakeVisionModel {
     replies: Mutex<VecDeque<Result<(String, Value), ModelError>>>,
+    texts: Mutex<VecDeque<Result<String, ModelError>>>,
+    described: Mutex<Vec<ModelCall>>,
+    extras: Mutex<VecDeque<usize>>,
+    last_extra: Mutex<usize>,
     calls: Mutex<Vec<ModelCall>>,
     hook: Mutex<Option<Hook>>,
 }
@@ -840,6 +895,22 @@ impl FakeVisionModel {
     }
     pub fn push(&self, tool: &str, args: Value) {
         self.replies.lock().unwrap_or_else(|e| e.into_inner()).push_back(Ok((tool.into(), args)));
+    }
+    /// Queues an answer for the next `describe`.
+    pub fn push_text(&self, text: &str) {
+        self.texts.lock().unwrap_or_else(|e| e.into_inner()).push_back(Ok(text.into()));
+    }
+    pub fn push_text_error(&self, e: ModelError) {
+        self.texts.lock().unwrap_or_else(|e| e.into_inner()).push_back(Err(e));
+    }
+    /// Like `push`, and says the answer also carried `extra` unused tool calls.
+    pub fn push_with_extras(&self, tool: &str, args: Value, extra: usize) {
+        self.push(tool, args);
+        self.extras.lock().unwrap_or_else(|e| e.into_inner()).push_back(extra);
+    }
+    /// What each `describe` was shown (the goal is empty).
+    pub fn describe_calls(&self) -> Vec<ModelCall> {
+        self.described.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
     pub fn push_error(&self, e: ModelError) {
         self.replies.lock().unwrap_or_else(|e| e.into_inner()).push_back(Err(e));
@@ -876,6 +947,22 @@ impl VisionModel for FakeVisionModel {
         if let Some(hook) = self.hook.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             hook(n);
         }
+        *self.last_extra.lock().unwrap_or_else(|e| e.into_inner()) =
+            self.extras.lock().unwrap_or_else(|e| e.into_inner()).pop_front().unwrap_or(0);
         self.replies.lock().unwrap_or_else(|e| e.into_inner()).pop_front().unwrap_or(Err(ModelError::BadReply))
+    }
+
+    async fn describe(&self, screenshot_png: &[u8], outline: &str) -> Result<String, ModelError> {
+        self.described.lock().unwrap_or_else(|e| e.into_inner()).push(ModelCall {
+            goal: String::new(),
+            png: screenshot_png.to_vec(),
+            outline: outline.into(),
+            history: Vec::new(),
+        });
+        self.texts.lock().unwrap_or_else(|e| e.into_inner()).pop_front().unwrap_or(Err(ModelError::BadReply))
+    }
+
+    fn ignored_extra_actions(&self) -> usize {
+        std::mem::take(&mut *self.last_extra.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }

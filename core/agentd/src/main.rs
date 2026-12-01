@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use clap::Parser;
+use pikko_agent::computer::consent::GsettingsAccess;
+use pikko_agent::computer::service::{ChooserVision, ComputerService, DEFAULT_IDLE_CLOSE, RemoteHelperFactory};
+use pikko_agent::computer::{ChildLauncher, SystemClock};
 use pikko_agent::ipc::{Request, Response, wipe};
 use pikko_agent::lock::{FileLock, LockWatch};
 use pikko_agent::paths::{SocketPathError, default_socket};
@@ -89,6 +92,29 @@ fn system_lock() -> Arc<dyn LockWatch> {
     }
 }
 
+/// Screen looking for this service. The switch is always read through
+/// `gsettings`, in the rig too (R9). The helper is `pikko-input-helper` beside
+/// agentd, started with the trusted display from `trusted.env` (R8).
+fn with_computer(service: Service) -> std::io::Result<Service> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    #[allow(unused_mut)]
+    let mut idle = DEFAULT_IDLE_CLOSE;
+    #[cfg(feature = "test-hooks")]
+    if let Some(ms) = std::env::var("PIKKO_CC_IDLE_CLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+        idle = Duration::from_millis(ms);
+    }
+    let computer = ComputerService::new(
+        Arc::new(GsettingsAccess::system()),
+        service.lock.clone(),
+        service.events.clone(),
+        Arc::new(ChooserVision(service.chooser.vision_handle())),
+        Arc::new(RemoteHelperFactory::new(ChildLauncher::beside_this_program()?, runtime)),
+        Arc::new(SystemClock),
+        idle,
+    );
+    Ok(service.with_computer(computer))
+}
+
 /// The service, and the staging folder to tidy (if any).
 fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option<PathBuf>)> {
     let cap: f64 = env_or("PIKKO_MONTHLY_CAP_USD", "5").parse().unwrap_or(5.0);
@@ -134,7 +160,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         executor.load_history(load_file_snapshots(&staging_for_history));
         // The pretend lock screen: locked while this file exists.
         let lock = Arc::new(FileLock::new(base.join("fake-locked")));
-        return Ok((Service::new(executor, chooser, lock), None));
+        return Ok((with_computer(Service::new(executor, chooser, lock))?, None));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -168,7 +194,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         device_only_path: Some(device_only_path),
         ..Service::new(executor, chooser, system_lock())
     };
-    Ok((service, Some(staging)))
+    Ok((with_computer(service)?, Some(staging)))
 }
 
 async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, stream: UnixStream) {

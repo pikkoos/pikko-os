@@ -194,7 +194,7 @@ fn where_is_spelled_where_on_the_wire() {
 
 #[test]
 fn status_round_trips() {
-    assert_eq!(PROTOCOL_VERSION, 2);
+    assert_eq!(PROTOCOL_VERSION, 3);
     let s = Response::Status(StatusInfo {
         protocol: PROTOCOL_VERSION,
         version: "0.4.0".into(),

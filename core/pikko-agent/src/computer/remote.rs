@@ -35,12 +35,14 @@ pub trait Launch: Send + Sync {
 pub struct ChildLauncher {
     program: PathBuf,
     args: Vec<String>,
+    env: Vec<(String, String)>,
+    remove_env: Vec<String>,
 }
 
 impl ChildLauncher {
     /// `program --fd 3`.
     pub fn new(program: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), args: vec!["--fd".into(), "3".into()] }
+        Self { program: program.into(), args: vec!["--fd".into(), "3".into()], env: Vec::new(), remove_env: Vec::new() }
     }
 
     /// `pikko-input-helper` in the same folder as the running program (agentd).
@@ -56,6 +58,12 @@ impl ChildLauncher {
         S: Into<String>,
     {
         Self { args: args.into_iter().map(Into::into).collect(), ..self }
+    }
+
+    /// Sets `vars` on the child only (this program's own environment is not
+    /// touched) and removes the names in `remove` from the child's.
+    pub fn with_env(self, vars: Vec<(String, String)>, remove: Vec<String>) -> Self {
+        Self { env: vars, remove_env: remove, ..self }
     }
 
     pub fn program(&self) -> &Path {
@@ -83,6 +91,12 @@ impl Launch for ChildLauncher {
         let fd = theirs.as_raw_fd();
         let mut cmd = std::process::Command::new(&self.program);
         cmd.args(&self.args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+        for name in &self.remove_env {
+            cmd.env_remove(name);
+        }
+        for (name, value) in &self.env {
+            cmd.env(name, value);
+        }
         // SAFETY: the closure runs in the child between fork and exec and only
         // calls dup2 and fcntl, which are async-signal-safe. It puts the
         // child's end at fd 3 without close-on-exec, so the program keeps it.
@@ -101,6 +115,34 @@ impl Launch for ChildLauncher {
         drop(theirs);
         Ok((ours, Some(child)))
     }
+}
+
+/// Where the desktop writes the display only the helper may use (R8).
+const TRUSTED_ENV: &str = "pikko/trusted.env";
+
+/// The trusted display named in `<runtime_dir>/pikko/trusted.env`. The file is
+/// read each time a helper starts, never cached.
+fn trusted_display(runtime_dir: &Path) -> std::io::Result<String> {
+    let text = std::fs::read_to_string(runtime_dir.join(TRUSTED_ENV))?;
+    let value = text
+        .lines()
+        .find_map(|l| l.strip_prefix("WAYLAND_DISPLAY="))
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && !v.chars().any(char::is_control))
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "no WAYLAND_DISPLAY in trusted.env"))?;
+    Ok(value.to_string())
+}
+
+/// `base` with the trusted display from the file as its `WAYLAND_DISPLAY`, for
+/// the child only. Nothing else is removed or added.
+pub fn trusted_launcher(base: ChildLauncher, runtime_dir: &Path) -> std::io::Result<ChildLauncher> {
+    let display = trusted_display(runtime_dir)?;
+    Ok(base.with_env(vec![("WAYLAND_DISPLAY".into(), display)], Vec::new()))
+}
+
+/// The helper next to agentd, given the trusted display (R8).
+pub fn helper_launcher(runtime_dir: &Path) -> std::io::Result<ChildLauncher> {
+    trusted_launcher(ChildLauncher::beside_this_program()?, runtime_dir)
 }
 
 struct Conn {

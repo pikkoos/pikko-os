@@ -175,6 +175,27 @@ fn show(resp: Response) -> u8 {
             eprintln!("{}", block(&message));
             1
         }
+        Response::Looked { description, .. } => {
+            println!("{}", block(&description));
+            0
+        }
+        Response::Pending(items) => {
+            if items.is_empty() {
+                println!("Nothing is waiting for an answer.");
+            }
+            for q in items {
+                println!("{}", line(&q.summary));
+                for d in q.details.iter().take(8) {
+                    println!("  {}", line(d));
+                }
+                println!("To go ahead, run: pikko approve {}", q.id);
+            }
+            0
+        }
+        Response::Session(v) => {
+            println!("{}", block(&v.text));
+            0
+        }
         // Replies this command never asks for.
         Response::Working { .. }
         | Response::Status(_)

@@ -123,7 +123,7 @@ async fn status_reports_protocol_2_and_no_key() {
             cloud_in_use: false,
         }
     );
-    assert_eq!(s.protocol, 2);
+    assert_eq!(s.protocol, 3);
     // The same answer over the protocol.
     assert_eq!(svc.handle(Request::Status).await, Response::Status(s));
 }
