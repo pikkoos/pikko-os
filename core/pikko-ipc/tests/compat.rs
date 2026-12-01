@@ -305,3 +305,30 @@ fn done_without_result_is_byte_identical_to_v030() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn old_clients_never_see_approval_settled_unless_subscribed() {
+    // Only `Subscribe` connections are sent events, and no pre-existing reply
+    // gains a field because of this one: replies to Approve and Decline are
+    // the same bytes as in 0.3.0.
+    let id = Uuid::new_v4();
+    let done = Response::Done { message: "m".into(), place: None, change_id: None, result: None };
+    assert_eq!(json(&done), json(&v030::Response::Done { message: "m".into() }));
+    // The new event is its own variant with its own tag; a 0.3.0 reader that
+    // met one would fail to parse it rather than misread another reply.
+    let ev = Response::ApprovalSettled {
+        id,
+        how: Settled::Declined,
+        message: "m".into(),
+        result: None,
+        change_id: None,
+    };
+    let line = json(&ev);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&line).unwrap(),
+        serde_json::json!({"type":"approval_settled","data":{"id":id,"how":"declined","message":"m"}})
+    );
+    assert!(serde_json::from_str::<v030::Response>(&line).is_err());
+    let back: Response = serde_json::from_str(&line).unwrap();
+    assert_eq!(back, ev);
+}

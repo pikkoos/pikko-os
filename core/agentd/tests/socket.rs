@@ -242,6 +242,41 @@ fn subscriber_gets_status_first() {
     assert!(!text.contains("setup.deb") && !text.contains("fake-home"), "no file names: {text}");
 }
 
+#[test]
+fn subscriber_on_one_connection_sees_settled_for_an_approval_made_on_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn(&socket));
+    wait_for(&socket);
+    // The app opens its subscription before it asks.
+    let mut app = Conn::open(&socket);
+    app.send(r#"{"type":"subscribe"}"#);
+    assert_eq!(app.line()["type"], "status");
+    let mut asker = Conn::open(&socket);
+    asker.send(r#"{"type":"ask","text":"free up space"}"#);
+    let id = asker.line()["data"]["id"].as_str().expect("needs approval").to_string();
+    // The shell answers on its own connection.
+    let mut shell = Conn::open(&socket);
+    shell.send(&format!(r#"{{"type":"approve","id":"{id}"}}"#));
+    let done = shell.line();
+    assert_eq!(done["type"], "done");
+    let mut seen = Vec::new();
+    let settled = loop {
+        let l = app.line();
+        if l["type"] == "approval_settled" {
+            break l;
+        }
+        seen.push(l["type"].as_str().unwrap_or("").to_string());
+        assert!(seen.len() < 5, "no settled event: {seen:?}");
+    };
+    assert_eq!(settled["data"]["id"], id.as_str());
+    assert_eq!(settled["data"]["how"], "approved");
+    assert_eq!(settled["data"]["change_id"], done["data"]["change_id"]);
+    // The connection that asked, and never subscribed, got only its own replies.
+    asker.send(r#"{"type":"history"}"#);
+    assert_eq!(asker.line()["type"], "history");
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn subscriber_sees_cloud_use_from_another_client() {
