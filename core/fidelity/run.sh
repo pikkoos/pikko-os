@@ -69,7 +69,7 @@ while read -r id kind; do
       if want O2 "$CHECKS"; then
         mkdir -p "$d/pdf"
         r=1
-        if soffice -env:UserInstallation="file://$d/profile" --headless --convert-to pdf --outdir "$d/pdf" "$out" >"$d/o2.log" 2>&1 && [ -s "$d/pdf/out.pdf" ] && pdfinfo "$d/pdf/out.pdf" >"$d/o2.info" 2>>"$d/o2.log"; then
+        if extract shape "$out" >"$d/o2.log" 2>&1 && soffice -env:UserInstallation="file://$d/profile" --headless --convert-to pdf --outdir "$d/pdf" "$out" >"$d/o2.log" 2>&1 && [ -s "$d/pdf/out.pdf" ] && pdfinfo "$d/pdf/out.pdf" >"$d/o2.info" 2>>"$d/o2.log"; then
           extract pdfinfo "$d/o2.info" "$MANIFEST" "$id" office >"$d/o2.log" 2>&1; r=$?
         fi
         report $r "$id" $fmt O2 "$d/o2.log"

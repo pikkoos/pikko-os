@@ -3,6 +3,7 @@
 
   extract.py ooxml <file>                      counts and text of a docx, xlsx or pptx, as JSON
   extract.py source <file>                     the same for a .pikkodoc/.pikkosheet/.pikkoslides
+  extract.py shape <file>                      the file is a zip with a docx, xlsx or pptx main part
   extract.py compare <manifest> <id> <file>    O3: counts equal expect and the text hash matches
   extract.py fonts <file>                      O4: every font named is on the allowed list
   extract.py probes <manifest> <id> <txt>      P3: every probe is in the pdftotext output
@@ -224,7 +225,23 @@ def compare(manifest, sid, path):
     return 1 if bad else 0
 
 
+def shape(path):
+    """The main part of a docx, xlsx or pptx, or None when the file is not one."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = z.namelist()
+    except (zipfile.BadZipFile, OSError):
+        return None
+    for main in ("word/document.xml", "xl/workbook.xml", "ppt/presentation.xml"):
+        if main in names and "[Content_Types].xml" in names:
+            return main
+    return None
+
+
 def fonts(path):
+    if shape(path) is None:
+        print("  not a docx, xlsx or pptx")
+        return 1
     found = set()
     with zipfile.ZipFile(path) as z:
         for n in z.namelist():
@@ -328,6 +345,11 @@ def main(a):
     if cmd in ("ooxml", "source") and len(a) == 2:
         out = (ooxml if cmd == "ooxml" else source)(a[1])
         print(json.dumps(out, ensure_ascii=False, indent=1))
+        return 0
+    if cmd == "shape" and len(a) == 2:
+        if shape(a[1]) is None:
+            print("  not a docx, xlsx or pptx")
+            return 1
         return 0
     if cmd == "compare" and len(a) == 4:
         return compare(a[1], a[2], a[3])
