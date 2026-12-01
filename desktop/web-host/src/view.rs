@@ -5,7 +5,9 @@ use std::rc::Rc;
 
 use futures_util::future::LocalBoxFuture;
 use gtk4::{gdk, gio, glib};
-use pikko_bridge::{BridgeError, Envelope, Event, MAX_MESSAGE_BYTES, Reply, Surface, decode};
+use pikko_bridge::{
+    BridgeError, Envelope, Event, MAX_MESSAGE_BYTES, Reply, Surface, TextScale, decode,
+};
 use serde_json::Value;
 use webkit6::prelude::*;
 use webkit6::{
@@ -102,6 +104,7 @@ impl ShellViews {
             glib::g_warning!("pikko-web-host", "{refused}");
             return Err(refused);
         }
+        ensure_font_dpi();
         let mut pressure = MemoryPressureSettings::new();
         pressure.set_memory_limit(MEMORY_LIMIT_MB);
         let context = WebContext::builder()
@@ -151,34 +154,43 @@ impl ShellViews {
                 .network_session(&self.session),
         };
         let view = builder.build();
-        keep_unzoomed(&view);
         apply_rules(&view, surface_prefix(surface));
         self.live.push(view.downgrade());
         view
     }
 }
 
-/// Pikko never zooms its surfaces. In the rig WebKit has given a view
-/// opened after the first one a zoom level that isn't a number (NaN), which
-/// lays its page out at an impossible size and draws nothing of it (seen
-/// with the control centre next to a menu bar, Task 18). So every view
-/// starts at 1, and a zoom level that isn't a positive number is put back
-/// to 1 whenever it changes and once each page has loaded.
-fn keep_unzoomed(view: &WebView) {
-    fn fix(v: &WebView) {
-        let z = v.zoom_level();
-        if !(z.is_finite() && z > 0.0) {
-            eprintln!("pikko-web-host: a view's zoom level was {z}; set back to 1");
-            v.set_zoom_level(1.0);
-        }
+/// GTK's font DPI as WebKit needs it. WebKitGTK scales each page's zoom
+/// by the desktop text scale it reads from GTK's `gtk-xft-dpi`. While that
+/// is unset (-1: nothing in the session gave it, as in the rig), every view
+/// after the first came up with a zoom level of NaN, so its page laid out
+/// at an impossible size and none of it was drawn (Task 18: the control
+/// centre next to a menu bar; the dock next to one too). Unset, it is set
+/// here, before any view, from GNOME's `text-scaling-factor` (the same
+/// 0.5–3.0 range as [`TextScale`], 1 when it can't be read) at 96 dpi. A
+/// value the session gave is left alone.
+fn ensure_font_dpi() {
+    let Some(gtk) = gtk4::Settings::default() else {
+        return;
+    };
+    if gtk.gtk_xft_dpi() > 0 {
+        return;
     }
-    view.set_zoom_level(1.0);
-    view.connect_zoom_level_notify(fix);
-    view.connect_load_changed(|v, event| {
-        if event == webkit6::LoadEvent::Committed || event == webkit6::LoadEvent::Finished {
-            fix(v);
-        }
-    });
+    let scale = TextScale::new(gnome_text_scaling_factor().unwrap_or(1.0)).get();
+    let dpi = (96.0 * 1024.0 * f64::from(scale)).round() as i32;
+    eprintln!("pikko-web-host: GTK had no font DPI; using {dpi} (text scale {scale})");
+    gtk.set_gtk_xft_dpi(dpi);
+}
+
+/// GNOME's `text-scaling-factor`, when its schema is installed.
+fn gnome_text_scaling_factor() -> Option<f64> {
+    const SCHEMA: &str = "org.gnome.desktop.interface";
+    const KEY: &str = "text-scaling-factor";
+    let source = gio::SettingsSchemaSource::default()?;
+    let schema = source.lookup(SCHEMA, true)?;
+    schema
+        .has_key(KEY)
+        .then(|| gio::Settings::new(SCHEMA).double(KEY))
 }
 
 /// The settings every view gets.
