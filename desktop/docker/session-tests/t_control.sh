@@ -96,8 +96,14 @@ expect_panel "[(True, True)]" 20 "Super+C opens the control centre"
 # The page has its state: the list of outputs came from pw-dump.
 rig_wait 'grep -q get-volume "$RIG_OUT/wpctl.calls"' 10 ||
   rig_assert_eq "$(cat "$RIG_OUT/wpctl.calls")" "get-volume" "the panel reads the volume when it opens"
-sleep 1
-rig_shot control-open
+# It draws: the Wi-Fi tile (the panel's top left, 16 px in from the
+# screen's top right under the 32 px menu bar) is no longer the bare black
+# of a rig screen. Software WebKit paints slowly here (t_skeleton allows
+# 30 s too).
+PANEL_OUTPUT="$(shell_json '[x["output"] for x in s["surfaces"] if x["kind"] == "control_centre"][0]')"
+panel_drawn() { rig_shot_output control-open "$PANEL_OUTPUT" && [ "$(rig_pixel control-open 1100 100)" != "#000000" ]; }
+rig_wait panel_drawn 30 ||
+  rig_assert_eq "$(rig_pixel control-open 1100 100)" "not black" "the control centre draws on $PANEL_OUTPUT"
 rig_log "control centre screenshot: $RIG_OUT/control-open.png"
 rig_key super+c
 expect_panel "[(False, True)]" 10 "Super+C again closes it (hidden, view kept)"
@@ -133,14 +139,18 @@ if ! rig_wait '[ "$(gamma)" = "[('"'"'HEADLESS-1'"'"', True), ('"'"'HEADLESS-2'"
   rig_assert_eq "$(gamma)" "[('HEADLESS-1', True), ('HEADLESS-2', True)]" "a gamma control bound on every output"
 fi
 rig_log "gamma on the rig's outputs: $(shell_json 's["gamma"]')"
-rig_assert_eq "$(gsettings get org.pikkoos.shell night-light)" true "Night light is saved"
+setting_is() { [ "$(gsettings get org.pikkoos.shell "$1")" = "$2" ]; }
+rig_wait 'setting_is night-light true' 5 ||
+  rig_assert_eq "$(gsettings get org.pikkoos.shell night-light)" true "Night light is saved"
 reply="$(call control_centre '{"call":"display_night_light","args":{"on":false}}')"
 rig_wait '[ "$(shell_json "len(s[\"gamma\"])")" = 0 ]' 10 ||
   rig_assert_eq "$(gamma)" "[]" "Night light off releases every gamma control"
-rig_assert_eq "$(gsettings get org.pikkoos.shell night-light)" false "Night light off is saved"
+rig_wait 'setting_is night-light false' 5 ||
+  rig_assert_eq "$(gsettings get org.pikkoos.shell night-light)" false "Night light off is saved"
 # Focus is a setting (banners read it).
 reply="$(call control_centre '{"call":"focus_set","args":{"on":true}}')"
-rig_assert_eq "$(gsettings get org.pikkoos.shell focus)" true "Focus on is saved"
+rig_wait 'setting_is focus true' 5 ||
+  rig_assert_eq "$(gsettings get org.pikkoos.shell focus)" true "Focus on is saved"
 
 # Bluetooth off: BlueZ's adapter.
 reply="$(call control_centre '{"call":"bt_set_powered","args":{"on":false}}')"
@@ -193,11 +203,14 @@ sleep 65
 expect_panel "[(False, False)]" 5 "65 s after closing, has_view=false"
 rig_key super+c
 expect_panel "[(True, True)]" 20 "Super+C opens it again with a new view"
-# The menu bar's button closes it and opens it on its own screen.
+# The menu bar's button closes it and opens it on its own screen (CallAs
+# speaks for the first menu bar listed).
+MB_OUTPUT="$(shell_json '[x["output"] for x in s["surfaces"] if x["kind"] == "menu_bar"][0]')"
 reply="$(call menu_bar '{"call":"shell_open","args":{"target":"control_centre"}}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the menu bar's button"
 expect_panel "[(False, True)]" 10 "the button closes the open panel"
 reply="$(call menu_bar '{"call":"shell_open","args":{"target":"control_centre"}}')"
-rig_wait '[ "$(shell_json "[x[\"output\"] for x in s[\"surfaces\"] if x[\"kind\"] == \"control_centre\" and x[\"visible\"]]")" = "['"'"'HEADLESS-1'"'"']" ]' 20 ||
-  rig_assert_eq "$(panels)" "visible on HEADLESS-1" "the button opens it on its menu bar's screen"
+panel_on() { shell_json '[x["output"] for x in s["surfaces"] if x["kind"] == "control_centre" and x["visible"]]'; }
+rig_wait '[ "$(panel_on)" = "['"'"'$MB_OUTPUT'"'"']" ]' 20 ||
+  rig_assert_eq "$(panel_on)" "['$MB_OUTPUT']" "the button opens it on its menu bar's screen"
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"
