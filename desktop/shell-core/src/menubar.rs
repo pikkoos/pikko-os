@@ -51,7 +51,7 @@ pub(crate) fn cut_graphemes(s: &str, max: usize) -> String {
 /// Invisible or reflowing: the line and paragraph separators (U+2028,
 /// U+2029), the directional marks LRM, RLM and ALM (U+200E, U+200F,
 /// U+061C) and the interlinear annotation marks (U+FFF9–U+FFFB).
-fn is_invisible(c: char) -> bool {
+pub(crate) fn is_invisible(c: char) -> bool {
     matches!(
         c,
         '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{fff9}'..='\u{fffb}'
@@ -59,7 +59,7 @@ fn is_invisible(c: char) -> bool {
 }
 
 /// U+202A–U+202E (embeddings, overrides, pop) and U+2066–U+2069 (isolates).
-fn is_bidi_control(c: char) -> bool {
+pub(crate) fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 

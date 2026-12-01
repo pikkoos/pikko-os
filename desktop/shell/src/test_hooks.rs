@@ -36,6 +36,11 @@ const XML: &str = r#"<node>
       <arg name="id" type="u" direction="in"/>
     </method>
     <method name="DomInputTypes"><arg name="json" type="s" direction="out"/></method>
+    <method name="Notification">
+      <arg name="action" type="s" direction="in"/>
+      <arg name="id" type="u" direction="in"/>
+      <arg name="key" type="s" direction="in"/>
+    </method>
     <method name="CallAs">
       <arg name="surface" type="s" direction="in"/>
       <arg name="envelope" type="s" direction="in"/>
@@ -67,6 +72,7 @@ pub fn register(
             "CallAs" => call_as(&host, &params, invocation),
             "Window" => window(&host, &params, invocation),
             "DomInputTypes" => dom_input_types(&host, invocation),
+            "Notification" => notification(&host, &params, invocation),
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
                 &format!("no method {method}"),
@@ -77,6 +83,7 @@ pub fn register(
 
 fn state(host: &Host) -> ShellTestState {
     let s = stats::snapshot();
+    let (banners, held) = host.notifications().counts();
     ShellTestState {
         surfaces: host.surfaces(),
         indicator: host.indicator_label().to_owned(),
@@ -84,8 +91,8 @@ fn state(host: &Host) -> ShellTestState {
         web_process_pids: web_process_pids(),
         refused_loads: s.refused_loads,
         bridge_errors: s.bridge_errors,
-        banners: 0,
-        held: 0,
+        banners,
+        held,
         toplevels: host.toplevels(),
         gamma: host.gamma(),
     }
@@ -119,6 +126,36 @@ fn window(host: &Host, params: &glib::Variant, invocation: gio::DBusMethodInvoca
     };
     host.window_command(cmd);
     invocation.return_value(None);
+}
+
+/// `Notification(action, id, key)`: what the user will do to a banner
+/// (Task 20): `Invoke` picks the action `key` (`ActionInvoked`, then
+/// dismissed; an action the notification doesn't have is an error),
+/// `Dismiss` dismisses it (`key` unused).
+fn notification(host: &Host, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    let Some((action, id, key)) = params.get::<(String, u32, String)>() else {
+        invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "Notification takes (action, id, key)",
+        );
+        return;
+    };
+    let server = host.notifications();
+    match action.as_str() {
+        "Invoke" if server.invoke(id, &key) => invocation.return_value(None),
+        "Invoke" => invocation.return_dbus_error(
+            "org.pikkoos.ShellTest1.Error.NoSuchAction",
+            &format!("notification {id} has no action {key:?}"),
+        ),
+        "Dismiss" => {
+            server.dismiss(id);
+            invocation.return_value(None);
+        }
+        _ => invocation.return_dbus_error(
+            "org.pikkoos.ShellTest1.Error.UnknownAction",
+            &format!("no notification action {action:?}"),
+        ),
+    }
 }
 
 /// The test page, centred on the focused output. With

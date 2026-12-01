@@ -8,6 +8,7 @@ pub mod clock;
 pub mod logind;
 pub mod nm;
 pub mod nm_agent;
+pub mod notifications;
 pub mod sound;
 pub mod status;
 pub mod systemd;

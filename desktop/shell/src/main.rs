@@ -44,6 +44,7 @@ fn main() -> glib::ExitCode {
                 if let Err(e) = dbus_shell::register(&shell, &conn) {
                     eprintln!("pikko-shell: org.pikkoos.Shell1 not registered: {e}");
                 }
+                shell.start_notifications(&conn);
             }
             None => eprintln!("pikko-shell: no D-Bus connection for org.pikkoos.Shell1"),
         }

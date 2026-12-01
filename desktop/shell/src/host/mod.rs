@@ -21,6 +21,7 @@ use pikko_shell_core::agent::{AgentDown, AgentSignal};
 use pikko_shell_core::control::{ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, tier_summary};
 use pikko_shell_core::dock::{DOCK_HEIGHT, DockAgent};
 use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder};
+use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::test_state::SurfaceInfo;
 use pikko_shell_core::toplevel::Toplevels;
 use pikko_shell_core::wifi::{WifiTokens, networks};
@@ -34,6 +35,7 @@ use crate::assistant::{self, Assistant};
 use crate::native::secret_prompt;
 use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
 use crate::services::clock::{self, ClockNews};
+use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{apps, bluez, brightness, logind, nm, sound, status, systemd};
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
@@ -101,6 +103,8 @@ pub struct Host {
     control_settings: RefCell<Option<gio::Settings>>,
     /// Night light's gamma controls, as the Wayland worker last reported.
     gamma: RefCell<Vec<GammaInfo>>,
+    /// The `org.freedesktop.Notifications` server and its store.
+    notifications: Rc<Notifications>,
 }
 
 impl Host {
@@ -141,6 +145,7 @@ impl Host {
             control: RefCell::new(ControlState::default()),
             control_settings: RefCell::new(None),
             gamma: RefCell::new(Vec::new()),
+            notifications: Notifications::new(),
         }))
     }
 
@@ -357,11 +362,17 @@ impl Host {
                 c.focus = s.boolean("focus");
                 c.night_light = s.boolean("night-light");
             }
+            self.notifications
+                .set_hold(HoldReason::Focus, s.boolean("focus"));
             let host = Rc::downgrade(self);
             s.connect_changed(None, move |s, key| {
                 let Some(host) = host.upgrade() else { return };
                 match key {
-                    "focus" => host.control.borrow_mut().focus = s.boolean("focus"),
+                    "focus" => {
+                        let on = s.boolean("focus");
+                        host.control.borrow_mut().focus = on;
+                        host.notifications.set_hold(HoldReason::Focus, on);
+                    }
                     "night-light" | "night-light-temperature" => {
                         host.control.borrow_mut().night_light = s.boolean("night-light");
                         host.apply_night_light();
@@ -402,6 +413,7 @@ impl Host {
 
     fn set_focus(&self, on: bool) {
         self.control.borrow_mut().focus = on;
+        self.notifications.set_hold(HoldReason::Focus, on);
         if let Some(s) = self.control_settings.borrow().as_ref()
             && s.set_boolean("focus", on).is_err()
         {
@@ -433,6 +445,20 @@ impl Host {
             Ok(_) => Err(NO_TIERS.to_owned()),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    /// Serves `org.freedesktop.Notifications` on `conn` (the session bus);
+    /// the lock holds notifications from now on, as Focus already does.
+    pub fn start_notifications(&self, conn: &gio::DBusConnection) {
+        if let Err(e) = self.notifications.start(conn) {
+            eprintln!("pikko-shell: {} not served: {e}", notifications::NAME);
+        }
+    }
+
+    /// The notification server (test hooks; Task 20's banners and history).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn notifications(&self) -> &Rc<Notifications> {
+        &self.notifications
     }
 
     /// Night light's gamma controls, as last reported (test hooks).
