@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Make Pikko your desktop
+Comment=Switch this Ubuntu computer to the Pikko OS desktop, or go back
+Exec=pikko-convert
+Icon=preferences-desktop
+Terminal=false
+Categories=System;Settings;

@@ -3,6 +3,7 @@
 //! `removal_argv()` through a `Runner` and calls `mark_removed`.
 
 use crate::journal::{Journal, JournalState};
+use serde::{Deserialize, Serialize};
 
 const PACKAGES: &str = include_str!("../data/gnome-remove.list");
 const THIRTY_DAYS: u64 = 30 * 86_400;
@@ -13,7 +14,7 @@ const SIZE_MB: u64 = 1536;
 pub const UNDO_AFTER_REMOVAL: &str =
     "The old Ubuntu desktop was removed. To go back, install ubuntu-desktop-minimal first.";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemovalOffer {
     pub size_mb: u64,
     pub words: String,

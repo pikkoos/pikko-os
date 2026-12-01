@@ -32,3 +32,16 @@ desktop_run() { # SCRIPT [-e KEY=VAL ...]
     -v "$DI_REPO:/src:ro" -v "$work/convert-bin:/bin-under-test:ro" \
     "$DI_IMAGE" bash "/src/os/docker/convert-tests/$script"
 }
+
+desktop_build_convert() { # the real helper (test hooks) and CLI, built in the rig
+  local work="${OS_WORK:-$DI_REPO/os/target/work}"
+  mkdir -p "$work/convert-bin"
+  echo "[desktop-image] build pikko-convert (helper with test hooks) in the rig" >&2
+  # shellcheck disable=SC2016 # expands inside the rig container
+  "$DI_REPO/os/docker/os-run.sh" bash -c '
+    set -euo pipefail
+    cargo build --quiet --manifest-path os/Cargo.toml -p pikko-convert --features test-hooks
+    cp "${CARGO_TARGET_DIR:-os/target}/debug/pikko-convert" \
+       "${CARGO_TARGET_DIR:-os/target}/debug/pikko-convert-helper" /work/convert-bin/
+  ' >&2
+}
