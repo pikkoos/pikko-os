@@ -118,3 +118,13 @@ lock_type_and_enter() {
   rig_type "$1"
   rig_key Return
 }
+
+# lock_wait_exit [SECONDS]: waits for the locker to exit (bounded), then
+# returns its exit status. Fails the test with the lock's log when it stays.
+lock_wait_exit() {
+  if ! rig_wait '! kill -0 "$LOCK_PID" 2>/dev/null' "${1:-20}"; then
+    cat "$LOCK_LOG" >&2
+    rig_assert_eq "still running" "exited" "the locker exits"
+  fi
+  wait "$LOCK_PID"
+}

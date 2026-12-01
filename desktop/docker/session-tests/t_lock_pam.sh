@@ -39,7 +39,7 @@ fresh_lock() { # starts a locker and waits for it to cover
 }
 end_lock() { # unlocks with the right passphrase and waits for the exit
   lock_type_and_enter "$PASSPHRASE"
-  wait "$LOCK_PID"
+  lock_wait_exit
 }
 
 lock_passphrase
@@ -96,7 +96,7 @@ end_lock
 lock_passphrase "தமிழ்-$RANDOM"
 fresh_lock
 lock_type_and_enter "$PASSPHRASE"
-wait "$LOCK_PID"
+lock_wait_exit
 rig_assert_eq "$?" 0 "non_ascii_password_reaches_pam_unchanged"
 lock_passphrase
 

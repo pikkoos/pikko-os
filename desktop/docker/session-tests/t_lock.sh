@@ -34,6 +34,10 @@ outputs_are() { # PYTHON-LIST: the sorted outputs State() reports
 
 wait_ink() { # NAME OUTPUT SECONDS
   if ! rig_wait "ink_on $1 $2" "$3"; then
+    for p in "0 0" "2 2" "5 5" "10 10" "30 30" "100 100"; do
+      # shellcheck disable=SC2086
+      echo "pixel $2 $p: $(rig_pixel "$1" $p)" >&2
+    done
     rig_assert_eq "$(rig_pixel "$1" 5 5)" "$INK" "$2 shows ink at (5,5)"
   fi
 }
@@ -132,7 +136,7 @@ lock_wait_covered
 rig_wait '[ -f "$SINCE" ]' 10
 rig_assert_eq "$(hint_calls | grep -c 'session/self')" 0 "no call on session/self"
 lock_type_and_enter "$PASSPHRASE"
-wait "$LOCK_PID"
+lock_wait_exit
 rig_assert_eq "$?" 0 "correct_passphrase_unlocks_clears_hint_and_exits_0: exit 0"
 if ! hint_calls | tail -n1 | grep -q '/session/_3 false'; then
   hint_calls >&2
