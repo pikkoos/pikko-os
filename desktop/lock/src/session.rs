@@ -40,6 +40,7 @@ pub fn reconcile(have: &mut Vec<String>, ev: &MonitorEvent) -> Action {
 }
 
 /// Parses one FIFO line: `add NAME` or `remove NAME`.
+#[cfg(any(test, feature = "test-hooks"))]
 pub fn parse_fake(line: &str) -> Option<MonitorEvent> {
     let (verb, name) = line.trim().split_once(' ')?;
     let name = name.trim();
