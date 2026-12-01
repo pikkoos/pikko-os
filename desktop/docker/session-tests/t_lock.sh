@@ -20,6 +20,26 @@ trap rig_down EXIT
 
 INK="#0B1520"
 
+# --- the shipped unit and PAM file (checked as written, the binary swapped for one that exists)
+UNIT_DIR="$(mktemp -d)"
+sed 's|^ExecStart=.*|ExecStart=/bin/true|' desktop/lock/data/pikko-lock.service >"$UNIT_DIR/pikko-lock.service"
+grep -qx 'ExecStart=/usr/libexec/pikko/pikko-lock' desktop/lock/data/pikko-lock.service ||
+  rig_assert_eq "other" "ExecStart=/usr/libexec/pikko/pikko-lock" "the unit starts the locker"
+for line in Type=simple EnvironmentFile=%t/pikko/trusted.env Restart=on-failure RestartSec=0.2 StartLimitIntervalSec=0; do
+  grep -qxF "$line" desktop/lock/data/pikko-lock.service || rig_assert_eq "missing" "$line" "the unit has $line"
+done
+if grep -q '^\[Install\]' desktop/lock/data/pikko-lock.service; then
+  rig_assert_eq "has [Install]" "no WantedBy" "the shell starts the lock, not the target"
+fi
+mkdir -m 700 "$UNIT_DIR/run"
+if ! out="$(cd "$UNIT_DIR" \
+  && XDG_RUNTIME_DIR="$UNIT_DIR/run" systemd-analyze verify --user pikko-lock.service 2>&1)"; then
+  echo "$out" >&2
+  rig_assert_eq "failed" "verified" "systemd-analyze verify --user pikko-lock.service"
+fi
+rm -rf "$UNIT_DIR"
+rig_assert_eq "$(tr -d '\n' <desktop/lock/data/pam.d/pikko-lock | grep -c '@include common-auth@include common-account')" 1 "the PAM file includes common-auth and common-account"
+
 lock_build || exit 1
 lock_passphrase
 rm -f /etc/pikko-test/slow
