@@ -1158,6 +1158,7 @@ dependencies = [
  "gtk4-session-lock",
  "pikko-auth",
  "pikko-bridge",
+ "pikko-ipc",
  "pikko-login",
  "pikko-shell-core",
  "pikko-signin-core",
@@ -1165,6 +1166,8 @@ dependencies = [
  "rustix",
  "secrecy",
  "serde_json",
+ "tokio",
+ "uuid",
  "webkit6",
  "zbus",
 ]

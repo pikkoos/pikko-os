@@ -5,7 +5,6 @@
 
 mod dbus;
 mod session;
-mod since;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod unlock;
@@ -16,17 +15,22 @@ mod assets {
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::process::ExitCode;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+use chrono::Timelike;
 use futures_util::FutureExt;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_session_lock::Instance;
 use pikko_auth::{AuthOutcome, Authenticator, PamAuth};
-use pikko_bridge::{Call, Event, LockAuthState, NativeSlot, Rect, Surface};
+use pikko_bridge::{Call, Event, LockAuthState, LockCard, NativeSlot, Rect, Surface};
+use pikko_lock::{ask, shellinfo, since, slept};
 use pikko_login::session::{SessionRef, own_session, set_locked_hint};
+use pikko_shell_core::agent::AgentClient;
+use pikko_signin_core::slept::held_text;
 use pikko_web_host::password::PasswordField;
 use pikko_web_host::scheme;
 use pikko_web_host::slots::NativeSlots;
@@ -71,6 +75,21 @@ pub struct Lock {
     bus: RefCell<Option<gio::DBusConnection>>,
     exit: Rc<Cell<u8>>,
     pub dom_types: RefCell<Vec<String>>,
+    /// An ask is with agentd (one at a time).
+    asking: Cell<bool>,
+    /// agentd's socket, when the runtime folder is known.
+    agent_socket: Option<PathBuf>,
+    /// The page's clock and cards as last sent, for a window made later.
+    last_view: RefCell<Option<Event>>,
+    refreshing: Cell<bool>,
+    /// The newest answer to an ask, for a window made later.
+    last_reply: RefCell<Option<LockCard>>,
+    /// Every card sent for an ask (test hooks only).
+    #[cfg(feature = "test-hooks")]
+    pub replies: RefCell<Vec<LockCard>>,
+    /// The page's text, refreshed by the test hooks.
+    #[cfg(feature = "test-hooks")]
+    pub dom_text: RefCell<String>,
 }
 
 impl Lock {
@@ -80,6 +99,85 @@ impl Lock {
                 view::emit(v, ev);
             }
         }
+    }
+
+    /// The logind session id (or the environment's, before logind answers).
+    fn session_id(&self) -> String {
+        self.session
+            .borrow()
+            .as_ref()
+            .map(|s| s.id.clone())
+            .or_else(|| std::env::var("XDG_SESSION_ID").ok().filter(|s| !s.is_empty()))
+            .unwrap_or_default()
+    }
+
+    /// Reads the clock, the "While you slept" cards and the shell's held
+    /// count, and sends them to every page. The files are read off the main
+    /// loop; the shell is asked with a short timeout.
+    fn refresh_view(self: &Rc<Self>) {
+        if self.refreshing.replace(true) {
+            return;
+        }
+        let lock = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let now = chrono::Local::now().naive_local();
+            let id = lock.session_id();
+            let cards = gio::spawn_blocking(move || slept::gather_for(&id, now))
+                .await
+                .unwrap_or_default();
+            let held = shellinfo::held_count().await.and_then(held_text);
+            let ev = Event::LockView {
+                time: now.format("%H:%M").to_string(),
+                date: now.format("%A %-d %B").to_string(),
+                cards,
+                held,
+            };
+            lock.emit_all(&ev);
+            *lock.last_view.borrow_mut() = Some(ev);
+            lock.refreshing.set(false);
+        });
+    }
+
+    fn show_reply(&self, card: LockCard) {
+        #[cfg(feature = "test-hooks")]
+        self.replies.borrow_mut().push(card.clone());
+        *self.last_reply.borrow_mut() = Some(card.clone());
+        self.emit_all(&Event::LockReply(card));
+    }
+
+    /// An ask from the lock page. agentd decides what a locked screen may do;
+    /// the page gets `Working`, then one `Done` or `Refused`.
+    fn ask(self: &Rc<Self>, text: &str) {
+        let Some(text) = ask::prepare(text) else { return };
+        if self.asking.replace(true) {
+            return;
+        }
+        let Some(socket) = self.agent_socket.clone() else {
+            self.show_reply(LockCard::Refused {
+                message: "Pikko's assistant isn't running.".to_owned(),
+            });
+            self.asking.set(false);
+            return;
+        };
+        let (tx, rx) = async_channel::unbounded();
+        ask::spawn(socket, text, tx);
+        let lock = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let mut answered = false;
+            while let Ok(card) = rx.recv().await {
+                answered = !matches!(card, LockCard::Working);
+                lock.show_reply(card);
+                if answered {
+                    break;
+                }
+            }
+            if !answered {
+                lock.show_reply(LockCard::Refused {
+                    message: "Pikko can't answer right now.".to_owned(),
+                });
+            }
+            lock.asking.set(false);
+        });
     }
 
     fn set_shown(&self, s: LockAuthState) {
@@ -174,7 +272,7 @@ impl Lock {
         view::bridge_attach(
             &view,
             Surface::Lock,
-            make_handler(field.clone(), slots.clone()),
+            make_handler(field.clone(), slots.clone(), Rc::downgrade(self)),
         );
 
         let lock = Rc::downgrade(self);
@@ -200,6 +298,13 @@ impl Lock {
             let Some(lock) = lock.upgrade() else { return };
             view::emit(v, &Event::LockAuth { state: lock.shown.get() });
             view::emit(v, &Event::LockCaps { on: lock.caps.get() });
+            if let Some(ev) = lock.last_view.borrow().as_ref() {
+                view::emit(v, ev);
+            }
+            if let Some(card) = lock.last_reply.borrow().clone() {
+                view::emit(v, &Event::LockReply(card));
+            }
+            lock.refresh_view();
             let lock2 = lock.clone();
             v.call_async_javascript_function(
                 "return JSON.stringify([...document.querySelectorAll('input')].map(i => i.type));",
@@ -332,10 +437,11 @@ impl Lock {
     }
 }
 
-fn make_handler(field: PasswordField, slots: NativeSlots) -> Handler {
+fn make_handler(field: PasswordField, slots: NativeSlots, lock: Weak<Lock>) -> Handler {
     Rc::new(move |envelope| {
         let field = field.clone();
         let slots = slots.clone();
+        let lock = lock.clone();
         async move {
             match envelope.body {
                 Call::SurfaceReady
@@ -354,12 +460,28 @@ fn make_handler(field: PasswordField, slots: NativeSlots) -> Handler {
                     field.entry().grab_focus();
                     Ok(json!(true))
                 }
+                Call::LockAsk { text } => {
+                    if let Some(lock) = lock.upgrade() {
+                        lock.ask(&text);
+                    }
+                    Ok(json!(true))
+                }
                 // The lock screen never closes itself: only a correct password ends it.
                 _ => Err("Not available on the lock screen.".into()),
             }
         }
         .boxed_local()
     })
+}
+
+/// Refreshes the page's clock and cards at the top of each minute.
+fn schedule_views(lock: Weak<Lock>) {
+    let secs = 60 - chrono::Local::now().second().min(59);
+    glib::timeout_add_seconds_local_once(secs, move || {
+        let Some(lock) = lock.upgrade() else { return };
+        lock.refresh_view();
+        schedule_views(Rc::downgrade(&lock));
+    });
 }
 
 fn main() -> ExitCode {
@@ -431,6 +553,15 @@ fn start(app: &gtk4::Application, exit: Rc<Cell<u8>>) -> Option<Rc<Lock>> {
         bus: RefCell::default(),
         exit: exit.clone(),
         dom_types: RefCell::default(),
+        asking: Cell::new(false),
+        agent_socket: AgentClient::from_env().map(|c| c.socket().to_path_buf()),
+        last_view: RefCell::default(),
+        refreshing: Cell::new(false),
+        last_reply: RefCell::default(),
+        #[cfg(feature = "test-hooks")]
+        replies: RefCell::default(),
+        #[cfg(feature = "test-hooks")]
+        dom_text: RefCell::default(),
     });
 
     // Signals first: `failed` may fire before lock() returns.
@@ -538,6 +669,9 @@ fn start(app: &gtk4::Application, exit: Rc<Cell<u8>>) -> Option<Rc<Lock>> {
             l.try_mark();
         });
     }
+
+    // The clock and cards are read again at the top of every minute.
+    schedule_views(Rc::downgrade(&lock));
 
     // The lock lives until unlocked or killed.
     std::mem::forget(app.hold());
