@@ -223,6 +223,18 @@ test("no Bluetooth adapter: the tile says so and does nothing", async ({ page })
   expect(await made(page, "bt_set_powered")).toEqual([]);
 });
 
+test("no network service: the Wi-Fi tile says so and does nothing", async ({ page }) => {
+  await mount(page, "control", [control()], {
+    replies: { net_wifi_list: { err: "Pikko can't reach the network service." }, agent_tiers: { ok: TIERS } },
+  });
+  const wifi = page.getByRole("button", { name: /^Wi-Fi/ });
+  await expect(wifi).toContainText("Not available");
+  await expect(wifi).toHaveAttribute("aria-disabled", "true");
+  await clearCalls(page);
+  await wifi.click({ force: true });
+  expect(await made(page, "net_wifi_set_enabled")).toEqual([]);
+});
+
 test("sound output choice sends the listed node", async ({ page }) => {
   await open(page);
   const outputs = page.getByRole("radiogroup", { name: "Sound output" });
