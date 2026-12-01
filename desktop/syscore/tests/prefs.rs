@@ -24,31 +24,64 @@ fn every_key_has_a_spec_and_defaults_validate() {
 
 #[test]
 fn wrong_type_rejected() {
-    assert_eq!(validate(PrefKey::TextScale, &PrefValue::Bool(true)), Err(PrefError::WrongType));
-    assert_eq!(validate(PrefKey::TextScale, &PrefValue::Double(1.0)), Ok(()));
-    assert_eq!(validate(PrefKey::TextScale, &PrefValue::Double(f64::NAN)), Err(PrefError::OutOfRange));
+    assert_eq!(
+        validate(PrefKey::TextScale, &PrefValue::Bool(true)),
+        Err(PrefError::WrongType)
+    );
+    assert_eq!(
+        validate(PrefKey::TextScale, &PrefValue::Double(1.0)),
+        Ok(())
+    );
+    assert_eq!(
+        validate(PrefKey::TextScale, &PrefValue::Double(f64::NAN)),
+        Err(PrefError::OutOfRange)
+    );
 }
 
 #[test]
 fn enum_outside_choices_rejected() {
-    assert_eq!(validate(PrefKey::DockPosition, &s("top")), Err(PrefError::NotAChoice));
+    assert_eq!(
+        validate(PrefKey::DockPosition, &s("top")),
+        Err(PrefError::NotAChoice)
+    );
     assert_eq!(validate(PrefKey::DockPosition, &s("left")), Ok(()));
 }
 
 #[test]
 fn int_out_of_range_rejected() {
-    assert_eq!(validate(PrefKey::SleepAcMinutes, &PrefValue::Int(121)), Err(PrefError::OutOfRange));
-    assert_eq!(validate(PrefKey::SleepAcMinutes, &PrefValue::Int(120)), Ok(()));
-    assert_eq!(validate(PrefKey::SleepAcMinutes, &PrefValue::Int(-1)), Err(PrefError::OutOfRange));
+    assert_eq!(
+        validate(PrefKey::SleepAcMinutes, &PrefValue::Int(121)),
+        Err(PrefError::OutOfRange)
+    );
+    assert_eq!(
+        validate(PrefKey::SleepAcMinutes, &PrefValue::Int(120)),
+        Ok(())
+    );
+    assert_eq!(
+        validate(PrefKey::SleepAcMinutes, &PrefValue::Int(-1)),
+        Err(PrefError::OutOfRange)
+    );
 }
 
 #[test]
 fn name_with_slash_rejected() {
-    assert_eq!(validate(PrefKey::WallpaperPhoto, &s("../x.png")), Err(PrefError::BadName));
+    assert_eq!(
+        validate(PrefKey::WallpaperPhoto, &s("../x.png")),
+        Err(PrefError::BadName)
+    );
     assert_eq!(validate(PrefKey::WallpaperPhoto, &s("x.png")), Ok(()));
-    assert_eq!(validate(PrefKey::WallpaperPhoto, &s("")), Err(PrefError::BadName));
-    assert_eq!(validate(PrefKey::WallpaperPhoto, &s("a\u{7}b")), Err(PrefError::BadName));
-    assert_eq!(validate(PrefKey::WallpaperPhoto, &s(&"a".repeat(81))), Err(PrefError::BadName));
+    assert_eq!(
+        validate(PrefKey::WallpaperPhoto, &s("")),
+        Err(PrefError::BadName)
+    );
+    assert_eq!(
+        validate(PrefKey::WallpaperPhoto, &s("a\u{7}b")),
+        Err(PrefError::BadName)
+    );
+    assert_eq!(
+        validate(PrefKey::WallpaperPhoto, &s(&"a".repeat(81))),
+        Err(PrefError::BadName)
+    );
 }
 
 #[test]
@@ -61,18 +94,29 @@ fn bundled_wallpaper_is_exactly_the_four_names() {
 
 #[test]
 fn idle_keys_are_seconds_not_minutes() {
-    for k in [PrefKey::ScreenOffBattery, PrefKey::ScreenOffPower, PrefKey::LockAfterOff] {
+    for k in [
+        PrefKey::ScreenOffBattery,
+        PrefKey::ScreenOffPower,
+        PrefKey::LockAfterOff,
+    ] {
         assert_eq!(validate(k, &PrefValue::Int(300)), Ok(()));
         assert_eq!(validate(k, &PrefValue::Int(0)), Ok(()));
         assert_eq!(validate(k, &PrefValue::Int(7200)), Ok(()));
-        assert_eq!(validate(k, &PrefValue::Int(7201)), Err(PrefError::OutOfRange));
+        assert_eq!(
+            validate(k, &PrefValue::Int(7201)),
+            Err(PrefError::OutOfRange)
+        );
     }
 }
 
 #[test]
 fn time_must_be_hh_mm() {
     for bad in ["25:00", "7:5", "07:60", "0700", "07:0a", "07:000", ""] {
-        assert_eq!(validate(PrefKey::QuietFrom, &s(bad)), Err(PrefError::BadTime), "{bad}");
+        assert_eq!(
+            validate(PrefKey::QuietFrom, &s(bad)),
+            Err(PrefError::BadTime),
+            "{bad}"
+        );
     }
     for good in ["00:00", "07:05", "23:59"] {
         assert_eq!(validate(PrefKey::NightLightTo, &s(good)), Ok(()), "{good}");
@@ -83,10 +127,16 @@ fn time_must_be_hh_mm() {
 fn no_key_is_a_path_or_command() {
     for k in PrefKey::ALL {
         if k.spec().ty == PrefType::Name {
-            assert!(validate(k, &s("/etc/passwd")).is_err(), "{k:?} accepted a path");
+            assert!(
+                validate(k, &s("/etc/passwd")).is_err(),
+                "{k:?} accepted a path"
+            );
             assert!(validate(k, &s("a/b")).is_err(), "{k:?} accepted a slash");
         }
     }
     // Fonts have spaces ("Inter 11"); the rule is no slash and no control characters.
-    assert_eq!(validate(PrefKey::FontName, &s("Noto Sans Tamil 11")), Ok(()));
+    assert_eq!(
+        validate(PrefKey::FontName, &s("Noto Sans Tamil 11")),
+        Ok(())
+    );
 }

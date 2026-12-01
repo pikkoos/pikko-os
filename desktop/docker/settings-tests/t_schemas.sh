@@ -26,8 +26,10 @@ fail=0
 checked=0
 while read -r schema key; do
   [ -n "$schema" ] || continue
+  owned=0
+  if grep -qxF -- "$schema $key" <<<"$OWNED"; then owned=1; fi
   if ! grep -qxF -- "$schema" <<<"$SCHEMA_LIST"; then
-    if grep -qxF -- "$schema $key" <<<"$OWNED"; then
+    if [ "$owned" = 1 ]; then
       echo "note: skipping $schema $key (the owner's schema isn't here yet)"
       continue
     fi
@@ -36,6 +38,10 @@ while read -r schema key; do
     continue
   fi
   if ! gsettings list-keys "$schema" | grep -qxF -- "$key"; then
+    if [ "$owned" = 1 ]; then
+      echo "note: skipping $schema $key (the owner hasn't added the key yet)"
+      continue
+    fi
     echo "MISSING KEY: $schema $key" >&2
     fail=1
     continue
