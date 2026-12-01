@@ -23,7 +23,7 @@ RUN apt-get update \
       mmdebstrap squashfs-tools xorriso ntfs-3g btrfs-progs dosfstools mtools e2fsprogs \
       cryptsetup-bin efibootmgr grub-efi-amd64-bin grub-pc-bin shim-signed \
       grub-efi-amd64-signed snapper parted fdisk minisign apt-utils dpkg-dev \
-      shellcheck systemd \
+      shellcheck systemd jq \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=kernel /opt/pikko-test /opt/pikko-test
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
