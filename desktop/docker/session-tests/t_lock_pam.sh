@@ -24,9 +24,10 @@ lock_rig_up
 # auth_lines: what the lock reported, in order (AUTH <state json> per change).
 auth_lines() { grep '^AUTH ' "$LOCK_LOG" || true; }
 wait_auth() { # TEXT: an AUTH line containing TEXT, within 15 s
-  if ! rig_wait 'auth_lines | grep -qF "$1"' 15; then
+  WANT_AUTH="$1"
+  if ! rig_wait 'auth_lines | grep -qF "$WANT_AUTH"' 15; then
     cat "$LOCK_LOG" >&2
-    rig_assert_eq "no line" "$1" "the lock reported $1"
+    rig_assert_eq "no line" "$WANT_AUTH" "the lock reported $WANT_AUTH"
   fi
 }
 pam_attempts() { lock_json 's["pam_attempts"]'; }
