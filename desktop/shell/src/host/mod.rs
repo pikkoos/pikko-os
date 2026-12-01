@@ -1058,6 +1058,8 @@ async fn handle(
             | PowerAction::Lock
             | PowerAction::Sleep => Err(NOT_YET.to_owned()),
         },
+        // The lock screen's own call: pikko-lock answers it, not the shell.
+        Call::LockFocusPassword => Err(NOT_YET.to_owned()),
     }
 }
 
