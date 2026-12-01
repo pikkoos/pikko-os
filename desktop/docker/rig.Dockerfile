@@ -68,5 +68,13 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends desktop-file-utils \
  && rm -rf /var/lib/apt/lists/*
 
+# Built-in apps (sub-project 5): VTE for the Terminal, zsh for its shell
+# integration, gvfs for Files (trash, drives, network folders), desktop-file-utils
+# for the app entries.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libvte-2.91-gtk4-dev zsh gvfs-backends gvfs-daemons desktop-file-utils \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /src
 CMD ["bash"]
