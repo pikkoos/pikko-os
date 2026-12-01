@@ -178,6 +178,16 @@ pub struct StatusInfo {
     pub cloud_in_use: bool,
 }
 
+/// How an approval ended; see [`Response::ApprovalSettled`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Settled {
+    Approved,
+    Declined,
+    Expired,
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Response {
@@ -227,5 +237,17 @@ pub enum Response {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         change_id: Option<Uuid>,
         summary: String,
+    },
+    /// Event: an approval ended (approved and run, declined, expired or
+    /// failed). `id` is the one in the `NeedsApproval` it settles, so the app
+    /// that raised it can match. `result` is the tool's result, at most 4 KB.
+    ApprovalSettled {
+        id: Uuid,
+        how: Settled,
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change_id: Option<Uuid>,
     },
 }

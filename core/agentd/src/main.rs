@@ -378,9 +378,12 @@ async fn main() -> std::process::ExitCode {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
     // Removes moved-aside items older than a week, at start and then daily.
     let mut daily = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
+    // Approvals nobody answered are announced as expired once their time is up.
+    let mut expiry = tokio::time::interval(Duration::from_secs(30));
     let mut exit = std::process::ExitCode::SUCCESS;
     loop {
         tokio::select! {
+            _ = expiry.tick() => service.executor.sweep_expired(),
             _ = daily.tick() => {
                 if let Some(dir) = staging.clone() {
                     tokio::task::spawn_blocking(move || {

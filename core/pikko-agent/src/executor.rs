@@ -8,10 +8,14 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::events::EventHub;
-use crate::ipc::{ChangeKind, Response};
+use crate::ipc::{ChangeKind, Response, Settled};
 use crate::tier::{Policy, PolicyError, Tier, stricter};
 use crate::tool::{ActionPlan, Outcome, Registry, ToolCall, ToolContext};
 use crate::undo::{Snapshot, SnapshotKind, UndoStore};
+
+/// The most a settled approval's `result` may weigh on the wire; bigger ones
+/// are dropped whole rather than cut mid-JSON.
+const RESULT_LIMIT: usize = 4096;
 
 #[derive(Debug, Clone)]
 pub enum Submit {
@@ -149,6 +153,8 @@ pub struct Executor {
     /// Restore points being restored right now, so two undos can't pick the same one.
     restoring: Mutex<HashSet<String>>,
     ttl: Duration,
+    /// The time source for expiry; tests replace it.
+    clock: Arc<dyn Fn() -> Instant + Send + Sync>,
     /// Where changes made and put back are announced.
     events: Arc<EventHub>,
 }
@@ -165,6 +171,7 @@ impl Executor {
             unrecoverable: Mutex::new(HashSet::new()),
             restoring: Mutex::new(HashSet::new()),
             ttl: Duration::from_secs(10 * 60),
+            clock: Arc::new(Instant::now),
             events: Arc::new(EventHub::new()),
         }
     }
@@ -183,6 +190,20 @@ impl Executor {
     pub fn with_approval_ttl(mut self, ttl: Duration) -> Self {
         self.ttl = ttl;
         self
+    }
+
+    /// Replaces the time source used for approval expiry (for tests).
+    pub fn with_clock(mut self, clock: Arc<dyn Fn() -> Instant + Send + Sync>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    fn now(&self) -> Instant {
+        (self.clock)()
+    }
+
+    fn settled(&self, id: Uuid, how: Settled, message: String, result: Option<Value>, change_id: Option<Uuid>) {
+        self.events.publish(Response::ApprovalSettled { id, how, message, result, change_id });
     }
 
     pub fn tool_schemas(&self) -> Vec<Value> {
@@ -228,9 +249,29 @@ impl Executor {
         self.pending.lock().unwrap().len()
     }
 
+    /// Drops approvals that ran out of time and tells subscribers. The daemon
+    /// calls this on a timer so an app learns even when nothing else happens.
+    pub fn sweep_expired(&self) {
+        self.purge_expired();
+    }
+
     fn purge_expired(&self) {
-        let ttl = self.ttl;
-        self.pending.lock().unwrap().retain(|_, p| p.created.elapsed() <= ttl);
+        let (ttl, now) = (self.ttl, self.now());
+        let gone: Vec<Uuid> = {
+            let mut pending = self.pending.lock().unwrap();
+            let ids: Vec<Uuid> = pending
+                .iter()
+                .filter(|(_, p)| now.saturating_duration_since(p.created) > ttl)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in &ids {
+                pending.remove(id);
+            }
+            ids
+        };
+        for id in gone {
+            self.settled(id, Settled::Expired, ExecError::Expired.to_string(), None, None);
+        }
     }
 
     /// True when a tool with this name is registered.
@@ -328,13 +369,14 @@ impl Executor {
         let id = Uuid::new_v4();
         self.pending.lock().unwrap().insert(
             id,
-            Pending { call, raised, plan: plan.clone(), created: Instant::now() },
+            Pending { call, raised, plan: plan.clone(), created: self.now() },
         );
         Submit::NeedsApproval { id, plan }
     }
 
     /// Runs an approved request. Returns what happened and, when the change can
-    /// be put back, its change id.
+    /// be put back, its change id. How it ended is also published to
+    /// subscribers (never for an id that isn't waiting).
     pub async fn approve(&self, id: Uuid) -> Result<(Outcome, Option<Uuid>), ExecError> {
         // Remove first so a second approve can never run it again.
         let pending = self
@@ -343,9 +385,26 @@ impl Executor {
             .unwrap()
             .remove(&id)
             .ok_or(ExecError::UnknownApproval)?;
-        if pending.created.elapsed() > self.ttl {
-            return Err(ExecError::Expired);
+        let res = if self.now().saturating_duration_since(pending.created) > self.ttl {
+            Err(ExecError::Expired)
+        } else {
+            self.run_approved(pending).await
+        };
+        match &res {
+            Ok((Outcome::Done { message, result }, change_id)) => {
+                let result = result.clone().filter(|v| serde_json::to_vec(v).is_ok_and(|b| b.len() <= RESULT_LIMIT));
+                self.settled(id, Settled::Approved, message.clone(), result, *change_id);
+            }
+            Ok((Outcome::Refused { message }, change_id)) => {
+                self.settled(id, Settled::Failed, message.clone(), None, *change_id)
+            }
+            Err(ExecError::Expired) => self.settled(id, Settled::Expired, ExecError::Expired.to_string(), None, None),
+            Err(e) => self.settled(id, Settled::Failed, e.to_string(), None, None),
         }
+        res
+    }
+
+    async fn run_approved(&self, pending: Pending) -> Result<(Outcome, Option<Uuid>), ExecError> {
         let tool = self.registry.get(&pending.call.tool).ok_or(ExecError::UnknownApproval)?;
         let tier = {
             let policy = self.policy.lock().unwrap();
@@ -413,7 +472,10 @@ impl Executor {
     }
 
     pub async fn decline(&self, id: Uuid) {
-        self.pending.lock().unwrap().remove(&id);
+        let was_waiting = self.pending.lock().unwrap().remove(&id).is_some();
+        if was_waiting {
+            self.settled(id, Settled::Declined, "You said no, so nothing was changed.".into(), None, None);
+        }
     }
 
     pub async fn undo_last(&self) -> Result<String, ExecError> {
