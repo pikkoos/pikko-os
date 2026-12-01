@@ -1,0 +1,103 @@
+/* The notification history: a panel 360 px wide at the top right of the
+   surface (which covers its screen's free area), over windows, so a solid
+   ink tint (no blur). Everything else is a transparent click catcher. It
+   scrolls inside when there are many, without a scroll bar. */
+
+body {
+  color: var(--mist);
+  font: 400 13px var(--font-ui);
+}
+
+.catcher {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+}
+
+.panel {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 360px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(11, 21, 32, var(--tint-opacity));
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
+}
+.panel:focus {
+  outline: none;
+}
+.high-contrast .panel {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.panel-title {
+  margin: 0;
+  font: 600 16px var(--font-heading);
+}
+.clear {
+  min-height: 30px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--mist);
+  font: 500 13px var(--font-ui);
+  cursor: pointer;
+}
+.clear:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.group-title {
+  margin: 4px 2px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 11px var(--font-mono);
+  letter-spacing: 0.02em;
+  color: #c9d6e0;
+}
+
+/* In the panel the cards sit on its tint: a lighter box, no second tint. */
+.panel .note {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: transparent;
+}
+.high-contrast .panel .note {
+  border-color: var(--mist);
+}
+
+.muted {
+  margin: 0;
+  padding: 8px 2px;
+  font-size: 13px;
+  color: #c9d6e0;
+}
+
+.notice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--peach);
+}
+.notice:empty {
+  display: none;
+}

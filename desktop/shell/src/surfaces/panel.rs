@@ -1,7 +1,9 @@
 //! Panels: web surfaces that open on demand over everything (the overlay
 //! layer), on the screen where they were opened, and close on Esc, on a
 //! click outside the panel (the page's click catcher) or on the key or
-//! button that opened them. Today: the control centre (`pikko://shell/control/`).
+//! button that opened them. One is open at a time. Today: the control
+//! centre (`pikko://shell/control/`) and the notification history
+//! (`pikko://shell/history/`, [`super::history`]).
 //!
 //! A closed panel is hidden, not destroyed: opened again within
 //! [`FREE_AFTER`] it comes back at once, with its page as it was. After
@@ -26,14 +28,21 @@ pub const NAMESPACE: &str = "pikko-control-centre";
 /// How long a closed panel keeps its web view.
 pub const FREE_AFTER: Duration = Duration::from_secs(60);
 
+/// The surfaces that are panels (hidden on close, freed later).
+pub const PANELS: [Surface; 2] = [Surface::ControlCentre, Surface::NotificationHistory];
+
 /// Whether `surface` is a panel (hidden on close, freed later).
 pub fn is_panel(surface: Surface) -> bool {
-    surface == Surface::ControlCentre
+    PANELS.contains(&surface)
 }
 
-/// Where the control centre sits: over the free area of `monitor` (the
-/// compositor's choice, the screen in use, when `None`).
-pub fn spec(monitor: Option<&gdk::Monitor>) -> LayerSpec {
+/// Where a panel sits: over the free area of `monitor` (the compositor's
+/// choice, the screen in use, when `None`).
+pub fn spec(surface: Surface, monitor: Option<&gdk::Monitor>) -> LayerSpec {
+    let namespace = match surface {
+        Surface::NotificationHistory => super::history::NAMESPACE,
+        _ => NAMESPACE,
+    };
     LayerSpec {
         layer: Layer::Overlay,
         anchors: Edges {
@@ -45,7 +54,7 @@ pub fn spec(monitor: Option<&gdk::Monitor>) -> LayerSpec {
         exclusive: 0,
         keyboard: KeyboardMode::Exclusive,
         monitor: monitor.cloned(),
-        namespace: NAMESPACE,
+        namespace,
     }
 }
 
@@ -72,18 +81,30 @@ pub fn size(monitor: Option<&gdk::Monitor>) -> (i32, i32) {
         .unwrap_or((1440, 900))
 }
 
-/// What the host keeps for the panel between opens.
+/// What the host keeps for the panels between opens.
 #[derive(Default)]
 pub struct PanelHost {
-    /// The timer that frees the hidden panel's view.
-    pub free_timer: Option<glib::SourceId>,
+    /// The timers that free hidden panels' views, one per panel.
+    free_timers: Vec<(Surface, glib::SourceId)>,
 }
 
 impl PanelHost {
-    /// Stops a pending free (the panel opens again).
-    pub fn cancel_free(&mut self) {
-        if let Some(t) = self.free_timer.take() {
+    /// Stops a pending free of `surface` (it opens again).
+    pub fn cancel_free(&mut self, surface: Surface) {
+        if let Some(t) = self.forget(surface) {
             t.remove();
         }
+    }
+
+    /// Frees `surface`'s view when `timer` fires (replacing a pending one).
+    pub fn set_free(&mut self, surface: Surface, timer: glib::SourceId) {
+        self.cancel_free(surface);
+        self.free_timers.push((surface, timer));
+    }
+
+    /// Forgets `surface`'s timer without removing it (it has fired).
+    pub fn forget(&mut self, surface: Surface) -> Option<glib::SourceId> {
+        let i = self.free_timers.iter().position(|(s, _)| *s == surface)?;
+        Some(self.free_timers.remove(i).1)
     }
 }

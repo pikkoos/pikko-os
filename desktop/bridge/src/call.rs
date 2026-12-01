@@ -164,6 +164,21 @@ pub enum Call {
     FocusSet {
         on: bool,
     },
+
+    /// Dismisses one notification (a banner's close button, or one in the
+    /// history panel), by the id the host gave it.
+    NotifyDismiss {
+        id: u32,
+    },
+    /// Picks one of a notification's actions: a button's `action` as the
+    /// host listed it, or `default` for a click on the notification itself.
+    /// The host sends it back to the app only if that notification has it.
+    NotifyAction {
+        id: u32,
+        action: String,
+    },
+    /// The history panel's "Clear all".
+    NotifyClearAll,
 }
 
 /// What [`Call::WindowsAct`] may do to a window.
@@ -233,6 +248,9 @@ impl Call {
                 Namespace::Display
             }
             Call::FocusSet { .. } => Namespace::Focus,
+            Call::NotifyDismiss { .. } | Call::NotifyAction { .. } | Call::NotifyClearAll => {
+                Namespace::Notify
+            }
         }
     }
 }

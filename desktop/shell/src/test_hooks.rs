@@ -83,7 +83,7 @@ pub fn register(
 
 fn state(host: &Host) -> ShellTestState {
     let s = stats::snapshot();
-    let (banners, held) = host.notifications().counts();
+    let (banners, held, notifications) = host.notifications().counts();
     ShellTestState {
         surfaces: host.surfaces(),
         indicator: host.indicator_label().to_owned(),
@@ -93,6 +93,7 @@ fn state(host: &Host) -> ShellTestState {
         bridge_errors: s.bridge_errors,
         banners,
         held,
+        notifications,
         toplevels: host.toplevels(),
         gamma: host.gamma(),
     }

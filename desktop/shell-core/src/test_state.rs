@@ -27,6 +27,9 @@ pub struct ShellTestState {
     /// Notifications in history that arrived while a hold (Focus, the lock,
     /// presenting, computer control) kept them off the screen.
     pub held: u32,
+    /// Notifications in memory (the history panel's), on screen or not.
+    #[serde(default)]
+    pub notifications: u32,
     /// App windows the Wayland worker reports, in the order first seen.
     pub toplevels: Vec<Toplevel>,
     /// Night light's gamma controls, one per output the worker knows.

@@ -10,7 +10,7 @@ use pikko_shell_core::dock::{
     ALREADY_ANSWERED, ALREADY_UNDONE, DEFAULT_PINNED, DOCK_HEIGHT, DockAgent, NOT_OFFERED,
     app_scope_name, card_for, card_text, dock_apps,
 };
-use pikko_shell_core::shellctl::{self, Verb};
+use pikko_shell_core::shellctl::{self, Shell1, Verb};
 use pikko_shell_core::toplevel::Toplevel;
 use uuid::Uuid;
 
@@ -584,8 +584,11 @@ fn safe_mode_and_old_assistant_are_said_once() {
 
 // ------------------------------------------------------------- Shell1
 
+/// `pikko-shellctl <verb>`: each verb is one `Shell1` call with fixed
+/// arguments (the volume and brightness keys a fixed step of 5%); nothing
+/// free-form reaches the shell.
 #[test]
-fn shellctl_verbs_map_one_to_one_to_shell1_methods() {
+fn shellctl_verbs_are_fixed_shell1_calls() {
     assert_eq!(shellctl::INTERFACE, "org.pikkoos.Shell1");
     assert_eq!(shellctl::PATH, "/org/pikkoos/Shell1");
     assert_eq!(shellctl::BUS_NAME, "org.pikkoos.Shell");
@@ -594,32 +597,80 @@ fn shellctl_verbs_map_one_to_one_to_shell1_methods() {
         .skip(1)
         .map(|s| s.split('"').next().unwrap())
         .collect();
-    let verbs: Vec<&str> = Verb::ALL.iter().map(|v| v.method()).collect();
-    assert_eq!(methods, verbs);
-    assert_eq!(Verb::FocusAskBar.name(), "focus-ask-bar");
-    assert_eq!(Verb::FocusAskBar.method(), "FocusAskBar");
-    // Super+C: the control centre opens (or closes, when it is open).
-    assert_eq!(Verb::ToggleControlCentre.name(), "toggle-control-centre");
-    assert_eq!(Verb::ToggleControlCentre.method(), "ToggleControlCentre");
-    assert_eq!(Verb::ALL.len(), 2);
-    for v in Verb::ALL {
-        assert_eq!(Verb::from_name(v.name()), Some(*v));
-        // The verb is the method in kebab case: nothing free-form.
-        let kebab: String = v
-            .method()
-            .chars()
-            .enumerate()
-            .flat_map(|(i, c)| {
-                let lower = c.to_ascii_lowercase();
-                if c.is_ascii_uppercase() && i > 0 {
-                    vec!['-', lower]
-                } else {
-                    vec![lower]
-                }
-            })
-            .collect();
-        assert_eq!(v.name(), kebab);
+    assert_eq!(
+        methods,
+        [
+            "FocusAskBar",
+            "ToggleControlCentre",
+            "ToggleNotifications",
+            "VolumeStep",
+            "BrightnessStep",
+            "MuteToggle"
+        ]
+    );
+    // The two step methods take one i32 each; the rest take nothing.
+    assert_eq!(shellctl::XML.matches("<arg ").count(), 2);
+    assert_eq!(
+        shellctl::XML
+            .matches(r#"<arg name="step" type="i" direction="in"/>"#)
+            .count(),
+        2
+    );
+    let table = [
+        (Verb::FocusAskBar, "focus-ask-bar", Shell1::FocusAskBar),
+        (
+            Verb::ToggleControlCentre,
+            "toggle-control-centre",
+            Shell1::ToggleControlCentre,
+        ),
+        (
+            Verb::ToggleNotifications,
+            "toggle-notifications",
+            Shell1::ToggleNotifications,
+        ),
+        (Verb::VolumeUp, "volume-up", Shell1::VolumeStep(5)),
+        (Verb::VolumeDown, "volume-down", Shell1::VolumeStep(-5)),
+        (Verb::MuteToggle, "mute-toggle", Shell1::MuteToggle),
+        (
+            Verb::BrightnessUp,
+            "brightness-up",
+            Shell1::BrightnessStep(5),
+        ),
+        (
+            Verb::BrightnessDown,
+            "brightness-down",
+            Shell1::BrightnessStep(-5),
+        ),
+    ];
+    assert_eq!(Verb::ALL.len(), table.len());
+    for (verb, name, call) in table {
+        assert_eq!(verb.name(), name);
+        assert_eq!(verb.call(), call);
+        assert_eq!(Verb::from_name(name), Some(verb));
+        assert!(methods.contains(&call.method()), "{call:?}");
+        // What the shell receives decodes back to the same call.
+        assert_eq!(Shell1::from_call(call.method(), call.step()), Some(call));
+    }
+    for m in &methods {
+        assert!(
+            Verb::ALL.iter().any(|v| v.call().method() == *m),
+            "no verb calls {m}"
+        );
     }
     assert_eq!(Verb::from_name("rm -rf"), None);
     assert_eq!(Verb::from_name("FocusAskBar"), None);
+    assert_eq!(Verb::from_name("volume-step"), None);
+    // The shell side: a step is bounded, and must be there for the step
+    // methods and absent for the others.
+    assert_eq!(
+        Shell1::from_call("VolumeStep", Some(1000)),
+        Some(Shell1::VolumeStep(100))
+    );
+    assert_eq!(
+        Shell1::from_call("BrightnessStep", Some(i32::MIN)),
+        Some(Shell1::BrightnessStep(-100))
+    );
+    assert_eq!(Shell1::from_call("VolumeStep", None), None);
+    assert_eq!(Shell1::from_call("MuteToggle", Some(5)), None);
+    assert_eq!(Shell1::from_call("Exec", None), None);
 }

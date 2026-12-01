@@ -1,55 +1,152 @@
 //! `org.pikkoos.Shell1`, the shell's own D-Bus interface (on the shell's
 //! name `org.pikkoos.Shell`, at `/org/pikkoos/Shell1`), and the verbs of
-//! `pikko-shellctl`, one per method. Keyboard shortcuts in labwc's
-//! `rc.xml` run `pikko-shellctl <verb>`; nothing takes free-form input.
-//! Later tasks add one method (and its verb) per shortcut.
+//! `pikko-shellctl`, each one fixed call. Keyboard shortcuts in labwc's
+//! `rc.xml` run `pikko-shellctl <verb>`; nothing takes free-form input
+//! (the volume and brightness keys send a fixed step, which the shell
+//! bounds again). Later tasks add one verb per shortcut.
 
 pub const BUS_NAME: &str = "org.pikkoos.Shell";
 pub const PATH: &str = "/org/pikkoos/Shell1";
 pub const INTERFACE: &str = "org.pikkoos.Shell1";
 
-/// The interface, as the shell registers it.
+/// The interface, as the shell registers it. The two step methods take a
+/// number of percentage points; the shell bounds it to [`MAX_STEP`].
 pub const XML: &str = r#"<node>
   <interface name="org.pikkoos.Shell1">
     <method name="FocusAskBar"/>
     <method name="ToggleControlCentre"/>
+    <method name="ToggleNotifications"/>
+    <method name="VolumeStep">
+      <arg name="step" type="i" direction="in"/>
+    </method>
+    <method name="BrightnessStep">
+      <arg name="step" type="i" direction="in"/>
+    </method>
+    <method name="MuteToggle"/>
   </interface>
 </node>"#;
 
-/// A `pikko-shellctl` verb: exactly one `Shell1` method, no arguments.
+/// The step of a volume or brightness key, in percentage points.
+pub const KEY_STEP: i32 = 5;
+/// The largest step the shell takes, either way.
+pub const MAX_STEP: i32 = 100;
+
+/// One `Shell1` call: a method and its arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Verb {
+pub enum Shell1 {
     /// Super (tap): the keyboard goes to the dock's ask bar.
     FocusAskBar,
     /// Super+C: the control centre opens, or closes when it is open.
     ToggleControlCentre,
+    /// Super+N (and the menu bar's clock): the notification history opens,
+    /// or closes when it is open.
+    ToggleNotifications,
+    /// The volume moves by this many percentage points (OSD shown).
+    VolumeStep(i32),
+    /// The brightness moves by this many percentage points (OSD shown).
+    BrightnessStep(i32),
+    /// The sound is muted, or unmuted (OSD shown).
+    MuteToggle,
+}
+
+impl Shell1 {
+    /// The method's name.
+    pub fn method(&self) -> &'static str {
+        match self {
+            Shell1::FocusAskBar => "FocusAskBar",
+            Shell1::ToggleControlCentre => "ToggleControlCentre",
+            Shell1::ToggleNotifications => "ToggleNotifications",
+            Shell1::VolumeStep(_) => "VolumeStep",
+            Shell1::BrightnessStep(_) => "BrightnessStep",
+            Shell1::MuteToggle => "MuteToggle",
+        }
+    }
+
+    /// The step argument, for the step methods.
+    pub fn step(&self) -> Option<i32> {
+        match self {
+            Shell1::VolumeStep(s) | Shell1::BrightnessStep(s) => Some(*s),
+            _ => None,
+        }
+    }
+
+    /// The call the shell received: `method` with its `step` argument (which
+    /// the step methods need and the others must not have), the step
+    /// bounded to ±[`MAX_STEP`].
+    pub fn from_call(method: &str, step: Option<i32>) -> Option<Shell1> {
+        let bounded = step.map(|s| s.clamp(-MAX_STEP, MAX_STEP));
+        match (method, bounded) {
+            ("FocusAskBar", None) => Some(Shell1::FocusAskBar),
+            ("ToggleControlCentre", None) => Some(Shell1::ToggleControlCentre),
+            ("ToggleNotifications", None) => Some(Shell1::ToggleNotifications),
+            ("VolumeStep", Some(s)) => Some(Shell1::VolumeStep(s)),
+            ("BrightnessStep", Some(s)) => Some(Shell1::BrightnessStep(s)),
+            ("MuteToggle", None) => Some(Shell1::MuteToggle),
+            _ => None,
+        }
+    }
+}
+
+/// A `pikko-shellctl` verb: exactly one `Shell1` call with fixed arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Verb {
+    FocusAskBar,
+    ToggleControlCentre,
+    ToggleNotifications,
+    /// XF86AudioRaiseVolume.
+    VolumeUp,
+    /// XF86AudioLowerVolume.
+    VolumeDown,
+    /// XF86AudioMute.
+    MuteToggle,
+    /// XF86MonBrightnessUp.
+    BrightnessUp,
+    /// XF86MonBrightnessDown.
+    BrightnessDown,
 }
 
 impl Verb {
-    pub const ALL: &'static [Verb] = &[Verb::FocusAskBar, Verb::ToggleControlCentre];
+    pub const ALL: &'static [Verb] = &[
+        Verb::FocusAskBar,
+        Verb::ToggleControlCentre,
+        Verb::ToggleNotifications,
+        Verb::VolumeUp,
+        Verb::VolumeDown,
+        Verb::MuteToggle,
+        Verb::BrightnessUp,
+        Verb::BrightnessDown,
+    ];
 
-    /// The verb as typed: the method's name in kebab case.
+    /// The verb as typed.
     pub fn name(self) -> &'static str {
         match self {
             Verb::FocusAskBar => "focus-ask-bar",
             Verb::ToggleControlCentre => "toggle-control-centre",
+            Verb::ToggleNotifications => "toggle-notifications",
+            Verb::VolumeUp => "volume-up",
+            Verb::VolumeDown => "volume-down",
+            Verb::MuteToggle => "mute-toggle",
+            Verb::BrightnessUp => "brightness-up",
+            Verb::BrightnessDown => "brightness-down",
         }
     }
 
-    /// The `Shell1` method it calls.
-    pub fn method(self) -> &'static str {
+    /// The `Shell1` call it makes.
+    pub fn call(self) -> Shell1 {
         match self {
-            Verb::FocusAskBar => "FocusAskBar",
-            Verb::ToggleControlCentre => "ToggleControlCentre",
+            Verb::FocusAskBar => Shell1::FocusAskBar,
+            Verb::ToggleControlCentre => Shell1::ToggleControlCentre,
+            Verb::ToggleNotifications => Shell1::ToggleNotifications,
+            Verb::VolumeUp => Shell1::VolumeStep(KEY_STEP),
+            Verb::VolumeDown => Shell1::VolumeStep(-KEY_STEP),
+            Verb::MuteToggle => Shell1::MuteToggle,
+            Verb::BrightnessUp => Shell1::BrightnessStep(KEY_STEP),
+            Verb::BrightnessDown => Shell1::BrightnessStep(-KEY_STEP),
         }
     }
 
     pub fn from_name(name: &str) -> Option<Verb> {
         Verb::ALL.iter().copied().find(|v| v.name() == name)
-    }
-
-    pub fn from_method(method: &str) -> Option<Verb> {
-        Verb::ALL.iter().copied().find(|v| v.method() == method)
     }
 }
 

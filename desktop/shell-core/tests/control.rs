@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use pikko_bridge::{SoundOutput, TierKind};
 use pikko_ipc::{Tier, TierItem};
 use pikko_shell_core::control::{
-    self, Backlight, ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, WPCTL_GET_VOLUME, gamma_ramp,
-    parse_sinks, parse_volume, read_backlight, set_default_args, set_volume_args, tier_summary,
-    whitepoint,
+    self, Backlight, ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, WPCTL_GET_VOLUME,
+    WPCTL_TOGGLE_MUTE, gamma_ramp, parse_muted, parse_sinks, parse_volume, read_backlight,
+    set_default_args, set_volume_args, tier_summary, whitepoint,
 };
 
 // ---------------------------------------------------------- Night light
@@ -146,6 +146,18 @@ fn wpctl_volume_is_read_as_a_percentage() {
     assert_eq!(parse_volume("Volume: NaN"), None);
     assert_eq!(parse_volume("Volume: -0.2"), None);
     assert_eq!(parse_volume("nonsense"), None);
+}
+
+#[test]
+fn wpctl_mute_is_read_and_toggled_with_fixed_arguments() {
+    assert!(parse_muted("Volume: 0.40 [MUTED]\n"));
+    assert!(!parse_muted("Volume: 0.40\n"));
+    assert!(!parse_muted("[MUTED]"), "only wpctl's volume line counts");
+    assert!(!parse_muted(""));
+    assert_eq!(
+        WPCTL_TOGGLE_MUTE,
+        ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]
+    );
 }
 
 #[test]

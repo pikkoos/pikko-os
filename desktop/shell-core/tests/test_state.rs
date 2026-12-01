@@ -25,6 +25,7 @@ fn state_json_has_the_documented_fields() {
         bridge_errors: 1,
         banners: 0,
         held: 0,
+        notifications: 3,
         toplevels: vec![Toplevel {
             id: 1,
             app_id: "org.pikkoos.TestApp".into(),
@@ -50,6 +51,7 @@ fn state_json_has_the_documented_fields() {
             "gamma",
             "held",
             "indicator",
+            "notifications",
             "refused_loads",
             "surfaces",
             "toplevels",
@@ -77,7 +79,7 @@ fn default_state_is_empty() {
         json!({
             "surfaces": [], "indicator": "", "ask_placeholder": "", "web_process_pids": [],
             "refused_loads": [], "bridge_errors": 0, "banners": 0, "held": 0,
-            "toplevels": [], "gamma": []
+            "notifications": 0, "toplevels": [], "gamma": []
         })
     );
 }

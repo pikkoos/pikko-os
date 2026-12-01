@@ -15,8 +15,10 @@
 //! - Holds: Focus (GSettings `focus`, followed by the host) and the lock
 //!   (logind's `LockedHint` on this session, [`logind::watch_locked`]).
 //!
-//! Banners and history are drawn by Task 20's surfaces; until then the
-//! store's state is what the test hooks report.
+//! Every change is reported to the host ([`Server::on_change`]), which
+//! draws the banners and the history panel from [`Server::banners`] and
+//! [`Server::history`] (plain text only) and sends the user's dismissals
+//! and actions back through [`Server::dismiss`] and [`Server::invoke`].
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -24,7 +26,10 @@ use std::time::Instant;
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
-use pikko_shell_core::notify::{CloseReason, HoldReason, Incoming, NotificationStore};
+use pikko_bridge::Event;
+use pikko_shell_core::notify::{
+    CloseReason, HoldReason, Incoming, NotificationStore, banners_event, history_event,
+};
 
 use crate::services::logind;
 
@@ -79,13 +84,17 @@ const XML: &str = r#"<node>
   </interface>
 </node>"#;
 
-/// The server: the store, the bus connection its signals go out on, and
-/// the timer for the store's next deadline.
+/// What the host does after each change (draws banners and history).
+type OnChange = Box<dyn Fn()>;
+
+/// The server: the store, the bus connection its signals go out on, the
+/// timer for the store's next deadline, and who to tell about changes.
 #[derive(Default)]
 pub struct Server {
     store: RefCell<NotificationStore>,
     conn: RefCell<Option<gio::DBusConnection>>,
     timer: RefCell<Option<glib::SourceId>>,
+    on_change: RefCell<Option<OnChange>>,
 }
 
 impl Server {
@@ -171,16 +180,43 @@ impl Server {
         self.changed();
     }
 
+    /// `f` runs after every change (a notification arrives, closes, leaves
+    /// the screen or is held). It must not call back into the server's
+    /// changing methods; reading ([`banners`](Self::banners),
+    /// [`history`](Self::history)) is fine.
+    pub fn on_change(&self, f: impl Fn() + 'static) {
+        *self.on_change.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// The banners on screen, as the `banners` event.
+    pub fn banners(&self) -> Event {
+        banners_event(&self.store.borrow())
+    }
+
+    /// Every notification in memory, as the `history` event.
+    pub fn history(&self) -> Event {
+        history_event(&self.store.borrow())
+    }
+
+    /// Whether any banner is on screen.
+    pub fn has_banners(&self) -> bool {
+        !self.store.borrow().banners().is_empty()
+    }
+
     /// The user dismissed `id`.
-    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn dismiss(self: &Rc<Self>, id: u32) {
         self.close(id, CloseReason::Dismissed);
+    }
+
+    /// The history panel's Clear all: every notification is dismissed.
+    pub fn clear_all(self: &Rc<Self>) {
+        self.store.borrow_mut().clear_all();
+        self.changed();
     }
 
     /// The user picked the action `key` of `id`: `ActionInvoked(id, key)`,
     /// then it is dismissed. False (nothing sent) unless `id` is open and
     /// has that action.
-    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn invoke(self: &Rc<Self>, id: u32, key: &str) -> bool {
         if !self.store.borrow().has_action(id, key) {
             return false;
@@ -196,12 +232,14 @@ impl Server {
         self.changed();
     }
 
-    /// Banners on screen, and notifications held (test hooks).
+    /// Banners on screen, notifications held, and notifications in
+    /// memory (test hooks).
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
-    pub fn counts(&self) -> (u32, u32) {
+    pub fn counts(&self) -> (u32, u32, u32) {
         let store = self.store.borrow();
-        let banners = u32::try_from(store.banners().len()).unwrap_or(u32::MAX);
-        (banners, store.held())
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let all = store.history().iter().map(|(_, items)| items.len()).sum();
+        (count(store.banners().len()), store.held(), count(all))
     }
 
     /// Brings the store up to now, sends its closings, and sets the timer
@@ -230,6 +268,10 @@ impl Server {
                     }
                 });
             *self.timer.borrow_mut() = Some(source);
+        }
+        // Last: the host may take a while (opening the banners' view).
+        if let Some(f) = self.on_change.borrow().as_ref() {
+            f();
         }
     }
 

@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
-    IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NetworkKind, PowerAction, Rect,
-    Reply, ShellTarget, SoundOutput, Surface, TextScale, TierGroup, TierKind, WifiNet, WifiView,
-    WindowAction, allowed, decode,
+    AgentCard, AppGroup, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope,
+    Event, IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NetworkKind,
+    NotificationAction, NotificationView, OsdKind, PowerAction, Rect, Reply, ShellTarget,
+    SoundOutput, Surface, TextScale, TierGroup, TierKind, WifiNet, WifiView, WindowAction, allowed,
+    decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -602,6 +603,122 @@ fn tier_groups_have_the_documented_shape() {
     );
 }
 
+/// Banners and the history panel act on notifications by the id the host
+/// gave them: dismiss one, pick one of its actions (by the action name the
+/// host listed for it, `default` for a click on the notification itself;
+/// ruling P8 names the field `action`), or clear them all. Nothing else may.
+#[test]
+fn only_banners_and_history_act_on_notifications() {
+    let cases = [
+        (
+            serde_json::json!({"call":"notify_dismiss","args":{"id":7}}),
+            Call::NotifyDismiss { id: 7 },
+        ),
+        (
+            serde_json::json!({"call":"notify_action","args":{"id":7,"action":"archive"}}),
+            Call::NotifyAction {
+                id: 7,
+                action: "archive".into(),
+            },
+        ),
+        (
+            serde_json::json!({"call":"notify_clear_all"}),
+            Call::NotifyClearAll,
+        ),
+    ];
+    for (b, call) in cases {
+        let raw = body(b.clone());
+        for s in [Surface::Banners, Surface::NotificationHistory] {
+            let env = decode(s, &raw).unwrap_or_else(|e| panic!("{s:?} {raw}: {e:?}"));
+            assert_eq!(env.body, call);
+            assert_eq!(env.body.namespace(), Namespace::Notify);
+        }
+        for s in ALL_SURFACES
+            .into_iter()
+            .filter(|s| !matches!(s, Surface::Banners | Surface::NotificationHistory))
+        {
+            assert_eq!(
+                decode(s, &raw),
+                Err(BridgeError::NotAllowed(Namespace::Notify)),
+                "{s:?}: {raw}"
+            );
+        }
+    }
+    for bad in [
+        serde_json::json!({"call":"notify_dismiss","args":{"id":"7"}}),
+        serde_json::json!({"call":"notify_dismiss","args":{"id":-1}}),
+        serde_json::json!({"call":"notify_dismiss","args":{"id":7.5}}),
+        serde_json::json!({"call":"notify_dismiss","args":{"id":7,"reason":2}}),
+        serde_json::json!({"call":"notify_action","args":{"id":7,"key":"archive"}}),
+        serde_json::json!({"call":"notify_action","args":{"id":7}}),
+        serde_json::json!({"call":"notify_action","args":{"id":7,"action":3}}),
+        serde_json::json!({"call":"notify_clear_all","args":{"app":"Mail"}}),
+    ] {
+        assert_eq!(
+            decode(Surface::Banners, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+}
+
+/// Banners and history carry outside text (app names, summaries, bodies,
+/// action labels) already made plain and short by the host; the UI shows it
+/// as text nodes only. `clickable`: the notification has a `default`
+/// action (a click on it). The OSD names what changed and its level.
+#[test]
+fn notification_and_osd_events_have_the_documented_shape() {
+    let n = NotificationView {
+        id: 4,
+        app: "Mail".into(),
+        summary: "New mail".into(),
+        body: "<b>x</b>\nline 2".into(),
+        actions: vec![NotificationAction {
+            action: "archive".into(),
+            label: "Archive".into(),
+        }],
+        clickable: true,
+    };
+    let wire = serde_json::json!({"id":4,"app":"Mail","summary":"New mail","body":"<b>x</b>\nline 2",
+        "actions":[{"action":"archive","label":"Archive"}],"clickable":true});
+    assert_eq!(
+        serde_json::to_value(Event::Banners(vec![n.clone()])).unwrap(),
+        serde_json::json!({"event":"banners","data":[wire.clone()]})
+    );
+    assert_eq!(
+        serde_json::to_value(Event::Banners(vec![])).unwrap(),
+        serde_json::json!({"event":"banners","data":[]})
+    );
+    let h = Event::History(vec![AppGroup {
+        app: "Mail".into(),
+        notifications: vec![n],
+    }]);
+    assert_eq!(
+        serde_json::to_value(&h).unwrap(),
+        serde_json::json!({"event":"history","data":[{"app":"Mail","notifications":[wire]}]})
+    );
+    let osd = Event::Osd {
+        kind: OsdKind::Volume,
+        percent: 45,
+    };
+    assert_eq!(
+        serde_json::to_value(&osd).unwrap(),
+        serde_json::json!({"event":"osd","data":{"kind":"volume","percent":45}})
+    );
+    let wire = |ts: String| {
+        let mut v: Vec<String> = ts
+            .split(" | ")
+            .map(|s| s.trim_matches('"').to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        wire(OsdKind::inline(&Config::new())),
+        ["brightness", "muted", "volume"]
+    );
+}
+
 #[test]
 fn shell_targets_and_power_actions_are_closed_sets() {
     let wire = |ts: String| {
@@ -855,10 +972,29 @@ fn every_call_decodes_and_names_its_namespace() {
             Call::FocusSet { on: false },
             Namespace::Focus,
         ),
+        (
+            serde_json::json!({"call":"notify_dismiss","args":{"id":1}}),
+            Call::NotifyDismiss { id: 1 },
+            Namespace::Notify,
+        ),
+        (
+            serde_json::json!({"call":"notify_action","args":{"id":1,"action":"default"}}),
+            Call::NotifyAction {
+                id: 1,
+                action: "default".into(),
+            },
+            Namespace::Notify,
+        ),
+        (
+            serde_json::json!({"call":"notify_clear_all"}),
+            Call::NotifyClearAll,
+            Namespace::Notify,
+        ),
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
-        // The command bar may make every call but the control centre's own.
+        // The command bar may make every call but the control centre's own
+        // and the notification surfaces'.
         let s = if matches!(
             ns,
             Namespace::Net
@@ -868,6 +1004,8 @@ fn every_call_decodes_and_names_its_namespace() {
                 | Namespace::Focus
         ) {
             Surface::ControlCentre
+        } else if ns == Namespace::Notify {
+            Surface::NotificationHistory
         } else {
             Surface::CommandBar
         };
@@ -1010,7 +1148,7 @@ fn no_call_takes_a_path_or_command() {
     // Each variant is one arm of Call's union.
     let call_inline = &types[0].1;
     let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 27, "{call_inline}");
+    assert_eq!(variants.len(), 30, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -1080,7 +1218,17 @@ fn no_event_carries_a_secret() {
         }
     }
     // The scanner really reaches nested event types.
-    for expected in ["token", "ssid", "change_id", "outputs", "device_only"] {
+    for expected in [
+        "token",
+        "ssid",
+        "change_id",
+        "outputs",
+        "device_only",
+        "summary",
+        "action",
+        "notifications",
+        "percent",
+    ] {
         assert!(seen.iter().any(|f| f == expected), "{expected}: {seen:?}");
     }
     // And the replies the control centre reads (the tier summary).

@@ -50,11 +50,15 @@ pub(crate) fn cut_graphemes(s: &str, max: usize) -> String {
 
 /// Invisible or reflowing: the line and paragraph separators (U+2028,
 /// U+2029), the directional marks LRM, RLM and ALM (U+200E, U+200F,
-/// U+061C) and the interlinear annotation marks (U+FFF9–U+FFFB).
+/// U+061C), the interlinear annotation marks (U+FFF9–U+FFFB), the zero
+/// width space (U+200B), the word joiner (U+2060), the byte order mark
+/// (U+FEFF) and the soft hyphen (U+00AD). The zero width joiner (U+200D)
+/// stays: emoji sequences and some scripts need it.
 pub(crate) fn is_invisible(c: char) -> bool {
     matches!(
         c,
-        '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{fff9}'..='\u{fffb}'
+        '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{fff9}'
+            ..='\u{fffb}' | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\u{00ad}'
     )
 }
 

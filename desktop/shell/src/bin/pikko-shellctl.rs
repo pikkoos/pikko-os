@@ -1,7 +1,10 @@
 //! pikko-shellctl: asks the running shell to do one thing, by name. Each
-//! verb is exactly one `org.pikkoos.Shell1` method; there are no other
-//! arguments. labwc's key bindings run it (`Super` → `focus-ask-bar`,
-//! `Super+C` → `toggle-control-centre`).
+//! verb is exactly one `org.pikkoos.Shell1` call with fixed arguments;
+//! there are no other arguments. labwc's key bindings run it (`Super` →
+//! `focus-ask-bar`, `Super+C` → `toggle-control-centre`, `Super+N` →
+//! `toggle-notifications`, the volume keys → `volume-up`, `volume-down`,
+//! `mute-toggle`, the brightness keys → `brightness-up`, `brightness-down`,
+//! which step by 5%).
 //!
 //! `open-terminal` is the exception: labwc's root menu offers it as the safe
 //! desktop's fallback, so it works with the shell dead. It starts the first
@@ -88,9 +91,24 @@ fn main() -> std::process::ExitCode {
     };
     let result = zbus::block_on(async {
         let conn = zbus::Connection::session().await?;
-        conn.call_method(Some(BUS_NAME), PATH, Some(INTERFACE), verb.method(), &())
-            .await
-            .map(|_| ())
+        let call = verb.call();
+        match call.step() {
+            Some(step) => {
+                conn.call_method(
+                    Some(BUS_NAME),
+                    PATH,
+                    Some(INTERFACE),
+                    call.method(),
+                    &(step,),
+                )
+                .await
+            }
+            None => {
+                conn.call_method(Some(BUS_NAME), PATH, Some(INTERFACE), call.method(), &())
+                    .await
+            }
+        }
+        .map(|_| ())
     });
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

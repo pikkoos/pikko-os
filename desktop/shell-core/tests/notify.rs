@@ -4,9 +4,10 @@
 
 use std::time::{Duration, Instant};
 
+use pikko_bridge::{Event, NotificationAction, NotificationView};
 use pikko_shell_core::notify::{
-    BODY_MAX, CloseReason, DEFAULT_TIMEOUT, HISTORY_CAP, HoldReason, Incoming, MAX_BANNERS,
-    NotificationStore, SUMMARY_MAX,
+    BODY_LINES, BODY_MAX, CloseReason, DEFAULT_TIMEOUT, HISTORY_CAP, HoldReason, Incoming,
+    MAX_BANNERS, NotificationStore, SUMMARY_MAX, banners_event, history_event,
 };
 
 fn note(app: &str, summary: &str) -> Incoming {
@@ -100,16 +101,20 @@ fn replaces_id_updates_in_place() {
     // Its banner time starts again: at 5 s only "Copied" has left.
     let _ = s.tick(t0 + DEFAULT_TIMEOUT);
     assert_eq!(summaries(&s), ["Downloaded"]);
-    // Replacing one that is only in history updates it there, without a new banner.
+    // Replacing one that is only in history with the same words updates it
+    // there, without a new banner (new words alert again: ruling P18,
+    // replacing_a_history_only_notification_alerts_again_when_it_changed).
     let _ = s.tick(t1 + DEFAULT_TIMEOUT);
-    let mut again = note("Files", "Copied 3 files");
+    let mut again = note("Files", "Copied");
+    again.actions = vec![("open".into(), "Open".into())];
     again.replaces_id = b;
     assert_eq!(s.notify(again, t1 + DEFAULT_TIMEOUT), b);
     assert!(s.banners().is_empty());
+    assert!(s.has_action(b, "open"), "updated in place");
     assert_eq!(
         history_summaries(&s),
         [
-            ("Files".to_owned(), vec!["Copied 3 files".into()]),
+            ("Files".to_owned(), vec!["Copied".into()]),
             ("Firefox".to_owned(), vec!["Downloaded".into()])
         ],
         "in place: same groups, newest first by arrival"
@@ -420,4 +425,201 @@ fn ids_are_never_zero_and_not_reused_while_alive() {
         assert_ne!(id, 0);
         assert!(seen.insert(id), "{id} reused");
     }
+}
+
+// ------------------------------------------------- Task 20 (ruling P18…)
+
+/// Ruling P18: replacing a notification that is only in history shows its
+/// banner again when what it says changed (a chat app reusing its id must
+/// alert again); an update that says the same stays quiet. Holds and the
+/// three-banner limit apply as for a new one.
+#[test]
+fn replacing_a_history_only_notification_alerts_again_when_it_changed() {
+    let t0 = Instant::now();
+    let mut s = NotificationStore::default();
+    let a = s.notify(note("Chat", "Asha: hi"), t0);
+    let t1 = t0 + DEFAULT_TIMEOUT;
+    let _ = s.tick(t1);
+    assert!(s.banners().is_empty(), "the banner left; history only now");
+
+    // The same words: quiet.
+    let mut same = note("Chat", "Asha: hi");
+    same.replaces_id = a;
+    assert_eq!(s.notify(same, t1), a);
+    assert!(s.banners().is_empty(), "an unchanged update stays quiet");
+
+    // New words: its banner shows again, same id, and leaves after 5 s.
+    let mut changed = note("Chat", "Asha: are you there?");
+    changed.replaces_id = a;
+    assert_eq!(s.notify(changed, t1), a);
+    assert_eq!(summaries(&s), ["Asha: are you there?"]);
+    assert_eq!(s.banners()[0].id, a);
+    assert_eq!(s.history().iter().map(|(_, i)| i.len()).sum::<usize>(), 1);
+    assert_eq!(s.next_deadline(), Some(t1 + DEFAULT_TIMEOUT));
+    assert!(s.tick(t1 + DEFAULT_TIMEOUT).is_empty());
+    assert!(s.banners().is_empty());
+
+    // A changed body alone counts too.
+    let t2 = t1 + DEFAULT_TIMEOUT;
+    let mut body = note("Chat", "Asha: are you there?");
+    body.body = "2 new messages".into();
+    body.replaces_id = a;
+    s.notify(body, t2);
+    assert_eq!(summaries(&s), ["Asha: are you there?"]);
+    let _ = s.tick(t2 + DEFAULT_TIMEOUT);
+
+    // While a hold is on it changes in history only.
+    s.set_hold(HoldReason::Focus, true);
+    let mut held = note("Chat", "Asha: hello?");
+    held.replaces_id = a;
+    s.notify(held, t2);
+    assert!(s.banners().is_empty(), "held: no banner");
+    assert_eq!(s.held(), 1, "it arrived again during a hold");
+    s.set_hold(HoldReason::Focus, false);
+
+    // With three banners up it waits in the queue.
+    for i in 0..3 {
+        s.notify(note("Files", &format!("f{i}")), t2);
+    }
+    let mut queued = note("Chat", "Asha: ping");
+    queued.replaces_id = a;
+    s.notify(queued, t2);
+    assert_eq!(summaries(&s), ["f0", "f1", "f2"]);
+    assert_eq!(s.queued(), 1);
+}
+
+/// A body keeps at most [`BODY_LINES`] lines: runs of blank lines become
+/// one, and a longer body ends its last kept line with "…".
+#[test]
+fn a_body_is_clamped_to_eight_lines_and_blank_runs_collapse() {
+    let t0 = Instant::now();
+    let mut s = NotificationStore::default();
+    assert_eq!(BODY_LINES, 8);
+    let body = |text: &str| {
+        let mut n = note("A", "x");
+        n.body = text.to_owned();
+        n
+    };
+    let mut store_body = |text: &str| {
+        let id = s.notify(body(text), t0);
+        let shown = s.history()[0]
+            .1
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap()
+            .clone();
+        s.close(id, CloseReason::Dismissed);
+        let _ = s.tick(t0);
+        shown.body
+    };
+    assert_eq!(store_body("a\n\n\n\nb"), "a\n\nb");
+    assert_eq!(
+        store_body("a\n \n\t\n\r\n\nb"),
+        "a\n\nb",
+        "blank means only white space"
+    );
+    assert_eq!(
+        store_body("a   \nb"),
+        "a\nb",
+        "white space at a line's end goes"
+    );
+    let twelve: Vec<String> = (1..=12).map(|i| i.to_string()).collect();
+    assert_eq!(store_body(&twelve.join("\n")), "1\n2\n3\n4\n5\n6\n7\n8…");
+    let eight: Vec<String> = (1..=8).map(|i| i.to_string()).collect();
+    assert_eq!(
+        store_body(&eight.join("\n")),
+        eight.join("\n"),
+        "eight lines fit"
+    );
+    // Blank runs collapse before counting: these are 8 lines.
+    assert_eq!(
+        store_body("1\n\n\n\n2\n\n\n3\n\n4\n5"),
+        "1\n\n2\n\n3\n\n4\n5"
+    );
+    // Thousands of blank lines are one, and don't hide what follows.
+    let spaced = format!("top{}bottom", "\n".repeat(5000));
+    assert_eq!(store_body(&spaced), "top\n\nbottom");
+}
+
+/// Text followed only by white space past the limit is not cut: no "…".
+#[test]
+fn trailing_white_space_past_the_limit_adds_no_ellipsis() {
+    let t0 = Instant::now();
+    let mut s = NotificationStore::default();
+    let mut n = note("A", &format!("hi{}", " ".repeat(SUMMARY_MAX * 3)));
+    n.body = format!("short{}", " ".repeat(BODY_MAX * 3));
+    s.notify(n, t0);
+    let mut m = note("B", "x");
+    m.body = format!("short{}", "\n".repeat(BODY_MAX * 3));
+    s.notify(m, t0);
+    let banners = s.banners();
+    assert_eq!(banners[0].summary, "hi");
+    assert_eq!(banners[0].body, "short");
+    assert_eq!(banners[1].body, "short");
+    // Real text past the limit still is cut.
+    let mut long = note(
+        "C",
+        &format!("hi{}there{}", " ".repeat(SUMMARY_MAX * 3), "x".repeat(10)),
+    );
+    long.body = String::new();
+    s.notify(long, t0);
+    assert!(s.banners()[2].summary.ends_with('…'));
+}
+
+/// What the banners and the history panel get: plain text and the actions
+/// the app sent with a label; `default` (a click on the notification
+/// itself) is `clickable`, never a button.
+#[test]
+fn banner_and_history_events_carry_plain_views() {
+    let t0 = Instant::now();
+    let mut s = NotificationStore::default();
+    let mut n = note("Mail", "New mail");
+    n.body = "<b>x</b><img src=\"http://10.0.2.2/x\">".into();
+    n.actions = vec![
+        ("default".into(), "Open".into()),
+        ("archive".into(), "Archive".into()),
+        ("nolabel".into(), String::new()),
+    ];
+    let a = s.notify(n, t0);
+    let b = s.notify(note("Files", "Copied"), t0);
+    let mail = NotificationView {
+        id: a,
+        app: "Mail".into(),
+        summary: "New mail".into(),
+        body: "<b>x</b><img src=\"http://10.0.2.2/x\">".into(),
+        actions: vec![NotificationAction {
+            action: "archive".into(),
+            label: "Archive".into(),
+        }],
+        clickable: true,
+    };
+    let files = NotificationView {
+        id: b,
+        app: "Files".into(),
+        summary: "Copied".into(),
+        body: String::new(),
+        actions: vec![],
+        clickable: false,
+    };
+    assert_eq!(
+        banners_event(&s),
+        Event::Banners(vec![mail.clone(), files.clone()])
+    );
+    let Event::History(groups) = history_event(&s) else {
+        panic!("not a history event");
+    };
+    let groups: Vec<(String, Vec<NotificationView>)> = groups
+        .into_iter()
+        .map(|g| (g.app, g.notifications))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("Files".to_owned(), vec![files]),
+            ("Mail".to_owned(), vec![mail])
+        ]
+    );
+    s.clear_all();
+    assert_eq!(banners_event(&s), Event::Banners(vec![]));
+    assert_eq!(history_event(&s), Event::History(vec![]));
 }

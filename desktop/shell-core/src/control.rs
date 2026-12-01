@@ -176,6 +176,16 @@ pub fn parse_volume(out: &str) -> Option<u8> {
     Some((v * 100.0).round().min(100.0) as u8)
 }
 
+/// `wpctl`'s arguments to mute the output in use, or unmute it.
+pub const WPCTL_TOGGLE_MUTE: [&str; 3] = ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"];
+
+/// Whether `wpctl get-volume`'s output says the output is muted.
+pub fn parse_muted(out: &str) -> bool {
+    out.trim()
+        .strip_prefix("Volume:")
+        .is_some_and(|rest| rest.split_whitespace().any(|w| w == "[MUTED]"))
+}
+
 /// `wpctl`'s arguments to set the volume of the output in use to `percent`
 /// (at most 100, and never above 100% with `-l 1.0`).
 pub fn set_volume_args(percent: u8) -> [String; 5] {

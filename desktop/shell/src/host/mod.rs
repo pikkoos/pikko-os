@@ -14,7 +14,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use pikko_bridge::{
-    AgentCard, Call, Event, IndicatorKind, PowerAction, ShellTarget, Surface, WindowAction,
+    AgentCard, Call, Event, IndicatorKind, OsdKind, PowerAction, ShellTarget, Surface, WindowAction,
 };
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
@@ -22,6 +22,7 @@ use pikko_shell_core::control::{ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, t
 use pikko_shell_core::dock::{DOCK_HEIGHT, DockAgent};
 use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder};
 use pikko_shell_core::notify::HoldReason;
+use pikko_shell_core::osd::{OSD_SHOWN, osd_event, stepped, volume_kind};
 use pikko_shell_core::test_state::SurfaceInfo;
 use pikko_shell_core::toplevel::Toplevels;
 use pikko_shell_core::wifi::{WifiTokens, networks};
@@ -40,6 +41,7 @@ use crate::services::{apps, bluez, brightness, logind, nm, sound, status, system
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::surfaces::panel::{self, PanelHost};
+use crate::surfaces::{banners, osd};
 use crate::wl::{GammaInfo, Toplevel, WlCommand, WlEvent, Worker, WorkerHandle};
 use layer::LayerSpec;
 use view::{Handler, ShellViews};
@@ -95,8 +97,8 @@ pub struct Host {
     app_monitor: RefCell<Option<gio::AppInfoMonitor>>,
     /// The Wi-Fi tokens each surface was given with its latest list.
     wifi_tokens: RefCell<WifiTokens>,
-    /// The control centre between opens (its view is freed a while after
-    /// it closes), and what it shows besides Wi-Fi.
+    /// The panels between opens (a view is freed a while after its panel
+    /// closes), and what the control centre shows besides Wi-Fi.
     panel: RefCell<PanelHost>,
     control: RefCell<ControlState>,
     /// Kept: Focus and Night light follow the settings while it lives.
@@ -105,6 +107,43 @@ pub struct Host {
     gamma: RefCell<Vec<GammaInfo>>,
     /// The `org.freedesktop.Notifications` server and its store.
     notifications: Rc<Notifications>,
+    /// The OSD's last level, whether its page is ready, and the timer
+    /// that closes it.
+    osd_last: RefCell<Option<Event>>,
+    osd_ready: Cell<bool>,
+    osd_timer: RefCell<Option<glib::SourceId>>,
+    /// Volume and brightness key presses not yet applied.
+    volume_steps: Steps,
+    brightness_steps: Steps,
+}
+
+/// Key presses that add up while one is being applied.
+#[derive(Default)]
+struct Steps {
+    busy: Cell<bool>,
+    pending: Cell<i32>,
+}
+
+impl Steps {
+    /// Adds `step`; true when nothing is applying them (the caller starts).
+    fn add(&self, step: i32) -> bool {
+        let max = pikko_shell_core::shellctl::MAX_STEP;
+        self.pending
+            .set((self.pending.get().saturating_add(step)).clamp(-max, max));
+        !self.busy.replace(true)
+    }
+
+    /// The steps to apply next, or `None` (and no longer busy) when there
+    /// are none.
+    fn next(&self) -> Option<i32> {
+        let step = self.pending.replace(0);
+        if step == 0 {
+            self.busy.set(false);
+            None
+        } else {
+            Some(step)
+        }
+    }
 }
 
 impl Host {
@@ -146,6 +185,11 @@ impl Host {
             control_settings: RefCell::new(None),
             gamma: RefCell::new(Vec::new()),
             notifications: Notifications::new(),
+            osd_last: RefCell::new(None),
+            osd_ready: Cell::new(false),
+            osd_timer: RefCell::new(None),
+            volume_steps: Steps::default(),
+            brightness_steps: Steps::default(),
         }))
     }
 
@@ -204,12 +248,12 @@ impl Host {
         view
     }
 
-    /// The control centre's window and view, open or hidden.
-    fn panel_entry(&self) -> Option<(gtk4::Window, Option<WebView>)> {
+    /// A panel's window and view, open or hidden.
+    fn panel_entry(&self, surface: Surface) -> Option<(gtk4::Window, Option<WebView>)> {
         self.open
             .borrow()
             .iter()
-            .find(|o| o.surface == Surface::ControlCentre)
+            .find(|o| o.surface == surface)
             .map(|o| (o.window.clone(), o.view.clone()))
     }
 
@@ -217,32 +261,49 @@ impl Host {
     /// `monitor` (the compositor's choice when `None`), or closes when it
     /// is open.
     pub fn toggle_control_centre(self: &Rc<Self>, monitor: Option<gdk::Monitor>) {
-        match self.panel_entry() {
+        self.toggle_panel(Surface::ControlCentre, monitor);
+    }
+
+    /// Super+N, or the menu bar's clock: the notification history opens on
+    /// `monitor` (the compositor's choice when `None`), or closes when it
+    /// is open.
+    pub fn toggle_notifications(self: &Rc<Self>, monitor: Option<gdk::Monitor>) {
+        self.toggle_panel(Surface::NotificationHistory, monitor);
+    }
+
+    fn toggle_panel(self: &Rc<Self>, surface: Surface, monitor: Option<gdk::Monitor>) {
+        match self.panel_entry(surface) {
             Some((w, _)) if w.is_visible() => self.hide_panel(&w),
-            _ => self.open_panel(monitor),
+            _ => self.open_panel(surface, monitor),
         }
     }
 
-    fn open_panel(self: &Rc<Self>, monitor: Option<gdk::Monitor>) {
-        self.panel.borrow_mut().cancel_free();
-        if let Some((w, view)) = self.panel_entry() {
+    fn open_panel(self: &Rc<Self>, surface: Surface, monitor: Option<gdk::Monitor>) {
+        // One panel at a time: another one open closes.
+        for other in panel::PANELS.into_iter().filter(|s| *s != surface) {
+            if let Some((w, _)) = self.panel_entry(other) {
+                self.hide_panel(&w);
+            }
+        }
+        self.panel.borrow_mut().cancel_free(surface);
+        if let Some((w, view)) = self.panel_entry(surface) {
             let here = layer::layer_spec(&w).map(|s| s.monitor);
             if here.as_ref() == Some(&monitor) {
                 match view {
                     // Hidden a moment ago: back at once, as it was.
                     Some(_) => {
                         w.present();
-                        self.refresh_control(true);
+                        self.panel_opened(surface);
                     }
                     // Freed: the page loads again in the same window.
                     None => {
-                        let view = self.web_view_in(Surface::ControlCentre, &w);
+                        let view = self.web_view_in(surface, &w);
                         for o in self.open.borrow_mut().iter_mut() {
                             if o.window == w {
                                 o.view = Some(view.clone());
                             }
                         }
-                        view.load_uri(&scheme::surface_prefix(Surface::ControlCentre));
+                        view.load_uri(&scheme::surface_prefix(surface));
                     }
                 }
                 return;
@@ -252,12 +313,7 @@ impl Host {
             w.destroy();
         }
         let size = panel::size(monitor.as_ref());
-        let window = self.open_web(
-            Surface::ControlCentre,
-            &panel::spec(monitor.as_ref()),
-            size,
-            "",
-        );
+        let window = self.open_web(surface, &panel::spec(surface, monitor.as_ref()), size, "");
         let host = Rc::downgrade(self);
         window.connect_close_request(move |w| {
             if let Some(host) = host.upgrade() {
@@ -288,33 +344,53 @@ impl Host {
         });
     }
 
+    /// A panel's page is ready, or a hidden panel shows again: it gets
+    /// what it shows.
+    fn panel_opened(self: &Rc<Self>, surface: Surface) {
+        match surface {
+            Surface::ControlCentre => self.refresh_control(true),
+            Surface::NotificationHistory => {
+                let ev = self.notifications.history();
+                self.emit_to(Surface::NotificationHistory, &ev);
+            }
+            _ => {}
+        }
+    }
+
     /// The panel closes: hidden now, its view freed after
     /// [`panel::FREE_AFTER`] unless it opens again first.
     fn hide_panel(self: &Rc<Self>, w: &gtk4::Window) {
         if !w.is_visible() {
             return;
         }
+        let Some(surface) = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == w)
+            .map(|o| o.surface)
+        else {
+            return;
+        };
         w.set_visible(false);
         let host = Rc::downgrade(self);
         let timer = glib::timeout_add_local_once(panel::FREE_AFTER, move || {
             if let Some(host) = host.upgrade() {
                 // This timer is done; forget it rather than remove it.
-                let _done = host.panel.borrow_mut().free_timer.take();
-                host.free_panel_view();
+                let _done = host.panel.borrow_mut().forget(surface);
+                host.free_panel_view(surface);
             }
         });
-        let mut p = self.panel.borrow_mut();
-        p.cancel_free();
-        p.free_timer = Some(timer);
+        self.panel.borrow_mut().set_free(surface, timer);
     }
 
     /// Drops the hidden panel's web view (the window stays, empty).
-    fn free_panel_view(&self) {
+    fn free_panel_view(&self, surface: Surface) {
         let freed: Vec<WebView> = self
             .open
             .borrow_mut()
             .iter_mut()
-            .filter(|o| panel::is_panel(o.surface) && !o.window.is_visible())
+            .filter(|o| o.surface == surface && !o.window.is_visible())
             .filter_map(|o| {
                 let v = o.view.take()?;
                 o.window.set_child(None::<&gtk4::Widget>);
@@ -323,6 +399,156 @@ impl Host {
             .collect();
         // The last references: the views (and their pages) go here.
         drop(freed);
+    }
+
+    /// The first screen listed: the dock's, the banners' and the OSD's.
+    fn main_monitor() -> Option<gdk::Monitor> {
+        gdk::Display::default()?
+            .monitors()
+            .item(0)
+            .and_downcast::<gdk::Monitor>()
+    }
+
+    /// The notification store changed: the banners surface opens while a
+    /// banner shows (and closes when none does), and the banners and the
+    /// history panel get what they show now.
+    fn notifications_changed(self: &Rc<Self>) {
+        let showing = self.notifications.has_banners();
+        if showing && !self.has_open(Surface::Banners) {
+            if let Some(monitor) = Self::main_monitor() {
+                self.open_web(
+                    Surface::Banners,
+                    &banners::spec(&monitor),
+                    (banners::WIDTH, banners::START_HEIGHT),
+                    "",
+                );
+            }
+        } else if !showing {
+            self.close_all(Surface::Banners);
+        }
+        self.emit_to(Surface::Banners, &self.notifications.banners());
+        self.emit_to(Surface::NotificationHistory, &self.notifications.history());
+    }
+
+    /// Closes (and forgets) every surface of kind `surface`.
+    fn close_all(&self, surface: Surface) {
+        let windows: Vec<gtk4::Window> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| o.surface == surface)
+            .map(|o| o.window.clone())
+            .collect();
+        for w in windows {
+            w.close();
+        }
+    }
+
+    /// A volume or brightness key changed `kind` to `percent`: the OSD
+    /// shows it (opening on the main screen if it isn't open) and closes
+    /// [`OSD_SHOWN`] after the last change.
+    fn show_osd(self: &Rc<Self>, kind: OsdKind, percent: u8) {
+        let ev = osd_event(kind, percent);
+        *self.osd_last.borrow_mut() = Some(ev.clone());
+        if self.has_open(Surface::Osd) {
+            // Still loading: it shows the latest level once ready.
+            if self.osd_ready.get() {
+                self.emit_to(Surface::Osd, &ev);
+                self.close_osd_after(OSD_SHOWN);
+            }
+            return;
+        }
+        let Some(monitor) = Self::main_monitor() else {
+            return;
+        };
+        self.osd_ready.set(false);
+        self.open_web(Surface::Osd, &osd::spec(&monitor), osd::SIZE, "");
+        // Timed from when its page is ready; closed anyway if it never is.
+        self.close_osd_after(osd::LOAD_GRACE);
+    }
+
+    /// The OSD's page is ready: the level, and its time starts.
+    fn osd_page_ready(self: &Rc<Self>) {
+        self.osd_ready.set(true);
+        let ev = self.osd_last.borrow().clone();
+        if let Some(ev) = ev {
+            self.emit_to(Surface::Osd, &ev);
+        }
+        self.close_osd_after(OSD_SHOWN);
+    }
+
+    fn close_osd_after(self: &Rc<Self>, after: std::time::Duration) {
+        if let Some(t) = self.osd_timer.take() {
+            t.remove();
+        }
+        let host = Rc::downgrade(self);
+        let timer = glib::timeout_add_local_once(after, move || {
+            if let Some(host) = host.upgrade() {
+                // This timer is done; forget it rather than remove it.
+                let _done = host.osd_timer.take();
+                host.close_all(Surface::Osd);
+            }
+        });
+        *self.osd_timer.borrow_mut() = Some(timer);
+    }
+
+    /// A volume key (`VolumeStep`): the volume moves by `step` points and
+    /// the OSD shows it. Presses that come while one is being applied add
+    /// up and are applied next, so none is lost.
+    pub fn volume_step(self: &Rc<Self>, step: i32) {
+        if !self.volume_steps.add(step) {
+            return;
+        }
+        let host = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            while let Some(step) = host.volume_steps.next() {
+                let Some((now, muted)) = sound::level().await else {
+                    continue;
+                };
+                let level = stepped(now, step);
+                if sound::set_volume(level).await.is_err() {
+                    continue;
+                }
+                host.control.borrow_mut().volume = Some(level);
+                host.control_changed();
+                host.show_osd(volume_kind(muted), level);
+            }
+        });
+    }
+
+    /// The mute key: muted or unmuted, and the OSD shows which.
+    pub fn mute_toggle(self: &Rc<Self>) {
+        let host = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            if sound::toggle_mute().await.is_err() {
+                return;
+            }
+            if let Some((level, muted)) = sound::level().await {
+                host.show_osd(volume_kind(muted), level);
+            }
+        });
+    }
+
+    /// A brightness key (`BrightnessStep`): as [`volume_step`](Self::volume_step),
+    /// through logind. No backlight: nothing happens.
+    pub fn brightness_step(self: &Rc<Self>, step: i32) {
+        if !self.brightness_steps.add(step) {
+            return;
+        }
+        let host = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            while let Some(step) = host.brightness_steps.next() {
+                let Some(b) = brightness::backlight() else {
+                    continue;
+                };
+                let Ok(shown) = brightness::set(stepped(b.percent(), step)).await else {
+                    continue;
+                };
+                host.control.borrow_mut().brightness = Some(shown);
+                host.control_changed();
+                host.show_osd(OsdKind::Brightness, shown);
+            }
+        });
     }
 
     /// Reads what the control centre shows (Bluetooth, sound, brightness)
@@ -449,13 +675,20 @@ impl Host {
 
     /// Serves `org.freedesktop.Notifications` on `conn` (the session bus);
     /// the lock holds notifications from now on, as Focus already does.
-    pub fn start_notifications(&self, conn: &gio::DBusConnection) {
+    /// Banners and the history panel follow the store from now on.
+    pub fn start_notifications(self: &Rc<Self>, conn: &gio::DBusConnection) {
+        let host = Rc::downgrade(self);
+        self.notifications.on_change(move || {
+            if let Some(host) = host.upgrade() {
+                host.notifications_changed();
+            }
+        });
         if let Err(e) = self.notifications.start(conn) {
             eprintln!("pikko-shell: {} not served: {e}", notifications::NAME);
         }
     }
 
-    /// The notification server (test hooks; Task 20's banners and history).
+    /// The notification server (test hooks).
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn notifications(&self) -> &Rc<Notifications> {
         &self.notifications
@@ -503,6 +736,29 @@ impl Host {
         if self.docks_on.get() {
             self.sync_dock(&current);
         }
+        self.sync_main_screen_surfaces(&current);
+    }
+
+    /// The banners and the OSD live on the main screen (the first one
+    /// listed): when theirs is gone or no longer first, they close, and
+    /// banners still showing open again on the screen that is now first.
+    fn sync_main_screen_surfaces(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let main = current.first();
+        let stale: Vec<gtk4::Window> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| matches!(o.surface, Surface::Banners | Surface::Osd))
+            .filter(|o| layer::layer_monitor(&o.window).as_ref() != main)
+            .map(|o| o.window.clone())
+            .collect();
+        if stale.is_empty() {
+            return;
+        }
+        for w in stale {
+            w.close();
+        }
+        self.notifications_changed();
     }
 
     /// One dock, on the main screen (the first one listed). When its screen
@@ -1260,6 +1516,8 @@ const STALE_WIFI_LIST: &str = "That list of networks is out of date. Look again.
 const NOT_IN_CONTROL_CENTRE: &str = "That choice is in the control centre.";
 const NOT_SWITCHED_AI: &str = "Pikko couldn't change where the AI may run. Try again.";
 const NO_TIERS: &str = "Pikko couldn't read what the AI does without asking.";
+/// An action on a notification that closed, or that it doesn't have.
+const NOTIFICATION_GONE: &str = "That notification is gone.";
 
 async fn handle(
     host: Option<Rc<Host>>,
@@ -1272,7 +1530,13 @@ async fn handle(
             match (&host, &window, surface) {
                 (Some(host), Some(w), Surface::MenuBar) => host.menubar_ready(w),
                 (Some(host), Some(w), Surface::Dock) => host.dock_ready(w),
-                (Some(host), Some(_), Surface::ControlCentre) => host.refresh_control(true),
+                (Some(host), Some(_), Surface::ControlCentre | Surface::NotificationHistory) => {
+                    host.panel_opened(surface);
+                }
+                (Some(host), Some(_), Surface::Banners) => {
+                    host.emit_to(Surface::Banners, &host.notifications.banners());
+                }
+                (Some(host), Some(_), Surface::Osd) => host.osd_page_ready(),
                 _ => {}
             }
             Ok(json!(true))
@@ -1425,6 +1689,26 @@ async fn handle(
             host.set_focus(on);
             Ok(json!(true))
         }
+        // Banners and the history panel: the user acting on a notification
+        // by the id the host gave it.
+        Call::NotifyDismiss { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.notifications.dismiss(id);
+            Ok(json!(true))
+        }
+        Call::NotifyAction { id, action } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            if host.notifications.invoke(id, &action) {
+                Ok(json!(true))
+            } else {
+                Err(NOTIFICATION_GONE.to_owned())
+            }
+        }
+        Call::NotifyClearAll => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.notifications.clear_all();
+            Ok(json!(true))
+        }
     }
 }
 
@@ -1476,9 +1760,14 @@ fn shell_open(
             host.toggle_control_centre(window.and_then(layer::layer_monitor));
             Ok(json!(true))
         }
-        ShellTarget::Notifications
-        | ShellTarget::CommandBar
-        | ShellTarget::BinWindow
-        | ShellTarget::WallpaperPicker => Err(NOT_YET.to_owned()),
+        // The clock: the history, on its menu bar's screen.
+        ShellTarget::Notifications => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.toggle_notifications(window.and_then(layer::layer_monitor));
+            Ok(json!(true))
+        }
+        ShellTarget::CommandBar | ShellTarget::BinWindow | ShellTarget::WallpaperPicker => {
+            Err(NOT_YET.to_owned())
+        }
     }
 }

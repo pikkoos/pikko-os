@@ -322,6 +322,50 @@ pub struct DockApp {
     pub active_window: Option<u32>,
 }
 
+/// One of a notification's buttons: `action` is the app's name for it (sent
+/// back with `NotifyAction`), `label` its words, made plain by the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct NotificationAction {
+    pub action: String,
+    pub label: String,
+}
+
+/// A notification as a banner or the history panel shows it. `app`,
+/// `summary`, `body` and the labels are outside text, made plain and short
+/// by the host (the body keeps at most 8 lines); the UI shows them as text
+/// nodes only, and none of it is ever sent to agentd. `clickable`: a click
+/// on the notification itself is its app's `default` action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct NotificationView {
+    pub id: u32,
+    pub app: String,
+    pub summary: String,
+    pub body: String,
+    pub actions: Vec<NotificationAction>,
+    pub clickable: bool,
+}
+
+/// One app's notifications in the history panel, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct AppGroup {
+    pub app: String,
+    pub notifications: Vec<NotificationView>,
+}
+
+/// What the on-screen display shows the level of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum OsdKind {
+    Volume,
+    /// The sound is muted (the level is what it comes back to).
+    Muted,
+    Brightness,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
 #[ts(export, export_to = "../../ui/src/gen/")]
@@ -396,5 +440,16 @@ pub enum Event {
         volume: Option<u8>,
         outputs: Vec<SoundOutput>,
         device_only: Option<bool>,
+    },
+    /// The notification banners on screen, oldest first (at most 3; none:
+    /// the banners surface closes).
+    Banners(Vec<NotificationView>),
+    /// Every notification in memory, grouped by app: the app with the
+    /// newest one first.
+    History(Vec<AppGroup>),
+    /// A volume or brightness key changed `kind` to `percent` (0 to 100).
+    Osd {
+        kind: OsdKind,
+        percent: u8,
     },
 }

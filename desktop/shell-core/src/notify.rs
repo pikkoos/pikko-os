@@ -20,9 +20,11 @@
 //!   its arrival when it was held).
 //! - **Outside text:** stored as plain text: no markup is interpreted (a
 //!   `<b>` or `<img>` stays those characters), control, bidi-override and
-//!   invisible characters are removed (a body keeps its line breaks), the
+//!   invisible characters are removed (a body keeps its line breaks, at
+//!   most [`BODY_LINES`] of them, runs of blank lines made one), the
 //!   summary is cut to [`SUMMARY_MAX`] characters and the body to
-//!   [`BODY_MAX`], with "…". Nothing here loads anything.
+//!   [`BODY_MAX`], with "…". Nothing here loads anything. The banners and
+//!   the history panel get it as [`banners_event`] and [`history_event`].
 //!
 //! Closings ([`NotificationStore::close`], [`NotificationStore::clear_all`],
 //! timeouts, the history cap) are reported by the next
@@ -33,6 +35,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use pikko_bridge::{AppGroup, Event, NotificationAction, NotificationView};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::menubar::{is_bidi_control, is_invisible};
@@ -45,6 +48,8 @@ pub const HISTORY_CAP: usize = 200;
 pub const SUMMARY_MAX: usize = 200;
 /// A body's length, in characters ("…" included).
 pub const BODY_MAX: usize = 1000;
+/// A body's lines (runs of blank lines count as one).
+pub const BODY_LINES: usize = 8;
 /// An app's name, in characters.
 pub const APP_MAX: usize = 40;
 /// An action button's label, in characters.
@@ -177,10 +182,11 @@ pub struct NotificationStore {
 impl NotificationStore {
     /// Adds `n` (made plain) and returns its id. With a `replaces_id` that
     /// is still open, that notification is updated in place and keeps its
-    /// id and its place: on screen its banner time starts again, in the
-    /// queue it waits on, in history only it stays there (no new banner).
-    /// Otherwise it is new: a banner, or queued, or, while a hold is on,
-    /// history only.
+    /// id and its place in history: on screen its banner time starts
+    /// again, in the queue it waits on, in history only it stays there
+    /// quietly unless its summary or body changed (ruling P18), when it
+    /// shows again as a new one would. Otherwise it is new: a banner, or
+    /// queued, or, while a hold is on, history only.
     pub fn notify(&mut self, n: Incoming, now: Instant) -> u32 {
         let held = self.holds != 0;
         if n.replaces_id != 0
@@ -188,8 +194,8 @@ impl NotificationStore {
         {
             let id = n.replaces_id;
             let on_screen = self.banners.contains(&id);
-            let item = &mut self.items[pos];
-            item.shown = plain(
+            let queued = self.queue.contains(&id);
+            let shown = plain(
                 id,
                 n.app_name,
                 n.summary,
@@ -197,15 +203,31 @@ impl NotificationStore {
                 n.actions,
                 n.desktop_entry,
             );
+            let item = &mut self.items[pos];
+            let changed = item.shown.summary != shown.summary || item.shown.body != shown.body;
+            item.shown = shown;
             item.expire_timeout = n.expire_timeout;
-            item.deadline = if on_screen {
-                banner_deadline(n.expire_timeout, now)
-            } else if self.queue.contains(&id) {
-                None
-            } else {
-                own_deadline(n.expire_timeout, now)
-            };
             self.unstarted.retain(|&u| u != id);
+            if on_screen {
+                item.deadline = banner_deadline(n.expire_timeout, now);
+            } else if queued {
+                item.deadline = None;
+            } else if changed {
+                // Ruling P18: it says something new, so it alerts again,
+                // as a new one would.
+                if held {
+                    item.held = true;
+                    item.deadline = own_deadline(n.expire_timeout, now);
+                } else if self.banners.len() < MAX_BANNERS {
+                    item.deadline = banner_deadline(n.expire_timeout, now);
+                    self.banners.push(id);
+                } else {
+                    item.deadline = None;
+                    self.queue.push_back(id);
+                }
+            } else {
+                item.deadline = own_deadline(n.expire_timeout, now);
+            }
             return id;
         }
         let id = self.next_id();
@@ -469,11 +491,14 @@ fn plain_line(s: &str, max: usize) -> String {
 /// `s` as plain text of at most `max` characters: `\r\n` and `\r` are
 /// line breaks; line breaks are kept with `lines` (else they and tabs
 /// become a space); every other control character, bidi control and
-/// invisible separator is removed; white space around is trimmed; a longer
-/// text is cut at a grapheme boundary and ends with "…". Reads no more of
-/// `s` than it needs.
+/// invisible separator is removed; white space around is trimmed. With
+/// `lines`, white space at the end of each line goes, runs of blank lines
+/// become one and at most [`BODY_LINES`] lines are kept. A longer text is
+/// cut at a grapheme boundary and ends with "…" (white space alone past
+/// the limit doesn't make it longer). Reads no more of `s` than it needs.
 fn plain_text(s: &str, max: usize, lines: bool) -> String {
     let mut clean = String::new();
+    // Characters other than white space.
     let mut count = 0usize;
     let mut longer = false;
     let mut chars = s.chars().peekable();
@@ -493,7 +518,10 @@ fn plain_text(s: &str, max: usize, lines: bool) -> String {
             c if c.is_control() || is_bidi_control(c) || is_invisible(c) => continue,
             c => c,
         };
-        if count == 0 && c.is_whitespace() {
+        if c.is_whitespace() {
+            if !clean.is_empty() {
+                clean.push(c);
+            }
             continue;
         }
         // A few more than `max`: enough to know it is longer once trimmed.
@@ -504,9 +532,14 @@ fn plain_text(s: &str, max: usize, lines: bool) -> String {
         clean.push(c);
         count += 1;
     }
-    let text = clean.trim();
+    let mut text = clean.trim_end().to_owned();
+    if lines {
+        let (kept, cut) = clamp_lines(&text, BODY_LINES);
+        text = kept;
+        longer |= cut;
+    }
     if !longer && text.chars().count() <= max {
-        return text.to_owned();
+        return text;
     }
     let mut out = String::new();
     let mut used = 0usize;
@@ -521,4 +554,62 @@ fn plain_text(s: &str, max: usize, lines: bool) -> String {
     out.truncate(out.trim_end().len());
     out.push('…');
     out
+}
+
+/// `text`'s lines with white space at their ends removed and runs of blank
+/// lines made one, at most `max` of them; true when lines were left out.
+fn clamp_lines(text: &str, max: usize) -> (String, bool) {
+    let mut kept: Vec<&str> = Vec::new();
+    for line in text.split('\n') {
+        let line = line.trim_end();
+        if line.is_empty() && kept.last().is_some_and(|l| l.is_empty()) {
+            continue;
+        }
+        if kept.len() == max {
+            return (kept.join("\n"), true);
+        }
+        kept.push(line);
+    }
+    (kept.join("\n"), false)
+}
+
+/// A notification as banners and the history panel show it: the actions
+/// with a label are buttons; `default` makes the notification clickable.
+pub fn view(shown: &Shown) -> NotificationView {
+    NotificationView {
+        id: shown.id,
+        app: shown.app.clone(),
+        summary: shown.summary.clone(),
+        body: shown.body.clone(),
+        actions: shown
+            .actions
+            .iter()
+            .filter(|(key, label)| key != DEFAULT_ACTION && !label.is_empty())
+            .map(|(key, label)| NotificationAction {
+                action: key.clone(),
+                label: label.clone(),
+            })
+            .collect(),
+        clickable: shown.actions.iter().any(|(key, _)| key == DEFAULT_ACTION),
+    }
+}
+
+/// The `banners` event: the banners on screen, oldest first.
+pub fn banners_event(store: &NotificationStore) -> Event {
+    Event::Banners(store.banners().iter().map(view).collect())
+}
+
+/// The `history` event: every notification in memory, grouped by app (the
+/// app with the newest one first, each group newest first).
+pub fn history_event(store: &NotificationStore) -> Event {
+    Event::History(
+        store
+            .history()
+            .into_iter()
+            .map(|(app, items)| AppGroup {
+                app,
+                notifications: items.iter().map(view).collect(),
+            })
+            .collect(),
+    )
 }
