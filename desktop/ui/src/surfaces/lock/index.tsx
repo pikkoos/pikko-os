@@ -44,6 +44,11 @@ function LockPage() {
     const offAuth = on("lock_auth", (d) => setAuth(d.state));
     const offCaps = on("lock_caps", (d) => setCaps(d.on));
     const place = () => {
+      // Not laid out yet (the window is still being sized): the resize event
+      // comes later, and the host's own default spot holds the field until then.
+      if (window.innerWidth < SLOT.width + 40 || window.innerHeight < SLOT.height + 40) {
+        return;
+      }
       const x = Math.max(0, Math.round((window.innerWidth - SLOT.width) / 2));
       const y = Math.max(0, Math.round(window.innerHeight / 2));
       call({

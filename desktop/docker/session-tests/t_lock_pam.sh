@@ -95,7 +95,8 @@ end_lock
 # --- non_ascii_password_reaches_pam_unchanged (a Tamil passphrase)
 lock_passphrase "தமிழ்-$RANDOM"
 fresh_lock
-lock_type_and_enter "$PASSPHRASE"
+# wtype needs a UTF-8 locale to read a non-ASCII argument.
+LC_ALL=C.UTF-8 lock_type_and_enter "$PASSPHRASE"
 lock_wait_exit
 rig_assert_eq "$?" 0 "non_ascii_password_reaches_pam_unchanged"
 lock_passphrase
