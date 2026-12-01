@@ -41,9 +41,14 @@ jobs:
       - name: Release scripts
         working-directory: .
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg
           sh core/packaging/brew/bump-formula-test.sh
           sh core/packaging/brew/verify-formula-test.sh
           sh core/packaging/release/check-tag-test.sh
+          sh core/packaging/release/phase-percent-test.sh
+          sh core/packaging/release/phase-packages-test.sh
+          sh core/packaging/release/build-apt-site-test.sh
+          sh core/packaging/release/phase-fetch-test.sh
           sh core/packaging/release/workflow-test.sh
 
   build:
@@ -116,6 +121,10 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    # One Pages writer at a time: phase.yml uses the same group.
+    concurrency:
+      group: pikko-pages
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -133,45 +142,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg
           pool=site/pool/main/p/pikko
           mkdir -p "$pool"
           cp debs/*.deb "$pool/"
+          # This release starts at the first phase; the previous two get their own from their age.
+          : > "$RUNNER_TEMP/phase-table"
+          sh core/packaging/release/phase-fetch.sh --debs "$RUNNER_TEMP/phase-table" "$(sh core/packaging/release/phase-percent.sh 0)" debs/*.deb
           tags=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
                    --limit 20 --json tagName --jq '.[].tagName' | grep -vxF "$GITHUB_REF_NAME" | head -n 2 || true)
           [ -n "$tags" ] || echo "No earlier releases yet, so the pool has only $GITHUB_REF_NAME."
-          for tag in $tags; do
-            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --dir "$pool" --skip-existing \
-              || echo "::warning::Couldn't fetch the packages of $tag, so the pool goes without them."
-          done
+          # shellcheck disable=SC2086 # tags is a list of release tags
+          [ -z "$tags" ] || sh core/packaging/release/phase-fetch.sh "$pool" "$RUNNER_TEMP/phase-table" $tags
           ls -1 "$pool"
+          cat "$RUNNER_TEMP/phase-table"
       - name: Build the signed apt repository
         if: needs.version.outputs.prerelease == 'false'
         env:
-          SIGNING_KEY: ${{ secrets.PIKKO_APT_SIGNING_KEY }}
-        run: |
-          set -eu
-          sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg
-          cd site
-          for arch in amd64 arm64; do
-            mkdir -p "dists/stable/main/binary-$arch"
-            apt-ftparchive --arch "$arch" packages pool > "dists/stable/main/binary-$arch/Packages"
-            gzip -9kf "dists/stable/main/binary-$arch/Packages"
-          done
-          apt-ftparchive \
-            -o APT::FTPArchive::Release::Origin=Pikko \
-            -o APT::FTPArchive::Release::Label=Pikko \
-            -o APT::FTPArchive::Release::Suite=stable \
-            -o APT::FTPArchive::Release::Codename=stable \
-            -o "APT::FTPArchive::Release::Architectures=amd64 arm64" \
-            -o APT::FTPArchive::Release::Components=main \
-            release dists/stable > dists/stable/Release
-          GNUPGHOME="$(mktemp -d)"
-          export GNUPGHOME
-          printf '%s\n' "$SIGNING_KEY" | gpg --batch --quiet --import
-          gpg --batch --yes --armor --detach-sign -o dists/stable/Release.gpg dists/stable/Release
-          gpg --batch --yes --clearsign -o dists/stable/InRelease dists/stable/Release
-          gpg --batch --export > pikko-archive-keyring.gpg
-          rm -rf "$GNUPGHOME"
+          PIKKO_APT_SIGNING_KEY: ${{ secrets.PIKKO_APT_SIGNING_KEY }}
+        run: sh core/packaging/release/build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table"
+      - name: Verify the site, or deploy nothing
+        if: needs.version.outputs.prerelease == 'false'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: sh core/packaging/release/verify-apt-site.sh site site/pikko-archive-keyring.gpg --require-version "$VERSION"
       - uses: actions/upload-pages-artifact@v3
         if: needs.version.outputs.prerelease == 'false'
         with:
