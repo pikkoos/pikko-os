@@ -38,6 +38,19 @@ const DEFAULTS: &[(&str, Tier)] = &[
     ("online.send", Tier::AsksFirst),
 ];
 
+/// The stricter of two tiers: `UserOnly`, then `Off`, then `AsksFirst`, then `JustDoesIt`.
+pub fn stricter(a: Tier, b: Tier) -> Tier {
+    fn rank(t: Tier) -> u8 {
+        match t {
+            Tier::JustDoesIt => 0,
+            Tier::AsksFirst => 1,
+            Tier::Off => 2,
+            Tier::UserOnly => 3,
+        }
+    }
+    if rank(b) > rank(a) { b } else { a }
+}
+
 /// Exact names beat any pattern; longer `prefix.*` patterns beat shorter ones.
 fn specificity(pattern: &str) -> usize {
     if pattern.ends_with(".*") { pattern.matches('.').count() } else { 100 }

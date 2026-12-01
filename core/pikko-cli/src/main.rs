@@ -168,6 +168,7 @@ fn show(resp: Response) -> u8 {
         | Response::Status(_)
         | Response::CloudUse { .. }
         | Response::DeviceOnly { .. }
+        | Response::MadeApps(_)
         | Response::Changed { .. } => {
             eprintln!("I got an answer I wasn't expecting.");
             1

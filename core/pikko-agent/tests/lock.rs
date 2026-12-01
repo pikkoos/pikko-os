@@ -287,7 +287,11 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::ClearSafeMode
         | Request::EmptyStaging
         | Request::SetDeviceOnly { .. }
-        | Request::SetCloudKey { .. } => false,
+        | Request::SetCloudKey { .. }
+        | Request::Invoke { .. }
+        | Request::SetJobModel { .. }
+        | Request::MadeApps
+        | Request::SummarisePage { .. } => false,
     }
 }
 
@@ -307,6 +311,10 @@ fn every_request() -> Vec<Request> {
         Request::Status,
         Request::Subscribe,
         Request::SetCloudKey { key: SecretString::new("sk-or-v1-abcdef") },
+        Request::Invoke { tool: "apps.install".into(), args: serde_json::json!({}) },
+        Request::SetJobModel { job: pikko_agent::ipc::Job::Document, model: "a/b".into() },
+        Request::MadeApps,
+        Request::SummarisePage { title: "t".into(), text: "x".into() },
     ]
 }
 
@@ -695,7 +703,7 @@ impl SecretStore for SlowStore {
 #[tokio::test]
 async fn set_cloud_key_timeout_says_it_is_unconfirmed() {
     let mut svc = service_without_media(Arc::new(SlowStore));
-    svc.chooser = svc.chooser.with_key_save_timeout(Duration::from_millis(20));
+    svc = svc.edit_chooser(|c| c.with_key_save_timeout(Duration::from_millis(20)));
     let resp = svc.handle(Request::SetCloudKey { key: SecretString::new("sk-or-v1-slow") }).await;
     assert_eq!(
         resp,

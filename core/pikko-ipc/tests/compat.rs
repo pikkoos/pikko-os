@@ -98,7 +98,7 @@ fn new_defaults_serialise_byte_identical_to_v030() {
     }
     let resps: Vec<(Response, v030::Response)> = vec![
         (
-            Response::Done { message: "m".into(), place: None, change_id: None },
+            Response::Done { message: "m".into(), place: None, change_id: None, result: None },
             v030::Response::Done { message: "m".into() },
         ),
         (
@@ -145,7 +145,7 @@ fn new_defaults_serialise_byte_identical_to_v030() {
 #[test]
 fn v030_client_reads_new_replies() {
     let id = Uuid::new_v4();
-    let done = Response::Done { message: "ok".into(), place: Some(Where::Cloud), change_id: Some(Uuid::new_v4()) };
+    let done = Response::Done { message: "ok".into(), place: Some(Where::Cloud), change_id: Some(Uuid::new_v4()), result: None };
     match serde_json::from_str::<v030::Response>(&json(&done)).unwrap() {
         v030::Response::Done { message } => assert_eq!(message, "ok"),
         other => panic!("{other:?}"),
@@ -186,7 +186,7 @@ fn v030_history_decodes_new_history_fields() {
 
 #[test]
 fn where_is_spelled_where_on_the_wire() {
-    let done = Response::Done { message: "m".into(), place: Some(Where::Cloud), change_id: None };
+    let done = Response::Done { message: "m".into(), place: Some(Where::Cloud), change_id: None, result: None };
     assert!(json(&done).contains(r#""where":"cloud""#), "{}", json(&done));
     let back: Response = serde_json::from_str(&json(&done)).unwrap();
     assert_eq!(back, done);
@@ -262,5 +262,46 @@ fn old_daemon_ignores_new_fields_on_old_requests() {
 fn old_daemon_rejects_new_request_types() {
     for r in [Request::Status, Request::Subscribe, Request::SetCloudKey { key: SecretString::new("k") }] {
         assert!(serde_json::from_str::<v030::Request>(&json(&r)).is_err(), "{r:?}");
+    }
+}
+
+#[test]
+fn new_requests_round_trip() {
+    let reqs = [
+        Request::Invoke { tool: "docs.create".into(), args: serde_json::json!({"kind": "document", "title": "Notes"}) },
+        Request::SetJobModel { job: Job::Slides, model: "vendor/model-1:free".into() },
+        Request::MadeApps,
+        Request::SummarisePage { title: "A page".into(), text: "Some text".into() },
+    ];
+    for r in reqs {
+        let line = json(&r);
+        assert!(!line.contains('\n'));
+        assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), r);
+    }
+    assert_eq!(json(&Request::SetJobModel { job: Job::Rewrite, model: "m".into() }), r#"{"type":"set_job_model","job":"rewrite","model":"m"}"#);
+    assert_eq!(json(&Request::MadeApps), r#"{"type":"made_apps"}"#);
+    let apps = Response::MadeApps(vec![MadeApp { id: "a1".into(), name: "Budget".into(), version: 3, updated_unix: 9 }]);
+    assert_eq!(serde_json::from_str::<Response>(&json(&apps)).unwrap(), apps);
+    let with_result = Response::Done {
+        message: "m".into(),
+        place: None,
+        change_id: None,
+        result: Some(serde_json::json!({"id": "x"})),
+    };
+    assert_eq!(serde_json::from_str::<Response>(&json(&with_result)).unwrap(), with_result);
+    // A 0.3.0 client still reads it.
+    assert!(serde_json::from_str::<v030::Response>(&json(&with_result)).is_ok());
+}
+
+#[test]
+fn done_without_result_is_byte_identical_to_v030() {
+    let new = Response::Done { message: "m".into(), place: None, change_id: None, result: None };
+    assert_eq!(json(&new), json(&v030::Response::Done { message: "m".into() }));
+    assert!(!json(&new).contains("result"));
+    // And a 0.3.0 line decodes with no result.
+    let old = json(&v030::Response::Done { message: "m".into() });
+    match serde_json::from_str::<Response>(&old).unwrap() {
+        Response::Done { result, .. } => assert_eq!(result, None),
+        other => panic!("{other:?}"),
     }
 }

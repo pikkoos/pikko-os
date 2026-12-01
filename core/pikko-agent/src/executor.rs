@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use crate::events::EventHub;
 use crate::ipc::{ChangeKind, Response};
-use crate::tier::{Policy, PolicyError, Tier};
-use crate::tool::{ActionPlan, Outcome, Registry, ToolCall};
+use crate::tier::{Policy, PolicyError, Tier, stricter};
+use crate::tool::{ActionPlan, Outcome, Registry, ToolCall, ToolContext};
 use crate::undo::{Snapshot, SnapshotKind, UndoStore};
 
 #[derive(Debug, Clone)]
@@ -126,8 +126,13 @@ impl Drop for Claim<'_> {
     }
 }
 
+/// What is waiting for a yes. Approvals belong to the executor, never to the
+/// connection that raised them: an app's `Invoke` on one connection can be
+/// answered with `Approve` or `Decline` on another (the shell's).
 struct Pending {
     call: ToolCall,
+    /// The stricter action this call raised itself to, if any.
+    raised: Option<&'static str>,
     plan: ActionPlan,
     created: Instant,
 }
@@ -254,11 +259,22 @@ impl Executor {
     }
 
     pub async fn submit(&self, call: ToolCall, tainted: bool) -> Submit {
+        self.submit_with(call, tainted, &ToolContext::default()).await
+    }
+
+    /// Like [`submit`](Self::submit), telling the tool what it may need to know
+    /// about this call (see [`ToolContext`]).
+    pub async fn submit_with(&self, call: ToolCall, tainted: bool, ctx: &ToolContext) -> Submit {
         self.purge_expired();
         let Some(tool) = self.registry.get(&call.tool) else {
             return Submit::Refused("I don't know how to do that.".into());
         };
-        let mut tier = self.policy.lock().unwrap().tier_for(tool.action());
+        let raised = tool.raise_action(&call.args, ctx);
+        let mut tier = {
+            let policy = self.policy.lock().unwrap();
+            let base = policy.tier_for(tool.action());
+            raised.map_or(base, |r| stricter(base, policy.tier_for(r)))
+        };
         match tier {
             Tier::UserOnly => {
                 return Submit::Refused("That's something only you can do, so I won't.".into());
@@ -312,7 +328,7 @@ impl Executor {
         let id = Uuid::new_v4();
         self.pending.lock().unwrap().insert(
             id,
-            Pending { call, plan: plan.clone(), created: Instant::now() },
+            Pending { call, raised, plan: plan.clone(), created: Instant::now() },
         );
         Submit::NeedsApproval { id, plan }
     }
@@ -331,7 +347,11 @@ impl Executor {
             return Err(ExecError::Expired);
         }
         let tool = self.registry.get(&pending.call.tool).ok_or(ExecError::UnknownApproval)?;
-        let tier = self.policy.lock().unwrap().tier_for(tool.action());
+        let tier = {
+            let policy = self.policy.lock().unwrap();
+            let base = policy.tier_for(tool.action());
+            pending.raised.map_or(base, |r| stricter(base, policy.tier_for(r)))
+        };
         if matches!(tier, Tier::Off | Tier::UserOnly) {
             return Err(ExecError::NotAllowed);
         }

@@ -24,8 +24,21 @@ pub struct ActionPlan {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Outcome {
-    Done { message: String },
+    /// `result` is what the tool produced for whoever asked (an app that used
+    /// `Invoke`); it is `None` for tools that only change something.
+    Done {
+        message: String,
+        #[serde(default)]
+        result: Option<Value>,
+    },
     Refused { message: String },
+}
+
+/// What a tool may know about this call when it decides how careful to be.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ToolContext {
+    /// True when work done for this call would be sent to the cloud.
+    pub will_use_cloud: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -56,6 +69,13 @@ pub trait Tool: Send + Sync {
     /// One plain sentence describing the tool to the model.
     fn description(&self) -> &'static str {
         ""
+    }
+    /// A stricter action this one call falls under, if any (for example a
+    /// tool that normally just runs raises itself to `online.send` when this
+    /// call would send text to the cloud). The executor uses the stricter tier
+    /// of [`action`](Self::action) and this one.
+    fn raise_action(&self, _args: &Value, _ctx: &ToolContext) -> Option<&'static str> {
+        None
     }
     async fn plan(&self, args: &Value) -> Result<ActionPlan, ToolError>;
     async fn apply(&self, plan: &ActionPlan, args: &Value) -> Result<Outcome, ToolError>;

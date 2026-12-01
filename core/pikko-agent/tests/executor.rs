@@ -31,7 +31,7 @@ impl Tool for CountingTool {
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.applied.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: "done".into() })
+        Ok(Outcome::Done { message: "done".into(), result: None })
     }
 }
 
@@ -293,7 +293,7 @@ impl Tool for NeedsUndoTool {
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.0.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: "done".into() })
+        Ok(Outcome::Done { message: "done".into(), result: None })
     }
 }
 
@@ -365,7 +365,7 @@ impl Tool for PurgeTool {
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.0.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: "emptied".into() })
+        Ok(Outcome::Done { message: "emptied".into(), result: None })
     }
 }
 
@@ -684,7 +684,7 @@ async fn just_does_it_takes_no_snapshot_for_non_setting_actions() {
         }
         async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
             self.0.fetch_add(1, SeqCst);
-            Ok(Outcome::Done { message: "joined".into() })
+            Ok(Outcome::Done { message: "joined".into(), result: None })
         }
     }
     let applied = Arc::new(AtomicUsize::new(0));
@@ -858,4 +858,58 @@ async fn dropped_undo_future_releases_its_claim() {
     f.undo.restore_delay_ms.store(0, SeqCst);
     let again = f.exec.undo_last().await;
     assert!(again.is_ok(), "{again:?}");
+}
+
+/// A tool that just does it, except that a call which would use the cloud
+/// raises itself to `online.send`.
+struct RaisingTool(Arc<AtomicUsize>);
+
+#[async_trait]
+impl Tool for RaisingTool {
+    fn name(&self) -> &'static str { "audio.rewrite" }
+    fn action(&self) -> &'static str { "audio.volume" }
+    fn schema(&self) -> Value { json!({"type":"object"}) }
+    fn raise_action(&self, _: &Value, ctx: &ToolContext) -> Option<&'static str> {
+        ctx.will_use_cloud.then_some("online.send")
+    }
+    async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
+        Ok(ActionPlan { action: "audio.volume".into(), summary: "Rewrite".into(), details: vec![], needs_undo: false, approve_label: None })
+    }
+    async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
+        self.0.fetch_add(1, SeqCst);
+        Ok(Outcome::Done { message: "done".into(), result: Some(json!({"ok": true})) })
+    }
+}
+
+#[tokio::test]
+async fn raise_action_makes_a_just_does_it_tool_ask_first() {
+    let ran = Arc::new(AtomicUsize::new(0));
+    let mut reg = Registry::new();
+    reg.register(Box::new(RaisingTool(ran.clone())));
+    let ex = Executor::new(Policy::defaults(), reg, Box::new(FakeUndo::new()));
+    let call = || ToolCall { tool: "audio.rewrite".into(), args: json!({}) };
+
+    // Not using the cloud: it just runs, and its result comes back.
+    match ex.submit_with(call(), false, &ToolContext { will_use_cloud: false }).await {
+        Submit::Done { outcome: Outcome::Done { result, .. }, .. } => assert_eq!(result, Some(json!({"ok": true}))),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(ran.load(SeqCst), 1);
+
+    // Using the cloud: it asks first, and runs once when approved.
+    let Submit::NeedsApproval { id, .. } = ex.submit_with(call(), false, &ToolContext { will_use_cloud: true }).await else {
+        panic!("expected an approval")
+    };
+    assert_eq!(ran.load(SeqCst), 1);
+    ex.approve(id).await.unwrap();
+    assert_eq!(ran.load(SeqCst), 2);
+
+    // The stricter tier also holds if the raised action is turned off.
+    let mut policy = Policy::defaults();
+    policy.set("online.send", Tier::Off).unwrap();
+    let mut reg = Registry::new();
+    reg.register(Box::new(RaisingTool(ran.clone())));
+    let ex = Executor::new(policy, reg, Box::new(FakeUndo::new()));
+    let off = ex.submit_with(call(), false, &ToolContext { will_use_cloud: true }).await;
+    assert!(matches!(off, Submit::Refused(_)), "{off:?}");
 }

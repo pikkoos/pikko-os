@@ -19,6 +19,6 @@ pub mod undo;
 pub mod updates;
 
 pub use tier::{Policy, PolicyError, Tier};
-pub use tool::{ActionPlan, Outcome, Registry, Tool, ToolCall, ToolError};
+pub use tool::{ActionPlan, Outcome, Registry, Tool, ToolCall, ToolContext, ToolError};
 pub use undo::{Snapshot, SnapshotKind, UndoStore};
 pub use executor::{ExecError, Executor, HistoryEntry, Submit};

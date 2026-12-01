@@ -128,6 +128,7 @@ fn done(message: &str) -> Response {
         message: message.into(),
         place: Some(Where::Device),
         change_id: None,
+        result: None,
     }
 }
 
@@ -215,7 +216,8 @@ async fn ask_to_an_old_agentd_does_not_stream() {
         Response::Done {
             message: "Hello.".into(),
             place: None,
-            change_id: None
+            change_id: None,
+            result: None
         }
     );
     fake.await.unwrap();
@@ -420,7 +422,8 @@ async fn undo_on_an_old_agentd_undoes_the_latest_only_when_that_is_the_card() {
         Ok(Response::Done {
             message: "Put back.".into(),
             place: None,
-            change_id: None
+            change_id: None,
+            result: None
         })
     );
     assert_eq!(

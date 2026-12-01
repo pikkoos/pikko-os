@@ -68,6 +68,28 @@ pub fn wipe(s: String) {
     }
 }
 
+/// The kind of work a model is chosen for. `Chat` always uses the default
+/// model; the rest can each be given their own in agentd's `[models]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Job {
+    Chat,
+    Document,
+    Sheet,
+    Slides,
+    App,
+    Rewrite,
+}
+
+/// An app the person made, as listed by `Request::MadeApps`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MadeApp {
+    pub id: String,
+    pub name: String,
+    pub version: u32,
+    pub updated_unix: u64,
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -101,6 +123,18 @@ pub enum Request {
     Subscribe,
     /// Store the cloud key (goes straight to the secret store).
     SetCloudKey { key: SecretString },
+    /// An app asks for one of the few tools it may use (see agentd's
+    /// `INVOCABLE` list). It goes through the same approval, snapshot and
+    /// history path as any other action. An approval it raises belongs to the
+    /// daemon, not to this connection: the shell answers it with `Approve` or
+    /// `Decline` on its own connection.
+    Invoke { tool: String, args: serde_json::Value },
+    /// Choose the model for one kind of work (written to agentd's config).
+    SetJobModel { job: Job, model: String },
+    /// List the apps the person made.
+    MadeApps,
+    /// Summarise a web page's text (the browser extension asks for this).
+    SummarisePage { title: String, text: String },
 }
 
 /// What kind of thing a recorded change touched.
@@ -153,6 +187,9 @@ pub enum Response {
         place: Option<Where>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         change_id: Option<Uuid>,
+        /// What a tool produced for the caller, when it produced anything.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<serde_json::Value>,
     },
     NeedsApproval {
         id: Uuid,
@@ -180,6 +217,7 @@ pub enum Response {
         place: Option<Where>,
     },
     Status(StatusInfo),
+    MadeApps(Vec<MadeApp>),
     /// Event: the cloud is (or has stopped being) in use.
     CloudUse { active: bool },
     /// Event: the "This device only" switch changed.

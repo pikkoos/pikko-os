@@ -130,6 +130,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             chooser.set_device_only(true);
             chooser
         };
+        let chooser = chooser.with_config_file(base.join("config.toml"));
         let executor = Executor::new(Policy::defaults(), registry, Box::new(undo));
         executor.load_history(load_file_snapshots(&staging_for_history));
         // The pretend lock screen: locked while this file exists.
@@ -158,7 +159,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         secret_store(),
         Arc::new(SpendTracker::with_file(cap, data.join("spend.json"))),
     );
-    let chooser = chooser.with_fallback_price(fallback_price);
+    let chooser = chooser.with_fallback_price(fallback_price).with_config_file(config.join("config.toml"));
     let device_only_path = data.join("device_only");
     chooser.set_device_only(args.device_only || load_device_only(&device_only_path));
     let executor = Executor::new(policy, registry, undo);

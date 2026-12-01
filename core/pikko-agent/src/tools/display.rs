@@ -44,7 +44,7 @@ async fn apply_percent(
         .parse()
         .map_err(|_| ToolError::Failed("I lost track of the brightness".into()))?;
     run_argv(runner, platform.brightness_set(p)).await.map_err(|e| tool_error(platform, e, None))?;
-    Ok(Outcome::Done { message: plan.summary.clone() })
+    Ok(Outcome::Done { message: plan.summary.clone(), result: None })
 }
 
 struct SetBrightness {
