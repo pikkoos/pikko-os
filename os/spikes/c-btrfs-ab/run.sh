@@ -196,8 +196,14 @@ phase_run() {
 
   # ---- 4. power cut in the middle of a chroot update ----------------------------------------------
   gx 'touch /run/pikko-spike-slow'
+  local seen
+  seen="$(grep -ac 'SPK-POSTINST-RUNNING' "$(logf)" || true)"
   qemu_serial_send 'spike-guest prepare C' >/dev/null
-  qemu_serial_wait 'SPK-POSTINST-RUNNING' 900 || { tail -n 40 "$(logf)" >&2; die "update of C never reached the slow step"; }
+  end=$(($(now) + BOOT_TIMEOUT))
+  while [ "$(grep -ac 'SPK-POSTINST-RUNNING' "$(logf)" || true)" -le "$seen" ]; do
+    [ "$(now)" -lt "$end" ] || { tail -n 40 "$(logf)" >&2; die "update of C never reached the slow step"; }
+    sleep 1
+  done
   qemu_hard_kill
   pass "hard kill during the chroot update of C"
   t0="$(now)"
