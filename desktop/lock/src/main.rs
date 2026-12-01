@@ -494,7 +494,8 @@ fn start(app: &gtk4::Application, exit: Rc<Cell<u8>>) -> Option<Rc<Lock>> {
     {
         let l = Rc::downgrade(&lock);
         let covered = lock.covered.clone();
-        let _owner = gio::bus_own_name(
+        // The name is owned until the process exits (OwnerId has no Drop).
+        let _ = gio::bus_own_name(
             gio::BusType::Session,
             dbus::NAME,
             gio::BusNameOwnerFlags::NONE,
@@ -513,7 +514,6 @@ fn start(app: &gtk4::Application, exit: Rc<Cell<u8>>) -> Option<Rc<Lock>> {
             |_, _| {},
             |_, _| {},
         );
-        std::mem::forget(_owner);
     }
 
     // The logind session (for the hint and lock-since).
