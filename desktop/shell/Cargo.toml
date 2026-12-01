@@ -25,7 +25,7 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 gtk4.workspace = true
 gtk4-layer-shell.workspace = true
 serde_json = "1"
-rustix = { version = "1", features = ["event"] }
+rustix = { version = "1", features = ["event", "fs"] }
 uuid = "~1.29"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 wayland-client = "0.31"

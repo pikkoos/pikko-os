@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod appmatch;
 pub mod autostart;
+pub mod control;
 pub mod dock;
 pub mod glass;
 pub mod indicator;

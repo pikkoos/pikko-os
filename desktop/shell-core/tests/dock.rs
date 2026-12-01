@@ -598,6 +598,10 @@ fn shellctl_verbs_map_one_to_one_to_shell1_methods() {
     assert_eq!(methods, verbs);
     assert_eq!(Verb::FocusAskBar.name(), "focus-ask-bar");
     assert_eq!(Verb::FocusAskBar.method(), "FocusAskBar");
+    // Super+C: the control centre opens (or closes, when it is open).
+    assert_eq!(Verb::ToggleControlCentre.name(), "toggle-control-centre");
+    assert_eq!(Verb::ToggleControlCentre.method(), "ToggleControlCentre");
+    assert_eq!(Verb::ALL.len(), 2);
     for v in Verb::ALL {
         assert_eq!(Verb::from_name(v.name()), Some(*v));
         // The verb is the method in kebab case: nothing free-form.

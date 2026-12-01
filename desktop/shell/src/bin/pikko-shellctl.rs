@@ -1,6 +1,7 @@
 //! pikko-shellctl: asks the running shell to do one thing, by name. Each
 //! verb is exactly one `org.pikkoos.Shell1` method; there are no other
-//! arguments. labwc's key bindings run it (`Super` → `focus-ask-bar`).
+//! arguments. labwc's key bindings run it (`Super` → `focus-ask-bar`,
+//! `Super+C` → `toggle-control-centre`).
 //!
 //! `open-terminal` is the exception: labwc's root menu offers it as the safe
 //! desktop's fallback, so it works with the shell dead. It starts the first

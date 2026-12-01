@@ -83,7 +83,7 @@ python3 - "$D/labwc/rc.xml" "$D/labwc/menu.xml" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 
-VERBS = {"focus-ask-bar", "open-terminal"}
+VERBS = {"focus-ask-bar", "toggle-control-centre", "open-terminal"}
 local = lambda tag: tag.rsplit("}", 1)[-1]
 rc = ET.parse(sys.argv[1]).getroot()
 for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):
@@ -98,6 +98,8 @@ for path in sys.argv[1:]:
 PY
 grep -q '<keybind key="Super_L" onRelease="yes"><action name="Execute" command="/usr/bin/pikko-shellctl focus-ask-bar" /></keybind>' "$D/labwc/rc.xml" ||
   rig_assert_eq "missing" "Super_L" "a Super tap focuses the ask bar"
+grep -q '<keybind key="W-c"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-control-centre" /></keybind>' "$D/labwc/rc.xml" ||
+  rig_assert_eq "missing" "W-c" "Super+C opens the control centre"
 glib-compile-schemas --strict --dry-run "$D/schemas" ||
   rig_assert_eq "invalid" "valid" "the shell's schema compiles"
 grep -q "<default>\['firefox_firefox.desktop', 'firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Ptyxis.desktop'\]</default>" \

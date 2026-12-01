@@ -2,3 +2,4 @@
 
 pub mod dock;
 pub mod menubar;
+pub mod panel;

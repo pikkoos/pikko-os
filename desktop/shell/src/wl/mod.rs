@@ -1,8 +1,9 @@
 //! The shell's Wayland worker: a second Wayland connection of its own (GTK
 //! keeps the first), on its own thread, for the wlroots protocols GTK does
-//! not speak. Today it binds `zwlr_foreign_toplevel_manager_v1` (app windows,
-//! [`toplevel`]); output management, gamma, data control and screencopy
-//! join it later.
+//! not speak. It binds `zwlr_foreign_toplevel_manager_v1` (app windows,
+//! [`toplevel`]) and `zwlr_gamma_control_manager_v1` (Night light,
+//! [`gamma`]); output management, data control and screencopy join it
+//! later.
 //!
 //! It connects to the display it is given, which must be the compositor's
 //! real (trusted) socket: the shell's own `WAYLAND_DISPLAY`, which the
@@ -18,6 +19,7 @@
 //! session, and restarting the shell with a new one is the session's job
 //! (`pikko-shell.service` is part of the graphical session).
 
+pub mod gamma;
 pub mod toplevel;
 
 use std::collections::HashMap;
@@ -32,12 +34,15 @@ use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_output, wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 
+pub use pikko_shell_core::test_state::GammaInfo;
 pub use pikko_shell_core::toplevel::{Toplevel, ToplevelEvent, ToplevelId};
 
 /// What the worker reports to the main loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WlEvent {
     Toplevel(ToplevelEvent),
+    /// Night light's gamma controls, one per output (after each change).
+    Gamma(Vec<GammaInfo>),
     /// The worker has ended (the compositor went away or the connection
     /// failed). No `Closed` follows for the windows it reported: forget
     /// them all. Commands sent from now on go nowhere.
@@ -56,6 +61,8 @@ pub enum WlCommand {
     Maximise(ToplevelId),
     Unmaximise(ToplevelId),
     Close(ToplevelId),
+    /// Night light on every output at `Some(kelvin)`, or off.
+    NightLight(Option<u32>),
 }
 
 /// Sends commands to the worker thread. Cheap to clone.
@@ -155,6 +162,7 @@ pub(crate) struct State {
     outputs: HashMap<u32, wl_output::WlOutput>,
     output_names: HashMap<ObjectId, String>,
     pub(crate) toplevels: toplevel::Windows,
+    pub(crate) gamma: gamma::Gamma,
 }
 
 impl State {
@@ -168,8 +176,11 @@ impl State {
         self.output_names.get(&output.id()).cloned()
     }
 
-    fn command(&self, cmd: WlCommand) {
-        self.toplevels.command(cmd, self.seat.as_ref());
+    fn command(&mut self, cmd: WlCommand) {
+        match cmd {
+            WlCommand::NightLight(temperature) => gamma::set(self, temperature),
+            _ => self.toplevels.command(cmd, self.seat.as_ref()),
+        }
     }
 }
 
@@ -198,6 +209,7 @@ fn run(
         outputs: HashMap::new(),
         output_names: HashMap::new(),
         toplevels: toplevel::Windows::default(),
+        gamma: gamma::Gamma::default(),
     };
     state.seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=1, ()).ok();
     let outputs: Vec<(u32, u32)> = globals.contents().with_list(|list| {
@@ -214,6 +226,7 @@ fn run(
         .roundtrip(&mut state)
         .map_err(|e| wl_err("the compositor did not answer", e))?;
     toplevel::bind(&mut state, &globals, &qh);
+    gamma::bind(&mut state, &globals, &qh);
 
     loop {
         queue
@@ -321,12 +334,16 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
                 version,
             } if interface == wl_output::WlOutput::interface().name => {
                 bind_output(state, registry, qh, name, version);
+                if let Some(output) = state.outputs.get(&name).cloned() {
+                    gamma::output_added(state, &output);
+                }
             }
             wl_registry::Event::GlobalRemove { name } => {
                 // The name stays known: an output_leave for a window on it
                 // may still arrive after the output is gone.
                 if let Some(output) = state.outputs.remove(&name) {
                     state.toplevels.output_gone(&output.id());
+                    gamma::output_gone(state, &output.id());
                     if output.version() >= 3 {
                         output.release();
                     }

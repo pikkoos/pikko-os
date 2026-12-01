@@ -218,6 +218,11 @@ probe_is 'not any(k in json.dumps(p["activations"]) for k in ("psk", "password",
   rig_assert_eq "$(probe_json 'p["activations"]')" "no secret" "nothing the shell sent carries a secret"
 dom="$(shell_test DomInputTypes)"
 [ "$(json_get "$dom" 'j["views"] >= 3')" = True ] || rig_assert_eq "$dom" "dock, menu bar and test page" "web views looked into"
+# Every view was read (an error is a failure, never a pass), and the read
+# really sees inputs: the dock's ask bar is there.
+rig_assert_eq "$(json_get "$dom" 'j["errors"]')" "[]" "every web view's inputs were read"
+rig_assert_eq "$(json_get "$dom" 'j["read"] == j["views"]')" True "every web view was read"
+rig_assert_eq "$(json_get "$dom" '"ask:text" in j["inputs"]')" True "the read sees the dock's ask bar"
 rig_assert_eq "$(json_get "$dom" '"password" in j["types"]')" False "no web view holds a password field"
 rig_shot wifi-prompt
 rig_log "prompt screenshot: $RIG_OUT/wifi-prompt.png"

@@ -12,6 +12,7 @@ pub const INTERFACE: &str = "org.pikkoos.Shell1";
 pub const XML: &str = r#"<node>
   <interface name="org.pikkoos.Shell1">
     <method name="FocusAskBar"/>
+    <method name="ToggleControlCentre"/>
   </interface>
 </node>"#;
 
@@ -20,15 +21,18 @@ pub const XML: &str = r#"<node>
 pub enum Verb {
     /// Super (tap): the keyboard goes to the dock's ask bar.
     FocusAskBar,
+    /// Super+C: the control centre opens, or closes when it is open.
+    ToggleControlCentre,
 }
 
 impl Verb {
-    pub const ALL: &'static [Verb] = &[Verb::FocusAskBar];
+    pub const ALL: &'static [Verb] = &[Verb::FocusAskBar, Verb::ToggleControlCentre];
 
     /// The verb as typed: the method's name in kebab case.
     pub fn name(self) -> &'static str {
         match self {
             Verb::FocusAskBar => "focus-ask-bar",
+            Verb::ToggleControlCentre => "toggle-control-centre",
         }
     }
 
@@ -36,6 +40,7 @@ impl Verb {
     pub fn method(self) -> &'static str {
         match self {
             Verb::FocusAskBar => "FocusAskBar",
+            Verb::ToggleControlCentre => "ToggleControlCentre",
         }
     }
 

@@ -33,6 +33,11 @@ pub fn register(
                     host.toggle_ask_bar();
                     invocation.return_value(None);
                 }
+                // On the screen the compositor picks (the one in use).
+                Some(Verb::ToggleControlCentre) => {
+                    host.toggle_control_centre(None);
+                    invocation.return_value(None);
+                }
                 None => invocation.return_dbus_error(
                     "org.freedesktop.DBus.Error.UnknownMethod",
                     &format!("no method {method}"),

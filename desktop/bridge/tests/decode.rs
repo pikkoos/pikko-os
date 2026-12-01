@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use pikko_bridge::{
     AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
     IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NetworkKind, PowerAction, Rect,
-    Reply, ShellTarget, Surface, TextScale, WifiNet, WifiView, WindowAction, allowed, decode,
+    Reply, ShellTarget, SoundOutput, Surface, TextScale, TierGroup, TierKind, WifiNet, WifiView,
+    WindowAction, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -442,6 +443,165 @@ fn wifi_event_has_the_documented_shape() {
     );
 }
 
+/// Bluetooth, sound, brightness, Night light and Focus are the control
+/// centre's: the user acting directly on their own computer. Percentages are
+/// whole numbers 0 to 255 on the wire (the host clamps to 100); a sound
+/// output is named by the id the host listed, never by a name or a path.
+#[test]
+fn only_the_control_centre_sets_sound_display_bluetooth_and_focus() {
+    let cases = [
+        (
+            serde_json::json!({"call":"bt_set_powered","args":{"on":false}}),
+            Call::BtSetPowered { on: false },
+            Namespace::Bt,
+        ),
+        (
+            serde_json::json!({"call":"sound_set_volume","args":{"percent":40}}),
+            Call::SoundSetVolume { percent: 40 },
+            Namespace::Sound,
+        ),
+        (
+            serde_json::json!({"call":"sound_set_output","args":{"node":57}}),
+            Call::SoundSetOutput { node: 57 },
+            Namespace::Sound,
+        ),
+        (
+            serde_json::json!({"call":"display_set_brightness","args":{"percent":70}}),
+            Call::DisplaySetBrightness { percent: 70 },
+            Namespace::Display,
+        ),
+        (
+            serde_json::json!({"call":"display_night_light","args":{"on":true}}),
+            Call::DisplayNightLight { on: true },
+            Namespace::Display,
+        ),
+        (
+            serde_json::json!({"call":"focus_set","args":{"on":true}}),
+            Call::FocusSet { on: true },
+            Namespace::Focus,
+        ),
+    ];
+    for (b, call, ns) in cases {
+        let raw = body(b.clone());
+        let env = decode(Surface::ControlCentre, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        assert_eq!(env.body, call);
+        assert_eq!(env.body.namespace(), ns);
+        for s in ALL_SURFACES
+            .into_iter()
+            .filter(|s| *s != Surface::ControlCentre)
+        {
+            assert_eq!(
+                decode(s, &raw),
+                Err(BridgeError::NotAllowed(ns)),
+                "{s:?}: {raw}"
+            );
+        }
+    }
+    for bad in [
+        serde_json::json!({"call":"sound_set_volume","args":{"percent":40.5}}),
+        serde_json::json!({"call":"sound_set_volume","args":{"percent":256}}),
+        serde_json::json!({"call":"sound_set_volume","args":{"percent":-1}}),
+        serde_json::json!({"call":"sound_set_volume","args":{"percent":"40"}}),
+        serde_json::json!({"call":"sound_set_volume","args":{"percent":40,"sink":"@DEFAULT_AUDIO_SINK@"}}),
+        serde_json::json!({"call":"sound_set_output","args":{"node":-3}}),
+        serde_json::json!({"call":"sound_set_output","args":{"node":"57"}}),
+        serde_json::json!({"call":"sound_set_output","args":{"name":"alsa_output.pci"}}),
+        serde_json::json!({"call":"display_set_brightness","args":{"percent":70,"device":"intel_backlight"}}),
+        serde_json::json!({"call":"display_set_brightness","args":{}}),
+        serde_json::json!({"call":"display_night_light","args":{"on":true,"temperature":3000}}),
+        serde_json::json!({"call":"bt_set_powered","args":{"on":"yes"}}),
+        serde_json::json!({"call":"bt_set_powered","args":{"on":true,"adapter":"hci0"}}),
+        serde_json::json!({"call":"focus_set"}),
+    ] {
+        assert_eq!(
+            decode(Surface::ControlCentre, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+}
+
+/// What the control centre shows besides Wi-Fi: `None` where the computer
+/// has no such thing (no Bluetooth adapter, no backlight, no sound output
+/// known, agentd not running). `opened` is set when the panel was just
+/// opened, so the page fetches its pull-only lists again.
+#[test]
+fn control_event_has_the_documented_shape() {
+    let ev = Event::Control {
+        opened: true,
+        bluetooth: Some(true),
+        focus: false,
+        night_light: true,
+        brightness: Some(70),
+        volume: Some(40),
+        outputs: vec![
+            SoundOutput {
+                node: 57,
+                name: "Speakers".into(),
+                default: true,
+            },
+            SoundOutput {
+                node: 61,
+                name: "HDMI".into(),
+                default: false,
+            },
+        ],
+        device_only: Some(false),
+    };
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event":"control","data":{
+            "opened":true,"bluetooth":true,"focus":false,"night_light":true,
+            "brightness":70,"volume":40,
+            "outputs":[{"node":57,"name":"Speakers","default":true},
+                       {"node":61,"name":"HDMI","default":false}],
+            "device_only":false}})
+    );
+    let bare = Event::Control {
+        opened: false,
+        bluetooth: None,
+        focus: true,
+        night_light: false,
+        brightness: None,
+        volume: None,
+        outputs: vec![],
+        device_only: None,
+    };
+    assert_eq!(
+        serde_json::to_value(&bare).unwrap(),
+        serde_json::json!({"event":"control","data":{
+            "opened":false,"bluetooth":null,"focus":true,"night_light":false,
+            "brightness":null,"volume":null,"outputs":[],"device_only":null}})
+    );
+}
+
+/// The read-only summary of what the AI does without asking (the reply to
+/// `agent_tiers`): three groups as on the Control board, in plain words.
+#[test]
+fn tier_groups_have_the_documented_shape() {
+    let g = TierGroup {
+        kind: TierKind::JustDoesIt,
+        label: "Just does it".into(),
+        actions: vec!["Volume and sound".into()],
+    };
+    assert_eq!(
+        serde_json::to_value(&g).unwrap(),
+        serde_json::json!({"kind":"just_does_it","label":"Just does it","actions":["Volume and sound"]})
+    );
+    let wire = |ts: String| {
+        let mut v: Vec<String> = ts
+            .split(" | ")
+            .map(|s| s.trim_matches('"').to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        wire(TierKind::inline(&Config::new())),
+        ["asks_first", "just_does_it", "only_you"]
+    );
+}
+
 #[test]
 fn shell_targets_and_power_actions_are_closed_sets() {
     let wire = |ts: String| {
@@ -665,11 +825,48 @@ fn every_call_decodes_and_names_its_namespace() {
             },
             Namespace::Net,
         ),
+        (
+            serde_json::json!({"call":"bt_set_powered","args":{"on":true}}),
+            Call::BtSetPowered { on: true },
+            Namespace::Bt,
+        ),
+        (
+            serde_json::json!({"call":"sound_set_volume","args":{"percent":0}}),
+            Call::SoundSetVolume { percent: 0 },
+            Namespace::Sound,
+        ),
+        (
+            serde_json::json!({"call":"sound_set_output","args":{"node":99999}}),
+            Call::SoundSetOutput { node: 99999 },
+            Namespace::Sound,
+        ),
+        (
+            serde_json::json!({"call":"display_set_brightness","args":{"percent":100}}),
+            Call::DisplaySetBrightness { percent: 100 },
+            Namespace::Display,
+        ),
+        (
+            serde_json::json!({"call":"display_night_light","args":{"on":false}}),
+            Call::DisplayNightLight { on: false },
+            Namespace::Display,
+        ),
+        (
+            serde_json::json!({"call":"focus_set","args":{"on":false}}),
+            Call::FocusSet { on: false },
+            Namespace::Focus,
+        ),
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
         // The command bar may make every call but the control centre's own.
-        let s = if ns == Namespace::Net {
+        let s = if matches!(
+            ns,
+            Namespace::Net
+                | Namespace::Bt
+                | Namespace::Sound
+                | Namespace::Display
+                | Namespace::Focus
+        ) {
             Surface::ControlCentre
         } else {
             Surface::CommandBar
@@ -813,7 +1010,7 @@ fn no_call_takes_a_path_or_command() {
     // Each variant is one arm of Call's union.
     let call_inline = &types[0].1;
     let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 21, "{call_inline}");
+    assert_eq!(variants.len(), 27, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -831,6 +1028,8 @@ fn no_call_takes_a_path_or_command() {
         "rects",
         "width",
         "ap_token",
+        "percent",
+        "node",
     ] {
         assert!(
             seen_fields.iter().any(|f| f == expected),
@@ -863,6 +1062,33 @@ fn no_call_carries_a_secret() {
         }
     }
     assert!(seen > 0);
+}
+
+/// Nor may anything the host sends: events carry no secret either (the
+/// Wi-Fi password goes from the native prompt straight to NetworkManager).
+#[test]
+fn no_event_carries_a_secret() {
+    let types = inline_types_from::<Event>();
+    let mut seen = Vec::new();
+    for (ty, inline) in &types {
+        for f in field_names(inline) {
+            assert!(
+                !secret_named(&f),
+                "{ty} has a secret-named field `{f}`: {inline}"
+            );
+            seen.push(f);
+        }
+    }
+    // The scanner really reaches nested event types.
+    for expected in ["token", "ssid", "change_id", "outputs", "device_only"] {
+        assert!(seen.iter().any(|f| f == expected), "{expected}: {seen:?}");
+    }
+    // And the replies the control centre reads (the tier summary).
+    for (ty, inline) in &inline_types_from::<TierGroup>() {
+        for f in field_names(inline) {
+            assert!(!secret_named(&f), "{ty} has a secret-named field `{f}`");
+        }
+    }
 }
 
 #[test]
@@ -1237,6 +1463,8 @@ fn bindings_are_current() {
     Surface::export_all(&cfg).unwrap();
     Namespace::export_all(&cfg).unwrap();
     BridgeError::export_all(&cfg).unwrap();
+    // Replies the UI reads by type (the tier summary).
+    TierGroup::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen"));
     let committed = read_dir_files(&committed_gen_dir());

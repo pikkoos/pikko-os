@@ -28,6 +28,24 @@ pub struct ShellTestState {
     pub held: u32,
     /// App windows the Wayland worker reports, in the order first seen.
     pub toplevels: Vec<Toplevel>,
+    /// Night light's gamma controls, one per output the worker knows.
+    #[serde(default)]
+    pub gamma: Vec<GammaInfo>,
+}
+
+/// One output's gamma control, as the Wayland worker last reported it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GammaInfo {
+    /// The output's connector name (`HEADLESS-1`).
+    pub output: String,
+    /// A `zwlr_gamma_control_v1` is bound for it (Night light is on).
+    pub bound: bool,
+    /// The compositor's gamma table size for it (0 until it says).
+    pub size: u32,
+    /// A ramp was handed to the compositor.
+    pub applied: bool,
+    /// The compositor refused the control (`failed`): no Night light there.
+    pub failed: bool,
 }
 
 /// One surface.

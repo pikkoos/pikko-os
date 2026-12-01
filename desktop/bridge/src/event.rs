@@ -242,6 +242,41 @@ pub struct WifiNet {
     pub active: bool,
 }
 
+/// One sound output (a PipeWire sink), for the control centre. `node` is
+/// PipeWire's id for it, valid as long as it is in the host's latest list;
+/// `name` is outside text (what the device calls itself), made plain and
+/// short by the host and shown as a text node only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct SoundOutput {
+    pub node: u32,
+    pub name: String,
+    /// The output in use now.
+    pub default: bool,
+}
+
+/// A group in "What the AI does without asking", as on the Control board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum TierKind {
+    JustDoesIt,
+    AsksFirst,
+    /// Never done by the assistant.
+    OnlyYou,
+}
+
+/// One group of the read-only tier summary (the reply to `agent_tiers`):
+/// its words as shown ("Just does it") and the kinds of action in it, in
+/// plain words. Edited in Settings, never here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct TierGroup {
+    pub kind: TierKind,
+    pub label: String,
+    pub actions: Vec<String>,
+}
+
 /// The connection in use, for the menu bar (NetworkManager's primary one).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -345,5 +380,21 @@ pub enum Event {
     Wifi {
         enabled: bool,
         networks: Vec<WifiNet>,
+    },
+    /// What the control centre shows besides Wi-Fi. `None` where there is
+    /// no such thing: no Bluetooth adapter, no backlight (the brightness
+    /// slider is hidden), no sound output known, agentd not running (the
+    /// "Where the AI may run" choice can't be changed). `opened` is set
+    /// when the panel has just been opened: the page fetches its pull-only
+    /// lists (Wi-Fi, the tier summary) again.
+    Control {
+        opened: bool,
+        bluetooth: Option<bool>,
+        focus: bool,
+        night_light: bool,
+        brightness: Option<u8>,
+        volume: Option<u8>,
+        outputs: Vec<SoundOutput>,
+        device_only: Option<bool>,
     },
 }

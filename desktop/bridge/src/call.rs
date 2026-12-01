@@ -135,6 +135,35 @@ pub enum Call {
     NetWifiConnect {
         ap_token: String,
     },
+
+    /// Bluetooth on or off (BlueZ's `Adapter1.Powered`). The control
+    /// centre's own switches and sliders are the user acting directly:
+    /// none of them goes to agentd.
+    BtSetPowered {
+        on: bool,
+    },
+    /// The volume of the sound output in use, 0 to 100 (more is taken as 100).
+    SoundSetVolume {
+        percent: u8,
+    },
+    /// Makes `node` the sound output in use. Only an id from the host's
+    /// latest list of outputs (the `control` event) is accepted.
+    SoundSetOutput {
+        node: u32,
+    },
+    /// The screen's brightness, 0 to 100 (more is taken as 100).
+    DisplaySetBrightness {
+        percent: u8,
+    },
+    /// Night light on or off (a warmer screen, at the temperature set in
+    /// Pikko's settings).
+    DisplayNightLight {
+        on: bool,
+    },
+    /// Focus on or off (notifications held).
+    FocusSet {
+        on: bool,
+    },
 }
 
 /// What [`Call::WindowsAct`] may do to a window.
@@ -198,6 +227,12 @@ impl Call {
             Call::NetWifiList | Call::NetWifiSetEnabled { .. } | Call::NetWifiConnect { .. } => {
                 Namespace::Net
             }
+            Call::BtSetPowered { .. } => Namespace::Bt,
+            Call::SoundSetVolume { .. } | Call::SoundSetOutput { .. } => Namespace::Sound,
+            Call::DisplaySetBrightness { .. } | Call::DisplayNightLight { .. } => {
+                Namespace::Display
+            }
+            Call::FocusSet { .. } => Namespace::Focus,
         }
     }
 }

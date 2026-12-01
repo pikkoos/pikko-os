@@ -73,6 +73,7 @@ impl Windows {
             | WlCommand::Maximise(id)
             | WlCommand::Unmaximise(id)
             | WlCommand::Close(id) => id,
+            WlCommand::NightLight(_) => return,
         };
         let Some(handle) = self.handles.get(&id) else {
             return;
@@ -87,6 +88,7 @@ impl Windows {
             WlCommand::Maximise(_) => handle.set_maximized(),
             WlCommand::Unmaximise(_) => handle.unset_maximized(),
             WlCommand::Close(_) => handle.close(),
+            WlCommand::NightLight(_) => {}
         }
     }
 }

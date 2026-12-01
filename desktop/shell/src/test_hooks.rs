@@ -87,6 +87,7 @@ fn state(host: &Host) -> ShellTestState {
         banners: 0,
         held: 0,
         toplevels: host.toplevels(),
+        gamma: host.gamma(),
     }
 }
 
@@ -141,30 +142,50 @@ fn open_test_page(host: &Rc<Host>) {
     host.open_web(Surface::TestPage, &spec, (480, 320), &query);
 }
 
-/// `DomInputTypes()`: `{"views": n, "types": [...]}`, the `type` of every
-/// `<input>` in every open web view's page (read in a world of its own, so
-/// a page can't change what it reports). Passwords belong in the native
-/// prompt: no page may hold a password field.
+/// `DomInputTypes()`: `{"views": n, "read": k, "types": [...], "inputs":
+/// [...], "errors": [...]}`: the `type` of every `<input>` in every open
+/// web view's page (read in a world of its own, so a page can't change what
+/// it reports), each also as `id:type` in `inputs` (the dock's ask bar is
+/// `ask:text`), how many views were read, and why any view couldn't be.
+/// Passwords belong in the native prompt: no page may hold a password
+/// field, and a check of that must see every view read.
 fn dom_input_types(host: &Host, invocation: gio::DBusMethodInvocation) {
     const SCRIPT: &str =
-        "JSON.stringify(Array.from(document.querySelectorAll('input'), (i) => i.type))";
+        "JSON.stringify(Array.from(document.querySelectorAll('input'), (i) => [i.id, i.type]))";
     let views = host.web_views();
     glib::MainContext::default().spawn_local(async move {
         let mut types: Vec<String> = Vec::new();
+        let mut inputs: Vec<String> = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
+        let mut read = 0;
         for v in &views {
             match v
                 .evaluate_javascript_future(SCRIPT, Some("pikko-test-hooks"), None)
                 .await
             {
                 Ok(value) => {
-                    let found: Vec<String> =
-                        serde_json::from_str(value.to_str().as_str()).unwrap_or_default();
-                    types.extend(found);
+                    match serde_json::from_str::<Vec<(String, String)>>(value.to_str().as_str()) {
+                        Ok(found) => {
+                            read += 1;
+                            for (id, ty) in found {
+                                inputs.push(format!("{id}:{ty}"));
+                                types.push(ty);
+                            }
+                        }
+                        Err(e) => errors.push(format!("unreadable: {e}")),
+                    }
                 }
-                Err(e) => types.push(format!("error: {e}")),
+                Err(e) => errors.push(e.to_string()),
             }
         }
-        let json = serde_json::json!({ "views": views.len(), "types": types }).to_string();
+        let json = serde_json::json!({
+            "views": views.len(),
+            "read": read,
+            "types": types,
+            "inputs": inputs,
+            "errors": errors,
+        })
+        .to_string();
         invocation.return_value(Some(&(json,).to_variant()));
     });
 }
