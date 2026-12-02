@@ -1,0 +1,11 @@
+[Unit]
+Description=Tell the person if the computer lost power or last night's update did not finish
+PartOf=pikko-session.target
+After=pikko-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pikko-snapup boot-note
+
+[Install]
+WantedBy=pikko-session.target

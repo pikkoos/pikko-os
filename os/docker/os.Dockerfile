@@ -33,6 +33,10 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
            --component rustfmt,clippy \
  && cargo install cargo-deb --version '~2.12' --locked \
  && rm -rf /usr/local/cargo/registry
+# Session-bus mock for the notification tests (snapup-tests/t_note.sh).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends dbus python3-dbusmock \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 CMD ["bash"]
 
