@@ -9,6 +9,22 @@ license.workspace = true
 name = "pikko_install"
 path = "src/lib.rs"
 
-# Pure planning only: no disk is touched here, and nothing leaves the computer.
+# Planning is pure. The stage engine only writes its own journal file (under a
+# path it is given) and starts programs through the fixed-argv `Runner`.
+# Nothing leaves the computer.
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+zeroize = "1"
+pikko-os-core = { path = "../core" }
+
+[features]
+# Test builds only: PIKKO_INSTALL_KILL_AT=<StageId>[:<units>] exits 137.
+# Never enabled in a package.
+fault-injection = []
+
+[[bin]]
+name = "install-crash-harness"
+path = "src/bin/install-crash-harness.rs"
+required-features = ["fault-injection"]
