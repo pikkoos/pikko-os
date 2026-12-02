@@ -8,7 +8,7 @@ use std::fs;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{gio, glib};
+use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use pikko_bridge::Surface;
 use pikko_shell_core::test_state::ShellTestState;
@@ -39,6 +39,14 @@ const XML: &str = r#"<node>
     <method name="Notification">
       <arg name="action" type="s" direction="in"/>
       <arg name="id" type="u" direction="in"/>
+      <arg name="key" type="s" direction="in"/>
+    </method>
+    <method name="DropOnBin">
+      <arg name="uri" type="s" direction="in"/>
+      <arg name="binned" type="u" direction="out"/>
+    </method>
+    <method name="IconKey">
+      <arg name="label" type="s" direction="in"/>
       <arg name="key" type="s" direction="in"/>
     </method>
     <method name="CallAs">
@@ -73,6 +81,8 @@ pub fn register(
             "Window" => window(&host, &params, invocation),
             "DomInputTypes" => dom_input_types(&host, invocation),
             "Notification" => notification(&host, &params, invocation),
+            "DropOnBin" => drop_on_bin(&host, &params, invocation),
+            "IconKey" => icon_key(&host, &params, invocation),
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
                 &format!("no method {method}"),
@@ -156,6 +166,67 @@ fn notification(host: &Host, params: &glib::Variant, invocation: gio::DBusMethod
             "org.pikkoos.ShellTest1.Error.UnknownAction",
             &format!("no notification action {action:?}"),
         ),
+    }
+}
+
+/// `DropOnBin(uri)`: the file `uri` names dropped on the desktop's Bin
+/// icon, through the same code as the GTK drop target. The number moved
+/// to the trash, or a D-Bus error saying why none was.
+fn drop_on_bin(host: &Host, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    let Some((uri,)) = params.get::<(String,)>() else {
+        invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "DropOnBin takes (uri)",
+        );
+        return;
+    };
+    let Some(icons) = host.icons() else {
+        invocation.return_dbus_error("org.pikkoos.ShellTest1.Error.NoIcons", "no desktop icons");
+        return;
+    };
+    glib::MainContext::default().spawn_local(async move {
+        match icons.bin(vec![gio::File::for_uri(&uri)]).await {
+            Ok(n) => {
+                invocation.return_value(Some(&(u32::try_from(n).unwrap_or(u32::MAX),).to_variant()))
+            }
+            Err(e) => invocation.return_dbus_error("org.pikkoos.ShellTest1.Error.NotBinned", &e),
+        }
+    });
+}
+
+/// `IconKey(label, key)`: the keyboard on the desktop icon labelled
+/// `label`, then `key` (`Delete`, `Return`, `Escape`, `Up`, `Down`,
+/// `Left`, `Right`) handled as if pressed there.
+fn icon_key(host: &Host, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    let Some((label, key)) = params.get::<(String, String)>() else {
+        invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "IconKey takes (label, key)",
+        );
+        return;
+    };
+    let key = match key.as_str() {
+        "Delete" => gdk::Key::Delete,
+        "Return" => gdk::Key::Return,
+        "Escape" => gdk::Key::Escape,
+        "Up" => gdk::Key::Up,
+        "Down" => gdk::Key::Down,
+        "Left" => gdk::Key::Left,
+        "Right" => gdk::Key::Right,
+        _ => {
+            invocation.return_dbus_error(
+                "org.pikkoos.ShellTest1.Error.UnknownKey",
+                &format!("no key {key:?}"),
+            );
+            return;
+        }
+    };
+    match host.icons().map(|i| i.key_on(&label, key)) {
+        Some(Ok(())) => invocation.return_value(None),
+        Some(Err(e)) => invocation.return_dbus_error("org.pikkoos.ShellTest1.Error.NoIcon", &e),
+        None => {
+            invocation.return_dbus_error("org.pikkoos.ShellTest1.Error.NoIcons", "no desktop icons")
+        }
     }
 }
 

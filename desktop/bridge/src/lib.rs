@@ -26,6 +26,6 @@ pub use event::{
     AgentCard, AppGroup, BatteryView, ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Event,
     FirstPlugView, IndicatorKind, IndicatorView, NetworkKind, NotificationAction, NotificationView,
     OpenWithApp, OsdKind, Reply, ResultGroup, ResultItem, ResultKind, SnippetView, SoundOutput,
-    TextScale, TierGroup, TierKind, WhereTs, WifiNet, WifiView, WindowView,
+    TextScale, TierGroup, TierKind, WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
 };
 pub use surface::{Namespace, Surface, allowed};

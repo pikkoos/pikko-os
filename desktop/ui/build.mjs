@@ -18,6 +18,7 @@ const TITLES = {
   menubar: "Menu bar",
   osd: "Volume and brightness",
   testpage: "Pikko test page",
+  wallpaper: "Wallpaper",
 };
 
 const surfaces = readdirSync("src/surfaces", { withFileTypes: true })

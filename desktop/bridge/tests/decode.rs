@@ -9,8 +9,8 @@ use pikko_bridge::{
     DockApp, Envelope, Event, FirstPlugView, IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES,
     Namespace, NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, PlugChoice,
     PowerAction, Rect, Reply, ResultAction, ResultGroup, ResultItem, ResultKind, SearchMode,
-    ShellTarget, Side, SnippetView, SoundOutput, Surface, TextScale, TierGroup, TierKind, WifiNet,
-    WifiView, WindowAction, WindowView, allowed, decode,
+    ShellTarget, Side, SnippetView, SoundOutput, Surface, TextScale, TierGroup, TierKind,
+    WallpaperScreen, WifiNet, WifiView, WindowAction, WindowView, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -1272,6 +1272,95 @@ fn present_and_toast_events_have_the_documented_shape() {
     );
 }
 
+/// The wallpaper picker (Task 27) is the only surface that sets the
+/// wallpaper: a bundled name, for one screen (its connector) or, with no
+/// screen named, the default for every screen. The host checks the name
+/// against the four bundled wallpapers and the screen against those
+/// plugged in now.
+#[test]
+fn only_the_wallpaper_picker_sets_the_wallpaper() {
+    let set = serde_json::json!({"id": 1, "body": {"call": "wallpaper_set",
+        "args": {"name": "night", "output": "HEADLESS-2"}}})
+    .to_string();
+    for s in ALL_SURFACES {
+        let got = decode(s, &set);
+        if s == Surface::WallpaperPicker {
+            assert_eq!(
+                got.map(|e| e.body),
+                Ok(Call::WallpaperSet {
+                    name: "night".into(),
+                    output: Some("HEADLESS-2".into()),
+                })
+            );
+        } else {
+            assert_eq!(
+                got,
+                Err(BridgeError::NotAllowed(Namespace::Wallpaper)),
+                "{s:?}"
+            );
+        }
+    }
+    // `output` may be left out (every screen).
+    let all = serde_json::json!({"id": 2, "body": {"call": "wallpaper_set",
+        "args": {"name": "dawn"}}})
+    .to_string();
+    assert_eq!(
+        decode(Surface::WallpaperPicker, &all).map(|e| e.body),
+        Ok(Call::WallpaperSet {
+            name: "dawn".into(),
+            output: None,
+        })
+    );
+    for bad in [
+        serde_json::json!({"call": "wallpaper_set"}),
+        serde_json::json!({"call": "wallpaper_set", "args": {}}),
+        serde_json::json!({"call": "wallpaper_set", "args": {"name": 2}}),
+        serde_json::json!({"call": "wallpaper_set", "args": {"name": "night", "output": 1}}),
+        serde_json::json!({"call": "wallpaper_set", "args": {"name": "night", "file": "/tmp/x.png"}}),
+    ] {
+        let raw = serde_json::json!({"id": 1, "body": bad}).to_string();
+        assert_eq!(
+            decode(Surface::WallpaperPicker, &raw),
+            Err(BridgeError::Malformed),
+            "{raw}"
+        );
+    }
+    // The picker may close itself, and nothing else.
+    let open = serde_json::json!({"id": 3, "body": {"call": "shell_open",
+        "args": {"target": "control_centre"}}})
+    .to_string();
+    assert_eq!(
+        decode(Surface::WallpaperPicker, &open),
+        Err(BridgeError::NotAllowed(Namespace::Shell))
+    );
+}
+
+/// What the picker shows: the bundled wallpapers by name, and each screen
+/// plugged in now (its connector, a label that is outside text made plain
+/// by the host, and the wallpaper it shows).
+#[test]
+fn wallpaper_event_has_the_documented_shape() {
+    let ev = Event::Wallpaper {
+        choices: vec![
+            "sunrise".into(),
+            "dawn".into(),
+            "night".into(),
+            "monsoon".into(),
+        ],
+        screens: vec![WallpaperScreen {
+            output: "HDMI-A-1".into(),
+            label: "DELL U2720Q".into(),
+            current: "night".into(),
+        }],
+    };
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event": "wallpaper", "data": {
+            "choices": ["sunrise", "dawn", "night", "monsoon"],
+            "screens": [{"output": "HDMI-A-1", "label": "DELL U2720Q", "current": "night"}]}})
+    );
+}
+
 #[test]
 fn banners_cannot_touch_net() {
     assert!(!allowed(Surface::Banners, Namespace::Net));
@@ -1614,6 +1703,22 @@ fn every_call_decodes_and_names_its_namespace() {
             Call::PresentSet { on: true },
             Namespace::Present,
         ),
+        (
+            serde_json::json!({"call":"wallpaper_set","args":{"name":"night","output":"HEADLESS-2"}}),
+            Call::WallpaperSet {
+                name: "night".into(),
+                output: Some("HEADLESS-2".into()),
+            },
+            Namespace::Wallpaper,
+        ),
+        (
+            serde_json::json!({"call":"wallpaper_set","args":{"name":"dawn","output":null}}),
+            Call::WallpaperSet {
+                name: "dawn".into(),
+                output: None,
+            },
+            Namespace::Wallpaper,
+        ),
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
@@ -1634,6 +1739,8 @@ fn every_call_decodes_and_names_its_namespace() {
             Surface::Dialog
         } else if ns == Namespace::Present {
             Surface::MenuBar
+        } else if ns == Namespace::Wallpaper {
+            Surface::WallpaperPicker
         } else {
             Surface::CommandBar
         };
@@ -1777,7 +1884,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 46, "{call_inline}");
+    assert_eq!(variants, 47, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {

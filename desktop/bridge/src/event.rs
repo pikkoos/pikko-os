@@ -604,6 +604,25 @@ pub enum Event {
     Toast {
         text: String,
     },
+    /// What the wallpaper picker shows: the bundled wallpapers by name, in
+    /// order, and every screen plugged in now with the one it shows. Sent
+    /// when the picker opens and whenever the choice or the screens change.
+    Wallpaper {
+        choices: Vec<String>,
+        screens: Vec<WallpaperScreen>,
+    },
+}
+
+/// One screen in the wallpaper picker. `output` is its connector (what
+/// `wallpaper_set` names); `label` its name for people (the model, outside
+/// text made plain and short by the host, or "laptop screen"); `current`
+/// the wallpaper it shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct WallpaperScreen {
+    pub output: String,
+    pub label: String,
+    pub current: String,
 }
 
 /// The monitor a first-plug card asks about. `head` is its connector name

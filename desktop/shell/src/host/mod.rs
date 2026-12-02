@@ -37,6 +37,7 @@ use pikko_shell_core::screenshot;
 use pikko_shell_core::snippets::{self, SnippetError};
 use pikko_shell_core::test_state::SurfaceInfo;
 use pikko_shell_core::toplevel::{ToplevelEvent, Toplevels};
+use pikko_shell_core::wallpaper::{WALLPAPERS, choose as choose_wallpaper, picker_screens};
 use pikko_shell_core::wifi::{WifiTokens, networks};
 use serde_json::{Value, json};
 use webkit6::WebView;
@@ -45,8 +46,9 @@ use webkit6::prelude::*;
 pub use pikko_web_host::{layer, scheme, view};
 
 use crate::assistant::{self, Assistant};
+use crate::native::icons::DesktopIcons;
 use crate::native::secret_prompt;
-use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
+use crate::native::wallpaper::{self, MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
 use crate::services::clock::{self, ClockNews};
 use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{apps, bluez, brightness, lock, logind, nm, sound, status, systemd, upower};
@@ -70,6 +72,10 @@ pub struct Host {
     views: RefCell<ShellViews>,
     open: RefCell<Vec<OpenSurface>>,
     wallpapers: RefCell<Vec<WallpaperSurface>>,
+    /// The desktop icons, on the main display's wallpaper.
+    icons: RefCell<Option<DesktopIcons>>,
+    /// Kept: the wallpaper picker follows the choice while it lives.
+    wallpaper_settings: RefCell<Option<gio::Settings>>,
     /// App windows, as the Wayland worker reports them.
     windows: RefCell<Toplevels>,
     wl: RefCell<Option<WorkerHandle>>,
@@ -231,6 +237,8 @@ impl Host {
             views: RefCell::new(views),
             open: RefCell::new(Vec::new()),
             wallpapers: RefCell::new(Vec::new()),
+            icons: RefCell::new(None),
+            wallpaper_settings: RefCell::new(None),
             windows: RefCell::new(Toplevels::default()),
             wl: RefCell::new(None),
             wallpapers_on: Cell::new(false),
@@ -483,6 +491,9 @@ impl Host {
                 glib::MainContext::default().spawn_local(async move {
                     let _ = host.search(Surface::CommandBar, String::new()).await;
                 });
+            }
+            Surface::WallpaperPicker => {
+                self.emit_to(Surface::WallpaperPicker, &self.wallpaper_event());
             }
             _ => {}
         }
@@ -972,6 +983,9 @@ impl Host {
         self.menubars_on.set(menubars);
         self.docks_on.set(docks);
         Wallpapers::set_dock_height(DOCK_HEIGHT);
+        if wallpapers {
+            self.watch_wallpaper_choice();
+        }
         let Some(display) = gdk::Display::default() else {
             return;
         };
@@ -993,6 +1007,7 @@ impl Host {
         // Wallpapers first: a menu bar's glass is cut from its screen's.
         if self.wallpapers_on.get() {
             self.sync_wallpapers(&current);
+            self.sync_icons(&current);
         }
         if self.menubars_on.get() {
             self.sync_menubars(&current);
@@ -1003,6 +1018,7 @@ impl Host {
         self.sync_main_screen_surfaces(&current);
         self.sync_card(&current);
         self.sync_panels(&current);
+        self.wallpaper_changed();
     }
 
     /// Lays the surfaces out again on the screens there are now (the main
@@ -1603,6 +1619,124 @@ impl Host {
         {
             eprintln!("pikko-shell: the screen layouts couldn't be saved");
         }
+    }
+
+    /// The desktop icons live on the main display's wallpaper: when it
+    /// changes (another screen made main, its screen unplugged), they move.
+    fn sync_icons(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let main = self.main_of(current);
+        let target = self
+            .wallpapers
+            .borrow()
+            .iter()
+            .find(|w| main.as_ref() == Some(w.monitor()))
+            .cloned();
+        let mut icons = self.icons.borrow_mut();
+        if let (Some(i), Some(t)) = (icons.as_ref(), target.as_ref())
+            && i.on(t)
+        {
+            return;
+        }
+        if let Some(old) = icons.take() {
+            old.detach();
+        }
+        let Some(target) = target else { return };
+        let host = Rc::downgrade(self);
+        let open_picker: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(host) = host.upgrade() {
+                let on = host.icons.borrow().as_ref().map(DesktopIcons::monitor);
+                host.open_panel(Surface::WallpaperPicker, on);
+            }
+        });
+        *icons = Some(DesktopIcons::attach(&target, open_picker));
+    }
+
+    /// The desktop icons (test hooks: `DropOnBin`).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn icons(&self) -> Option<DesktopIcons> {
+        self.icons.borrow().clone()
+    }
+
+    /// Follows the wallpaper choice for the picker.
+    fn watch_wallpaper_choice(self: &Rc<Self>) {
+        let Some(settings) = panel::wallpaper_settings() else {
+            return;
+        };
+        let host = Rc::downgrade(self);
+        settings.connect_changed(None, move |_, key| {
+            if matches!(key, "wallpaper" | "wallpaper-per-output")
+                && let Some(host) = host.upgrade()
+            {
+                host.wallpaper_changed();
+            }
+        });
+        *self.wallpaper_settings.borrow_mut() = Some(settings);
+    }
+
+    /// What the wallpaper picker shows: the bundled wallpapers, and each
+    /// screen plugged in now with the one it shows.
+    fn wallpaper_event(&self) -> Event {
+        let screens = self.screen_labels();
+        let (default, per_output) =
+            wallpaper::read_choice(self.wallpaper_settings.borrow().as_ref());
+        Event::Wallpaper {
+            choices: WALLPAPERS.iter().map(|n| (*n).to_owned()).collect(),
+            screens: picker_screens(&screens, &default, &per_output),
+        }
+    }
+
+    /// Each screen plugged in now, left to right as GDK lists them, as
+    /// (connector, name for people): "laptop screen" or the model when the
+    /// shell arranges the screens, else the connector. Two screens with
+    /// the same name are told apart by their connectors.
+    fn screen_labels(&self) -> Vec<(String, String)> {
+        let screens = self.screens.borrow();
+        let heads = screens.as_ref().map(|s| s.heads()).unwrap_or_default();
+        let mut out: Vec<(String, String)> = current_monitors()
+            .iter()
+            .filter_map(|m| m.connector().map(|c| c.to_string()))
+            .map(|c| {
+                let label = heads
+                    .iter()
+                    .find(|h| h.name == c)
+                    .map(|h| h.screen_name())
+                    .unwrap_or_else(|| c.clone());
+                (c, label)
+            })
+            .collect();
+        let names: Vec<String> = out.iter().map(|(_, l)| l.clone()).collect();
+        for (c, l) in &mut out {
+            if names.iter().filter(|n| *n == l).count() > 1 {
+                *l = format!("{l} ({c})");
+            }
+        }
+        out
+    }
+
+    /// The choice or the screens changed: an open picker shows it.
+    fn wallpaper_changed(&self) {
+        if self.has_open(Surface::WallpaperPicker) {
+            self.emit_to(Surface::WallpaperPicker, &self.wallpaper_event());
+        }
+    }
+
+    /// The picker's choice: `name` for `output`, or for every screen.
+    fn wallpaper_set(&self, name: &str, output: Option<&str>) -> Result<Value, String> {
+        let settings = self.wallpaper_settings.borrow().clone().ok_or(NOT_YET)?;
+        let connected: Vec<String> = self.screen_labels().into_iter().map(|(c, _)| c).collect();
+        let (_, per_output) = wallpaper::read_choice(Some(&settings));
+        let choice = choose_wallpaper(name, output, &connected, &per_output)?;
+        if let Some(default) = choice.default {
+            settings
+                .set_string("wallpaper", default)
+                .map_err(|_| NOT_SAVED.to_owned())?;
+        }
+        let map: std::collections::HashMap<String, String> =
+            choice.per_output.into_iter().collect();
+        settings
+            .set_value("wallpaper-per-output", &map.to_variant())
+            .map_err(|_| NOT_SAVED.to_owned())?;
+        Ok(json!(true))
     }
 
     fn sync_wallpapers(&self, current: &[gdk::Monitor]) {
@@ -2282,6 +2416,7 @@ impl Host {
             Surface::CommandBar,
             Surface::ControlCentre,
             Surface::NotificationHistory,
+            Surface::WallpaperPicker,
         ] {
             if let Some((w, _)) = self.panel_entry(surface)
                 && w.is_visible()
@@ -2947,6 +3082,23 @@ impl Host {
             visible: w.is_mapped(),
             has_view: false,
         });
+        let icons = self.icons.borrow().clone();
+        let confirm = icons.as_ref().and_then(DesktopIcons::confirm_window);
+        let icons = icons.map(|i| SurfaceInfo {
+            kind: "desktop_icons".to_owned(),
+            output: i.output(),
+            visible: true,
+            has_view: false,
+        });
+        let confirm = confirm.map(|w| SurfaceInfo {
+            kind: "bin_confirm".to_owned(),
+            output: layer::layer_monitor(&w)
+                .and_then(|m| m.connector())
+                .map(|c| c.to_string())
+                .unwrap_or_default(),
+            visible: w.is_mapped(),
+            has_view: false,
+        });
         let toast = self.toast_window.borrow().clone();
         self.open
             .borrow()
@@ -2969,6 +3121,8 @@ impl Host {
                 has_view: o.view.is_some(),
             })
             .chain(wallpapers)
+            .chain(icons)
+            .chain(confirm)
             .chain(prompt)
             .collect()
     }
@@ -3047,6 +3201,8 @@ fn copy_text(text: &str) {
 const NOT_ON_DOCK: &str = "Approvals are answered on the dock.";
 /// For things a later part of Pikko adds.
 const NOT_YET: &str = "That isn't in this preview of Pikko yet.";
+/// A setting GSettings refused to write.
+const NOT_SAVED: &str = "That couldn't be saved. Try again.";
 /// A Wi-Fi token that isn't in the surface's latest list.
 const STALE_WIFI_LIST: &str = "That list of networks is out of date. Look again.";
 /// "Where the AI may run" is the control centre's.
@@ -3076,7 +3232,10 @@ async fn handle(
                 (
                     Some(host),
                     Some(_),
-                    Surface::ControlCentre | Surface::NotificationHistory | Surface::CommandBar,
+                    Surface::ControlCentre
+                    | Surface::NotificationHistory
+                    | Surface::CommandBar
+                    | Surface::WallpaperPicker,
                 ) => {
                     host.panel_opened(surface);
                 }
@@ -3381,6 +3540,12 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.present_set(on, window.as_ref())
         }
+        // The picker's choice: a bundled name, for a screen plugged in now
+        // or for every screen.
+        Call::WallpaperSet { name, output } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.wallpaper_set(&name, output.as_deref())
+        }
     }
 }
 
@@ -3478,6 +3643,15 @@ fn shell_open(
             host.toggle_command_bar();
             Ok(json!(true))
         }
-        ShellTarget::BinWindow | ShellTarget::WallpaperPicker => Err(NOT_YET.to_owned()),
+        // On the screen of the surface it was asked from.
+        ShellTarget::WallpaperPicker => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.open_panel(
+                Surface::WallpaperPicker,
+                window.and_then(layer::layer_monitor),
+            );
+            Ok(json!(true))
+        }
+        ShellTarget::BinWindow => Err(NOT_YET.to_owned()),
     }
 }

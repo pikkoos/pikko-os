@@ -131,6 +131,14 @@ pub async fn open_file(path: &Path) -> Result<(), LaunchError> {
     start(&app, &id, &[gio::File::for_path(path)]).await
 }
 
+/// Opens the Bin (`trash:///`) in the default folder app, like any
+/// folder. The Bin window replaces it (Task 28).
+pub async fn open_trash() -> Result<(), LaunchError> {
+    let app = gio::AppInfo::default_for_type("inode/directory", false).ok_or(LaunchError::NoApp)?;
+    let id = app.id().map(|s| s.to_string()).ok_or(LaunchError::NoApp)?;
+    start(&app, &id, &[gio::File::for_uri("trash:///")]).await
+}
+
 /// Opens `path` in the app `desktop_id`, one of [`handlers`]'s for it.
 pub async fn open_file_with(path: &Path, desktop_id: &str) -> Result<(), LaunchError> {
     let ct = content_type(path);

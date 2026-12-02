@@ -273,6 +273,16 @@ pub enum Call {
     PresentSet {
         on: bool,
     },
+
+    /// The wallpaper picker's choice: `name` is one of the bundled
+    /// wallpapers (the host refuses any other), for the screen `output`
+    /// names (a connector plugged in now), or, with no screen named, the
+    /// default for every screen (those plugged in now drop a choice of
+    /// their own). Never a file: own photos come with Settings.
+    WallpaperSet {
+        name: String,
+        output: Option<String>,
+    },
 }
 
 /// The first-plug card's three answers.
@@ -408,6 +418,7 @@ impl Call {
             | Call::DisplaysMakeMain { .. }
             | Call::DisplaysSide { .. } => Namespace::Displays,
             Call::PresentSet { .. } => Namespace::Present,
+            Call::WallpaperSet { .. } => Namespace::Wallpaper,
         }
     }
 }

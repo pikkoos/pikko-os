@@ -3,8 +3,9 @@
 //! click outside the panel (the page's click catcher) or on the key or
 //! button that opened them. One is open at a time. Today: the control
 //! centre (`pikko://shell/control/`), the notification history
-//! (`pikko://shell/history/`, [`super::history`]) and the command bar
-//! (`pikko://shell/cmdbar/`, [`super::cmdbar`]).
+//! (`pikko://shell/history/`, [`super::history`]), the command bar
+//! (`pikko://shell/cmdbar/`, [`super::cmdbar`]) and the wallpaper picker
+//! (`pikko://shell/wallpaper/`, opened by the desktop's Wallpaper icon).
 //!
 //! A closed panel is hidden, not destroyed: opened again within
 //! [`FREE_AFTER`] it comes back at once, with its page as it was. After
@@ -26,15 +27,18 @@ use pikko_web_host::layer::{Edges, LayerSpec};
 
 /// The layer-shell namespace of the control centre.
 pub const NAMESPACE: &str = "pikko-control-centre";
+/// The layer-shell namespace of the wallpaper picker.
+pub const WALLPAPER_NAMESPACE: &str = "pikko-wallpaper-picker";
 
 /// How long a closed panel keeps its web view.
 pub const FREE_AFTER: Duration = Duration::from_secs(60);
 
 /// The surfaces that are panels (hidden on close, freed later).
-pub const PANELS: [Surface; 3] = [
+pub const PANELS: [Surface; 4] = [
     Surface::ControlCentre,
     Surface::NotificationHistory,
     Surface::CommandBar,
+    Surface::WallpaperPicker,
 ];
 
 /// Whether `surface` is a panel (hidden on close, freed later).
@@ -54,6 +58,7 @@ pub fn spec(surface: Surface, monitor: Option<&gdk::Monitor>) -> LayerSpec {
     let namespace = match surface {
         Surface::NotificationHistory => super::history::NAMESPACE,
         Surface::CommandBar => super::cmdbar::NAMESPACE,
+        Surface::WallpaperPicker => WALLPAPER_NAMESPACE,
         _ => NAMESPACE,
     };
     LayerSpec {
@@ -79,6 +84,16 @@ pub fn settings() -> Option<gio::Settings> {
     let source = gio::SettingsSchemaSource::default()?;
     let schema = source.lookup(SCHEMA, true)?;
     ["focus", "night-light", "night-light-temperature"]
+        .iter()
+        .all(|k| schema.has_key(k))
+        .then(|| gio::Settings::new(SCHEMA))
+}
+
+/// Pikko's settings, when the installed schema has the wallpaper keys.
+pub fn wallpaper_settings() -> Option<gio::Settings> {
+    let source = gio::SettingsSchemaSource::default()?;
+    let schema = source.lookup(SCHEMA, true)?;
+    ["wallpaper", "wallpaper-per-output"]
         .iter()
         .all(|k| schema.has_key(k))
         .then(|| gio::Settings::new(SCHEMA))
