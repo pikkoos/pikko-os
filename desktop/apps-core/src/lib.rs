@@ -4,3 +4,4 @@ pub mod calc;
 pub mod drafts;
 pub mod files;
 pub mod notes;
+pub mod term;
