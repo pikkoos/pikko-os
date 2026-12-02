@@ -507,3 +507,98 @@ fn two_reads_at_once_newest_wins_and_a_copy_counts_as_newest() {
     assert!(!f.use_it);
     assert_eq!(f.next, None);
 }
+
+/// Task 22 review round 2: nothing planted in the pins' place is followed.
+/// A `clipboard/` that is a symlink is refused: pins stay in memory, the
+/// target gets nothing and its mode is left alone.
+#[test]
+fn a_symlinked_pins_folder_is_refused() {
+    use std::os::unix::fs::symlink;
+    let dir = scratch("symlink-dir");
+    let share = dir.join("share");
+    fs::create_dir_all(share.join("pikko")).unwrap();
+    let target = dir.join("elsewhere");
+    fs::create_dir_all(&target).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(&target, share.join("pikko/clipboard")).unwrap();
+    let path = share.join(PINS_FILE);
+    let mut h = History::load(&path);
+    copy(&mut h, "secret pin");
+    let id = h.items()[0].id;
+    // Kept in memory; the page is told nothing (the shell logs words only).
+    let _ = h.pin(id, true);
+    assert!(h.get(id).unwrap().pinned);
+    assert_eq!(
+        fs::read_dir(&target).unwrap().count(),
+        0,
+        "nothing written through the link"
+    );
+    assert_eq!(
+        fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    // A file in the folder's place: refused too.
+    let other = dir.join("share2");
+    fs::create_dir_all(other.join("pikko")).unwrap();
+    fs::write(other.join("pikko/clipboard"), "not a folder").unwrap();
+    let mut h = History::load(other.join(PINS_FILE));
+    copy(&mut h, "x");
+    let id = h.items()[0].id;
+    let _ = h.pin(id, true);
+    assert_eq!(
+        fs::read_to_string(other.join("pikko/clipboard")).unwrap(),
+        "not a folder"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A symlink planted as the temporary file is never written through: the
+/// file it points to stays as it was, and the pins are saved.
+#[test]
+fn a_symlinked_temp_file_is_not_written_through() {
+    use std::os::unix::fs::symlink;
+    let dir = scratch("symlink-tmp");
+    let path = dir.join("share").join(PINS_FILE);
+    let folder = path.parent().unwrap().to_path_buf();
+    fs::create_dir_all(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let victim = dir.join("victim.txt");
+    fs::write(&victim, "precious").unwrap();
+    symlink(&victim, folder.join(".pins.json.tmp")).unwrap();
+    let mut h = History::load(&path);
+    copy(&mut h, "keep");
+    let id = h.items()[0].id;
+    h.pin(id, true).unwrap();
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "precious");
+    assert!(fs::symlink_metadata(&path).unwrap().file_type().is_file());
+    assert!(fs::read_to_string(&path).unwrap().contains("keep"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A `pins.json` that is a symlink is neither read nor followed.
+#[test]
+fn a_symlinked_pins_file_is_not_read() {
+    use std::os::unix::fs::symlink;
+    let dir = scratch("symlink-pins");
+    let path = dir.join("share").join(PINS_FILE);
+    let folder = path.parent().unwrap().to_path_buf();
+    fs::create_dir_all(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let planted = dir.join("planted.json");
+    fs::write(&planted, r#"{"pins":["planted text"]}"#).unwrap();
+    symlink(&planted, &path).unwrap();
+    let mut h = History::load(&path);
+    assert!(h.items().is_empty(), "not read through the link");
+    copy(&mut h, "mine");
+    let id = h.items()[0].id;
+    h.pin(id, true).unwrap();
+    assert_eq!(
+        fs::read_to_string(&planted).unwrap(),
+        r#"{"pins":["planted text"]}"#
+    );
+    assert!(
+        fs::symlink_metadata(&path).unwrap().file_type().is_file(),
+        "replaced, not followed"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

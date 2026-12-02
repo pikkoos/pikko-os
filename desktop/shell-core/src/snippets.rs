@@ -83,7 +83,7 @@ impl Store {
     /// The snippets saved at `path` (none when it is missing or damaged).
     pub fn load(path: impl AsRef<Path>) -> Store {
         let path = path.as_ref().to_path_buf();
-        let saved = read_capped(&path, MAX_SNIPPETS * (MAX_TEXT + MAX_SHORT * 4 + 64))
+        let saved = read_capped(&path, MAX_SNIPPETS * (MAX_TEXT + MAX_SHORT * 4 + 64), false)
             .and_then(|b| serde_json::from_slice::<SnippetsFile>(&b).ok())
             .map(|f| f.snippets)
             .unwrap_or_default();

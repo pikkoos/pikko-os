@@ -18,9 +18,9 @@
 //! type this history keeps.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -28,7 +28,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::fs::{
+    AtFlags, FileType, Mode, OFlags, fchmod, fcntl_getfl, fcntl_setfl, fstat, openat, renameat,
+    unlinkat,
+};
 use rustix::io::Errno;
 
 use pikko_bridge::{ClipKind, ClipView};
@@ -165,12 +168,18 @@ impl History {
     /// (none if the file is missing or damaged), which later pins update.
     pub fn load(pins: impl AsRef<Path>) -> History {
         let path = pins.as_ref().to_path_buf();
-        let saved: Vec<String> = read_capped(&path, CAP * (MAX_TEXT + 8) + 64)
+        // A folder in the pins' place that isn't a private one of the
+        // user's (a symlink, a file, someone else's): pins stay in memory.
+        let usable = match path.parent() {
+            Some(dir) if fs::symlink_metadata(dir).is_ok() => open_dir(dir, true, my_uid()).is_ok(),
+            _ => true,
+        };
+        let saved: Vec<String> = read_capped(&path, CAP * (MAX_TEXT + 8) + 64, true)
             .and_then(|b| serde_json::from_slice::<PinsFile>(&b).ok())
             .map(|f| f.pins)
             .unwrap_or_default();
         let mut h = History {
-            pins: Some(path),
+            pins: usable.then_some(path),
             ..History::default()
         };
         for text in saved
@@ -441,48 +450,125 @@ pub fn view(item: &Item) -> ClipView {
     }
 }
 
-/// The file at `path` if it is at most `max` bytes.
-pub(crate) fn read_capped(path: &Path, max: usize) -> Option<Vec<u8>> {
-    let meta = fs::metadata(path).ok()?;
-    if meta.len() > max as u64 {
-        return None;
-    }
-    fs::read(path).ok()
+fn my_uid() -> u32 {
+    rustix::process::getuid().as_raw()
 }
 
-/// Writes `bytes` to `path` for the user alone: the file is replaced
-/// atomically and is mode 0600; its folder, when missing, is made 0700.
-/// `own_dir`: the folder is this file's alone, so it is put back to 0700
-/// if it was made wider.
-pub(crate) fn write_private(path: &Path, bytes: &[u8], own_dir: bool) -> io::Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    if !dir.exists() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-        // Whatever the umask: private.
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    } else if own_dir && fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+/// Opens folder `dir` to keep private files in: a real folder owned by
+/// `me`, else refused. `own`: the folder is these files' alone, so it is
+/// never reached through a symlink (`O_NOFOLLOW`), and it is put back to
+/// 0700 (`fchmod` on the folder opened, not on a path) when it was made
+/// wider.
+fn open_dir(dir: &Path, own: bool, me: u32) -> io::Result<OwnedFd> {
+    let mut flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    if own {
+        flags |= OFlags::NOFOLLOW;
     }
+    let fd = rustix::fs::open(dir, flags, Mode::empty())?;
+    let st = fstat(&fd)?;
+    if st.st_uid != me {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if own && Mode::from_raw_mode(st.st_mode).intersects(Mode::RWXG | Mode::RWXO) {
+        fchmod(&fd, Mode::RWXU)?;
+    }
+    Ok(fd)
+}
+
+/// [`open_dir`], making the folder first (0700) when it is missing.
+fn ensure_dir(dir: &Path, own: bool) -> io::Result<OwnedFd> {
+    let me = my_uid();
+    let mut created = false;
+    if let Err(e) = fs::symlink_metadata(dir) {
+        if e.kind() != io::ErrorKind::NotFound {
+            return Err(e);
+        }
+        if let Some(parent) = dir.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)?;
+        }
+        match fs::DirBuilder::new().mode(0o700).create(dir) {
+            Ok(()) => created = true,
+            // Made meanwhile: checked below like any other.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let fd = open_dir(dir, own, me)?;
+    if created {
+        // Whatever the umask: private.
+        fchmod(&fd, Mode::RWXU)?;
+    }
+    Ok(fd)
+}
+
+/// The file at `path` if it is a regular file of at most `max` bytes in a
+/// folder [`open_dir`] accepts; with `own`, never through a symlink.
+pub(crate) fn read_capped(path: &Path, max: usize, own: bool) -> Option<Vec<u8>> {
+    let dir = open_dir(path.parent()?, own, my_uid()).ok()?;
+    let mut flags = OFlags::RDONLY | OFlags::CLOEXEC;
+    if own {
+        flags |= OFlags::NOFOLLOW;
+    }
+    let fd = openat(&dir, path.file_name()?, flags, Mode::empty()).ok()?;
+    let st = fstat(&fd).ok()?;
+    if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile
+        || u64::try_from(st.st_size).ok()? > max as u64
+    {
+        return None;
+    }
+    let mut out = Vec::new();
+    fs::File::from(fd)
+        .take(max as u64 + 1)
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() <= max).then_some(out)
+}
+
+/// Writes `bytes` to `path` for the user alone. Its folder (made 0700 when
+/// missing) must be a real folder of the user's (with `own_dir`: reached
+/// without a symlink and put back to 0700 when wider). Everything after is
+/// relative to that folder: a stale temporary file is removed, a new one is
+/// made with `O_CREAT|O_EXCL|O_NOFOLLOW` at 0600 (nothing planted in its
+/// place is written through), then renamed over the file.
+pub(crate) fn write_private(path: &Path, bytes: &[u8], own_dir: bool) -> io::Result<()> {
+    let dir_path = path.parent().unwrap_or(Path::new("."));
     let name = path
         .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.tmp"));
-    {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.set_permissions(fs::Permissions::from_mode(0o600))?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let dir = ensure_dir(dir_path, own_dir)?;
+    let tmp = format!(".{}.tmp", name.to_string_lossy());
+    match unlinkat(&dir, tmp.as_str(), AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => {}
+        Err(e) => return Err(e.into()),
     }
-    fs::rename(&tmp, path)
+    let fd = openat(
+        &dir,
+        tmp.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )?;
+    // Whatever the umask: 0600.
+    fchmod(&fd, Mode::RUSR | Mode::WUSR)?;
+    let mut f = fs::File::from(fd);
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    renameat(&dir, tmp.as_str(), &dir, name)?;
+    Ok(())
+}
+
+/// One paste writer's place among [`MAX_PASTES`], given back when dropped.
+struct Permit(Arc<AtomicUsize>);
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// The pastes of the shell's selection being written now.
@@ -514,26 +600,20 @@ impl Pastes {
                 (n < max).then_some(n + 1)
             })
             .ok()?;
-        let in_flight = self.in_flight.clone();
-        let done = in_flight.clone();
+        // Given back however the writer ends (a panic included), or at
+        // once if no thread starts (the closure holding it is dropped).
+        let permit = Permit(self.in_flight.clone());
         let mime = mime.to_owned();
-        let started = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name("pikko-paste".into())
             .spawn(move || {
-                let r = match content.bytes_for(&mime) {
+                let _permit = permit;
+                match content.bytes_for(&mime) {
                     Some(bytes) => write_within(fd, bytes, deadline),
                     None => Ok(()),
-                };
-                done.fetch_sub(1, Ordering::SeqCst);
-                r
-            });
-        match started {
-            Ok(h) => Some(h),
-            Err(_) => {
-                in_flight.fetch_sub(1, Ordering::SeqCst);
-                None
-            }
-        }
+                }
+            })
+            .ok()
     }
 }
 
@@ -661,5 +741,24 @@ impl<T> Reads<T> {
     pub fn copied(&mut self) -> Option<T> {
         self.used = self.started;
         self.waiting.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder owned by another user is refused (as non-root the test
+    /// can't make one: it asks as if it were someone else).
+    #[test]
+    fn a_folder_owned_by_another_user_is_refused() {
+        let dir = std::env::temp_dir().join(format!("pikko-clip-owner-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let me = rustix::process::getuid().as_raw();
+        assert!(open_dir(&dir, true, me).is_ok());
+        let e = open_dir(&dir, true, me.wrapping_add(1)).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
