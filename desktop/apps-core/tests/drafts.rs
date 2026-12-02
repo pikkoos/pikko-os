@@ -140,13 +140,32 @@ fn kill_between_draft_and_commit_recovers_once() {
     assert!(scan_orphans(state.path(), &pid_alive).is_empty());
 }
 
-/// Cargo builds examples before integration tests; they sit in `../examples` next to `deps/`.
+/// `cargo test --test drafts` does not build examples, so build the helper here (once) and
+/// locate it beside `deps/`. Honors CARGO_TARGET_DIR via the test exe's own location.
 fn example_bin(name: &str) -> std::path::PathBuf {
+    static BUILT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     let mut p = std::env::current_exe().unwrap();
     p.pop(); // deps
-    p.pop(); // debug
-    p.push("examples");
-    p.push(name);
-    assert!(p.exists(), "build the example first: {}", p.display());
-    p
+    let profile_dir = p.parent().unwrap().to_path_buf(); // debug or release
+    BUILT.get_or_init(|| {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let mut cmd = Command::new(cargo);
+        cmd.args(["build", "--example", name, "-p", "pikko-apps-core"])
+            .arg("--manifest-path")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+            .arg("--target-dir")
+            .arg(profile_dir.parent().unwrap());
+        if profile_dir.file_name().is_some_and(|n| n == "release") {
+            cmd.arg("--release");
+        }
+        let st = cmd.status().expect("run cargo build --example");
+        assert!(st.success(), "building example {name} failed");
+    });
+    let bin = profile_dir.join("examples").join(name);
+    assert!(
+        bin.exists(),
+        "example missing after build: {}",
+        bin.display()
+    );
+    bin
 }
