@@ -13,8 +13,8 @@
 # term_build [release]   cargo build pikko-terminal and gtk-empty with test hooks
 #                        (TERM_BIN, EMPTY_BIN are set)
 # term_start [ARG…]      start pikko-terminal with ARG… (rig_down stops it);
-#                        TERM_PID is set. PIKKO_TERMINAL_DATA is the source tree's data
-#                        folder and XDG_CONFIG_HOME is $RIG_OUT/config.
+#                        TERM_PID is set. PIKKO_TERMINAL_DATA is a copy of the source tree's
+#                        data folder and XDG_CONFIG_HOME is $RIG_OUT/config.
 # term_call METHOD [ARG…]  call a TerminalTest1 method that takes strings or no arguments
 # term_state             State() JSON
 # term_json EXPR         a Python expression over the state `s`, e.g. term_json 's["panes"]'
@@ -47,7 +47,10 @@ term_bus_up() {
 }
 
 term_start() {
-  export PIKKO_TERMINAL_DATA="$PWD/desktop/terminal/data"
+  # A copy: zsh writes its completion cache into ZDOTDIR, never into the source tree.
+  rm -rf "$RIG_OUT/terminal-data"
+  cp -R "$PWD/desktop/terminal/data" "$RIG_OUT/terminal-data"
+  export PIKKO_TERMINAL_DATA="$RIG_OUT/terminal-data"
   export XDG_CONFIG_HOME="$RIG_OUT/config"
   export LANG=C.UTF-8
   mkdir -p "$XDG_CONFIG_HOME"
