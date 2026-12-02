@@ -87,8 +87,8 @@ struct State {
     frame_version: u32,
 }
 
-/// The output named `output` (all of them: the first one when `None`), as
-/// a PNG. Blocks for up to a few seconds.
+/// The output named `output` (the shell asks for the main output; the
+/// first one listed when `None`), as a PNG. Blocks for up to a few seconds.
 pub fn screenshot(output: Option<&str>) -> Result<Vec<u8>, CaptureError> {
     let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
     let path = socket_path(&display).map_err(|e| CaptureError::Connect(e.to_string()))?;

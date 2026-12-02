@@ -74,8 +74,7 @@ fn main() -> glib::ExitCode {
         let held = Rc::downgrade(&shell);
         services::lock::on_hold(move |on| {
             if let Some(host) = held.upgrade() {
-                host.notifications()
-                    .set_hold(pikko_shell_core::notify::HoldReason::Locked, on);
+                host.notifications().lock_service_hold(on);
             }
         });
         services::lock::watch_logind();

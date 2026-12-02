@@ -271,3 +271,41 @@ fn the_helper_reaps_everything_and_reports_how_the_lock_ended() {
     assert_eq!(ended_from_helper(Some(77), true), Ended::Lost);
     assert_eq!(ended_from_helper(Some(77), false), Ended::NotStarted);
 }
+
+/// The notification hold for the lock (`HoldReason::Locked`): only the lock
+/// service sets and clears it while its lock screen runs. logind's
+/// `LockedHint` (the shell's own, or anyone's) may turn it on, but never
+/// off while the lock service holds it.
+#[test]
+fn logind_hint_cannot_clear_the_lock_services_hold() {
+    use pikko_shell_core::lock::LockedHold;
+    let mut h = LockedHold::default();
+    assert!(!h.held());
+    // Super+L: the service holds first, then sets the hint true.
+    assert!(h.service(true));
+    assert!(h.hint(true));
+    // Something else clears the hint while swaylock runs: still held.
+    assert!(h.hint(false), "logind can't clear the lock service's hold");
+    // The user unlocks: the service clears the hint, then its hold.
+    assert!(!h.service(false));
+    // Locked by something else (the hint set at start): held until it
+    // clears, with no lock service hold involved.
+    assert!(h.hint(true));
+    assert!(!h.hint(false));
+    // A lock that ended without an unlock keeps the service's hold.
+    assert!(h.service(true));
+    assert!(h.hint(false));
+}
+
+/// pikko-lock-stopgap stopped (SIGTERM or SIGINT, the shell's backstop or
+/// systemd): swaylock is asked to end, then killed if it hasn't, and every
+/// child is reaped before the helper exits.
+#[test]
+fn a_stopped_helper_ends_swaylock_with_term_then_kill() {
+    use pikko_shell_core::lock::{STOP_GRACE, StopSignal, stop_signal};
+    assert_eq!(STOP_GRACE, Duration::from_secs(2));
+    assert_eq!(stop_signal(Duration::ZERO), StopSignal::Term);
+    assert_eq!(stop_signal(Duration::from_millis(1999)), StopSignal::Term);
+    assert_eq!(stop_signal(STOP_GRACE), StopSignal::Kill);
+    assert_eq!(stop_signal(Duration::from_secs(60)), StopSignal::Kill);
+}

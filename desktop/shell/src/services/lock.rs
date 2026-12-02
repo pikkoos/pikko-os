@@ -23,8 +23,10 @@
 //!    up, or one that can't be followed, keeps both.
 //!
 //! The helper and swaylock are not put in a scope of their own: if the
-//! shell dies, systemd stops them with the shell, the compositor keeps the screen locked, and the
-//! restarted shell finds `LockedHint` true and starts it again.
+//! shell dies, systemd stops them with the shell, the compositor keeps the
+//! screen locked, and the restarted shell finds `LockedHint` true and
+//! starts it again. Stopped (SIGTERM, also the shell's backstop below), the
+//! helper ends and reaps swaylock before it exits.
 //!
 //! Idle lock and lock-before-sleep wait for `pikko-lock` (sub-project 3).
 
@@ -123,6 +125,16 @@ fn helper() -> String {
     core::HELPER.to_owned()
 }
 
+/// Asks the helper to stop: it ends swaylock and reaps it before it exits
+/// (within `STOP_GRACE`), so nothing it started outlives it. Killed if it
+/// hasn't gone a while after.
+fn stop_helper(sub: &gio::Subprocess) {
+    sub.send_signal(libc::SIGTERM);
+    let sub = sub.clone();
+    // Nothing happens if it has exited by then.
+    glib::timeout_add_local_once(core::STOP_GRACE + HELPER_GRACE, move || sub.force_exit());
+}
+
 /// Runs the lock screen (through the helper) until it ends, and says how.
 async fn lock_screen() -> Ended {
     let path = helper();
@@ -144,7 +156,7 @@ async fn lock_screen() -> Ended {
                 Ok(_) => false,
                 Err(_) => {
                     eprintln!("pikko-shell: the lock screen didn't come up in time");
-                    sub.force_exit();
+                    stop_helper(&sub);
                     false
                 }
             }

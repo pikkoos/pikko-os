@@ -24,7 +24,7 @@
 # - swaylock runs under pikko-lock-stopgap, its child subreaper (the shell
 #   never is one): after every unlock, crash and failed lock no zombie is
 #   left (no swaylock, no helper, no child of the shell), and the helper is
-#   gone.
+#   gone. SIGTERM to the helper ends and reaps its lock screen first.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -383,5 +383,26 @@ rig_wait one_lock 15 || rig_assert_eq "$(locks)" 1 "locks again"
 unlock
 rig_wait '[ "$(locks)" = 0 ] && [ "$(hint)" = "(<false>,)" ]' 15 || rig_assert_eq "$(hint)" "(<false>,)" "unlocked again"
 expect_reaped "after the last unlock"
+
+# --------------------------------------------- the helper stopped
+# SIGTERM to pikko-lock-stopgap (systemd stopping the shell, or the shell's
+# own backstop): it ends swaylock and reaps it before it exits, so no lock
+# screen is left behind that the shell no longer follows. The lock screen
+# ended without an unlock, so the shell starts it again (fail closed).
+"$SHELLCTL" lock
+rig_wait one_lock 15 || rig_assert_eq "$(locks)" 1 "locks for the stop check"
+helper="$(pgrep -x pikko-lock-stop)"
+first="$(lock_screens)"
+kill -TERM "$helper"
+gone() { ! kill -0 "$1" 2>/dev/null; }
+rig_wait 'gone "$first" && gone "$helper"' 10 ||
+  rig_assert_eq "$(ps -o stat=,comm= -p "$first" | tr -s ' ' || true)" "" \
+    "the stopped helper ended and reaped its lock screen"
+rig_wait 'one_lock && [ "$(lock_screens)" != "$first" ]' 15 ||
+  rig_assert_eq "$(lock_screens)" "a new one" "the shell starts the lock screen again"
+rig_assert_eq "$(hint)" "(<true>,)" "still marked locked"
+unlock
+rig_wait '[ "$(locks)" = 0 ] && [ "$(hint)" = "(<false>,)" ]' 15 || rig_assert_eq "$(hint)" "(<false>,)" "unlocked after the stop"
+expect_reaped "after the helper was stopped"
 
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"

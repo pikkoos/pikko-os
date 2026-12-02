@@ -94,7 +94,7 @@ pub struct Children {
     pub helpers: Vec<i32>,
 }
 
-/// The swaylock processes whose parent is `me` (the shell, their
+/// The swaylock processes whose parent is `me` (the lock helper, their
 /// subreaper), from `(pid, /proc/<pid>/stat)` pairs, without `parent` (the
 /// first process).
 pub fn swaylock_children(
@@ -163,6 +163,58 @@ pub fn ended_from_helper(code: Option<i32>, said_locked: bool) -> Ended {
         Some(0) => Ended::Unlocked,
         Some(1) => Ended::Crashed,
         _ => Ended::Lost,
+    }
+}
+
+/// How long the helper waits, once it is told to stop (SIGTERM or SIGINT),
+/// for swaylock to end before it kills it.
+pub const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// What the helper sends its children once it is told to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopSignal {
+    Term,
+    Kill,
+}
+
+/// The signal for swaylock's processes `since` the helper was told to stop:
+/// SIGTERM, then SIGKILL after [`STOP_GRACE`]. The helper reaps every one
+/// before it exits, so no lock screen outlives it.
+pub fn stop_signal(since: Duration) -> StopSignal {
+    if since < STOP_GRACE {
+        StopSignal::Term
+    } else {
+        StopSignal::Kill
+    }
+}
+
+/// Who holds notifications for the lock (`HoldReason::Locked`). The lock
+/// service holds them from before swaylock starts until the user unlocks
+/// (or for good, when the lock ended without an unlock); logind's
+/// `LockedHint` holds them too while it is true. The hint can add a hold
+/// but never take away the lock service's: only the service clears its
+/// own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LockedHold {
+    service: bool,
+    hint: bool,
+}
+
+impl LockedHold {
+    /// The lock service holds (or lets go); whether notifications are held.
+    pub fn service(&mut self, on: bool) -> bool {
+        self.service = on;
+        self.held()
+    }
+
+    /// logind's `LockedHint` changed; whether notifications are held.
+    pub fn hint(&mut self, locked: bool) -> bool {
+        self.hint = locked;
+        self.held()
+    }
+
+    pub fn held(&self) -> bool {
+        self.service || self.hint
     }
 }
 

@@ -12,8 +12,11 @@
 //!   (no image is ever read or loaded).
 //! - Outside text is made plain and short by the store; here it is only
 //!   bounded before it is copied ([`MAX_TEXT_BYTES`], [`MAX_ACTION_PAIRS`]).
-//! - Holds: Focus (GSettings `focus`, followed by the host) and the lock
-//!   (logind's `LockedHint` on this session, [`logind::watch_locked`]).
+//! - Holds: Focus (GSettings `focus`, followed by the host) and the lock:
+//!   the lock service's own hold ([`Server::lock_service_hold`]) and
+//!   logind's `LockedHint` on this session ([`logind::watch_locked`]),
+//!   which can add a hold but never clear the lock service's
+//!   ([`LockedHold`]).
 //!
 //! Every change is reported to the host ([`Server::on_change`]), which
 //! draws the banners and the history panel from [`Server::banners`] and
@@ -27,6 +30,7 @@ use std::time::Instant;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use pikko_bridge::Event;
+use pikko_shell_core::lock::LockedHold;
 use pikko_shell_core::notify::{
     CloseReason, HoldReason, Incoming, NotificationStore, banners_event, history_event,
 };
@@ -101,6 +105,8 @@ pub struct Server {
     /// The shell's own notifications (a saved screenshot) and what their
     /// actions do; forgotten when they close.
     own: RefCell<std::collections::HashMap<u32, OnAction>>,
+    /// Who holds notifications for the lock.
+    locked: RefCell<LockedHold>,
 }
 
 impl Server {
@@ -165,7 +171,8 @@ impl Server {
                 let Some(server) = server.upgrade() else {
                     return false;
                 };
-                server.set_hold(HoldReason::Locked, locked);
+                let held = server.locked.borrow_mut().hint(locked);
+                server.set_hold(HoldReason::Locked, held);
                 true
             })
             .await;
@@ -249,6 +256,14 @@ impl Server {
     pub fn set_hold(self: &Rc<Self>, reason: HoldReason, on: bool) {
         self.store.borrow_mut().set_hold(reason, on);
         self.changed();
+    }
+
+    /// The lock service holds notifications (from before swaylock starts
+    /// until the user unlocks) or lets go. Only it clears its own hold:
+    /// logind's `LockedHint` going false doesn't.
+    pub fn lock_service_hold(self: &Rc<Self>, on: bool) {
+        let held = self.locked.borrow_mut().service(on);
+        self.set_hold(HoldReason::Locked, held);
     }
 
     /// Banners on screen, notifications held, and notifications in
