@@ -1060,6 +1060,13 @@ async fn handle(
         },
         // The lock screen's own call: pikko-lock answers it, not the shell.
         Call::LockFocusPassword | Call::LockAsk { .. } => Err(NOT_YET.to_owned()),
+        // The greeter's own calls: pikko-greeter answers them, not the shell.
+        Call::GreeterSelect { .. }
+        | Call::GreeterBack
+        | Call::GreeterPower { .. }
+        | Call::GreeterAccess { .. }
+        | Call::GreeterForgot { .. }
+        | Call::GreeterFocusPassword => Err(NOT_YET.to_owned()),
     }
 }
 

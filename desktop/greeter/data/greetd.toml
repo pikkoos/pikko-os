@@ -5,5 +5,5 @@ vt = 1
 switch = true
 
 [default_session]
-command = "labwc -C /usr/share/pikko/greeter/labwc -S /usr/libexec/pikko/pikko-greeter"
+command = "/usr/libexec/pikko/pikko-greeter-labwc"
 user = "pikko-greeter"

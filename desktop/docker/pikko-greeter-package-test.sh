@@ -98,12 +98,12 @@ with open("/usr/share/pikko/greeter/greetd.toml", "rb") as f:
 assert c["terminal"] == {"vt": 1, "switch": True}, c["terminal"]
 d = c["default_session"]
 assert d["user"] == "pikko-greeter", d
-assert d["command"] == "labwc -C /usr/share/pikko/greeter/labwc -S /usr/libexec/pikko/pikko-greeter", d
+assert d["command"] == "/usr/libexec/pikko/pikko-greeter-labwc", d
 PY
 grep -qx 'ExecStart=/usr/sbin/greetd --config /usr/share/pikko/greeter/greetd.toml' \
   /usr/lib/systemd/system/greetd.service.d/pikko.conf || fail "the greetd drop-in ExecStart"
 [ "$(grep -c '^ExecStart=$' /usr/lib/systemd/system/greetd.service.d/pikko.conf)" = 1 ] || fail "the drop-in does not clear ExecStart first"
-[ "$(sha256sum /etc/greetd/config.toml | cut -d' ' -f1)" = "$(dpkg-query -W -f='${Conffiles}\n' greetd | awk '/config.toml/ {print $2}')" ] ||
+[ "$(md5sum /etc/greetd/config.toml | cut -d' ' -f1)" = "$(dpkg-query -W -f='${Conffiles}\n' greetd | awk '/config.toml/ {print $2}')" ] ||
   fail "greetd's own /etc/greetd/config.toml was touched"
 
 # Labwc's greeter config is XML; the unit files verify.

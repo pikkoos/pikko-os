@@ -25,7 +25,10 @@ COPY desktop/ desktop/
 RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli \
  && cargo deb --manifest-path core/Cargo.toml -p agentd --no-build --output /out/
 # The shipped crates only: never rig-probe, never the test-hooks feature.
-# pikko-shell's build.rs builds the UI (npm ci, node build.mjs) and embeds it.
+# The UI is built once, here: three crates (shell, greeter, lock) embed it, and
+# their build.rs scripts would otherwise run `npm ci` in the same folder at once.
+RUN cd desktop/ui && npm ci && node build.mjs
+ENV PIKKO_UI_DIST=/src/desktop/ui/dist
 # pikko-greeter (the greeter, the lock screen and the greetd files) is the second package.
 RUN cargo build --release --locked --manifest-path desktop/Cargo.toml -p pikko-shell -p pikko-session -p pikko-greeter -p pikko-lock \
  && cargo deb --manifest-path desktop/Cargo.toml -p pikko-shell --no-build --output /out/ \

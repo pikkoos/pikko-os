@@ -115,22 +115,24 @@ sleep 1
 kill -0 "$RIG_LABWC_PID" 2>/dev/null || rig_assert_eq "labwc ended" "labwc running" "no_alt_f4_or_super_binds_escape_the_greeter: labwc"
 pgrep -x pikko-greeter >/dev/null || rig_assert_eq "greeter ended" "greeter running" "no_alt_f4_or_super_binds_escape_the_greeter: greeter"
 rig_assert_eq "$(pgrep -c -x labwc)" 1 "no key started a second compositor or program"
-# The config's only bindings open the empty root menu (labwc loads its own
-# defaults when a list is empty), and <default /> is never used.
-python3 - "$GREETER_DATA/labwc/rc.xml" <<'PY' || rig_assert_eq "other binds" "only the empty menu" "the greeter's rc.xml binds only the empty root menu"
+# The config's only bindings have no action at all (labwc loads its own
+# defaults when a list is empty), <default /> is never used and nothing opens
+# a menu (labwc 0.9 draws even an empty root menu as a small bar).
+python3 - "$GREETER_DATA/labwc/rc.xml" <<'PY' || rig_assert_eq "actions found" "no actions" "the greeter's rc.xml binds nothing to any action"
 import sys
 import xml.etree.ElementTree as ET
 
 root = ET.parse(sys.argv[1]).getroot()
-bad = [e.tag for e in root.iter() if e.tag == "default"]
-for b in root.iter():
-    if b.tag in ("keybind", "mousebind"):
-        acts = [(a.get("name"), a.get("menu")) for a in b.iter("action")]
-        bad += [a for a in acts if a != ("ShowMenu", "root-menu")]
-sys.exit(1 if bad else 0)
+bad = [e.tag for e in root.iter() if e.tag in ("default", "action")]
+binds = [b for b in root.iter() if b.tag in ("keybind", "mousebind")]
+sys.exit(1 if bad or len(binds) < 2 else 0)
 PY
 
 # --- labwc_exits_when_greeter_exits (sign in)
+# GTK inserts the letter of a Super+letter chord (only Ctrl and Alt stop it), so
+# the loop above left "d" and "l" in the password field: clear it first.
+rig_key ctrl+a
+rig_key BackSpace
 rig_wait '[ "$(lock_atspi focused)" = yes ]' 10 || true
 lock_type_and_enter "$PASSPHRASE"
 rig_wait '! pgrep -x labwc >/dev/null' 3 || {
@@ -141,26 +143,13 @@ rig_assert_eq "$(grep -c '^START ' "$GREETD_LOG")" 1 "the sign-in reached greetd
 rig_down
 
 # ===========================================================================
-# right_click_shows_no_menu: the test keybinds add W-F10 (ShowMenu root-menu)
-# to a copy of the package's folder; an empty menu draws nothing.
+# right_click_shows_no_menu: no binding opens a menu and menu.xml is empty.
 # ===========================================================================
-MERGED="$(mktemp -d /tmp/greeter-labwc.XXXXXX)"
-RIG_DIR="${RIG_DIR:?}"
-rig_labwc_config "$GREETER_DATA/labwc" "$MERGED"
-greeter_labwc_up "$MERGED" 1
-greeter_ready
-rig_shot before
-rig_key super+F10
-sleep 1
-rig_shot after
-rig_assert_eq "$(sha256sum <"$RIG_OUT/before.png" | cut -d' ' -f1)" "$(sha256sum <"$RIG_OUT/after.png" | cut -d' ' -f1)" "right_click_shows_no_menu: the root menu draws nothing"
 python3 - "$GREETER_DATA/labwc/menu.xml" <<'PY' || rig_assert_eq "has items" "empty" "right_click_shows_no_menu: menu.xml is empty"
 import sys
 import xml.etree.ElementTree as ET
 
 sys.exit(1 if any(e.tag in ("item", "separator") for e in ET.parse(sys.argv[1]).getroot().iter()) else 0)
 PY
-rm -rf "$MERGED"
-rig_down
 
 echo "GREETER LABWC TEST OK"
