@@ -225,3 +225,62 @@ fn huge_dimension_file_is_skipped_not_decoded() {
     let out = root.path().join("../huge-thumb.jpg");
     assert!(thumbnail(&root.path().join("huge.png"), 256, &out).is_err());
 }
+
+#[test]
+fn jpeg_with_data_after_eoi_is_kept() {
+    // motion photos append an MP4, MPF files append further images: all valid JPEGs
+    let root = tempfile::tempdir().unwrap();
+    let idx_dir = tempfile::tempdir().unwrap();
+    let good = jpeg_bytes(64, 48);
+    let mut motion = good.clone();
+    motion.extend_from_slice(b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom");
+    motion.extend(std::iter::repeat_n(0xA5u8, 4096));
+    write(root.path(), "motion.jpg", &motion);
+    let mut mpf = with_exif(&good, &Exif::default());
+    mpf.extend_from_slice(&jpeg_bytes(16, 12)); // a second, complete image
+    write(root.path(), "mpf.jpeg", &mpf);
+    write(root.path(), "ok.jpg", &good);
+    write(root.path(), "cut.jpg", &good[..good.len() - 40]); // still cut off
+    let index = Index::open(&idx_dir.path().join("index.db")).unwrap();
+    let rep = scan(root.path(), &index, &AtomicBool::new(false), &no_progress);
+    assert_eq!(index.count(), 3, "{rep:?}");
+    assert_eq!(rep.skipped, 1, "{rep:?}");
+}
+
+#[cfg(feature = "heic")]
+mod heic {
+    use super::*;
+
+    const ORIENT6: &[u8] = include_bytes!("fixtures/orient6.heic"); // 96x64 pixels, irot + EXIF 6
+    const HUGE: &[u8] = include_bytes!("fixtures/huge.heic"); // 11000x10000, over the cap
+
+    #[test]
+    fn heic_is_indexed_and_thumbnail_is_turned_once() {
+        let root = tempfile::tempdir().unwrap();
+        let idx_dir = tempfile::tempdir().unwrap();
+        write(root.path(), "IMG_1.HEIC", ORIENT6);
+        let index = Index::open(&idx_dir.path().join("index.db")).unwrap();
+        let rep = scan(root.path(), &index, &AtomicBool::new(false), &no_progress);
+        assert_eq!((index.count(), rep.skipped), (1, 0), "{rep:?}");
+        let p = &index.photos(Order::NewestFirst, 0, 10)[0];
+        // libheif already turned it: portrait, and no second turn left for the viewer
+        assert_eq!((p.width, p.height, p.orientation), (64, 96, 1));
+        let out = root.path().join("../heic-thumb.jpg");
+        thumbnail(&root.path().join("IMG_1.HEIC"), 256, &out).unwrap();
+        let t = image::open(&out).unwrap();
+        assert_eq!((t.width(), t.height()), (64, 96));
+    }
+
+    #[test]
+    fn heic_over_the_pixel_cap_is_skipped_and_not_decoded() {
+        let root = tempfile::tempdir().unwrap();
+        let idx_dir = tempfile::tempdir().unwrap();
+        write(root.path(), "huge.heic", HUGE);
+        write(root.path(), "ok.heic", ORIENT6);
+        let index = Index::open(&idx_dir.path().join("index.db")).unwrap();
+        let rep = scan(root.path(), &index, &AtomicBool::new(false), &no_progress);
+        assert_eq!((index.count(), rep.skipped), (1, 1), "{rep:?}");
+        let out = root.path().join("../huge-heic-thumb.jpg");
+        assert!(thumbnail(&root.path().join("huge.heic"), 256, &out).is_err());
+    }
+}

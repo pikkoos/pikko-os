@@ -45,24 +45,89 @@ fn is_jpeg(p: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
 }
 
-/// A complete JPEG ends with the EOI marker (trailing zero padding allowed).
+/// A complete JPEG reaches its own EOI marker. Walks the segments and the entropy-coded data, so
+/// bytes after EOI (motion-photo video, MPF trailers, padding) do not matter, while a cut-off file
+/// ends before any EOI and is refused.
 fn jpeg_complete(p: &Path) -> bool {
-    use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut f) = std::fs::File::open(p) else {
+    use std::io::{BufReader, Read, Seek, SeekFrom};
+    let Ok(f) = std::fs::File::open(p) else {
         return false;
     };
-    let Ok(len) = f.seek(SeekFrom::End(0)) else {
+    let Ok(len) = f.metadata().map(|m| m.len()) else {
         return false;
     };
-    let n = len.min(64);
-    let mut tail = vec![0u8; n as usize];
-    if f.seek(SeekFrom::Start(len - n)).is_err() || f.read_exact(&mut tail).is_err() {
+    let mut r = BufReader::new(f);
+    fn rb(r: &mut impl Read) -> Option<u8> {
+        let mut b = [0u8; 1];
+        r.read_exact(&mut b).ok()?;
+        Some(b[0])
+    }
+    if rb(&mut r) != Some(0xFF) || rb(&mut r) != Some(0xD8) {
         return false;
     }
-    while tail.last() == Some(&0) {
-        tail.pop();
+    // `pending` is a marker already read while scanning entropy-coded data
+    let mut pending: Option<u8> = None;
+    loop {
+        let m = match pending.take() {
+            Some(m) => m,
+            None => {
+                let Some(mut b) = rb(&mut r) else {
+                    return false;
+                };
+                if b != 0xFF {
+                    return false;
+                }
+                while b == 0xFF {
+                    let Some(n) = rb(&mut r) else { return false };
+                    if n != 0xFF {
+                        b = n;
+                        break;
+                    }
+                }
+                b
+            }
+        };
+        match m {
+            0xD9 => return true,
+            0x01 | 0xD0..=0xD8 => continue, // no payload
+            0x00 => return false,
+            _ => {}
+        }
+        let (Some(hi), Some(lo)) = (rb(&mut r), rb(&mut r)) else {
+            return false;
+        };
+        let seg = u16::from_be_bytes([hi, lo]) as i64;
+        if seg < 2 {
+            return false;
+        }
+        if r.seek(SeekFrom::Current(seg - 2)).is_err() {
+            return false;
+        }
+        if r.stream_position().map_or(true, |pos| pos > len) {
+            return false;
+        }
+        if m == 0xDA {
+            // entropy-coded data: FF00 is a stuffed byte, FFD0-D7 restarts, anything else a marker
+            loop {
+                let Some(b) = rb(&mut r) else { return false };
+                if b != 0xFF {
+                    continue;
+                }
+                let mut n = rb(&mut r);
+                while n == Some(0xFF) {
+                    n = rb(&mut r);
+                }
+                match n {
+                    None => return false,
+                    Some(0x00) | Some(0xD0..=0xD7) => {}
+                    Some(x) => {
+                        pending = Some(x);
+                        break;
+                    }
+                }
+            }
+        }
     }
-    tail.ends_with(&[0xFF, 0xD9])
 }
 
 fn process(job: &Job, now: i64) -> Option<NewPhoto> {
@@ -79,6 +144,13 @@ fn process(job: &Job, now: i64) -> Option<NewPhoto> {
         return None;
     }
     let e = read_exif(&job.path);
+    // libheif applies the file's irot/imir itself (and `dimensions` reports the turned size), so
+    // the EXIF orientation of a HEIF file must not be applied a second time
+    let orientation = if thumb::is_heif(&job.path) {
+        1
+    } else {
+        e.orientation
+    };
     Some(NewPhoto {
         rel_path: job.rel.clone(),
         mtime: job.mtime,
@@ -87,7 +159,7 @@ fn process(job: &Job, now: i64) -> Option<NewPhoto> {
         lat_lon: e.lat_lon,
         width: w,
         height: h,
-        orientation: e.orientation,
+        orientation,
     })
 }
 

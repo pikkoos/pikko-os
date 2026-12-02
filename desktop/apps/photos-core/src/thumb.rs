@@ -51,14 +51,14 @@ mod heif {
     use libheif_rs::{ColorSpace, HeifContext, LibHeif, RgbChroma};
 
     pub fn dimensions(path: &Path) -> Result<(u32, u32)> {
-        let ctx = HeifContext::read_file(path.to_str().ok_or(Error::Unsupported)?)
+        let ctx = HeifContext::read_from_file(path.to_str().ok_or(Error::Unsupported)?)
             .map_err(|_| Error::Unsupported)?;
         let h = ctx.primary_image_handle().map_err(|_| Error::Unsupported)?;
         Ok((h.width(), h.height()))
     }
 
     pub fn decode(path: &Path) -> Result<DynamicImage> {
-        let ctx = HeifContext::read_file(path.to_str().ok_or(Error::Unsupported)?)
+        let ctx = HeifContext::read_from_file(path.to_str().ok_or(Error::Unsupported)?)
             .map_err(|_| Error::Unsupported)?;
         let handle = ctx.primary_image_handle().map_err(|_| Error::Unsupported)?;
         let img = LibHeif::new()
@@ -93,10 +93,13 @@ mod heif {
 /// Atomic: written to a temp file next to `out`, then renamed.
 pub fn thumbnail(src: &Path, edge: u32, out: &Path) -> Result<()> {
     let mut img = decode(src)?;
-    let orientation =
-        image::metadata::Orientation::from_exif(crate::exif::read_exif(src).orientation)
-            .unwrap_or(image::metadata::Orientation::NoTransforms);
-    img.apply_orientation(orientation);
+    // libheif has already applied a HEIF file's irot/imir; applying EXIF too would turn it twice
+    if !is_heif(src) {
+        let orientation =
+            image::metadata::Orientation::from_exif(crate::exif::read_exif(src).orientation)
+                .unwrap_or(image::metadata::Orientation::NoTransforms);
+        img.apply_orientation(orientation);
+    }
     let edge = edge.max(1);
     if img.width().max(img.height()) > edge {
         img = img.resize(edge, edge, image::imageops::FilterType::Triangle);
