@@ -23,14 +23,14 @@ use gtk4::{gio, glib};
 use pikko_bridge::{AgentCard, BinEmptyAsk, Call, Event, Surface};
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::agent::AgentDown;
-use pikko_shell_core::bin::{self, BinTokens, DAY, EmptyAsk, TrashDir};
+use pikko_shell_core::bin::{self, BinTokens, DAY, EmptyAsk, Journal};
 use pikko_shell_core::dock::card_for;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use webkit6::prelude::WebViewExt;
 
 use super::{Host, OpenSurface, scheme};
-use crate::surfaces::binwin;
+use crate::surfaces::binwin::{self, trash_dirs};
 
 /// Empty Bin's confirm comes at least this long after its question (the
 /// page's buttons take a click only after 600 ms).
@@ -69,15 +69,24 @@ pub fn state_home() -> PathBuf {
         .unwrap_or_else(|| glib::home_dir().join(".local/state"))
 }
 
-/// The user's trash folders: the home trash, and `.Trash-$UID` at the top
-/// of each mounted drive GIO lists (each checked by `bin::user_trash_dirs`).
-fn trash_dirs() -> Vec<TrashDir> {
-    let mounts: Vec<PathBuf> = gio::VolumeMonitor::get()
-        .mounts()
-        .iter()
-        .filter_map(|m| m.root().path())
-        .collect();
-    bin::user_trash_dirs(&glib::user_data_dir().join("Trash"), &mounts)
+/// Pikko's journal of items being removed.
+fn journal() -> Journal {
+    Journal::in_state(&state_home())
+}
+
+/// Whether systemd says the clock is synchronised.
+fn clock_synced() -> bool {
+    std::path::Path::new(bin::TIME_SYNCED_FILE).exists()
+}
+
+/// When Pikko first started, while the clock is trusted (`None`: purging
+/// is held, and no item says when it goes).
+fn trusted_first_start(now: SystemTime) -> Option<SystemTime> {
+    let synced = clock_synced();
+    if !bin::clock_trusted(now, synced) {
+        return None;
+    }
+    bin::first_start(&state_home(), now, synced)
 }
 
 fn unix_now() -> u64 {
@@ -104,14 +113,20 @@ impl Host {
 
     /// Deletes for good the items binned since Pikko first started and more
     /// than 30 days ago (see `pikko_shell_core::bin`), off the main loop.
+    /// Held until the clock is trusted (the daily pass tries again).
     fn bin_purge(self: &Rc<Self>) {
         let dirs = trash_dirs();
         let host = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             let gone = gio::spawn_blocking(move || {
                 let now = SystemTime::now();
-                let first = bin::first_start(&state_home(), now);
-                bin::purge(&dirs, first, now)
+                match trusted_first_start(now) {
+                    Some(first) => bin::purge(&dirs, first, now, &journal()),
+                    None => {
+                        eprintln!("pikko-shell: the clock isn't trusted yet; the Bin isn't purged");
+                        0
+                    }
+                }
             })
             .await
             .unwrap_or(0);
@@ -177,7 +192,7 @@ impl Host {
         let listed = dirs.clone();
         let (entries, first) = gio::spawn_blocking(move || {
             let now = SystemTime::now();
-            (bin::list(&listed), bin::first_start(&state_home(), now))
+            (bin::list(&listed), trusted_first_start(now))
         })
         .await
         .map_err(|_| NOT_LISTED.to_owned())?;
@@ -267,7 +282,7 @@ impl Host {
         if waited < ARMED_AFTER || waited > ASK_VALID {
             return Err(ASK_AGAIN.to_owned());
         }
-        let gone = gio::spawn_blocking(move || ask.delete())
+        let gone = gio::spawn_blocking(move || ask.delete(&journal()))
             .await
             .map_err(|_| NOT_EMPTIED.to_owned())?;
         let _ = self.bin_refresh().await;

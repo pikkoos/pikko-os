@@ -8,9 +8,9 @@
 //   started say when they are deleted for good (after 30 days); older
 //   ones stay until the Bin is emptied.
 // - Empty Bin asks first, in the host's count and these exact words, with
-//   Delete forever and Keep them: the buttons take a click only a moment
-//   after the question shows, Keep them has the keyboard, Esc is Keep
-//   them, and one Delete forever is sent per question. The list stays in
+//   Delete forever and Keep them: Delete forever takes a click only a
+//   moment after the question shows; Keep them, which has the keyboard,
+//   works at once, as Esc does; and one Delete forever is sent per question. The list stays in
 //   view behind it: nothing hidden. Opened with `?ask=empty` (the command
 //   bar's Empty Bin), it asks at once.
 // Names, folders and summaries are outside text: text nodes only.
@@ -128,7 +128,7 @@ function Bin() {
     };
   }, []);
 
-  // The question: Keep them has the keyboard; the buttons arm a moment later.
+  // The question: Keep them has the keyboard; Delete forever arms a moment later.
   useLayoutEffect(() => {
     setArmed(false);
     if (asking === null) return;
@@ -264,7 +264,7 @@ function Bin() {
               >
                 Delete forever
               </Button>
-              <Button btnRef={keepRef} busy={!armed} class={armed ? undefined : "arming"} onClick={() => keep()}>
+              <Button btnRef={keepRef} onClick={() => keep()}>
                 Keep them
               </Button>
             </div>

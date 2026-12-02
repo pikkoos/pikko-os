@@ -12,9 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pikko_ipc::{ChangeKind, HistoryItem};
 use pikko_shell_core::bin::{
-    ALREADY_THERE, BinTokens, CANT_RESTORE, DAY, FIRST_START_FILE, FOLDER_GONE, KEEP_DAYS,
-    NO_ORIGIN, STAGED_PREFIX, TrashDir, TrashInfo, deletion_date, expired, first_start, list,
-    moved_by_pikko, purge, remove, restore, trash_dirs,
+    ALREADY_THERE, BinTokens, CANT_RESTORE, DAY, EmptyAsk, FIRST_START_FILE, FOLDER_GONE, Journal,
+    KEEP_DAYS, NO_ORIGIN, STAGED_PREFIX, TIME_FLOOR_UNIX, TrashDir, TrashInfo, clock_trusted,
+    deletion_date, expired, first_start, list, moved_by_pikko, purge, remove, restore, trash_dirs,
 };
 use uuid::Uuid;
 
@@ -33,7 +33,8 @@ fn at(secs: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(secs)
 }
 
-const T0: u64 = 1_790_000_000;
+/// Pikko's first start in the tests: after the clock floor.
+const T0: u64 = 1_800_000_000;
 
 fn info(deleted: Option<SystemTime>) -> TrashInfo {
     TrashInfo {
@@ -70,6 +71,11 @@ fn write_info(t: &TrashDir, name: &str, text: &str) {
         text.as_bytes(),
     )
     .unwrap();
+}
+
+/// A journal in the test's own state folder.
+fn journal(home: &Path) -> Journal {
+    Journal::in_state(&home.join(".local/state"))
 }
 
 fn names_in(dir: &Path) -> Vec<String> {
@@ -212,16 +218,64 @@ fn moved_by_pikko_only_files_kind_within_7_days() {
 fn first_start_is_written_once() {
     let state = scratch("first-start");
     let file = state.join(FIRST_START_FILE);
-    assert_eq!(first_start(&state, at(T0)), at(T0));
+    assert_eq!(first_start(&state, at(T0), false), Some(at(T0)));
     assert!(file.exists());
-    assert_eq!(first_start(&state, at(T0 + 50 * DAY)), at(T0), "kept");
+    assert_eq!(
+        first_start(&state, at(T0 + 50 * DAY), false),
+        Some(at(T0)),
+        "kept"
+    );
     // Corrupt: written again as now (older items then never go).
     fs::write(&file, b"not a time").unwrap();
-    assert_eq!(first_start(&state, at(T0 + 60 * DAY)), at(T0 + 60 * DAY));
-    assert_eq!(first_start(&state, at(T0 + 70 * DAY)), at(T0 + 60 * DAY));
+    assert_eq!(
+        first_start(&state, at(T0 + 60 * DAY), false),
+        Some(at(T0 + 60 * DAY))
+    );
+    assert_eq!(
+        first_start(&state, at(T0 + 70 * DAY), false),
+        Some(at(T0 + 60 * DAY))
+    );
     // Missing: the same.
     fs::remove_file(&file).unwrap();
-    assert_eq!(first_start(&state, at(T0 + 80 * DAY)), at(T0 + 80 * DAY));
+    assert_eq!(
+        first_start(&state, at(T0 + 80 * DAY), false),
+        Some(at(T0 + 80 * DAY))
+    );
+    // Past what a time holds, or before the floor (ruling P29): corrupt,
+    // and nothing panics.
+    for bad in [
+        u64::MAX.to_string(),
+        (TIME_FLOOR_UNIX - 1).to_string(),
+        "1".to_owned(),
+    ] {
+        fs::write(&file, bad.as_bytes()).unwrap();
+        assert_eq!(
+            first_start(&state, at(T0 + 90 * DAY), false),
+            Some(at(T0 + 90 * DAY)),
+            "{bad}"
+        );
+    }
+    let _ = fs::remove_dir_all(&state);
+}
+
+/// The clock is trusted when systemd says it is synchronised or it reads
+/// at least the build-date floor. Until then Pikko's first start isn't
+/// written (and the shell doesn't purge).
+#[test]
+fn first_start_waits_for_a_trusted_clock() {
+    let state = scratch("first-start-clock");
+    let file = state.join(FIRST_START_FILE);
+    let early = at(TIME_FLOOR_UNIX - DAY);
+    assert!(!clock_trusted(early, false));
+    assert!(clock_trusted(early, true), "synchronised");
+    assert!(clock_trusted(at(TIME_FLOOR_UNIX), false));
+    assert_eq!(first_start(&state, early, false), None);
+    assert!(!file.exists(), "nothing written");
+    assert_eq!(first_start(&state, early, true), Some(early));
+    assert!(file.exists());
+    // A file already there is read whatever the clock.
+    fs::write(&file, T0.to_string().as_bytes()).unwrap();
+    assert_eq!(first_start(&state, early, false), Some(at(T0)));
     let _ = fs::remove_dir_all(&state);
 }
 
@@ -320,7 +374,10 @@ fn purge_takes_only_expired_pikko_items_with_their_info() {
     symlink(outside.join("dir"), t.root.join("files/old-link")).unwrap();
     write_info(&t, "old-link", &info_text(&o("old-link"), Some(old)));
 
-    assert_eq!(purge(std::slice::from_ref(&t), first, now), 3);
+    assert_eq!(
+        purge(std::slice::from_ref(&t), first, now, &journal(&home)),
+        3
+    );
     assert_eq!(
         names_in(&t.root.join("files")),
         [
@@ -350,49 +407,43 @@ fn purge_takes_only_expired_pikko_items_with_their_info() {
 
     // Before Pikko first started by this clock: nothing at all.
     binned(&t, "later.txt", &o("later.txt"), old);
-    assert_eq!(purge(std::slice::from_ref(&t), first, at(T0 - 1)), 0);
+    assert_eq!(
+        purge(std::slice::from_ref(&t), first, at(T0 - 1), &journal(&home)),
+        0
+    );
     assert!(t.root.join("files/later.txt").exists());
     let _ = fs::remove_dir_all(&home);
     let _ = fs::remove_dir_all(&outside);
 }
 
-/// A purge cut short between moving an item aside and removing its info
-/// is finished by the next pass: no item without its info, no info
-/// without its item. An item the user binned under such a name is not
-/// one of Pikko's leftovers.
+/// A pass cut short is finished from Pikko's journal: an item renamed
+/// aside goes with its info; one already gone loses its info too.
 #[test]
-fn a_purge_cut_short_is_finished_next_time() {
+fn a_purge_cut_short_is_finished_from_the_journal() {
     let home = scratch("purge-crash");
     let t = home_trash(&home);
-    let staged = format!("{STAGED_PREFIX}gone.txt");
-    fs::write(t.root.join("files").join(&staged), b"x").unwrap();
-    write_info(
-        &t,
-        "gone.txt",
-        &info_text(&home.join("gone.txt"), Some(at(T0))),
-    );
-    // The user's own item named like a leftover, with its own info.
-    let users = format!("{STAGED_PREFIX}mine.txt");
-    binned(&t, &users, &home.join(&users), at(T0 + 99 * DAY));
-    // Hidden from the list while it waits.
-    let listed: Vec<String> = list(std::slice::from_ref(&t))
-        .iter()
-        .map(|e| e.name.to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(listed, std::slice::from_ref(&users));
-
+    let j = journal(&home);
+    binned(&t, "aside.txt", &home.join("aside.txt"), at(T0 + 99 * DAY));
+    binned(&t, "gone.txt", &home.join("gone.txt"), at(T0 + 99 * DAY));
+    binned(&t, "kept.txt", &home.join("kept.txt"), at(T0 + 99 * DAY));
+    let aside = j.stage(&t, "aside.txt".as_ref()).unwrap();
+    assert!(aside.to_string_lossy().starts_with(STAGED_PREFIX));
+    let gone = j.stage(&t, "gone.txt".as_ref()).unwrap();
+    // Cut short after the item went, before its info did.
+    fs::remove_file(t.root.join("files").join(&gone)).unwrap();
+    // Nothing expired: only the journal's work is done.
     assert_eq!(
-        purge(std::slice::from_ref(&t), at(T0), at(T0 + 100 * DAY)),
+        purge(std::slice::from_ref(&t), at(T0), at(T0 + 100 * DAY), &j),
         0
     );
+    assert_eq!(names_in(&t.root.join("files")), ["kept.txt"]);
+    assert_eq!(names_in(&t.root.join("info")), ["kept.txt.trashinfo"]);
+    // The journal is empty: a later pass has nothing more to do.
     assert_eq!(
-        names_in(&t.root.join("files")),
-        std::slice::from_ref(&users)
+        purge(std::slice::from_ref(&t), at(T0), at(T0 + 100 * DAY), &j),
+        0
     );
-    assert_eq!(
-        names_in(&t.root.join("info")),
-        [format!("{users}.trashinfo")]
-    );
+    assert_eq!(names_in(&t.root.join("files")), ["kept.txt"]);
     let _ = fs::remove_dir_all(&home);
 }
 
@@ -405,13 +456,14 @@ fn remove_takes_an_item_and_its_info_together() {
     fs::write(t.root.join("files/folder/deep/x"), b"x").unwrap();
     write_info(&t, "folder", &info_text(&home.join("folder"), None));
     fs::write(t.root.join("files/orphan"), b"x").unwrap();
+    let j = journal(&home);
     for n in ["a.txt", "folder", "orphan"] {
-        remove(&t, n.as_ref()).unwrap();
+        remove(&t, n.as_ref(), &j).unwrap();
     }
     assert!(names_in(&t.root.join("files")).is_empty());
     assert!(names_in(&t.root.join("info")).is_empty());
-    assert!(remove(&t, "../../escape".as_ref()).is_err());
-    assert!(remove(&t, "a/b".as_ref()).is_err());
+    assert!(remove(&t, "../../escape".as_ref(), &j).is_err());
+    assert!(remove(&t, "a/b".as_ref(), &j).is_err());
     let _ = fs::remove_dir_all(&home);
 }
 
@@ -473,7 +525,8 @@ fn the_list_names_items_plainly_with_tokens() {
         at(T0 + 8 * DAY),
     );
     let entries = list(std::slice::from_ref(&t));
-    let (items, tokens) = BinTokens::issue(vec![t.clone()], entries, &home, first, now);
+    let (items, tokens) =
+        BinTokens::issue(vec![t.clone()], entries.clone(), &home, Some(first), now);
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].name, "<b>x<\u{2215}b>.txt");
     assert_eq!(items[0].place, "~/Docs");
@@ -487,5 +540,152 @@ fn the_list_names_items_plainly_with_tokens() {
     assert_eq!(name, "x.txt");
     assert!(tokens.resolve("not-a-token").is_none());
     assert_ne!(items[0].token, items[1].token);
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Pikko cleans up only names its journal lists: a user's item named
+/// like Pikko's own (with or without its info, in the old or the new
+/// form) is a user item and follows the normal rules, whatever else is
+/// purged or emptied.
+#[test]
+fn a_user_item_named_like_pikkos_own_is_never_touched() {
+    let home = scratch("lookalike");
+    let t = home_trash(&home);
+    let j = journal(&home);
+    let old = at(T0 + DAY);
+    let mine = ".pikko-rm.foo".to_owned();
+    let nonce = format!("{STAGED_PREFIX}{}", "0".repeat(32));
+    binned(&t, "foo", &home.join("foo"), old);
+    binned(&t, &mine, &home.join(&mine), at(T0 - 400 * DAY));
+    fs::write(t.root.join("files/.pikko-rm.x"), b"x").unwrap();
+    fs::write(t.root.join("files").join(&nonce), b"x").unwrap();
+    let users = {
+        let mut v = vec![mine.clone(), ".pikko-rm.x".to_owned(), nonce.clone()];
+        v.sort();
+        v
+    };
+    assert_eq!(
+        purge(std::slice::from_ref(&t), at(T0), at(T0 + 100 * DAY), &j),
+        1
+    );
+    assert_eq!(names_in(&t.root.join("files")), users);
+    assert_eq!(
+        names_in(&t.root.join("info")),
+        [format!("{mine}.trashinfo")]
+    );
+    binned(&t, "foo", &home.join("foo"), old);
+    remove(&t, "foo".as_ref(), &j).unwrap();
+    assert_eq!(names_in(&t.root.join("files")), users);
+    assert_eq!(
+        names_in(&t.root.join("info")),
+        [format!("{mine}.trashinfo")]
+    );
+    // They are listed like any item.
+    assert_eq!(list(std::slice::from_ref(&t)).len(), 3);
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// An item that can't be removed whole (too deep) is left as it was:
+/// under its name, with its info, listed; and the failure is reported.
+#[test]
+fn an_item_that_cant_go_whole_stays_whole() {
+    let home = scratch("too-deep");
+    let t = home_trash(&home);
+    let j = journal(&home);
+    let mut p = t.root.join("files/deep");
+    for _ in 0..140 {
+        p.push("d");
+    }
+    fs::create_dir_all(&p).unwrap();
+    fs::write(p.join("last.txt"), b"x").unwrap();
+    write_info(
+        &t,
+        "deep",
+        &info_text(&home.join("deep"), Some(at(T0 + DAY))),
+    );
+    assert_eq!(
+        purge(std::slice::from_ref(&t), at(T0), at(T0 + 100 * DAY), &j),
+        0
+    );
+    assert!(remove(&t, "deep".as_ref(), &j).is_err());
+    assert_eq!(names_in(&t.root.join("files")), ["deep"]);
+    assert_eq!(names_in(&t.root.join("info")), ["deep.trashinfo"]);
+    assert!(p.join("last.txt").exists(), "nothing inside was deleted");
+    assert!(
+        !home
+            .join(".local/state")
+            .join(pikko_shell_core::bin::JOURNAL_FILE)
+            .exists(),
+        "refused before anything was staged"
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Empty Bin deletes exactly the items it asked about.
+#[test]
+fn empty_deletes_only_what_it_asked_about() {
+    let home = scratch("empty");
+    let t = home_trash(&home);
+    let j = journal(&home);
+    binned(&t, "a.txt", &home.join("a.txt"), at(T0));
+    binned(&t, "b.txt", &home.join("b.txt"), at(T0));
+    let ask = EmptyAsk::of(std::slice::from_ref(&t));
+    assert_eq!(ask.count(), 2);
+    // b.txt replaced by another item under the same name; c.txt new.
+    fs::remove_file(t.root.join("files/b.txt")).unwrap();
+    fs::write(t.root.join("files/b-new"), b"new").unwrap();
+    fs::rename(t.root.join("files/b-new"), t.root.join("files/b.txt")).unwrap();
+    binned(&t, "c.txt", &home.join("c.txt"), at(T0));
+    assert_eq!(ask.delete(&j), 1);
+    assert_eq!(names_in(&t.root.join("files")), ["b.txt", "c.txt"]);
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// How long until an item goes reads sensibly: at most 30 days (an item
+/// dated in the future), and no count while purging is held.
+#[test]
+fn goes_in_days_reads_sensibly() {
+    let home = scratch("goes");
+    let t = home_trash(&home);
+    binned(
+        &t,
+        "future.txt",
+        &home.join("future.txt"),
+        at(T0 + 90 * DAY),
+    );
+    binned(&t, "now.txt", &home.join("now.txt"), at(T0 + 10 * DAY));
+    let entries = list(std::slice::from_ref(&t));
+    let goes = |first: Option<SystemTime>, now: u64| {
+        let (items, _) = BinTokens::issue(vec![t.clone()], entries.clone(), &home, first, at(now));
+        let mut v: Vec<(String, Option<u32>)> = items
+            .into_iter()
+            .map(|i| (i.name, i.goes_in_days))
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        goes(Some(at(T0)), T0 + 10 * DAY),
+        [
+            ("future.txt".to_owned(), Some(30)),
+            ("now.txt".to_owned(), Some(30))
+        ]
+    );
+    assert_eq!(
+        goes(None, T0 + 10 * DAY),
+        [
+            ("future.txt".to_owned(), None),
+            ("now.txt".to_owned(), None)
+        ],
+        "first start unknown: purging held"
+    );
+    assert_eq!(
+        goes(Some(at(T0)), T0 - DAY),
+        [
+            ("future.txt".to_owned(), None),
+            ("now.txt".to_owned(), None)
+        ],
+        "the clock reads before first start"
+    );
     let _ = fs::remove_dir_all(&home);
 }

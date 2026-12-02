@@ -11,11 +11,21 @@
 //!   item's own `.trashinfo`), and no link is ever followed: a link is
 //!   removed as itself, a folder is emptied by descriptor
 //!   ([`remove`]).
-//! - **An item and its `.trashinfo` go together.** The item is first
-//!   renamed aside inside `files` ([`STAGED_PREFIX`], hidden from every
-//!   list), then its `.trashinfo` is removed, then the item. A pass cut
-//!   short is finished by the next one ([`purge`]): no item is left
-//!   without its `.trashinfo`, and no `.trashinfo` without its item.
+//! - **Nothing on another drive** is deleted: a folder holding a mount
+//!   point (another device) isn't removed at all.
+//! - **An item and its `.trashinfo` go together, or not at all.** The item
+//!   is checked first (depth, devices, folders it may empty), then a
+//!   journal entry is written in Pikko's own state folder ([`Journal`],
+//!   through the private-file writer), then the item is renamed aside
+//!   inside `files` under a name with a random nonce, emptied, and only
+//!   then its `.trashinfo` removed. A removal that fails puts the item
+//!   back under its name, with its `.trashinfo`, and says so. A pass cut
+//!   short is finished from the journal by the next one ([`purge`]).
+//!   Pikko cleans up only names its journal lists: anything else in
+//!   `files`, whatever its name, is a user's item.
+//! - **The clock must be trusted** ([`clock_trusted`]) before Pikko's first
+//!   start is written or a purge runs: systemd says it is synchronised, or
+//!   it reads at least [`TIME_FLOOR_UNIX`].
 //! - **The 30-day rule only for Pikko's era** ([`expired`]): an item goes
 //!   when it was binned at or after Pikko first started
 //!   ([`first_start`]) and more than [`KEEP_DAYS`] days ago. An item
@@ -36,14 +46,15 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{Local, NaiveDateTime, TimeZone};
 use pikko_bridge::{BinItem, MovedItem};
 use pikko_ipc::{ChangeKind, HistoryItem};
 use rustix::fs::{
-    AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, fchmod, fstat, openat, renameat_with,
-    statat, unlinkat,
+    Access, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, Stat, accessat, fchmod, fstat,
+    openat, renameat_with, statat, unlinkat,
 };
 use rustix::io::Errno;
 
@@ -59,10 +70,21 @@ pub const KEEP_DAYS: u64 = 30;
 pub const MOVED_DAYS: u64 = 7;
 /// When Pikko first started, under `$XDG_STATE_HOME`.
 pub const FIRST_START_FILE: &str = "pikko/first-start";
-/// An item being removed, renamed aside inside `files` (its own name
-/// follows). Short enough that any trashed name still fits (a `.trashinfo`
-/// name, at most 255 bytes, holds the item's name plus 10 bytes).
-pub const STAGED_PREFIX: &str = ".pikko-rm.";
+/// An item being removed is renamed aside inside `files` to this prefix
+/// and a random nonce (32 hex digits); only names in the [`Journal`] are
+/// ever cleaned up as Pikko's own.
+pub const STAGED_PREFIX: &str = ".pikko-rm-";
+/// Pikko's journal of items being removed, under `$XDG_STATE_HOME`.
+pub const JOURNAL_FILE: &str = "pikko/bin-journal";
+/// The earliest time a Pikko clock can read (ruling P29): no Pikko build
+/// is older (2026-10-01 00:00 UTC, set when the build is made). A clock
+/// before it isn't trusted unless systemd says it is synchronised, and a
+/// first start before it is corrupt.
+pub const TIME_FLOOR_UNIX: u64 = 1_790_812_800;
+/// systemd-timesyncd's mark that the clock is synchronised.
+pub const TIME_SYNCED_FILE: &str = "/run/systemd/timesync/synchronized";
+/// The longest journal read.
+const MAX_JOURNAL: usize = 1024 * 1024;
 /// The longest `.trashinfo` read.
 pub const MAX_INFO: usize = 16 * 1024;
 /// A file name's length in the Bin window.
@@ -88,26 +110,40 @@ pub const NOT_IN_BIN: &str = "That isn't in the Bin any more.";
 
 // ------------------------------------------------------- first start
 
-/// When Pikko first started: read from `state_dir/`[`FIRST_START_FILE`],
-/// written there as `now` the first time (through the private-file
-/// writer: fd-based, `O_NOFOLLOW`, a temporary file renamed over). A file
-/// that is missing or can't be read is written again as `now`, which is
-/// safe: items binned before then never go. If it can't be written, `now`
-/// is still the answer (and the next start tries again).
-pub fn first_start(state_dir: &Path, now: SystemTime) -> SystemTime {
+/// Whether the clock may be trusted: systemd says it is synchronised
+/// (`synced`, from [`TIME_SYNCED_FILE`]), or it reads at least
+/// [`TIME_FLOOR_UNIX`]. Until then nothing is written and nothing purged.
+pub fn clock_trusted(now: SystemTime, synced: bool) -> bool {
+    synced
+        || now
+            .duration_since(UNIX_EPOCH)
+            .is_ok_and(|d| d.as_secs() >= TIME_FLOOR_UNIX)
+}
+
+/// When Pikko first started: read from `state_dir/`[`FIRST_START_FILE`].
+/// A file that is missing or corrupt (not a number, before
+/// [`TIME_FLOOR_UNIX`], or past what a time can hold) is written as
+/// `now` through the private-file writer (fd-based, `O_NOFOLLOW`, a
+/// temporary file renamed over), which is safe: items binned before then
+/// never go. But only while the clock is trusted ([`clock_trusted`]):
+/// otherwise `None`, nothing is written, and nothing is purged. If it
+/// can't be written, `now` is still the answer (the next pass tries again).
+pub fn first_start(state_dir: &Path, now: SystemTime, synced: bool) -> Option<SystemTime> {
     let path = state_dir.join(FIRST_START_FILE);
     let read = read_capped(&path, 64, false)
         .and_then(|b| String::from_utf8(b).ok())
-        .and_then(|s| s.trim().parse::<u64>().ok());
-    if let Some(secs) = read {
-        return UNIX_EPOCH + Duration::from_secs(secs);
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|secs| *secs >= TIME_FLOOR_UNIX)
+        .and_then(|secs| UNIX_EPOCH.checked_add(Duration::from_secs(secs)));
+    if read.is_some() {
+        return read;
     }
-    let secs = now
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    if !clock_trusted(now, synced) {
+        return None;
+    }
+    let secs = now.duration_since(UNIX_EPOCH).ok()?.as_secs();
     let _ = write_private(&path, format!("{secs}\n").as_bytes(), false);
-    UNIX_EPOCH + Duration::from_secs(secs)
+    UNIX_EPOCH.checked_add(Duration::from_secs(secs))
 }
 
 // ------------------------------------------------------- .trashinfo
@@ -220,20 +256,23 @@ pub fn expired(info: &TrashInfo, first_start: SystemTime, now: SystemTime) -> bo
         .is_ok_and(|age| age > Duration::from_secs(KEEP_DAYS * DAY))
 }
 
-/// The days left before an item binned at `deleted` goes: `None` for an
-/// item that never goes (binned before Pikko first started, or no date).
+/// The days left before an item binned at `deleted` goes, at most
+/// [`KEEP_DAYS`] (an item dated in the future reads 30). `None` for an
+/// item that never goes (binned before Pikko first started, or no date)
+/// and while purging is held (`first_start` unknown, or the clock reads
+/// before it).
 fn goes_in_days(
     deleted: Option<SystemTime>,
-    first_start: SystemTime,
+    first_start: Option<SystemTime>,
     now: SystemTime,
 ) -> Option<u32> {
-    let deleted = deleted?;
-    if deleted < first_start {
+    let (deleted, first_start) = (deleted?, first_start?);
+    if deleted < first_start || now < first_start {
         return None;
     }
-    let goes = deleted + Duration::from_secs(KEEP_DAYS * DAY);
+    let goes = deleted.checked_add(Duration::from_secs(KEEP_DAYS * DAY))?;
     let left = goes.duration_since(now).map(|d| d.as_secs()).unwrap_or(0);
-    u32::try_from(left.div_ceil(DAY)).ok()
+    u32::try_from(left.div_ceil(DAY).min(KEEP_DAYS)).ok()
 }
 
 // ------------------------------------------------------- Moved by Pikko
@@ -414,16 +453,6 @@ fn names(dir: &OwnedFd) -> io::Result<Vec<OsString>> {
     Ok(out)
 }
 
-/// A name in `files` that is one of Pikko's items being removed (not a
-/// user's item that happens to be named so: that one has its own info).
-fn staged_original(o: &Opened, name: &OsStr) -> Option<OsString> {
-    let rest = name.as_bytes().strip_prefix(STAGED_PREFIX.as_bytes())?;
-    if rest.is_empty() || exists_at(&o.info, info_name(name).as_os_str()) {
-        return None;
-    }
-    Some(OsStr::from_bytes(rest).to_os_string())
-}
-
 // ------------------------------------------------------- listing
 
 /// One item in the Bin.
@@ -439,17 +468,14 @@ pub struct Entry {
     pub ino: u64,
 }
 
-/// Every item in `dirs`: the names in each `files` folder (Pikko's own
-/// items being removed left out) with their `.trashinfo`.
+/// Every item in `dirs`: the names in each `files` folder with their
+/// `.trashinfo`.
 pub fn list(dirs: &[TrashDir]) -> Vec<Entry> {
     let mut out = Vec::new();
     for (i, d) in dirs.iter().enumerate() {
         let Ok(o) = d.open() else { continue };
         let Ok(all) = names(&o.files) else { continue };
         for name in all {
-            if staged_original(&o, &name).is_some() {
-                continue;
-            }
             let Ok(st) = statat(&o.files, name.as_os_str(), AtFlags::SYMLINK_NOFOLLOW) else {
                 continue;
             };
@@ -467,74 +493,333 @@ pub fn list(dirs: &[TrashDir]) -> Vec<Entry> {
 
 // ------------------------------------------------------- removing
 
-/// Removes `name` from `dir` (a folder opened by descriptor): a folder is
-/// emptied first, by descriptor, its links removed as themselves and
-/// never followed; a folder that can't be written to is made writable
-/// first when it is the user's.
-fn remove_tree(dir: &OwnedFd, name: &OsStr, uid: u32, depth: usize) -> io::Result<()> {
-    let st = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
-    if FileType::from_raw_mode(st.st_mode) != FileType::Directory {
-        return unlinkat(dir, name, AtFlags::empty()).map_err(Into::into);
+/// One lock for every change this module makes to a trash folder or the
+/// journal: the purge pass and Empty Bin run on different threads.
+static WORK: Mutex<()> = Mutex::new(());
+
+fn work() -> std::sync::MutexGuard<'static, ()> {
+    WORK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What removal does to the file system, so tests can make it fail or
+/// report another device.
+trait Fsys {
+    fn stat(&self, dir: &OwnedFd, name: &OsStr) -> io::Result<Stat>;
+    fn unlink(&self, dir: &OwnedFd, name: &OsStr, folder: bool) -> io::Result<()>;
+}
+
+/// The real file system.
+struct Real;
+
+impl Fsys for Real {
+    fn stat(&self, dir: &OwnedFd, name: &OsStr) -> io::Result<Stat> {
+        statat(dir, name, AtFlags::SYMLINK_NOFOLLOW).map_err(Into::into)
     }
-    if depth >= MAX_DEPTH {
-        return Err(io::ErrorKind::Other.into());
+
+    fn unlink(&self, dir: &OwnedFd, name: &OsStr, folder: bool) -> io::Result<()> {
+        let flags = if folder {
+            AtFlags::REMOVEDIR
+        } else {
+            AtFlags::empty()
+        };
+        unlinkat(dir, name, flags).map_err(Into::into)
     }
-    // Swapped for a link meanwhile: O_NOFOLLOW refuses it.
-    let sub = openat(
+}
+
+fn is_dir(st: &Stat) -> bool {
+    FileType::from_raw_mode(st.st_mode) == FileType::Directory
+}
+
+/// `name` in `dir` as a folder, opened by descriptor (a link refused).
+fn open_sub(dir: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
+    openat(
         dir,
         name,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
-    )?;
+    )
+    .map_err(Into::into)
+}
+
+/// Checks, before anything changes, that `name` in `dir` can be removed
+/// whole: everything in it is on device `dev` (no mount point inside),
+/// no deeper than [`MAX_DEPTH`], and every folder in it is the user's
+/// (made writable when removed) or writable already.
+fn check_tree(
+    fs: &dyn Fsys,
+    dir: &OwnedFd,
+    name: &OsStr,
+    dev: u64,
+    uid: u32,
+    depth: usize,
+) -> io::Result<()> {
+    let st = fs.stat(dir, name)?;
+    if dev_of(&st) != dev {
+        return Err(io::Error::other("on another drive"));
+    }
+    if !is_dir(&st) {
+        return Ok(());
+    }
+    if depth >= MAX_DEPTH {
+        return Err(io::Error::other("too deep"));
+    }
+    let sub = open_sub(dir, name)?;
+    if st.st_uid != uid
+        && accessat(
+            dir,
+            name,
+            Access::WRITE_OK | Access::EXEC_OK,
+            AtFlags::empty(),
+        )
+        .is_err()
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    for child in names(&sub)? {
+        check_tree(fs, &sub, &child, dev, uid, depth + 1)?;
+    }
+    Ok(())
+}
+
+/// Removes `name` from `dir` (a folder opened by descriptor): a folder is
+/// emptied first, by descriptor, its links removed as themselves and
+/// never followed, nothing on another device touched; a folder of the
+/// user's that can't be written to is made writable first.
+fn remove_tree(
+    fs: &dyn Fsys,
+    dir: &OwnedFd,
+    name: &OsStr,
+    dev: u64,
+    uid: u32,
+    depth: usize,
+) -> io::Result<()> {
+    let st = fs.stat(dir, name)?;
+    if dev_of(&st) != dev {
+        return Err(io::Error::other("on another drive"));
+    }
+    if !is_dir(&st) {
+        return fs.unlink(dir, name, false);
+    }
+    if depth >= MAX_DEPTH {
+        return Err(io::Error::other("too deep"));
+    }
+    // Swapped for a link meanwhile: O_NOFOLLOW refuses it.
+    let sub = open_sub(dir, name)?;
     let sst = fstat(&sub)?;
     let mode = Mode::from_raw_mode(sst.st_mode);
     if sst.st_uid == uid && !mode.contains(Mode::RWXU) {
         fchmod(&sub, mode | Mode::RWXU)?;
     }
     for child in names(&sub)? {
-        remove_tree(&sub, &child, uid, depth + 1)?;
+        remove_tree(fs, &sub, &child, dev, uid, depth + 1)?;
     }
-    unlinkat(dir, name, AtFlags::REMOVEDIR).map_err(Into::into)
+    fs.unlink(dir, name, true)
 }
 
-/// Removes the item `name` and its `.trashinfo` together: renamed aside
-/// in `files` (hidden from every list at once), its `.trashinfo` removed,
-/// then the item itself. An item without a `.trashinfo` is removed
-/// directly.
-fn remove_opened(o: &Opened, name: &OsStr, uid: u32) -> io::Result<()> {
-    let name = item_name(name)?;
-    let info = info_name(name);
-    if !exists_at(&o.info, &info) {
-        return remove_tree(&o.files, name, uid, 0);
-    }
-    let mut staged = OsString::from(STAGED_PREFIX);
-    staged.push(name);
-    if exists_at(&o.files, &staged) {
-        // A leftover of an earlier pass under this name: finished first.
-        remove_tree(&o.files, &staged, uid, 0)?;
-    }
-    renameat_noreplace(&o.files, name, &o.files, &staged)?;
-    match unlinkat(&o.info, info.as_os_str(), AtFlags::empty()) {
-        Ok(()) | Err(Errno::NOENT) => {}
-        Err(e) => return Err(e.into()),
-    }
-    remove_tree(&o.files, &staged, uid, 0)
+#[allow(clippy::unnecessary_cast)]
+fn dev_of(st: &Stat) -> u64 {
+    st.st_dev as u64
 }
 
-/// Finishes passes cut short: each item renamed aside loses its
-/// `.trashinfo` (unless the item's own name is back in `files`, a new item
-/// that took the name) and then goes.
-fn finish_staged(o: &Opened, uid: u32) {
-    let Ok(all) = names(&o.files) else { return };
-    for name in all {
-        let Some(original) = staged_original(o, &name) else {
-            continue;
-        };
-        if !exists_at(&o.files, &original) {
-            let _ = unlinkat(&o.info, info_name(&original).as_os_str(), AtFlags::empty());
+/// One item being removed: in which trash, the name Pikko gave it, and
+/// its own name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Staged {
+    root: PathBuf,
+    staged: OsString,
+    original: OsString,
+}
+
+/// Pikko's journal of items being removed (`$XDG_STATE_HOME/`
+/// [`JOURNAL_FILE`], written through the private-file writer). An entry is
+/// written before an item is renamed aside and dropped once it is gone;
+/// only items it lists are ever cleaned up as Pikko's own.
+#[derive(Debug, Clone)]
+pub struct Journal {
+    path: PathBuf,
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// A name Pikko gives an item it removes: the prefix, then 32 hex digits.
+fn is_staged_name(n: &OsStr) -> bool {
+    n.as_bytes()
+        .strip_prefix(STAGED_PREFIX.as_bytes())
+        .is_some_and(|r| r.len() == 32 && r.iter().all(|c| c.is_ascii_hexdigit()))
+}
+
+impl Journal {
+    /// The journal under `state_dir` (`$XDG_STATE_HOME`).
+    pub fn in_state(state_dir: &Path) -> Journal {
+        Journal {
+            path: state_dir.join(JOURNAL_FILE),
         }
-        let _ = remove_tree(&o.files, &name, uid, 0);
     }
+
+    fn read(&self) -> Vec<Staged> {
+        let Some(text) =
+            read_capped(&self.path, MAX_JOURNAL, false).and_then(|b| String::from_utf8(b).ok())
+        else {
+            return Vec::new();
+        };
+        text.lines()
+            .filter_map(|l| {
+                let mut f = l.split(' ');
+                let root = PathBuf::from(OsStr::from_bytes(&unhex(f.next()?)?));
+                let staged = OsStr::from_bytes(&unhex(f.next()?)?).to_os_string();
+                let original = OsStr::from_bytes(&unhex(f.next()?)?).to_os_string();
+                (f.next().is_none() && is_staged_name(&staged) && item_name(&original).is_ok())
+                    .then_some(Staged {
+                        root,
+                        staged,
+                        original,
+                    })
+            })
+            .collect()
+    }
+
+    fn write(&self, entries: &[Staged]) -> io::Result<()> {
+        let text: String = entries
+            .iter()
+            .map(|e| {
+                format!(
+                    "{} {} {}\n",
+                    hex(e.root.as_os_str().as_bytes()),
+                    hex(e.staged.as_bytes()),
+                    hex(e.original.as_bytes())
+                )
+            })
+            .collect();
+        write_private(&self.path, text.as_bytes(), false)
+    }
+
+    fn add(&self, e: &Staged) -> io::Result<()> {
+        let mut all = self.read();
+        all.push(e.clone());
+        self.write(&all)
+    }
+
+    fn drop_entry(&self, e: &Staged) {
+        let mut all = self.read();
+        let before = all.len();
+        all.retain(|x| x != e);
+        if all.len() != before {
+            let _ = self.write(&all);
+        }
+    }
+
+    /// The first step of removing `name` from `dir`, on its own: the
+    /// journal entry, then the rename aside. Returns the name it was given.
+    /// (Public for tests of a pass cut short.)
+    pub fn stage(&self, dir: &TrashDir, name: &OsStr) -> io::Result<OsString> {
+        let _w = work();
+        let o = dir.open()?;
+        self.stage_opened(&o, dir, item_name(name)?)
+            .map(|e| e.staged)
+    }
+
+    fn stage_opened(&self, o: &Opened, dir: &TrashDir, name: &OsStr) -> io::Result<Staged> {
+        let mut staged = OsString::from(STAGED_PREFIX);
+        staged.push(uuid::Uuid::new_v4().simple().to_string());
+        let e = Staged {
+            root: dir.root.clone(),
+            staged,
+            original: name.to_os_string(),
+        };
+        self.add(&e)?;
+        if let Err(err) = renameat_noreplace(&o.files, name, &o.files, &e.staged) {
+            self.drop_entry(&e);
+            return Err(err);
+        }
+        Ok(e)
+    }
+
+    /// Finishes the removals this journal lists in `dir` (a pass cut
+    /// short): an item still aside is removed, then its `.trashinfo`
+    /// (unless its own name is back in `files`); one that can't be removed
+    /// goes back under its name. Entries for other trash folders (a drive
+    /// not plugged in) are kept.
+    fn finish(&self, fs: &dyn Fsys, o: &Opened, dir: &TrashDir) {
+        let Ok(dev) = fstat(&o.files).map(|st| dev_of(&st)) else {
+            return;
+        };
+        for e in self.read().into_iter().filter(|e| e.root == dir.root) {
+            let aside = exists_at(&o.files, &e.staged);
+            let back = exists_at(&o.files, &e.original);
+            if aside {
+                let gone = check_tree(fs, &o.files, &e.staged, dev, dir.uid, 0)
+                    .and_then(|()| remove_tree(fs, &o.files, &e.staged, dev, dir.uid, 0));
+                if gone.is_err() {
+                    if !back {
+                        let _ = renameat_noreplace(&o.files, &e.staged, &o.files, &e.original);
+                    }
+                    self.drop_entry(&e);
+                    continue;
+                }
+            }
+            // Gone (now, or before the pass was cut short): its info goes,
+            // unless the name is in use again. Never renamed aside: nothing
+            // to do.
+            if (aside || !back) && !exists_at(&o.files, &e.original) {
+                let _ = unlinkat(
+                    &o.info,
+                    info_name(&e.original).as_os_str(),
+                    AtFlags::empty(),
+                );
+            }
+            self.drop_entry(&e);
+        }
+    }
+}
+
+/// Removes the item `name` and its `.trashinfo` together, or neither:
+/// only while it is still the item with inode `ino` (when given); checked
+/// whole first ([`check_tree`]); then the journal entry, the rename aside,
+/// the removal and last its `.trashinfo`. A removal that fails puts the
+/// item back under its name (with its `.trashinfo`, never touched) and
+/// says so.
+fn remove_opened(
+    fs: &dyn Fsys,
+    o: &Opened,
+    dir: &TrashDir,
+    name: &OsStr,
+    want_ino: Option<u64>,
+    journal: &Journal,
+) -> io::Result<()> {
+    let name = item_name(name)?;
+    let st = fs.stat(&o.files, name)?;
+    if want_ino.is_some_and(|i| i != ino(&st)) {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let dev = dev_of(&fstat(&o.files)?);
+    check_tree(fs, &o.files, name, dev, dir.uid, 0)?;
+    let e = journal.stage_opened(o, dir, name)?;
+    if let Err(err) = remove_tree(fs, &o.files, &e.staged, dev, dir.uid, 0) {
+        // Back under its own name, listed as before; the journal keeps the
+        // entry only if it can't go back (the next pass finishes it).
+        if renameat_noreplace(&o.files, &e.staged, &o.files, name).is_ok() {
+            journal.drop_entry(&e);
+        }
+        return Err(err);
+    }
+    match unlinkat(&o.info, info_name(name).as_os_str(), AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => {}
+        Err(err) => return Err(err.into()),
+    }
+    journal.drop_entry(&e);
+    Ok(())
 }
 
 fn renameat_noreplace(
@@ -547,42 +832,53 @@ fn renameat_noreplace(
 }
 
 /// Removes the item `name` from `dir` for good, with its `.trashinfo`.
-pub fn remove(dir: &TrashDir, name: &OsStr) -> io::Result<()> {
+pub fn remove(dir: &TrashDir, name: &OsStr, journal: &Journal) -> io::Result<()> {
+    let _w = work();
     let o = dir.open()?;
-    remove_opened(&o, name, dir.uid)
+    journal.finish(&Real, &o, dir);
+    remove_opened(&Real, &o, dir, name, None, journal)
 }
 
-/// [`remove`], only while `name` is still the item with inode `ino` (not
-/// another item binned since under the same name).
-fn remove_same(dir: &TrashDir, name: &OsStr, ino: u64) -> io::Result<()> {
-    let o = dir.open()?;
-    let st = statat(&o.files, item_name(name)?, AtFlags::SYMLINK_NOFOLLOW)?;
-    if self::ino(&st) != ino {
-        return Err(io::ErrorKind::NotFound.into());
-    }
-    remove_opened(&o, name, dir.uid)
+/// The purge pass (at shell start and daily, once the clock is trusted):
+/// in each of `dirs`, first finishes removals the journal lists (a pass
+/// cut short), then removes every item that [`expired`] says goes, with
+/// its `.trashinfo`, pinned by inode from reading its info to removing
+/// it. Items whose `.trashinfo` can't be read stay. Returns how many went.
+pub fn purge(
+    dirs: &[TrashDir],
+    first_start: SystemTime,
+    now: SystemTime,
+    journal: &Journal,
+) -> usize {
+    purge_with(&Real, dirs, first_start, now, journal)
 }
 
-/// The purge pass (at shell start and daily): in each of `dirs`, first
-/// finishes a pass cut short, then removes every item that [`expired`]
-/// says goes, with its `.trashinfo`. Items whose `.trashinfo` can't be
-/// read stay. Returns how many went.
-pub fn purge(dirs: &[TrashDir], first_start: SystemTime, now: SystemTime) -> usize {
+fn purge_with(
+    fs: &dyn Fsys,
+    dirs: &[TrashDir],
+    first_start: SystemTime,
+    now: SystemTime,
+    journal: &Journal,
+) -> usize {
+    let _w = work();
     let mut gone = 0;
     for d in dirs {
         let Ok(o) = d.open() else { continue };
-        finish_staged(&o, d.uid);
+        journal.finish(fs, &o, d);
         let Ok(all) = names(&o.files) else { continue };
         for name in all {
-            if staged_original(&o, &name).is_some() {
+            let Ok(st) = fs.stat(&o.files, &name) else {
                 continue;
-            }
+            };
+            let pinned = ino(&st);
             let Some(info) =
                 read_info(&o, &name).and_then(|t| TrashInfo::parse(&t, d.topdir.as_deref()))
             else {
                 continue;
             };
-            if expired(&info, first_start, now) && remove_opened(&o, &name, d.uid).is_ok() {
+            if expired(&info, first_start, now)
+                && remove_opened(fs, &o, d, &name, Some(pinned), journal).is_ok()
+            {
                 gone += 1;
             }
         }
@@ -600,6 +896,7 @@ pub fn purge(dirs: &[TrashDir], first_start: SystemTime, now: SystemTime) -> usi
 /// can't be read ([`NO_ORIGIN`]). Never overwrites: the move itself
 /// refuses to replace anything (`RENAME_NOREPLACE`).
 pub fn restore(dir: &TrashDir, name: &OsStr, home: &Path) -> Result<PathBuf, &'static str> {
+    let _w = work();
     let name = item_name(name).map_err(|_| NOT_IN_BIN)?;
     let o = dir.open().map_err(|_| CANT_RESTORE)?;
     if !exists_at(&o.files, name) {
@@ -659,12 +956,14 @@ impl BinTokens {
     /// The Bin window's list of `entries` (from [`list`] over `dirs`),
     /// newest first (undated items last, by name), each with a fresh
     /// token; and those tokens. Names and folders are outside text, made
-    /// plain and short; a folder in `home` is written from `~`.
+    /// plain and short; a folder in `home` is written from `~`. With
+    /// `first_start` unknown (purging held: the clock isn't trusted), no
+    /// item says when it goes.
     pub fn issue(
         dirs: Vec<TrashDir>,
         entries: Vec<Entry>,
         home: &Path,
-        first_start: SystemTime,
+        first_start: Option<SystemTime>,
         now: SystemTime,
     ) -> (Vec<BinItem>, BinTokens) {
         let mut entries = entries;
@@ -747,7 +1046,7 @@ pub struct EmptyAsk {
 }
 
 impl EmptyAsk {
-    /// Every item in `dirs` now (Pikko's own leftovers left out).
+    /// Every item in `dirs` now.
     pub fn of(dirs: &[TrashDir]) -> EmptyAsk {
         EmptyAsk {
             items: list(dirs)
@@ -765,10 +1064,179 @@ impl EmptyAsk {
     /// Deletes the items asked about that are still in the Bin (the very
     /// same items, not others binned since under their names), each with
     /// its `.trashinfo`. Returns how many went.
-    pub fn delete(&self) -> usize {
+    pub fn delete(&self, journal: &Journal) -> usize {
+        let _w = work();
         self.items
             .iter()
-            .filter(|(d, n, ino)| remove_same(d, n, *ino).is_ok())
+            .filter(|(d, n, ino)| {
+                d.open().is_ok_and(|o| {
+                    journal.finish(&Real, &o, d);
+                    remove_opened(&Real, &o, d, n, Some(*ino), journal).is_ok()
+                })
+            })
             .count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Removal with a file system that fails on purpose: another device
+    //! inside an item, an unlink that fails half way, and an item swapped
+    //! for another between reading its info and removing it.
+
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// The real file system, but `other_dev` reports another device,
+    /// unlinking `fail` fails, and `swap` is replaced by a new file right
+    /// after it is first looked at.
+    #[derive(Default)]
+    struct Fake {
+        other_dev: Option<OsString>,
+        fail: Option<OsString>,
+        swap: Option<OsString>,
+        swapped: Cell<bool>,
+    }
+
+    impl Fsys for Fake {
+        fn stat(&self, dir: &OwnedFd, name: &OsStr) -> io::Result<Stat> {
+            let mut st = Real.stat(dir, name)?;
+            if self.other_dev.as_deref() == Some(name) {
+                st.st_dev = st.st_dev.wrapping_add(1);
+            }
+            if self.swap.as_deref() == Some(name) && !self.swapped.replace(true) {
+                Real.unlink(dir, name, false)?;
+                let fd = openat(
+                    dir,
+                    name,
+                    OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+                    Mode::RUSR | Mode::WUSR,
+                )?;
+                drop(fd);
+            }
+            Ok(st)
+        }
+
+        fn unlink(&self, dir: &OwnedFd, name: &OsStr, folder: bool) -> io::Result<()> {
+            if self.fail.as_deref() == Some(name) {
+                return Err(io::Error::other("refused on purpose"));
+            }
+            Real.unlink(dir, name, folder)
+        }
+    }
+
+    fn setup(tag: &str) -> (PathBuf, TrashDir, Journal) {
+        let home =
+            std::env::temp_dir().join(format!("pikko-bin-unit-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let root = home.join("Trash");
+        fs::create_dir_all(root.join("files")).unwrap();
+        fs::create_dir_all(root.join("info")).unwrap();
+        let t = trash_dirs(&root, &[], my_uid()).remove(0);
+        let j = Journal::in_state(&home.join("state"));
+        (home, t, j)
+    }
+
+    fn info_for(t: &TrashDir, name: &str, deleted_unix: u64) {
+        let when = deletion_date(UNIX_EPOCH + Duration::from_secs(deleted_unix));
+        fs::write(
+            t.root.join("info").join(format!("{name}.trashinfo")),
+            format!("[Trash Info]\nPath=/home/u/{name}\nDeletionDate={when}\n"),
+        )
+        .unwrap();
+    }
+
+    fn sorted(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    const FIRST: u64 = TIME_FLOOR_UNIX + 100 * DAY;
+
+    fn first() -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(FIRST)
+    }
+
+    fn later() -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(FIRST + 100 * DAY)
+    }
+
+    #[test]
+    fn nothing_on_another_device_is_removed() {
+        let (home, t, j) = setup("dev");
+        let item = t.root.join("files/folder");
+        fs::create_dir_all(item.join("mnt")).unwrap();
+        fs::write(item.join("mnt/data"), b"x").unwrap();
+        fs::write(item.join("a.txt"), b"x").unwrap();
+        info_for(&t, "folder", FIRST + DAY);
+        let fake = Fake {
+            other_dev: Some("mnt".into()),
+            ..Fake::default()
+        };
+        assert_eq!(
+            purge_with(&fake, std::slice::from_ref(&t), first(), later(), &j),
+            0
+        );
+        assert_eq!(sorted(&item), ["a.txt", "mnt"], "nothing in it removed");
+        assert!(item.join("mnt/data").exists());
+        assert_eq!(sorted(&t.root.join("info")), ["folder.trashinfo"]);
+        assert!(!j.path.exists(), "refused before anything was staged");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_removal_that_fails_puts_the_item_back_with_its_info() {
+        let (home, t, j) = setup("fail");
+        let item = t.root.join("files/folder");
+        fs::create_dir_all(&item).unwrap();
+        fs::write(item.join("b.txt"), b"x").unwrap();
+        info_for(&t, "folder", FIRST + DAY);
+        let fake = Fake {
+            fail: Some("b.txt".into()),
+            ..Fake::default()
+        };
+        assert_eq!(
+            purge_with(&fake, std::slice::from_ref(&t), first(), later(), &j),
+            0
+        );
+        assert_eq!(
+            sorted(&t.root.join("files")),
+            ["folder"],
+            "back under its name"
+        );
+        assert_eq!(sorted(&t.root.join("info")), ["folder.trashinfo"]);
+        assert!(item.join("b.txt").exists());
+        assert!(j.read().is_empty(), "nothing left for a later pass");
+        assert_eq!(list(std::slice::from_ref(&t)).len(), 1, "still listed");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn purge_removes_only_the_item_whose_info_it_read() {
+        let (home, t, j) = setup("pin");
+        fs::write(t.root.join("files/victim"), b"old").unwrap();
+        info_for(&t, "victim", FIRST + DAY);
+        let fake = Fake {
+            swap: Some("victim".into()),
+            ..Fake::default()
+        };
+        assert_eq!(
+            purge_with(&fake, std::slice::from_ref(&t), first(), later(), &j),
+            0
+        );
+        assert_eq!(
+            sorted(&t.root.join("files")),
+            ["victim"],
+            "the new item stays"
+        );
+        assert_eq!(fs::read(t.root.join("files/victim")).unwrap(), b"");
+        assert_eq!(sorted(&t.root.join("info")), ["victim.trashinfo"]);
+        let _ = fs::remove_dir_all(&home);
     }
 }

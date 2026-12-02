@@ -69,8 +69,12 @@ test("Esc and Keep them keep everything", async ({ page }) => {
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   // The host hears the question is over: the Bin is listed again.
   expect(await made(page, "bin_list")).toEqual([{ call: "bin_list" }]);
+  // Keep them works at once (only Delete forever waits): Enter on it.
   await page.getByRole("button", { name: "Empty Bin" }).click();
-  await page.waitForTimeout(700);
+  await expect(page.getByRole("button", { name: "Keep them" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Empty Bin" }).click();
   await page.getByRole("button", { name: "Keep them" }).click();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   expect(await made(page, "bin_empty_confirm")).toHaveLength(0);

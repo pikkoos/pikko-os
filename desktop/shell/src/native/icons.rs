@@ -25,8 +25,8 @@
 //! - **The question** for Delete is the one native confirm: an overlay card
 //!   over its screen. Esc, Cancel or a click outside the card cancel; it
 //!   never keeps the keyboard.
-//! - **The Bin's count** comes from `trash:///`'s item count (with gvfs),
-//!   else from the names in the trash's `files` folder; no file is read.
+//! - **The Bin's count** is the number of items the Bin window lists (the
+//!   home trash and drives' `.Trash-$UID`), so the two always agree.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -44,6 +44,7 @@ use pikko_shell_core::icons::{
 use crate::host::layer::{self, Edges, LayerSpec};
 use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface};
 use crate::services::apps;
+use crate::surfaces::binwin;
 
 /// The Bin question's layer-shell namespace.
 pub const CONFIRM_NAMESPACE: &str = "pikko-bin-confirm";
@@ -815,25 +816,11 @@ fn has_trash_vfs() -> bool {
         .any(|s| s == "trash")
 }
 
-/// The Bin's item count: `trash::item-count` of `trash:///`, else the
-/// names in the home trash's `files` folder. Nothing is opened or read.
+/// The Bin's item count: the items the Bin window lists (the home trash
+/// and drives' `.Trash-$UID`), so the two always agree. Only names and
+/// `.trashinfo` files are read.
 async fn trash_items() -> u64 {
-    if has_trash_vfs()
-        && let Ok(info) = gio::File::for_uri("trash:///")
-            .query_info_future(
-                "trash::item-count",
-                gio::FileQueryInfoFlags::NONE,
-                glib::Priority::DEFAULT,
-            )
-            .await
-        && info.has_attribute("trash::item-count")
-    {
-        return u64::from(info.attribute_uint32("trash::item-count"));
-    }
-    let dir = trash_files_dir();
-    gio::spawn_blocking(move || icons::trash_count(&dir))
-        .await
-        .unwrap_or(0)
+    binwin::item_count().await
 }
 
 /// Calls `changed` whenever `dir`'s entries change (it may not exist yet).
