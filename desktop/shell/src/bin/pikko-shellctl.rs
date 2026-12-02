@@ -4,10 +4,14 @@
 //! `focus-ask-bar`, `Super+C` → `toggle-control-centre`, `Super+N` →
 //! `toggle-notifications`, the volume keys → `volume-up`, `volume-down`,
 //! `mute-toggle`, the brightness keys → `brightness-up`, `brightness-down`,
-//! which step by 5%, `Super+Space` → `toggle-command-bar`).
+//! which step by 5%, `Super+Space` → `toggle-command-bar`, `Super+M` →
+//! `focus-menu-bar`, `Super+D` → `focus-dock`, `Super+E` → `open-home`,
+//! `Print` → `screenshot`, `Super+L` → `lock`; `close-top-surface` is not
+//! bound: Esc is each surface's own).
 //!
 //! `open-terminal` is the exception: labwc's root menu offers it as the safe
-//! desktop's fallback, so it works with the shell dead. It starts the first
+//! desktop's fallback, and Ctrl+Alt+T runs it, so it works with the shell
+//! dead (ruling P13). It starts the first
 //! installed terminal of a fixed list by desktop id (GIO, its own scope) with
 //! `WAYLAND_DISPLAY` set to the apps' socket from `pikko/apps.env`; the real
 //! socket labwc's child inherited never reaches the terminal.

@@ -314,6 +314,38 @@ test("the keyboard the host gave is given back on Esc or a click outside", async
   expect(await named(page, "surface_release_keyboard")).toHaveLength(0);
 });
 
+test("Super+D puts the keyboard on the first app, and Esc gives it back", async ({ page }) => {
+  await open(page);
+  await emit(page, { event: "keyboard_focus" });
+  await expect(page.getByRole("button", { name: "Firefox, open" })).toBeFocused();
+  // The same hold as the ask bar's: every click comes here, so a click
+  // anywhere else can give the keyboard back.
+  await expect(page.locator('[data-part="catcher"]')).toHaveCount(1);
+  const rects = (await named(page, "surface_set_input_rects")).at(-1);
+  expect(rects).toEqual({
+    call: "surface_set_input_rects",
+    args: { rects: [{ x: 0, y: 0, width: 1440, height: 900 }] },
+  });
+  // The arrows and Tab move along the dock; Esc gives the keyboard back.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Files", exact: true })).toBeFocused();
+  await clearCalls(page);
+  await page.keyboard.press("Escape");
+  expect(await named(page, "surface_release_keyboard")).toHaveLength(1);
+  await expect(page.locator('[data-part="catcher"]')).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Files", exact: true })).not.toBeFocused();
+
+  // With no apps, All apps takes it; a click outside gives it back.
+  await emit(page, { event: "dock", data: { pinned: [], running: [] } });
+  await emit(page, { event: "keyboard_focus" });
+  await expect(page.getByRole("button", { name: "All apps" })).toBeFocused();
+  await clearCalls(page);
+  await page.mouse.click(200, 200);
+  expect(await named(page, "surface_release_keyboard")).toHaveLength(1);
+  // Nothing was sent to the assistant on the way.
+  expect((await calls(page)).filter((c) => c.call.startsWith("agent_"))).toEqual([]);
+});
+
 test("opening an app from the dock gives the keyboard back first", async ({ page }) => {
   await open(page);
   await emit(page, { event: "ask_bar_focus", data: { placeholder: "Ask your computer anything" } });

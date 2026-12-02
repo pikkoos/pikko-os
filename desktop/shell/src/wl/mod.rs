@@ -3,7 +3,8 @@
 //! not speak. It binds `zwlr_foreign_toplevel_manager_v1` (app windows,
 //! [`toplevel`]), `zwlr_gamma_control_manager_v1` (Night light,
 //! [`gamma`]) and data control (the clipboard history, [`clip`]); output
-//! management and screencopy join it later.
+//! management joins it later. Print's screencopy ([`capture`]) opens a
+//! short connection of its own for each screenshot.
 //!
 //! It connects to the display it is given, which must be the compositor's
 //! real (trusted) socket: the shell's own `WAYLAND_DISPLAY`, which the
@@ -19,6 +20,7 @@
 //! session, and restarting the shell with a new one is the session's job
 //! (`pikko-shell.service` is part of the graphical session).
 
+pub mod capture;
 pub mod clip;
 pub mod gamma;
 pub mod toplevel;
@@ -153,7 +155,7 @@ impl Worker {
 
 /// Where the socket is: an absolute path as it is, a name in the runtime
 /// folder (as libwayland resolves `WAYLAND_DISPLAY`).
-fn socket_path(display: &str) -> io::Result<PathBuf> {
+pub(crate) fn socket_path(display: &str) -> io::Result<PathBuf> {
     if display.is_empty() {
         return Err(io::Error::other("no Wayland display given"));
     }

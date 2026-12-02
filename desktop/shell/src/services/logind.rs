@@ -2,9 +2,11 @@
 //! - logging out (M1): `TerminateSession` for this session only. Task 29
 //!   puts the full flow in front of it (apps asked to close first, a
 //!   confirmation);
-//! - Lock and Sleep (the command bar's commands): the session's `Lock`
-//!   (logind tells the session's locker; Task 23's swaylock stopgap
-//!   answers it) and the manager's `Suspend`;
+//! - Sleep (the command bar's command): the manager's `Suspend`;
+//! - the lock (Task 23, ruling P6): the shell sets the session's
+//!   `LockedHint` itself around its lock screen ([`set_locked_hint`]) and
+//!   answers logind's `Lock` signal for the session, so `loginctl
+//!   lock-session` locks too ([`watch_lock_requests`]);
 //! - whether it is locked: the session's `LockedHint`, followed
 //!   ([`watch_locked`]; notifications are held while it is true).
 
@@ -48,25 +50,87 @@ pub async fn log_out() -> Result<(), &'static str> {
     Ok(())
 }
 
-pub const NOT_LOCKED: &str = "Pikko couldn't lock the screen. Try again.";
-pub const NO_SESSION_TO_LOCK: &str = "Pikko can't tell which session to lock.";
 pub const NOT_ASLEEP: &str = "Pikko couldn't put the computer to sleep. Try again.";
 
-/// Asks logind to lock this session (`Session.Lock`).
-pub async fn lock() -> Result<(), &'static str> {
-    let id = session_id().ok_or(NO_SESSION_TO_LOCK)?;
-    let conn = Connection::system().await.map_err(|_| NOT_LOCKED)?;
-    let path = session_path(&conn, &id).await.map_err(|e| {
-        eprintln!("pikko-shell: logind GetSession failed: {e}");
-        NOT_LOCKED
-    })?;
-    conn.call_method(Some(LOGIND), path.as_str(), Some(SESSION), "Lock", &())
+/// Sets this session's `LockedHint` (`SetLockedHint`): agentd's locked
+/// mode follows it.
+pub async fn set_locked_hint(locked: bool) -> Result<(), String> {
+    let id = session_id().ok_or("no session id")?;
+    let conn = Connection::system().await.map_err(|e| e.to_string())?;
+    let path = session_path(&conn, &id)
         .await
-        .map_err(|e| {
-            eprintln!("pikko-shell: logind Lock failed: {e}");
-            NOT_LOCKED
-        })?;
+        .map_err(|e| format!("GetSession: {e}"))?;
+    conn.call_method(
+        Some(LOGIND),
+        path.as_str(),
+        Some(SESSION),
+        "SetLockedHint",
+        &(locked,),
+    )
+    .await
+    .map_err(|e| format!("SetLockedHint: {e}"))?;
     Ok(())
+}
+
+/// Calls `lock` whenever logind asks this session to lock (its `Lock`
+/// signal: `loginctl lock-session`, `Session.Lock` from anywhere), and once
+/// whenever the watch (re)starts with the session's `LockedHint` already
+/// true (the shell restarted while locked: the lock screen goes up again).
+/// Without a session id it says so once and does nothing.
+pub async fn watch_lock_requests(lock: impl Fn()) {
+    let Some(id) = session_id() else {
+        eprintln!("pikko-shell: no session id; logind can't ask the shell to lock");
+        return;
+    };
+    system_bus_loop("lock requests", |conn| follow_lock(conn, &id, &lock)).await;
+}
+
+async fn follow_lock(conn: Connection, id: &str, lock: &impl Fn()) -> Follow {
+    let Ok(owner) = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .sender("org.freedesktop.DBus")
+        .interface("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg(0, LOGIND)
+        .build()
+    else {
+        return Follow::Ended { started: false };
+    };
+    let Ok(owner) = MessageStream::for_match_rule(owner, &conn, None).await else {
+        return Follow::Ended { started: false };
+    };
+    let Ok(path) = session_path(&conn, id).await else {
+        return Follow::Ended { started: false };
+    };
+    let Ok(rule) = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .sender(LOGIND)
+        .path(path.as_str())
+        .interface(SESSION)
+        .member("Lock")
+        .build()
+    else {
+        return Follow::Ended { started: false };
+    };
+    let Ok(requests) = MessageStream::for_match_rule(rule, &conn, None).await else {
+        return Follow::Ended { started: false };
+    };
+    if locked_hint(&conn, &path).await == Some(true) {
+        lock();
+    }
+    enum News {
+        Lock,
+        Owner,
+    }
+    let mut news =
+        futures_util::stream::select(requests.map(|_| News::Lock), owner.map(|_| News::Owner));
+    while let Some(n) = news.next().await {
+        match n {
+            News::Lock => lock(),
+            News::Owner => break,
+        }
+    }
+    Follow::Ended { started: true }
 }
 
 /// Asks logind to suspend (`Suspend`, interactive: polkit may ask).

@@ -25,7 +25,8 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 gtk4.workspace = true
 gtk4-layer-shell.workspace = true
 serde_json = "1"
-rustix = { version = "1", features = ["event", "fs"] }
+# pikko-lock-stopgap: swaylock's child subreaper (prctl, waitpid).
+rustix = { version = "1", features = ["event", "fs", "process"] }
 uuid = "~1.29"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 wayland-client = "0.31"
@@ -66,6 +67,7 @@ assets = [
   ["target/release/pikko-session", "usr/bin/", "755"],
   ["target/release/pikko-mem", "usr/bin/", "755"],
   ["target/release/pikko-session-start", "usr/libexec/pikko/", "755"],
+  ["target/release/pikko-lock-stopgap", "usr/libexec/pikko/", "755"],
   ["../session/data/libexec/pikko-not-in-pikko", "usr/libexec/pikko/", "755"],
   ["../session/data/wayland-sessions/pikko-preview.desktop", "usr/share/wayland-sessions/", "644"],
   ["../session/data/labwc/environment", "usr/share/pikko/labwc/", "644"],

@@ -356,6 +356,12 @@ fn dock_events_have_the_documented_shape() {
         serde_json::to_value(Event::KeyboardReleased).unwrap(),
         serde_json::json!({"event":"keyboard_released"})
     );
+    // Super+M (menu bar) and Super+D (dock): the host gave the surface the
+    // keyboard, and the page puts it on its first control.
+    assert_eq!(
+        serde_json::to_value(Event::KeyboardFocus).unwrap(),
+        serde_json::json!({"event":"keyboard_focus"})
+    );
     assert_eq!(
         serde_json::to_value(Event::AskBarFocus {
             placeholder: "Ask to change Firefox".into()

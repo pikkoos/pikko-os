@@ -450,7 +450,7 @@ pub fn view(item: &Item) -> ClipView {
     }
 }
 
-fn my_uid() -> u32 {
+pub(crate) fn my_uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
@@ -459,7 +459,7 @@ fn my_uid() -> u32 {
 /// never reached through a symlink (`O_NOFOLLOW`), and it is put back to
 /// 0700 (`fchmod` on the folder opened, not on a path) when it was made
 /// wider.
-fn open_dir(dir: &Path, own: bool, me: u32) -> io::Result<OwnedFd> {
+pub(crate) fn open_dir(dir: &Path, own: bool, me: u32) -> io::Result<OwnedFd> {
     let mut flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     if own {
         flags |= OFlags::NOFOLLOW;

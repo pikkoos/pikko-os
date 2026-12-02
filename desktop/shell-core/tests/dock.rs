@@ -606,7 +606,13 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "VolumeStep",
             "BrightnessStep",
             "MuteToggle",
-            "ToggleCommandBar"
+            "ToggleCommandBar",
+            "FocusMenuBar",
+            "FocusDock",
+            "OpenHome",
+            "Screenshot",
+            "Lock",
+            "CloseTopSurface"
         ]
     );
     // The two step methods take one i32 each; the rest take nothing.
@@ -647,6 +653,18 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "toggle-command-bar",
             Shell1::ToggleCommandBar,
         ),
+        // Task 23: Super+M, Super+D, Super+E, Print, Super+L, and Esc's
+        // method (no global key: each surface handles Esc itself).
+        (Verb::FocusMenuBar, "focus-menu-bar", Shell1::FocusMenuBar),
+        (Verb::FocusDock, "focus-dock", Shell1::FocusDock),
+        (Verb::OpenHome, "open-home", Shell1::OpenHome),
+        (Verb::Screenshot, "screenshot", Shell1::Screenshot),
+        (Verb::Lock, "lock", Shell1::Lock),
+        (
+            Verb::CloseTopSurface,
+            "close-top-surface",
+            Shell1::CloseTopSurface,
+        ),
     ];
     assert_eq!(Verb::ALL.len(), table.len());
     for (verb, name, call) in table {
@@ -666,6 +684,11 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
     assert_eq!(Verb::from_name("rm -rf"), None);
     assert_eq!(Verb::from_name("FocusAskBar"), None);
     assert_eq!(Verb::from_name("volume-step"), None);
+    // Ctrl+Alt+T's `open-terminal` is pikko-shellctl's own (ruling P13: it
+    // works with the shell down), never a Shell1 call.
+    assert_eq!(Verb::from_name(shellctl::OPEN_TERMINAL), None);
+    assert!(!methods.contains(&"OpenTerminal"));
+    assert_eq!(Verb::from_name("unlock"), None);
     // The shell side: a step is bounded, and must be there for the step
     // methods and absent for the others.
     assert_eq!(
@@ -678,6 +701,8 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
     );
     assert_eq!(Shell1::from_call("VolumeStep", None), None);
     assert_eq!(Shell1::from_call("MuteToggle", Some(5)), None);
+    assert_eq!(Shell1::from_call("Lock", Some(1)), None);
+    assert_eq!(Shell1::from_call("Screenshot", Some(1)), None);
     assert_eq!(Shell1::from_call("Exec", None), None);
 }
 

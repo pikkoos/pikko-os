@@ -76,8 +76,11 @@ test("pikko menu is keyboard reachable", async ({ page }) => {
   await expect(menu).toBeVisible();
   await expect(mark(page)).toHaveAttribute("aria-expanded", "true");
   const about = menu.getByRole("menuitem", { name: "About" });
+  const lock = menu.getByRole("menuitem", { name: "Lock" });
   const logOut = menu.getByRole("menuitem", { name: "Log out" });
   await expect(about).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(lock).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(logOut).toBeFocused();
   await page.keyboard.press("ArrowDown");
@@ -93,9 +96,9 @@ test("pikko menu is keyboard reachable", async ({ page }) => {
   await expect(menu).toBeHidden();
   await expect(mark(page)).toBeFocused();
   await expect(mark(page)).toHaveAttribute("aria-expanded", "false");
-  // Only the two M1 items; Settings and Switch user are hidden in SP1.
+  // Only these in SP1; Settings and Switch user are hidden.
   await page.keyboard.press("ArrowDown");
-  await expect(menu.getByRole("menuitem")).toHaveText(["About", "Log out"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["About", "Lock", "Log out"]);
 });
 
 test("the menu grows the surface while open and gives clicks back after", async ({ page }) => {
@@ -144,6 +147,99 @@ test("log out asks the host to log out", async ({ page }) => {
   expect(made.filter((c) => c.call.startsWith("power_"))).toEqual([
     { call: "power_request", args: { action: "log_out" } },
   ]);
+});
+
+test("lock asks the host to lock", async ({ page }) => {
+  await open(page);
+  await clearCalls(page);
+  await mark(page).click();
+  await page.getByRole("menuitem", { name: "Lock" }).click();
+  await expect(page.getByRole("menu")).toBeHidden();
+  const made = await calls(page);
+  expect(made.filter((c) => c.call.startsWith("power_"))).toEqual([
+    { call: "power_request", args: { action: "lock" } },
+  ]);
+});
+
+test("a lock the host refuses is said in words", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device")], {
+    replies: { power_request: { err: "Pikko couldn't lock the screen. Try again." } },
+  });
+  await mark(page).click();
+  await page.getByRole("menuitem", { name: "Lock" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Pikko couldn't lock the screen. Try again.");
+});
+
+test("Super+M puts the keyboard on the Pikko menu, and Esc gives it back", async ({ page }) => {
+  await open(page);
+  await expect(mark(page)).not.toBeFocused();
+  await clearCalls(page);
+  await emit(page, { event: "keyboard_focus" });
+  await expect(mark(page)).toBeFocused();
+  // While it holds the keyboard the bar takes every click, so a click on a
+  // window can give the keyboard back (the host can't see those clicks).
+  await expect(page.locator('[data-part="catcher"]')).toHaveCount(1);
+  let rects = (await calls(page)).filter((c) => c.call === "surface_set_input_rects").at(-1);
+  expect(rects).toEqual({
+    call: "surface_set_input_rects",
+    args: { rects: [{ x: 0, y: 0, width: 1440, height: 900 }] },
+  });
+  // The arrows open the menu as usual; Esc closes it and gives the
+  // keyboard back at once.
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "About" })).toBeFocused();
+  await clearCalls(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
+  let made = await calls(page);
+  expect(made.filter((c) => c.call === "surface_release_keyboard")).toHaveLength(1);
+  await expect(page.locator('[data-part="catcher"]')).toHaveCount(0);
+  await expect(mark(page)).not.toBeFocused();
+  rects = made.filter((c) => c.call === "surface_set_input_rects").at(-1);
+  expect(rects).toEqual({
+    call: "surface_set_input_rects",
+    args: { rects: [{ x: 0, y: 0, width: 1440, height: 32 }] },
+  });
+
+  // A click outside the bar gives it back too, pressing nothing.
+  await emit(page, { event: "keyboard_focus" });
+  await expect(mark(page)).toBeFocused();
+  await clearCalls(page);
+  await page.mouse.click(700, 500);
+  made = await calls(page);
+  expect(made.filter((c) => !c.call.startsWith("surface_"))).toEqual([]);
+  expect(made.filter((c) => c.call === "surface_release_keyboard")).toHaveLength(1);
+
+  // Choosing something gives it back as well (the thing opened takes it).
+  await emit(page, { event: "keyboard_focus" });
+  await clearCalls(page);
+  await page.keyboard.press("ArrowDown");
+  await page.getByRole("menuitem", { name: "Lock" }).press("Enter");
+  made = await calls(page);
+  expect(made.map((c) => c.call).filter((c) => c === "surface_release_keyboard" || c === "power_request")).toEqual([
+    "surface_release_keyboard",
+    "power_request",
+  ]);
+
+  // The host took it back (Esc it saw first, Super+M again): the page lets
+  // go without asking, and an open menu goes with it, so the Esc that
+  // follows doesn't put focus back on the bar.
+  await emit(page, { event: "keyboard_focus" });
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await clearCalls(page);
+  await emit(page, { event: "keyboard_released" });
+  await expect(page.getByRole("menu")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(mark(page)).not.toBeFocused();
+  expect((await calls(page)).filter((c) => c.call === "surface_release_keyboard")).toHaveLength(0);
+  await emit(page, { event: "keyboard_focus" });
+  await expect(mark(page)).toBeFocused();
+  await clearCalls(page);
+  await emit(page, { event: "keyboard_released" });
+  await expect(mark(page)).not.toBeFocused();
+  await expect(page.locator('[data-part="catcher"]')).toHaveCount(0);
+  expect((await calls(page)).filter((c) => c.call === "surface_release_keyboard")).toHaveLength(0);
 });
 
 test("ask to change does not call agent", async ({ page }) => {

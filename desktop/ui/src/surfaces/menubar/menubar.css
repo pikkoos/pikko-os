@@ -264,3 +264,11 @@
 .about-done:hover {
   background: rgba(255, 255, 255, 0.1);
 }
+
+/* While the bar holds the keyboard (Super+M): a clear layer over the
+   screen takes the click that gives it back. */
+.catcher {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+}

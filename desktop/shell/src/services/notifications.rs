@@ -86,6 +86,9 @@ const XML: &str = r#"<node>
 
 /// What the host does after each change (draws banners and history).
 type OnChange = Box<dyn Fn()>;
+/// What the shell does when the user picks an action on one of its own
+/// notifications (the action's key).
+type OnAction = Rc<dyn Fn(&str)>;
 
 /// The server: the store, the bus connection its signals go out on, the
 /// timer for the store's next deadline, and who to tell about changes.
@@ -95,6 +98,9 @@ pub struct Server {
     conn: RefCell<Option<gio::DBusConnection>>,
     timer: RefCell<Option<glib::SourceId>>,
     on_change: RefCell<Option<OnChange>>,
+    /// The shell's own notifications (a saved screenshot) and what their
+    /// actions do; forgotten when they close.
+    own: RefCell<std::collections::HashMap<u32, OnAction>>,
 }
 
 impl Server {
@@ -174,6 +180,15 @@ impl Server {
         id
     }
 
+    /// One of the shell's own notifications: its actions run `on_action`
+    /// in the shell (no `ActionInvoked` goes out for it).
+    pub fn notify_own(self: &Rc<Self>, n: Incoming, on_action: impl Fn(&str) + 'static) -> u32 {
+        let id = self.store.borrow_mut().notify(n, Instant::now());
+        self.own.borrow_mut().insert(id, Rc::new(on_action));
+        self.changed();
+        id
+    }
+
     /// Closes `id` (nothing if it isn't open).
     pub fn close(self: &Rc<Self>, id: u32, reason: CloseReason) {
         self.store.borrow_mut().close(id, reason);
@@ -214,14 +229,18 @@ impl Server {
         self.changed();
     }
 
-    /// The user picked the action `key` of `id`: `ActionInvoked(id, key)`,
-    /// then it is dismissed. False (nothing sent) unless `id` is open and
-    /// has that action.
+    /// The user picked the action `key` of `id`: `ActionInvoked(id, key)`
+    /// (or, for the shell's own, what it does), then it is dismissed. False
+    /// (nothing sent or done) unless `id` is open and has that action.
     pub fn invoke(self: &Rc<Self>, id: u32, key: &str) -> bool {
         if !self.store.borrow().has_action(id, key) {
             return false;
         }
-        self.emit("ActionInvoked", &(id, key).to_variant());
+        let own = self.own.borrow().get(&id).cloned();
+        match own {
+            Some(f) => f(key),
+            None => self.emit("ActionInvoked", &(id, key).to_variant()),
+        }
         self.dismiss(id);
         true
     }
@@ -252,6 +271,7 @@ impl Server {
             (closed, store.next_deadline())
         };
         for (id, reason) in closed {
+            self.own.borrow_mut().remove(&id);
             self.emit("NotificationClosed", &(id, reason.code()).to_variant());
         }
         if let Some(source) = self.timer.borrow_mut().take() {

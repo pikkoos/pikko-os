@@ -69,6 +69,16 @@ fn main() -> glib::ExitCode {
         #[cfg(not(feature = "test-hooks"))]
         let (wallpapers, menubars, docks) = (true, true, true);
         services::nm_agent::start();
+        // The lock holds notifications as soon as it starts, and logind's
+        // Lock signal (and a LockedHint left true) locks.
+        let held = Rc::downgrade(&shell);
+        services::lock::on_hold(move |on| {
+            if let Some(host) = held.upgrade() {
+                host.notifications()
+                    .set_hold(pikko_shell_core::notify::HoldReason::Locked, on);
+            }
+        });
+        services::lock::watch_logind();
         shell.start_assistant();
         shell.start_menu_bar_state();
         shell.start_control_state();

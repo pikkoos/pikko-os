@@ -7,6 +7,13 @@
 // The surface is 32 px tall. While the menu or the About card is open it
 // asks the host for room below the bar and takes clicks only on the bar and
 // the popup; when they close it gives the room and the clicks back.
+//
+// Super+M has the host give the bar the keyboard outright (`keyboard_focus`):
+// it goes on the Pikko menu. Until it is given back (`surface_release_keyboard`:
+// Esc, a click anywhere outside the bar, or choosing something that opens
+// elsewhere; or the host takes it back itself: `keyboard_released`), the
+// surface covers the screen with a clear layer that takes that click, as the
+// dock does: windows can't take the keyboard while the bar holds it.
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
@@ -29,6 +36,9 @@ type Popup =
   | { kind: "notice"; text: string };
 
 const BAR_HEIGHT = 32;
+/** The most room asked for while holding the keyboard (the host limits it
+ * to the screen). */
+const ALL_THE_ROOM = 4096;
 /** How long a refusal stays on screen. */
 const NOTICE_MS = 5000;
 const MENU_ID = "pikko-menu";
@@ -69,12 +79,29 @@ function MenuBar() {
   const markRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const grown = useRef(false);
+  /** The host gave the bar the keyboard; it must be given back. */
+  const [engaged, setEngaged] = useState(false);
+  const engagedRef = useRef(false);
+  engagedRef.current = engaged;
+  const [viewHeight, setViewHeight] = useState(window.innerHeight);
 
   useEffect(() => {
     const offs = [
       on("menu_bar", setBar),
       on("indicator", (d) => setIndicator(d.state)),
       on("glass", (d) => setGlassVersion(d.version)),
+      on("keyboard_focus", () => {
+        engagedRef.current = true;
+        setEngaged(true);
+        markRef.current?.focus();
+      }),
+      // The host took the keyboard back (Esc, seen there first; Super+M
+      // again): an open menu goes too, so the Esc that follows finds
+      // nothing to close and focus stays off the bar.
+      on("keyboard_released", () => {
+        if (engagedRef.current) setPopup(null);
+        letGo();
+      }),
       on("a11y", (d) => {
         document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
         document.documentElement.classList.toggle("high-contrast", d.high_contrast);
@@ -90,11 +117,27 @@ function MenuBar() {
     if (popup?.kind !== "menu") menuToken.current++;
   }, [popup]);
 
+  // The window grows while the bar holds the keyboard: every click, all
+  // the way down.
+  useEffect(() => {
+    const resized = () => setViewHeight(window.innerHeight);
+    window.addEventListener("resize", resized);
+    return () => window.removeEventListener("resize", resized);
+  }, []);
+
   // Room and clicks for the popup while it is open; the bar alone after.
+  // While the bar holds the keyboard: the whole screen.
   useLayoutEffect(() => {
     const barRect: Rect = { x: 0, y: 0, width: window.innerWidth, height: BAR_HEIGHT };
     const el = popupRef.current;
-    if (popup && el) {
+    if (engaged) {
+      grown.current = true;
+      void call({ call: "surface_request_height", args: { px: ALL_THE_ROOM } }).catch(() => undefined);
+      void call({
+        call: "surface_set_input_rects",
+        args: { rects: [{ x: 0, y: 0, width: window.innerWidth, height: viewHeight }] },
+      }).catch(() => undefined);
+    } else if (popup && el) {
       const r = el.getBoundingClientRect();
       const popupRect: Rect = {
         x: Math.floor(r.left),
@@ -110,7 +153,7 @@ function MenuBar() {
       void call({ call: "surface_set_input_rects", args: { rects: [barRect] } }).catch(() => undefined);
       void call({ call: "surface_request_height", args: { px: BAR_HEIGHT } }).catch(() => undefined);
     }
-  }, [popup]);
+  }, [popup, engaged, viewHeight]);
 
   // A click anywhere else on the bar, Escape, or the surface losing focus
   // closes it. Set up as soon as it is drawn, so no key slips past.
@@ -127,8 +170,10 @@ function MenuBar() {
       if (e.key === "Escape") {
         e.preventDefault();
         setPopup(null);
-        // A notice never took focus; the menu and the card give it back.
-        if (popup.kind !== "notice") markRef.current?.focus();
+        // Held by the host: Esc gives the keyboard back too. Else a notice
+        // never took focus; the menu and the card give it back.
+        if (engagedRef.current) release();
+        else if (popup.kind !== "notice") markRef.current?.focus();
       }
     };
     document.addEventListener("pointerdown", outside);
@@ -141,9 +186,48 @@ function MenuBar() {
     };
   }, [popup]);
 
+  // Esc gives back the keyboard the host gave, with or without a popup.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && engagedRef.current) {
+        e.preventDefault();
+        release();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  /** The page stops holding the keyboard (the host has it back). */
+  function letGo() {
+    if (!engagedRef.current) return;
+    engagedRef.current = false;
+    setEngaged(false);
+    const a = document.activeElement;
+    if (a instanceof HTMLElement) a.blur();
+  }
+
+  /** Gives the keyboard the host gave back. */
+  function release() {
+    if (!engagedRef.current) return;
+    letGo();
+    void call({ call: "surface_release_keyboard" }).catch(() => undefined);
+  }
+
   const close = () => {
     setPopup(null);
     markRef.current?.focus();
+  };
+
+  // The menu closes itself on Esc (and Tab), which never reaches the
+  // listeners above: while the bar holds the keyboard, Esc gives it back.
+  const closeMenu = (key?: "Escape" | "Tab") => {
+    if (engagedRef.current && key === "Escape") {
+      setPopup(null);
+      release();
+    } else {
+      close();
+    }
   };
 
   // A refusal is shown, never swallowed; it goes by itself after a while.
@@ -158,6 +242,8 @@ function MenuBar() {
   };
 
   const open = async (target: ShellTarget) => {
+    // What opens takes the keyboard (About stays in the bar).
+    if (target !== "about") release();
     const r = await settle(call({ call: "shell_open", args: { target } }));
     if ("err" in r) notice(r.err);
     return r;
@@ -178,8 +264,16 @@ function MenuBar() {
     }
   };
 
+  const lock = async () => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "power_request", args: { action: "lock" } }));
+    if ("err" in r) notice(r.err);
+  };
+
   const logOut = async () => {
     setPopup(null);
+    release();
     const r = await settle(call({ call: "power_request", args: { action: "log_out" } }));
     if ("err" in r) notice(r.err);
   };
@@ -231,6 +325,18 @@ function MenuBar() {
 
   return (
     <>
+      {engaged && (
+        <div
+          class="catcher"
+          data-part="catcher"
+          aria-hidden="true"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            setPopup(null);
+            release();
+          }}
+        />
+      )}
       <header class="bar">
         <div class="glass" aria-hidden="true" style={glass ? { backgroundImage: `url(${glass})` } : undefined} />
         <div class="side left">
@@ -284,9 +390,10 @@ function MenuBar() {
               id={MENU_ID}
               label="Pikko menu"
               start={popup.start}
-              onClose={close}
+              onClose={closeMenu}
               items={[
                 { label: "About", onSelect: () => void about() },
+                { label: "Lock", onSelect: () => void lock() },
                 { label: "Log out", onSelect: () => void logOut() },
               ]}
             />

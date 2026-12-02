@@ -31,7 +31,8 @@
 // its card, opening an app; or the host takes it back itself:
 // `keyboard_released`), the surface covers the screen with a clear layer
 // that takes that click: windows can't take the keyboard while the dock
-// holds it, and the host can't see clicks on them.
+// holds it, and the host can't see clicks on them. Super+D
+// (`keyboard_focus`) holds the keyboard the same way, on the first app.
 import { render, type ComponentChildren, type RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
@@ -227,6 +228,14 @@ function Dock() {
         engagedRef.current = true;
         setEngaged(true);
         focusAsk(true);
+      }),
+      // Super+D: the keyboard on the dock's first app (All apps when
+      // there are none), held the same way until it is given back.
+      on("keyboard_focus", () => {
+        engagedRef.current = true;
+        setEngaged(true);
+        const first = dockRef.current?.querySelector<HTMLButtonElement>('[data-part="app"], .all-apps');
+        first?.focus();
       }),
       on("keyboard_released", () => letGo()),
       on("a11y", (d) => {

@@ -84,7 +84,8 @@ import sys
 import xml.etree.ElementTree as ET
 
 VERBS = {"focus-ask-bar", "toggle-control-centre", "toggle-notifications", "volume-up", "volume-down",
-         "mute-toggle", "brightness-up", "brightness-down", "toggle-command-bar", "open-terminal"}
+         "mute-toggle", "brightness-up", "brightness-down", "toggle-command-bar", "open-terminal",
+         "focus-menu-bar", "focus-dock", "open-home", "screenshot", "lock", "close-top-surface"}
 local = lambda tag: tag.rsplit("}", 1)[-1]
 rc = ET.parse(sys.argv[1]).getroot()
 for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):
@@ -106,7 +107,8 @@ grep -q '<keybind key="W-c"><action name="Execute" command="/usr/bin/pikko-shell
 # opens the command bar.
 for b in 'W-n:toggle-notifications' 'XF86AudioRaiseVolume:volume-up' 'XF86AudioLowerVolume:volume-down' \
   'XF86AudioMute:mute-toggle' 'XF86MonBrightnessUp:brightness-up' 'XF86MonBrightnessDown:brightness-down' \
-  'W-space:toggle-command-bar'; do
+  'W-space:toggle-command-bar' 'W-m:focus-menu-bar' 'W-d:focus-dock' 'W-e:open-home' \
+  'C-A-t:open-terminal' 'Print:screenshot' 'W-l:lock'; do
   grep -q "<keybind key=\"${b%%:*}\"><action name=\"Execute\" command=\"/usr/bin/pikko-shellctl ${b#*:}\" /></keybind>" "$D/labwc/rc.xml" ||
     rig_assert_eq "missing" "${b%%:*}" "rc.xml binds ${b#*:}"
 done
@@ -117,6 +119,11 @@ grep -q "<default>\['firefox_firefox.desktop', 'firefox.desktop', 'org.gnome.Nau
 for b in A-Tab A-S-Tab A-F4 W-Left W-Right W-Up W-S-Left W-S-Right W-h W-plus W-minus; do
   grep -q "<keybind key=\"$b\">" "$D/labwc/rc.xml" || rig_assert_eq "missing" "$b" "rc.xml lists the window keybinds"
 done
+# Super+D is Pikko's (keyboard into the dock): labwc's own show-desktop
+# isn't bound; Esc is each surface's own, never a global binding.
+if grep -qi 'ToggleShowDesktop\|key="Escape"' "$D/labwc/rc.xml"; then
+  rig_assert_eq "bound" "not bound" "no show-desktop and no global Esc"
+fi
 if grep -q '^LABWC_UPDATE_ACTIVATION_ENV' "$D/labwc/environment"; then
   rig_assert_eq "sets it" "leaves it to pikko-session" "labwc environment must not re-enable the activation update"
 fi

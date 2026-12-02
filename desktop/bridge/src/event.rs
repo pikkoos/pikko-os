@@ -523,6 +523,12 @@ pub enum Event {
     /// The host took back the keyboard it gave the dock (Esc, a second
     /// Super tap): the page stops holding it.
     KeyboardReleased,
+    /// The host gave this surface the keyboard (Super+M: the menu bar;
+    /// Super+D: the dock): the page puts it on its first control, and gives
+    /// it back (`surface_release_keyboard`) on Esc, a click elsewhere or
+    /// once something is chosen. The host takes it back itself on Esc or a
+    /// second press (`keyboard_released`).
+    KeyboardFocus,
     /// Wi-Fi on or off, and the networks in range (strongest first, the
     /// one in use at the top). Joined with `NetWifiConnect` by token.
     Wifi {

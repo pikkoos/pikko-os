@@ -5,6 +5,7 @@ pub mod apps;
 pub mod bluez;
 pub mod brightness;
 pub mod clock;
+pub mod lock;
 pub mod logind;
 pub mod nm;
 pub mod nm_agent;

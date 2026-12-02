@@ -37,7 +37,8 @@ apt-get install -y -qq "$PIKKO_DEB" "$DEB" >/tmp/install.log 2>&1 || {
 # The files the session finds at fixed paths.
 for f in \
   /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
-  /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-not-in-pikko; do
+  /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-not-in-pikko \
+  /usr/libexec/pikko/pikko-lock-stopgap; do
   [ -x "$f" ] || fail "$f is missing or not executable"
 done
 for f in \
@@ -96,9 +97,9 @@ python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.a
 # No test hook in any shipped binary: the shell's ShellTest1 interface and
 # its switches, the session's systemd recorder and labwc overrides.
 for b in /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
-  /usr/libexec/pikko/pikko-session-start; do
+  /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-lock-stopgap; do
   for s in ShellTest1 PIKKO_TEST_NO_WALLPAPER PIKKO_TEST_NO_MENUBAR PIKKO_TEST_NO_DOCK \
-    PIKKO_TESTPAGE_PROBE PIKKO_TEST_WL_DISPLAY "Pikko test page" \
+    PIKKO_TESTPAGE_PROBE PIKKO_TEST_WL_DISPLAY PIKKO_TEST_LOCK_HELPER "Pikko test page" \
     PIKKO_SESSION_NO_SYSTEMD PIKKO_SESSION_RECORD PIKKO_SESSION_LABWC; do
     n="$(strings "$b" | grep -c -- "$s" || true)"
     [ "$n" = 0 ] || fail "$b contains the test hook string $s ($n times)"

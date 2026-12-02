@@ -10,6 +10,7 @@ use gtk4::{gio, glib};
 use pikko_shell_core::shellctl::{INTERFACE, PATH, Shell1, XML};
 
 use crate::host::Host;
+use crate::services::lock;
 
 pub fn register(
     host: &Rc<Host>,
@@ -62,6 +63,34 @@ pub fn register(
                 // Super+Space: on the screen in use.
                 Some(Shell1::ToggleCommandBar) => {
                     host.toggle_command_bar();
+                    invocation.return_value(None);
+                }
+                // Super+M and Super+D: a second press gives the keyboard back.
+                Some(Shell1::FocusMenuBar) => {
+                    host.focus_menu_bar();
+                    invocation.return_value(None);
+                }
+                Some(Shell1::FocusDock) => {
+                    host.focus_dock();
+                    invocation.return_value(None);
+                }
+                // Super+E: file://$HOME in the default folder app.
+                Some(Shell1::OpenHome) => {
+                    host.open_home();
+                    invocation.return_value(None);
+                }
+                // Print: the main screen to Pictures/Screenshots.
+                Some(Shell1::Screenshot) => {
+                    host.screenshot();
+                    invocation.return_value(None);
+                }
+                // Super+L: the swaylock stopgap (ruling P6).
+                Some(Shell1::Lock) => {
+                    lock::lock_now();
+                    invocation.return_value(None);
+                }
+                Some(Shell1::CloseTopSurface) => {
+                    host.close_top_surface();
                     invocation.return_value(None);
                 }
                 None => invocation.return_dbus_error(

@@ -24,6 +24,12 @@ pub const XML: &str = r#"<node>
     </method>
     <method name="MuteToggle"/>
     <method name="ToggleCommandBar"/>
+    <method name="FocusMenuBar"/>
+    <method name="FocusDock"/>
+    <method name="OpenHome"/>
+    <method name="Screenshot"/>
+    <method name="Lock"/>
+    <method name="CloseTopSurface"/>
   </interface>
 </node>"#;
 
@@ -50,6 +56,21 @@ pub enum Shell1 {
     MuteToggle,
     /// Super+Space: the command bar opens, or closes when it is open.
     ToggleCommandBar,
+    /// Super+M: the keyboard goes to the menu bar (its Pikko menu), or,
+    /// while the menu bar holds it, comes back.
+    FocusMenuBar,
+    /// Super+D: the keyboard goes to the dock (its first app), or comes
+    /// back. labwc's own show-desktop is not bound.
+    FocusDock,
+    /// Super+E: the home folder opens in the default folder app.
+    OpenHome,
+    /// Print: the screen is saved to Pictures/Screenshots.
+    Screenshot,
+    /// Super+L: the screen locks (the swaylock stopgap).
+    Lock,
+    /// The open shell surface on top closes (what Esc does inside each
+    /// surface); no key is bound to it.
+    CloseTopSurface,
 }
 
 impl Shell1 {
@@ -63,6 +84,12 @@ impl Shell1 {
             Shell1::BrightnessStep(_) => "BrightnessStep",
             Shell1::MuteToggle => "MuteToggle",
             Shell1::ToggleCommandBar => "ToggleCommandBar",
+            Shell1::FocusMenuBar => "FocusMenuBar",
+            Shell1::FocusDock => "FocusDock",
+            Shell1::OpenHome => "OpenHome",
+            Shell1::Screenshot => "Screenshot",
+            Shell1::Lock => "Lock",
+            Shell1::CloseTopSurface => "CloseTopSurface",
         }
     }
 
@@ -87,6 +114,12 @@ impl Shell1 {
             ("BrightnessStep", Some(s)) => Some(Shell1::BrightnessStep(s)),
             ("MuteToggle", None) => Some(Shell1::MuteToggle),
             ("ToggleCommandBar", None) => Some(Shell1::ToggleCommandBar),
+            ("FocusMenuBar", None) => Some(Shell1::FocusMenuBar),
+            ("FocusDock", None) => Some(Shell1::FocusDock),
+            ("OpenHome", None) => Some(Shell1::OpenHome),
+            ("Screenshot", None) => Some(Shell1::Screenshot),
+            ("Lock", None) => Some(Shell1::Lock),
+            ("CloseTopSurface", None) => Some(Shell1::CloseTopSurface),
             _ => None,
         }
     }
@@ -110,6 +143,18 @@ pub enum Verb {
     BrightnessDown,
     /// Super+Space.
     ToggleCommandBar,
+    /// Super+M.
+    FocusMenuBar,
+    /// Super+D.
+    FocusDock,
+    /// Super+E.
+    OpenHome,
+    /// Print.
+    Screenshot,
+    /// Super+L.
+    Lock,
+    /// Not bound (Esc is each surface's own).
+    CloseTopSurface,
 }
 
 impl Verb {
@@ -123,6 +168,12 @@ impl Verb {
         Verb::BrightnessUp,
         Verb::BrightnessDown,
         Verb::ToggleCommandBar,
+        Verb::FocusMenuBar,
+        Verb::FocusDock,
+        Verb::OpenHome,
+        Verb::Screenshot,
+        Verb::Lock,
+        Verb::CloseTopSurface,
     ];
 
     /// The verb as typed.
@@ -137,6 +188,12 @@ impl Verb {
             Verb::BrightnessUp => "brightness-up",
             Verb::BrightnessDown => "brightness-down",
             Verb::ToggleCommandBar => "toggle-command-bar",
+            Verb::FocusMenuBar => "focus-menu-bar",
+            Verb::FocusDock => "focus-dock",
+            Verb::OpenHome => "open-home",
+            Verb::Screenshot => "screenshot",
+            Verb::Lock => "lock",
+            Verb::CloseTopSurface => "close-top-surface",
         }
     }
 
@@ -152,6 +209,12 @@ impl Verb {
             Verb::BrightnessUp => Shell1::BrightnessStep(KEY_STEP),
             Verb::BrightnessDown => Shell1::BrightnessStep(-KEY_STEP),
             Verb::ToggleCommandBar => Shell1::ToggleCommandBar,
+            Verb::FocusMenuBar => Shell1::FocusMenuBar,
+            Verb::FocusDock => Shell1::FocusDock,
+            Verb::OpenHome => Shell1::OpenHome,
+            Verb::Screenshot => Shell1::Screenshot,
+            Verb::Lock => Shell1::Lock,
+            Verb::CloseTopSurface => Shell1::CloseTopSurface,
         }
     }
 
@@ -161,8 +224,8 @@ impl Verb {
 }
 
 /// `pikko-shellctl open-terminal` is not a `Shell1` method: it is the safe
-/// desktop's fallback (labwc's root menu) and must work with the shell dead,
-/// so the tool itself starts the terminal.
+/// desktop's fallback (labwc's root menu, and Ctrl+Alt+T) and must work
+/// with the shell dead, so the tool itself starts the terminal (ruling P13).
 pub const OPEN_TERMINAL: &str = "open-terminal";
 
 /// The terminals `open-terminal` tries, in order, by desktop id.

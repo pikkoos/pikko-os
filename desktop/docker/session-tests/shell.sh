@@ -25,6 +25,9 @@
 #                              shell_json 'len(s["surfaces"])'
 # shell_call_as SURFACE JSON   CallAs(); prints the Reply JSON
 # json_get JSON EXPR           a Python expression over parsed JSON `j`
+# lock_screens                 pids of the running swaylock lock screens (the
+#                              process that leads its own session; swaylock's
+#                              password helper is not counted)
 # proc_tcp_sockets PID…        TCP sockets (local remote state) those processes
 #                              own, from /proc (what `ss -tnp` shows; the rig
 #                              has no iproute2)
@@ -68,7 +71,9 @@ shell_start() {
   # Wallpapers, menu bars and the dock are off unless a test asks
   # (PIKKO_TEST_NO_WALLPAPER=0, PIKKO_TEST_NO_MENUBAR=0, PIKKO_TEST_NO_DOCK=0):
   # other tests count surfaces. Test hooks only.
-  PIKKO_TEST_NO_WALLPAPER="${PIKKO_TEST_NO_WALLPAPER-1}" \
+  # The lock helper just built (test hooks; shipped: /usr/libexec/pikko).
+  PIKKO_TEST_LOCK_HELPER="${PIKKO_TEST_LOCK_HELPER-$PWD/desktop/target/debug/pikko-lock-stopgap}" \
+    PIKKO_TEST_NO_WALLPAPER="${PIKKO_TEST_NO_WALLPAPER-1}" \
     PIKKO_TEST_NO_MENUBAR="${PIKKO_TEST_NO_MENUBAR-1}" \
     PIKKO_TEST_NO_DOCK="${PIKKO_TEST_NO_DOCK-1}" \
     rig_spawn "$SHELL_BIN" >"$RIG_OUT/shell.log" 2>&1
@@ -139,4 +144,8 @@ for table in ("/proc/net/tcp", "/proc/net/tcp6"):
         if f[9] in inodes:
             print(f[1], f[2], f[3])
 PY
+}
+
+lock_screens() {
+  ps -eo stat=,pid=,sid=,comm= | awk '$1 !~ /^Z/ && $4 == "swaylock" && $2 == $3 {print $2}'
 }

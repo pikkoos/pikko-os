@@ -28,6 +28,7 @@ use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, plain_text};
 use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::osd::{OSD_SHOWN, osd_event, stepped, volume_kind};
 use pikko_shell_core::recent::{self, SearchBudget};
+use pikko_shell_core::screenshot;
 use pikko_shell_core::snippets::{self, SnippetError};
 use pikko_shell_core::test_state::SurfaceInfo;
 use pikko_shell_core::toplevel::Toplevels;
@@ -43,12 +44,12 @@ use crate::native::secret_prompt;
 use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
 use crate::services::clock::{self, ClockNews};
 use crate::services::notifications::{self, Server as Notifications};
-use crate::services::{apps, bluez, brightness, logind, nm, sound, status, systemd};
+use crate::services::{apps, bluez, brightness, lock, logind, nm, sound, status, systemd};
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::surfaces::panel::{self, PanelHost};
 use crate::surfaces::{banners, cmdbar, osd};
-use crate::wl::{GammaInfo, Toplevel, WlCommand, WlEvent, Worker, WorkerHandle};
+use crate::wl::{GammaInfo, Toplevel, WlCommand, WlEvent, Worker, WorkerHandle, capture};
 use layer::LayerSpec;
 use view::{Handler, ShellViews};
 
@@ -91,6 +92,9 @@ pub struct Host {
     /// The host gave the dock the keyboard (Exclusive) and hasn't had it
     /// back yet.
     dock_engaged: Cell<bool>,
+    /// The menu bar the host gave the keyboard (Super+M), until it is
+    /// given back.
+    menubar_engaged: RefCell<Option<gtk4::Window>>,
     clock_settings: RefCell<Option<gio::Settings>>,
     /// The system's time zone (timedated); `None`: local time.
     clock_zone: RefCell<Option<glib::TimeZone>>,
@@ -208,6 +212,7 @@ impl Host {
             dock_agent: RefCell::new(DockAgent::new()),
             dock_settings: RefCell::new(None),
             dock_engaged: Cell::new(false),
+            menubar_engaged: RefCell::new(None),
             clock_settings: RefCell::new(None),
             clock_zone: RefCell::new(None),
             clock_timer: RefCell::new(None),
@@ -799,8 +804,7 @@ impl Host {
         }
     }
 
-    /// The notification server (test hooks).
-    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    /// The notification server (the lock's hold; test hooks).
     pub fn notifications(&self) -> &Rc<Notifications> {
         &self.notifications
     }
@@ -987,12 +991,13 @@ impl Host {
             match monitor.connector() {
                 Some(connector) => {
                     let width = monitor.geometry().width().max(1);
-                    self.open_web(
+                    let window = self.open_web(
                         Surface::MenuBar,
                         &menubar::spec(monitor),
                         (width, MENU_BAR_HEIGHT as i32),
                         &menubar::query(&connector),
                     );
+                    self.guard_menubar_keyboard(&window);
                 }
                 None if !self.unnamed.borrow().contains(monitor) => {
                     self.unnamed.borrow_mut().push(monitor.clone());
@@ -1009,6 +1014,51 @@ impl Host {
                 }
                 None => {}
             }
+        }
+    }
+
+    /// A keyboard the host gave this menu bar (Super+M) always comes back,
+    /// even if its page is stuck: Esc is seen here first (and still reaches
+    /// the page, which closes its menu), and a bar that closes or whose
+    /// page dies holds nothing.
+    fn guard_menubar_keyboard(self: &Rc<Self>, window: &gtk4::Window) {
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let host = Rc::downgrade(self);
+        keys.connect_key_pressed(move |c, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(host) = host.upgrade()
+                && let Some(w) = c.widget().and_downcast::<gtk4::Window>()
+                && host.menubar_engaged.borrow().as_ref() == Some(&w)
+            {
+                host.release_menubar_keyboard();
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
+        let host = Rc::downgrade(self);
+        window.connect_close_request(move |w| {
+            if let Some(host) = host.upgrade() {
+                host.menubar_released(w);
+            }
+            glib::Propagation::Proceed
+        });
+        let view = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == window)
+            .and_then(|o| o.view.clone());
+        if let Some(view) = view {
+            let host = Rc::downgrade(self);
+            let w = window.downgrade();
+            view.connect_web_process_terminated(move |_, _| {
+                if let (Some(host), Some(w)) = (host.upgrade(), w.upgrade())
+                    && host.menubar_engaged.borrow().as_ref() == Some(&w)
+                {
+                    host.release_menubar_keyboard();
+                }
+            });
         }
     }
 
@@ -1388,6 +1438,7 @@ impl Host {
         let Some((window, view)) = self.dock_window() else {
             return;
         };
+        self.release_menubar_keyboard();
         self.dock_engaged.set(true);
         // labwc gives an on-demand surface the keyboard only on a click
         // (and takes it away when a surface goes from exclusive back to on
@@ -1400,6 +1451,180 @@ impl Host {
             v.grab_focus();
             view::emit(v, &Event::AskBarFocus { placeholder });
         }
+    }
+
+    /// Super+D: the keyboard goes to the dock's first app (labwc's own
+    /// show-desktop isn't bound), or, while the dock holds it, comes back.
+    /// Held like the ask bar's: Esc, a click elsewhere or a second Super+D
+    /// gives it back.
+    pub fn focus_dock(&self) {
+        if self.dock_engaged.get() {
+            self.release_dock_keyboard();
+            return;
+        }
+        let Some((window, view)) = self.dock_window() else {
+            return;
+        };
+        self.release_menubar_keyboard();
+        self.dock_engaged.set(true);
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
+        if let Some(v) = &view {
+            v.grab_focus();
+            view::emit(v, &Event::KeyboardFocus);
+        }
+    }
+
+    /// The menu bar the keyboard goes to: the main screen's.
+    fn main_menubar(&self) -> Option<(gtk4::Window, Option<WebView>)> {
+        let main = Self::main_monitor();
+        let open = self.open.borrow();
+        let bars = || open.iter().filter(|o| o.surface == Surface::MenuBar);
+        bars()
+            .find(|o| main.is_some() && layer::layer_monitor(&o.window) == main)
+            .or_else(|| bars().next())
+            .map(|o| (o.window.clone(), o.view.clone()))
+    }
+
+    /// Super+M: the keyboard goes to the menu bar's Pikko menu, or, while
+    /// the bar holds it, comes back. Until then the page takes every click
+    /// on the screen (so a click elsewhere gives it back) and Esc, seen
+    /// here first, always gives it back.
+    pub fn focus_menu_bar(&self) {
+        if self.menubar_engaged.borrow().is_some() {
+            self.release_menubar_keyboard();
+            return;
+        }
+        let Some((window, view)) = self.main_menubar() else {
+            return;
+        };
+        self.release_dock_keyboard();
+        *self.menubar_engaged.borrow_mut() = Some(window.clone());
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
+        if let Some(v) = &view {
+            v.grab_focus();
+            view::emit(v, &Event::KeyboardFocus);
+        }
+    }
+
+    /// The page gave the keyboard back (`surface_release_keyboard`).
+    fn menubar_released(&self, w: &gtk4::Window) {
+        let mut engaged = self.menubar_engaged.borrow_mut();
+        if engaged.as_ref() == Some(w) {
+            *engaged = None;
+        }
+    }
+
+    /// Takes back the keyboard the host gave the menu bar, telling the
+    /// page. The screen comes back without waiting for the page: the bar
+    /// shrinks to its strip and takes clicks only there.
+    pub fn release_menubar_keyboard(&self) {
+        let Some(window) = self.menubar_engaged.borrow_mut().take() else {
+            return;
+        };
+        release_keyboard(&window);
+        let width = window.default_width().max(1);
+        window.set_default_size(width, MENU_BAR_HEIGHT as i32);
+        layer::set_input_rects(
+            &window,
+            &[pikko_bridge::Rect {
+                x: 0,
+                y: 0,
+                width: width.unsigned_abs(),
+                height: MENU_BAR_HEIGHT,
+            }],
+        );
+        let view = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| o.window == window)
+            .and_then(|o| o.view.clone());
+        if let Some(v) = &view {
+            view::emit(v, &Event::KeyboardReleased);
+        }
+    }
+
+    /// Super+E: the home folder (`file://$HOME`) in the default
+    /// `inode/directory` app, started like any app (its own scope, the
+    /// apps' socket).
+    pub fn open_home(&self) {
+        let home = glib::home_dir();
+        glib::MainContext::default().spawn_local(async move {
+            if let Err(e) = apps::open_file(&home).await {
+                eprintln!("pikko-shell: the home folder didn't open: {e:?}");
+            }
+        });
+    }
+
+    /// Print: the main screen, saved to Pictures/Screenshots, and a
+    /// notification that says so (its Open opens the file). The capture
+    /// and the file are made off the main loop; the picture goes nowhere
+    /// else.
+    pub fn screenshot(self: &Rc<Self>) {
+        let output = Self::main_monitor()
+            .and_then(|m| m.connector())
+            .map(|c| c.to_string());
+        let pictures = glib::user_special_dir(glib::UserDirectory::Pictures)
+            .unwrap_or_else(|| glib::home_dir().join("Pictures"));
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let saved = gio::spawn_blocking(move || {
+                let png = capture::screenshot(output.as_deref()).map_err(|e| e.to_string())?;
+                screenshot::save(&pictures, &png, screenshot::now()).map_err(|e| e.to_string())
+            })
+            .await;
+            let Some(host) = host.upgrade() else { return };
+            match saved {
+                Ok(Ok(path)) => {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    host.notifications.notify_own(
+                        screenshot::saved_notification(&name),
+                        move |action| {
+                            if action != screenshot::OPEN_ACTION {
+                                return;
+                            }
+                            let path = path.clone();
+                            glib::MainContext::default().spawn_local(async move {
+                                if let Err(e) = apps::open_file(&path).await {
+                                    eprintln!("pikko-shell: the screenshot didn't open: {e:?}");
+                                }
+                            });
+                        },
+                    );
+                }
+                Ok(Err(e)) => {
+                    eprintln!("pikko-shell: no screenshot: {e}");
+                    host.notifications.notify(screenshot::failed_notification());
+                }
+                Err(_) => {
+                    eprintln!("pikko-shell: no screenshot: the capture stopped");
+                    host.notifications.notify(screenshot::failed_notification());
+                }
+            }
+        });
+    }
+
+    /// What Esc does inside each surface, as a method (no key is bound to
+    /// it): the command bar or panel on top closes; else a keyboard the
+    /// host gave the menu bar or the dock comes back.
+    pub fn close_top_surface(self: &Rc<Self>) {
+        for surface in [
+            Surface::CommandBar,
+            Surface::ControlCentre,
+            Surface::NotificationHistory,
+        ] {
+            if let Some((w, _)) = self.panel_entry(surface)
+                && w.is_visible()
+            {
+                self.hide_panel(&w);
+                return;
+            }
+        }
+        self.release_menubar_keyboard();
+        self.release_dock_keyboard();
     }
 
     /// Acts on a window the dock shows. A minimised window is brought back
@@ -1586,10 +1811,9 @@ impl Host {
             Act::Open(Target::Command(c)) => {
                 self.close_command_bar();
                 match c {
-                    Command::Lock => logind::lock().await,
-                    Command::Sleep => logind::suspend().await,
+                    Command::Lock => lock::lock_now(),
+                    Command::Sleep => logind::suspend().await.map_err(str::to_owned)?,
                 }
-                .map_err(str::to_owned)?;
                 return Ok(json!(true));
             }
             Act::Open(Target::Answer(answer)) => copy_text(&answer),
@@ -2152,8 +2376,10 @@ async fn handle(
         Call::SurfaceReleaseKeyboard => {
             let w = window.ok_or(NOT_OPEN)?;
             release_keyboard(&w);
-            if let (Some(host), Surface::Dock) = (&host, surface) {
-                host.dock_engaged.set(false);
+            match (&host, surface) {
+                (Some(host), Surface::Dock) => host.dock_engaged.set(false),
+                (Some(host), Surface::MenuBar) => host.menubar_released(&w),
+                _ => {}
             }
             Ok(json!(true))
         }
@@ -2242,10 +2468,14 @@ async fn handle(
                 .await
                 .map(|()| json!(true))
                 .map_err(str::to_owned),
-            PowerAction::Restart
-            | PowerAction::ShutDown
-            | PowerAction::Lock
-            | PowerAction::Sleep => Err(NOT_YET.to_owned()),
+            // The menu bar's Lock: the same lock as Super+L.
+            PowerAction::Lock => {
+                lock::lock_now();
+                Ok(json!(true))
+            }
+            PowerAction::Restart | PowerAction::ShutDown | PowerAction::Sleep => {
+                Err(NOT_YET.to_owned())
+            }
         },
         Call::NetWifiList => {
             let host = host.ok_or(NOT_OPEN)?;
