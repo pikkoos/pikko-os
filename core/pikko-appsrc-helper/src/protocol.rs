@@ -109,10 +109,10 @@ fn plan_json(p: &InstallPlan) -> Value {
     })
 }
 
-fn backend_for<'a>(
-    backends: &'a [Box<dyn SourceBackend>],
+fn backend_for(
+    backends: &[Box<dyn SourceBackend>],
     s: Source,
-) -> Result<&'a dyn SourceBackend, SourceError> {
+) -> Result<&dyn SourceBackend, SourceError> {
     backends
         .iter()
         .find(|b| b.source() == s)
