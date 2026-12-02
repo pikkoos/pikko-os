@@ -541,7 +541,9 @@ impl Host {
                 let Some(b) = brightness::backlight() else {
                     continue;
                 };
-                let Ok(shown) = brightness::set(stepped(b.percent(), step)).await else {
+                // At least one level per press, even on a coarse backlight.
+                let value = b.stepped_value(step);
+                let Ok(shown) = brightness::set_value(b, value).await else {
                     continue;
                 };
                 host.control.borrow_mut().brightness = Some(shown);

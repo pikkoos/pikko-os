@@ -11,9 +11,11 @@
 #   last banner closes the banners surface.
 # - `pikko-shellctl volume-up` sets the volume 5% up through wpctl (the
 #   rig's stand-in) and shows the OSD surface (it appears in
-#   State().surfaces, then is gone 2 s later). XF86AudioRaiseVolume does the
-#   same through labwc's shipped binding; mute-toggle runs wpctl set-mute;
-#   brightness-up writes through logind.
+#   State().surfaces, is still there 0.8 s later, and is gone within 2 s).
+#   XF86AudioRaiseVolume does the same through labwc's shipped binding;
+#   mute-toggle runs wpctl set-mute; brightness-up writes through logind,
+#   and moves a coarse backlight (7 levels) one level each press, up and
+#   down.
 # - The menu bar's clock (shell_open notifications, the clock's button)
 #   opens the history panel; Super+N (ToggleNotifications) closes it and
 #   opens it again; its Clear all empties history; Esc closes it.
@@ -156,9 +158,21 @@ rig_wait 'grep -qx "closed $hostile_id 2" "$SIGNALS"' 5 || rig_assert_eq "$(cat 
 expect_kind banners "[]" 10 "no banners: the surface closes"
 
 # ---------------------------------------------------------------------- OSD
+now_ms() { echo $(($(date +%s%N) / 1000000)); }
+# It shows, is still there a moment later (it doesn't vanish at once), and
+# is gone within 2 s of showing (1.5 s after the page is ready).
 osd_shown_then_gone() { # WHAT
+  local seen
   expect_kind osd "[(True, True)]" 20 "$1 shows the OSD"
-  expect_kind osd "[]" 3 "the OSD is gone 2 s after $1"
+  seen="$(now_ms)"
+  sleep 0.8
+  rig_assert_eq "$(kinds osd)" "[(True, True)]" "the OSD still shows 0.8 s after $1"
+  until [ "$(kinds osd)" = "[]" ]; do
+    if [ $(($(now_ms) - seen)) -gt 2000 ]; then
+      rig_assert_eq "$(kinds osd)" "[]" "the OSD is gone 2 s after $1"
+    fi
+    sleep 0.1
+  done
 }
 "$SHELLCTL" volume-up
 rig_wait 'grep -qxF "[\"set-volume\", \"@DEFAULT_AUDIO_SINK@\", \"45%\", \"-l\", \"1.0\"]" "$RIG_OUT/wpctl.calls"' 10 ||
@@ -176,6 +190,16 @@ osd_shown_then_gone "pikko-shellctl mute-toggle"
 rig_wait 'grep -q "CALL SetBrightness /org/freedesktop/login1/session/_3 backlight rig_backlight 550$" "$RIG_OUT/mock-logind.calls"' 10 ||
   rig_assert_eq "$(grep SetBrightness "$RIG_OUT/mock-logind.calls" || true)" "SetBrightness 550" "brightness-up writes through logind"
 osd_shown_then_gone "pikko-shellctl brightness-up"
+# A coarse backlight (7 levels, as firmware and acpi_video ones often
+# have): each press still moves it one level, up and down.
+echo 7 >"$BL/max_brightness"
+echo 3 >"$BL/brightness"
+"$SHELLCTL" brightness-up
+rig_wait 'grep -q "CALL SetBrightness .* rig_backlight 4$" "$RIG_OUT/mock-logind.calls"' 10 ||
+  rig_assert_eq "$(grep SetBrightness "$RIG_OUT/mock-logind.calls" || true)" "SetBrightness 4 (of 7)" "brightness-up moves a coarse backlight"
+"$SHELLCTL" brightness-down
+rig_wait 'grep -q "CALL SetBrightness .* rig_backlight 2$" "$RIG_OUT/mock-logind.calls"' 10 ||
+  rig_assert_eq "$(grep SetBrightness "$RIG_OUT/mock-logind.calls" || true)" "SetBrightness 2 (of 7)" "brightness-down moves a coarse backlight"
 # Every wpctl run was on the fixed lists (the stand-in exits 2 otherwise,
 # and the shell would have logged it).
 python3 - "$RIG_OUT/wpctl.calls" <<'PY' || rig_assert_eq "an odd wpctl call" "fixed lists only" "wpctl arguments"

@@ -495,7 +495,9 @@ fn plain_line(s: &str, max: usize) -> String {
 /// `lines`, white space at the end of each line goes, runs of blank lines
 /// become one and at most [`BODY_LINES`] lines are kept. A longer text is
 /// cut at a grapheme boundary and ends with "…" (white space alone past
-/// the limit doesn't make it longer). Reads no more of `s` than it needs.
+/// the limit doesn't make it longer). It stops reading `s` a little past
+/// `max` characters that aren't white space, so white space alone may be
+/// read to its end (the server bounds every string first).
 fn plain_text(s: &str, max: usize, lines: bool) -> String {
     let mut clean = String::new();
     // Characters other than white space.

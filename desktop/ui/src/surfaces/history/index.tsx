@@ -55,13 +55,18 @@ function History() {
     call({ call: "notify_action", args: { id, action } }).catch((e: unknown) => setNotice(message(e)));
   };
   const dismiss = (id: number) => {
+    const before = groups;
     setNotice("");
     setGroups((gs) =>
       gs
         .map((g) => ({ ...g, notifications: g.notifications.filter((n) => n.id !== id) }))
         .filter((g) => g.notifications.length > 0),
     );
-    call({ call: "notify_dismiss", args: { id } }).catch((e: unknown) => setNotice(message(e)));
+    // Refused: it comes back where it was, and the host's words say why.
+    call({ call: "notify_dismiss", args: { id } }).catch((e: unknown) => {
+      setGroups(before);
+      setNotice(message(e));
+    });
   };
   const clearAll = () => {
     const before = groups;

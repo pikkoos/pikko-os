@@ -344,3 +344,68 @@ fn control_state_makes_the_event() {
         false
     );
 }
+
+/// A brightness key always moves a coarse backlight (firmware and
+/// acpi_video ones often have 7 to 10 steps), where a 5% step rounds back
+/// to the same raw value: every press changes it until the end of the
+/// range, and it never reaches 0.
+#[test]
+fn a_brightness_key_always_moves_a_coarse_backlight() {
+    for max in [7u32, 8, 9, 10, 15, 1000] {
+        let starts: Vec<u32> = if max <= 15 {
+            (1..=max).collect()
+        } else {
+            vec![1, 2, 7, 333, 500, 994, 999, 1000]
+        };
+        for start in starts {
+            for step in [5, -5] {
+                let mut b = Backlight {
+                    name: "acpi_video0".into(),
+                    value: start,
+                    max,
+                };
+                let mut presses = 0;
+                loop {
+                    let next = b.stepped_value(step);
+                    assert!((1..=max).contains(&next), "max {max}: {next}");
+                    let at_end = if step > 0 {
+                        b.value == max
+                    } else {
+                        b.value == 1
+                    };
+                    if at_end {
+                        assert_eq!(next, b.value, "max {max}: stays at the end");
+                        break;
+                    }
+                    if step > 0 {
+                        assert!(next > b.value, "max {max}, {} up: stuck at {next}", b.value);
+                    } else {
+                        assert!(
+                            next < b.value,
+                            "max {max}, {} down: stuck at {next}",
+                            b.value
+                        );
+                    }
+                    b.value = next;
+                    presses += 1;
+                    assert!(presses <= 1000, "max {max}: never reaches the end");
+                }
+            }
+        }
+    }
+    // A fine backlight still moves by about 5%.
+    let b = Backlight {
+        name: "intel_backlight".into(),
+        value: 500,
+        max: 1000,
+    };
+    assert_eq!(b.stepped_value(5), 550);
+    assert_eq!(b.stepped_value(-5), 450);
+    // 0 is never asked for, even from the bottom.
+    let low = Backlight {
+        name: "x".into(),
+        value: 30,
+        max: 1000,
+    };
+    assert_eq!(low.stepped_value(-5), 1);
+}

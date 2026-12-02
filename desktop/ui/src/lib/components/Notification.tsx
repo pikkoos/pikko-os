@@ -59,8 +59,9 @@ export function Notification({ n, showApp, onAction, onDismiss }: Props) {
       </button>
       {n.actions.length > 0 && (
         <div class="note-actions">
-          {n.actions.map((a) => (
-            <button key={a.action} type="button" class="note-action" onClick={() => onAction(n.id, a.action)}>
+          {/* An app may repeat a key: the place keeps each button apart. */}
+          {n.actions.map((a, i) => (
+            <button key={`${i}:${a.action}`} type="button" class="note-action" onClick={() => onAction(n.id, a.action)}>
               <span dir="auto">{a.label}</span>
             </button>
           ))}

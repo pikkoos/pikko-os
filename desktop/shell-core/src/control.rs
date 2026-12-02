@@ -106,6 +106,21 @@ impl Backlight {
         let v = (p * u64::from(self.max) + 50) / 100;
         u32::try_from(v).unwrap_or(self.max).max(1)
     }
+    /// The device value after one brightness key press of `step` points:
+    /// about `step`% away, but on a coarse backlight (a firmware or
+    /// acpi_video one with a handful of levels), where that rounds back to
+    /// the same value, one level in the step's direction, so every press
+    /// moves it until the end of the range. Never 0 (see
+    /// [`value_for`](Self::value_for)).
+    pub fn stepped_value(&self, step: i32) -> u32 {
+        let now = self.value.clamp(1, self.max.max(1));
+        let target = self.value_for(crate::osd::stepped(self.percent(), step));
+        match step.signum() {
+            1 if target <= now => (now + 1).min(self.max.max(1)),
+            -1 if target >= now => now.saturating_sub(1).max(1),
+            _ => target,
+        }
+    }
 }
 
 /// A plain device name: what logind accepts, and nothing that could be read

@@ -185,6 +185,33 @@ test("clear all", async ({ page }) => {
   await expect(page.getByRole("article")).toHaveCount(3);
 });
 
+test("a refused dismiss puts the notification back", async ({ page }) => {
+  await mount(page, "history", [history(HISTORY)], { replies: { notify_dismiss: { err: "That notification is gone." } } });
+  await expect(page.getByRole("article")).toHaveCount(3);
+  await page.getByRole("button", { name: "Dismiss Copied 3 files" }).click();
+  await expect(page.getByRole("status")).toHaveText("That notification is gone.");
+  await expect(page.getByRole("article")).toHaveCount(3);
+  await expect(page.getByRole("region", { name: "Files" }).getByRole("article")).toHaveCount(1);
+  // In its place: Mail's group still first, Files after it.
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Mail", "Files"]);
+});
+
+test("an app that repeats an action key still gets every button", async ({ page }) => {
+  const twice: NotificationView = {
+    ...MAIL,
+    actions: [
+      { action: "open", label: "Open" },
+      { action: "open", label: "Open again" },
+    ],
+  };
+  await mount(page, "banners", [banners([twice])]);
+  await expect(page.getByRole("button", { name: "Open", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Open again" })).toHaveCount(1);
+  // Changing the list keeps the buttons right (no stale or lost button).
+  await emit(page, banners([{ ...twice, actions: [{ action: "open", label: "Open again" }] }]));
+  await expect(page.locator(".note-action")).toHaveText(["Open again"]);
+});
+
 test("history closes on Esc and on a click outside", async ({ page }) => {
   await mount(page, "history", [history(HISTORY)]);
   await clearCalls(page);
