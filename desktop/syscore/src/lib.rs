@@ -1,6 +1,8 @@
-//! Pikko Settings core: pure code with no GTK, D-Bus or I/O.
+//! Pikko Settings core: no GTK or D-Bus; the only file I/O is `labwc_cfg::compose_dir`.
+pub mod labwc_cfg;
 pub mod prefs;
 pub mod schedule;
+pub mod shortcuts;
 pub mod sun;
 pub mod text;
 pub mod themepack;
