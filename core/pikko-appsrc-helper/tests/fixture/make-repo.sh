@@ -71,6 +71,15 @@ png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 
 open(sys.argv[1], "wb").write(png)
 PY
 
+# appstream data for the repo, as flatpak-builder makes it
+mkdir -p "$B/files/share/app-info/xmls" "$B/files/share/app-info/icons/flatpak"
+appstreamcli compose --prefix=/ --origin=flatpak --components="$ID" \
+  --data-dir="$B/files/share/app-info/xmls" --icons-dir="$B/files/share/app-info/icons/flatpak" \
+  "$B/files"
+for f in "$B"/files/share/app-info/xmls/*.xml.gz; do
+  [ "$f" = "$B/files/share/app-info/xmls/$ID.xml.gz" ] || mv "$f" "$B/files/share/app-info/xmls/$ID.xml.gz"
+done
+flatpak build-finish "$B"
 flatpak build-export --disable-sandbox "$OUT/repo" "$B" stable
 flatpak build-update-repo "$OUT/repo"
 

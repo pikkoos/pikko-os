@@ -37,6 +37,8 @@ fn repo_file_uri() -> String {
 }
 
 fn map_err(e: glib::Error) -> SourceError {
+    #[cfg(feature = "test-hooks")]
+    eprintln!("flatpak error: {e}");
     use libflatpak::Error as F;
     let io = |k: gio::IOErrorEnum| e.matches(k);
     if e.matches(F::OutOfSpace) || io(gio::IOErrorEnum::NoSpace) {

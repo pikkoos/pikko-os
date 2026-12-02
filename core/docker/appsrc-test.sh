@@ -6,6 +6,10 @@ H=pikko-appsrc-helper
 ID=org.pikko.Fixture
 export PIKKO_FLATHUB_URL=file:///opt/fixture/fixture.flatpakrepo
 FAILS=0
+# libflatpak asks the system bus about parental controls before an install; the image has no
+# system bus, so give it a private one with no services (the same answer a device without
+# malcontent gives).
+export DBUS_SYSTEM_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address)
 ok()   { echo "ok   $1"; }
 fail() { echo "FAIL $1: $2"; FAILS=$((FAILS+1)); }
 
@@ -19,6 +23,7 @@ jq_py() { python3 -c "import sys,json; d=json.loads(sys.stdin.read()); $1"; }
 
 # search_finds_the_fixture_app_with_a_name_and_a_real_icon_file
 fresh
+$H refresh >/dev/null
 OUT=$($H search fixture); RC=$?
 LAST=$(echo "$OUT" | last)
 ICON=$(echo "$LAST" | jq_py 'print(d["ok"][0].get("icon") or "")' 2>/dev/null)
@@ -61,13 +66,23 @@ if [ "$RC" = 1 ] && [ "$KIND" = not_found ]; then ok install_of_missing_ref_is_n
 else fail install_of_missing_ref_is_not_found "rc=$RC kind=$KIND out=$OUT"; fi
 
 # killed_install_leaves_nothing
-fresh
-$H refresh >/dev/null
-timeout -s KILL 0.2 $H install flatpak $ID >/dev/null 2>&1
-LISTED=$($H installed | last | jq_py 'print(",".join(a["app"]["id"] for a in d["ok"]))')
-$H install flatpak $ID >/dev/null; RC=$?
-if [ -z "$LISTED" ] && [ "$RC" = 0 ]; then ok killed_install_leaves_nothing
-else fail killed_install_leaves_nothing "listed=$LISTED second_install_rc=$RC"; fi
+# The fixture installs in well under a second, so kill at several moments: a killed run must
+# never leave a half-installed app (the list is empty, or the app is complete and removable),
+# and at least one kill must land before the install finished, after which a second install works.
+HIT=0; BAD=""
+for D in 0.01 0.02 0.04 0.08 0.15; do
+  fresh
+  $H refresh >/dev/null
+  timeout -s KILL $D $H install flatpak $ID >/dev/null 2>&1
+  LISTED=$($H installed | last | jq_py 'print(",".join(a["app"]["id"] for a in d["ok"]))')
+  if [ -z "$LISTED" ]; then
+    $H install flatpak $ID >/dev/null && HIT=1 || BAD="second install failed after kill at $D"
+  elif [ "$LISTED" = "$ID" ]; then
+    $H uninstall flatpak $ID >/dev/null || BAD="partial app after kill at $D"
+  else BAD="odd list '$LISTED' after kill at $D"; fi
+done
+if [ "$HIT" = 1 ] && [ -z "$BAD" ]; then ok killed_install_leaves_nothing
+else fail killed_install_leaves_nothing "hit=$HIT bad=$BAD"; fi
 
 # helper_peak_memory_recorded (printed, not gated)
 fresh
