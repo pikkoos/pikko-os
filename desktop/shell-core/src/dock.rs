@@ -118,7 +118,7 @@ pub fn dock_apps(
 
 /// A window's name when no installed app matches: its app id's last
 /// dotted part ("org.example.TestApp" → "TestApp").
-fn fallback_name(app_id: &str) -> String {
+pub(crate) fn fallback_name(app_id: &str) -> String {
     let last = app_id.rsplit('.').next().unwrap_or_default();
     let name = plain_text(last, MAX_APP_NAME);
     if name.is_empty() {

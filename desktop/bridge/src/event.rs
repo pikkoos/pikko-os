@@ -413,6 +413,58 @@ pub struct ResultGroup {
     pub items: Vec<ResultItem>,
 }
 
+/// What a clipboard item holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum ClipKind {
+    Text,
+    /// A PNG image. Only its size is described (`detail`); the image
+    /// itself never goes to the page, as data or as a link to a file.
+    Image,
+}
+
+/// One clipboard item, for the command bar's Clipboard mode. `id` is the
+/// host's counter for it, valid while it is in the history. `title` (one
+/// line), `body` (the start of the text, line breaks kept) and `detail`
+/// are made plain and short by the host and shown as text nodes only. The
+/// clipboard's contents never go to agentd, a log or the network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct ClipView {
+    pub id: u32,
+    pub kind: ClipKind,
+    pub title: String,
+    pub body: String,
+    pub detail: String,
+    pub pinned: bool,
+}
+
+/// One snippet: its short name and the text it pastes (the user's own
+/// words, shown as text nodes only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct SnippetView {
+    pub id: u32,
+    pub short: String,
+    pub text: String,
+}
+
+/// One app window, for the command bar's Windows mode. `title` and `app`
+/// are outside text, made plain and short by the host, shown as text
+/// nodes only and never sent to agentd.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct WindowView {
+    pub id: u32,
+    pub title: String,
+    pub app: String,
+    /// It has the keyboard.
+    pub active: bool,
+    pub minimised: bool,
+    pub maximised: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
 #[ts(export, export_to = "../../ui/src/gen/")]
@@ -506,5 +558,21 @@ pub enum Event {
     Results {
         query_id: u32,
         groups: Vec<ResultGroup>,
+    },
+    /// The command bar's Clipboard mode: the items that match what is
+    /// typed, pinned ones first, then newest first. Sent again when the
+    /// history changes while that mode is shown.
+    Clip {
+        items: Vec<ClipView>,
+    },
+    /// The command bar's Snippets mode: the snippets that match.
+    Snippets {
+        items: Vec<SnippetView>,
+    },
+    /// The command bar's Windows mode: the app windows that match, in the
+    /// order they opened. Sent again when windows change while that mode
+    /// is shown.
+    Windows {
+        windows: Vec<WindowView>,
     },
 }

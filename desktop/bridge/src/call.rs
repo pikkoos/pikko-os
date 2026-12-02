@@ -67,9 +67,12 @@ pub enum Call {
     /// can only give the keyboard up, never take it.
     SurfaceReleaseKeyboard,
     /// The page opened (or closed) a menu of its own, such as the command
-    /// bar's Actions menu. While one is open the host lets Esc reach the
-    /// page to close it; if the page doesn't say it closed soon after, the
-    /// host closes the surface itself (a page can never keep the keyboard).
+    /// bar's Actions menu or snippet editor. While one is open the host lets
+    /// Esc reach the page to close it; if the page doesn't say it closed
+    /// soon after, or Esc comes again within a second, the host closes the
+    /// surface itself (a page can never keep the keyboard). Only the
+    /// command bar's menus are followed: from any other surface the host
+    /// answers with an error.
     SurfaceMenu {
         open: bool,
     },
@@ -126,6 +129,9 @@ pub enum Call {
         id: u32,
         action: WindowAction,
     },
+    /// The app windows open now, as an `Event::Windows` (also the reply):
+    /// the command bar's Windows mode. Titles stay in the shell.
+    WindowsList,
 
     /// The Wi-Fi networks in range, as an `Event::Wifi` (also the reply).
     /// Each network comes with a token the host issued for this surface;
@@ -204,6 +210,40 @@ pub enum Call {
     SearchAction {
         token: String,
         action: ResultAction,
+    },
+
+    /// The clipboard history (newest first, pinned ones on top), as an
+    /// `Event::Clip` (also the reply). Its contents stay in the shell:
+    /// never sent to agentd, logged or put on the network.
+    ClipList,
+    /// Pins (or unpins) one item of the latest list, by the id the host
+    /// gave it. Pinned text is kept across sessions; nothing else is.
+    ClipPin {
+        id: u32,
+        on: bool,
+    },
+    /// Puts one item of the latest list back on the clipboard. The call
+    /// names the item only; its contents never come from the page.
+    ClipCopy {
+        id: u32,
+    },
+
+    /// The user's snippets, as an `Event::Snippets` (also the reply).
+    SnippetList,
+    /// Saves a snippet the user typed: a new one (`id` null or left out)
+    /// or one of the latest list. The reply is its id.
+    SnippetSave {
+        id: Option<u32>,
+        short: String,
+        text: String,
+    },
+    SnippetDelete {
+        id: u32,
+    },
+    /// "Paste": the snippet goes to the clipboard (typing into apps needs
+    /// the input-method design, which comes later).
+    SnippetCopy {
+        id: u32,
     },
 }
 
@@ -293,7 +333,7 @@ impl Call {
             Call::ShellOpen { .. } => Namespace::Shell,
             Call::PowerRequest { .. } => Namespace::Power,
             Call::AppsList | Call::AppsLaunch { .. } => Namespace::Apps,
-            Call::WindowsAct { .. } => Namespace::Windows,
+            Call::WindowsAct { .. } | Call::WindowsList => Namespace::Windows,
             Call::NetWifiList | Call::NetWifiSetEnabled { .. } | Call::NetWifiConnect { .. } => {
                 Namespace::Net
             }
@@ -309,6 +349,11 @@ impl Call {
             Call::SearchQuery { .. } | Call::SearchOpen { .. } | Call::SearchAction { .. } => {
                 Namespace::Search
             }
+            Call::ClipList | Call::ClipPin { .. } | Call::ClipCopy { .. } => Namespace::Clip,
+            Call::SnippetList
+            | Call::SnippetSave { .. }
+            | Call::SnippetDelete { .. }
+            | Call::SnippetCopy { .. } => Namespace::Snippets,
         }
     }
 }

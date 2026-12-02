@@ -158,7 +158,13 @@ rig_wait 'grep -qx "closed $hostile_id 2" "$SIGNALS"' 5 || rig_assert_eq "$(cat 
 expect_kind banners "[]" 10 "no banners: the surface closes"
 
 # ---------------------------------------------------------------------- OSD
-now_ms() { echo $(($(date +%s%N) / 1000000)); }
+# Milliseconds since boot (/proc/uptime, in hundredths): unlike the wall
+# clock, never stepped (Docker Desktop's VM steps it forward by minutes).
+now_ms() {
+  local up
+  read -r up _ </proc/uptime
+  echo $((${up%.*} * 1000 + 10#${up#*.} * 10))
+}
 # It shows, is still there a moment later (it doesn't vanish at once), and
 # is gone within 2 s of showing (1.5 s after the page is ready).
 osd_shown_then_gone() { # WHAT

@@ -5,11 +5,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AgentCard, AppGroup, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope,
-    Event, IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NetworkKind,
-    NotificationAction, NotificationView, OpenWithApp, OsdKind, PowerAction, Rect, Reply,
-    ResultAction, ResultGroup, ResultItem, ResultKind, SearchMode, ShellTarget, SoundOutput,
-    Surface, TextScale, TierGroup, TierKind, WifiNet, WifiView, WindowAction, allowed, decode,
+    AgentCard, AppGroup, BatteryView, BridgeError, Call, ClipKind, ClipView, DEFAULT_APPROVE_LABEL,
+    DockApp, Envelope, Event, IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace,
+    NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, PowerAction, Rect,
+    Reply, ResultAction, ResultGroup, ResultItem, ResultKind, SearchMode, ShellTarget, SnippetView,
+    SoundOutput, Surface, TextScale, TierGroup, TierKind, WifiNet, WifiView, WindowAction,
+    WindowView, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -878,9 +879,201 @@ fn results_event_has_the_documented_shape() {
     );
 }
 
+/// The command bar's Clipboard and Snippets modes: only the command bar
+/// may list, pin, copy, save or delete, and only by the ids the host gave
+/// in its latest list (u32 counters, ruling P19). No call carries the
+/// clipboard's contents; a snippet's own text is the user's, typed here.
+/// Windows lists (Windows namespace) go to the command bar and the dock.
+#[test]
+fn clipboard_and_snippets_only_from_the_command_bar() {
+    let cases = [
+        (
+            serde_json::json!({"call":"clip_list"}),
+            Call::ClipList,
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"clip_pin","args":{"id":3,"on":true}}),
+            Call::ClipPin { id: 3, on: true },
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"clip_copy","args":{"id":4294967295u32}}),
+            Call::ClipCopy { id: u32::MAX },
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"snippet_list"}),
+            Call::SnippetList,
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_save","args":{"id":null,"short":"addr","text":"12 Main St"}}),
+            Call::SnippetSave {
+                id: None,
+                short: "addr".into(),
+                text: "12 Main St".into(),
+            },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_save","args":{"short":"addr","text":"12 Main St"}}),
+            Call::SnippetSave {
+                id: None,
+                short: "addr".into(),
+                text: "12 Main St".into(),
+            },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_save","args":{"id":2,"short":"sig","text":"Thanks,\nAsha"}}),
+            Call::SnippetSave {
+                id: Some(2),
+                short: "sig".into(),
+                text: "Thanks,\nAsha".into(),
+            },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_delete","args":{"id":2}}),
+            Call::SnippetDelete { id: 2 },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_copy","args":{"id":2}}),
+            Call::SnippetCopy { id: 2 },
+            Namespace::Snippets,
+        ),
+    ];
+    for (b, call, ns) in cases {
+        let raw = body(b.clone());
+        let env = decode(Surface::CommandBar, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        assert_eq!(env.body, call);
+        assert_eq!(env.body.namespace(), ns);
+        for s in ALL_SURFACES
+            .into_iter()
+            .filter(|s| *s != Surface::CommandBar)
+        {
+            assert_eq!(
+                decode(s, &raw),
+                Err(BridgeError::NotAllowed(ns)),
+                "{s:?}: {raw}"
+            );
+        }
+    }
+    let list = body(serde_json::json!({"call":"windows_list"}));
+    for s in [Surface::CommandBar, Surface::Dock] {
+        let env = decode(s, &list).unwrap();
+        assert_eq!(env.body, Call::WindowsList);
+        assert_eq!(env.body.namespace(), Namespace::Windows);
+    }
+    assert_eq!(
+        decode(Surface::MenuBar, &list),
+        Err(BridgeError::NotAllowed(Namespace::Windows))
+    );
+    for bad in [
+        serde_json::json!({"call":"clip_list","args":{"text":"x"}}),
+        serde_json::json!({"call":"clip_pin","args":{"id":3}}),
+        serde_json::json!({"call":"clip_pin","args":{"id":"3","on":true}}),
+        serde_json::json!({"call":"clip_pin","args":{"id":-1,"on":true}}),
+        serde_json::json!({"call":"clip_pin","args":{"id":4294967296u64,"on":true}}),
+        serde_json::json!({"call":"clip_pin","args":{"id":1.5,"on":true}}),
+        serde_json::json!({"call":"clip_copy","args":{"id":3,"mime":"text/plain"}}),
+        serde_json::json!({"call":"clip_copy","args":{"id":3,"text":"hello"}}),
+        serde_json::json!({"call":"clip_copy","args":{}}),
+        serde_json::json!({"call":"snippet_save","args":{"text":"x"}}),
+        serde_json::json!({"call":"snippet_save","args":{"short":"x"}}),
+        serde_json::json!({"call":"snippet_save","args":{"id":"2","short":"x","text":"y"}}),
+        serde_json::json!({"call":"snippet_save","args":{"short":"x","text":"y","path":"/etc/passwd"}}),
+        serde_json::json!({"call":"snippet_delete","args":{}}),
+        serde_json::json!({"call":"snippet_copy","args":{"id":2,"into":"firefox"}}),
+        serde_json::json!({"call":"windows_list","args":{"all":true}}),
+    ] {
+        assert_eq!(
+            decode(Surface::CommandBar, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+    let wire = |ts: String| {
+        let mut v: Vec<String> = ts
+            .split(" | ")
+            .map(|s| s.trim_matches('"').to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(wire(ClipKind::inline(&Config::new())), ["image", "text"]);
+}
+
+/// What Clipboard, Snippets and Windows modes show. Clipboard text,
+/// snippets, window titles and app names are shown as text nodes only;
+/// the host made them plain. An image is described in words (its size),
+/// never sent as a file or a link to one.
+#[test]
+fn clip_snippet_and_windows_events_have_the_documented_shape() {
+    let clip = Event::Clip {
+        items: vec![
+            ClipView {
+                id: 2,
+                kind: ClipKind::Text,
+                title: "hello <b>world</b>".into(),
+                body: "hello <b>world</b>\nsecond line".into(),
+                detail: "2 lines".into(),
+                pinned: true,
+            },
+            ClipView {
+                id: 1,
+                kind: ClipKind::Image,
+                title: "Image".into(),
+                body: String::new(),
+                detail: "640 × 480".into(),
+                pinned: false,
+            },
+        ],
+    };
+    assert_eq!(
+        serde_json::to_value(&clip).unwrap(),
+        serde_json::json!({"event":"clip","data":{"items":[
+            {"id":2,"kind":"text","title":"hello <b>world</b>","body":"hello <b>world</b>\nsecond line",
+                "detail":"2 lines","pinned":true},
+            {"id":1,"kind":"image","title":"Image","body":"","detail":"640 × 480","pinned":false}]}})
+    );
+    let snippets = Event::Snippets {
+        items: vec![SnippetView {
+            id: 1,
+            short: "addr".into(),
+            text: "12 Main St".into(),
+        }],
+    };
+    assert_eq!(
+        serde_json::to_value(&snippets).unwrap(),
+        serde_json::json!({"event":"snippets","data":{"items":[
+            {"id":1,"short":"addr","text":"12 Main St"}]}})
+    );
+    let windows = Event::Windows {
+        windows: vec![WindowView {
+            id: 7,
+            title: "notes.txt — Text Editor".into(),
+            app: "Text Editor".into(),
+            active: true,
+            minimised: false,
+            maximised: true,
+        }],
+    };
+    assert_eq!(
+        serde_json::to_value(&windows).unwrap(),
+        serde_json::json!({"event":"windows","data":{"windows":[
+            {"id":7,"title":"notes.txt — Text Editor","app":"Text Editor","active":true,
+                "minimised":false,"maximised":true}]}})
+    );
+}
+
 /// A page says when it has a menu open (the command bar's Actions menu):
 /// the host then lets Esc reach the page to close the menu, and closes the
-/// surface itself if the page doesn't answer. Every surface may say so.
+/// surface itself if the page doesn't answer. The message decodes from
+/// every surface; the host follows only the command bar's (others get an
+/// error reply, checked in the rig's t_cmdbar).
 #[test]
 fn any_surface_may_say_its_menu_is_open() {
     for open in [true, false] {
@@ -1203,6 +1396,50 @@ fn every_call_decodes_and_names_its_namespace() {
             },
             Namespace::Search,
         ),
+        (
+            serde_json::json!({"call":"clip_list"}),
+            Call::ClipList,
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"clip_pin","args":{"id":1,"on":false}}),
+            Call::ClipPin { id: 1, on: false },
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"clip_copy","args":{"id":1}}),
+            Call::ClipCopy { id: 1 },
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"snippet_list"}),
+            Call::SnippetList,
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_save","args":{"id":5,"short":"a","text":"b"}}),
+            Call::SnippetSave {
+                id: Some(5),
+                short: "a".into(),
+                text: "b".into(),
+            },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_delete","args":{"id":5}}),
+            Call::SnippetDelete { id: 5 },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_copy","args":{"id":5}}),
+            Call::SnippetCopy { id: 5 },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"windows_list"}),
+            Call::WindowsList,
+            Namespace::Windows,
+        ),
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
@@ -1358,10 +1595,11 @@ fn no_call_takes_a_path_or_command() {
         "{names:?}"
     );
 
-    // Each variant is one arm of Call's union.
+    // Each variant is one arm of Call's union, each arm starting with its
+    // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
-    let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 34, "{call_inline}");
+    let variants = call_inline.matches("{ \"call\": ").count();
+    assert_eq!(variants, 42, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -1384,6 +1622,8 @@ fn no_call_takes_a_path_or_command() {
         "mode",
         "token",
         "desktop_id",
+        "short",
+        "on",
     ] {
         assert!(
             seen_fields.iter().any(|f| f == expected),
@@ -1447,6 +1687,9 @@ fn no_event_carries_a_secret() {
         "query_id",
         "open_with",
         "desktop_id",
+        "pinned",
+        "short",
+        "minimised",
     ] {
         assert!(seen.iter().any(|f| f == expected), "{expected}: {seen:?}");
     }

@@ -1,6 +1,6 @@
 # Headless test rig for the Pikko desktop: labwc on the wlroots headless
 # backend, GTK 4 + gtk4-layer-shell + WebKitGTK 6, grim, wtype, wlr-randr,
-# AT-SPI and python3-dbusmock. No GPU and no screen.
+# wl-clipboard, AT-SPI and python3-dbusmock. No GPU and no screen.
 # Nothing is copied in: desktop/docker/rig-run.sh mounts the repository at /src.
 #   desktop/docker/rig-run.sh desktop/docker/rig/selftest.sh
 FROM ubuntu:26.04
@@ -66,6 +66,12 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
 # entry (systemd-analyze and wayland-info are already in the image).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends desktop-file-utils \
+ && rm -rf /var/lib/apt/lists/*
+
+# The command bar's clipboard history (SP1 Task 22): wl-copy and wl-paste
+# drive and read the selection through data control.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends wl-clipboard \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src

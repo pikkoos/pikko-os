@@ -22,9 +22,9 @@ pub use call::{
 };
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
 pub use event::{
-    AgentCard, AppGroup, BatteryView, DEFAULT_APPROVE_LABEL, DockApp, Event, IndicatorKind,
-    IndicatorView, NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, Reply,
-    ResultGroup, ResultItem, ResultKind, SoundOutput, TextScale, TierGroup, TierKind, WhereTs,
-    WifiNet, WifiView,
+    AgentCard, AppGroup, BatteryView, ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Event,
+    IndicatorKind, IndicatorView, NetworkKind, NotificationAction, NotificationView, OpenWithApp,
+    OsdKind, Reply, ResultGroup, ResultItem, ResultKind, SnippetView, SoundOutput, TextScale,
+    TierGroup, TierKind, WhereTs, WifiNet, WifiView, WindowView,
 };
 pub use surface::{Namespace, Surface, allowed};

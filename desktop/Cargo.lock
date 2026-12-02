@@ -974,6 +974,7 @@ dependencies = [
  "tokio",
  "uuid",
  "wayland-client",
+ "wayland-protocols",
  "wayland-protocols-wlr",
  "webkit6",
  "zbus",

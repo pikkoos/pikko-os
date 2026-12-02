@@ -1,38 +1,59 @@
 // The command bar (board: Launcher), opened by Super+Space or the dock's All
-// apps: a search field, the modes (All works here; Clipboard, Snippets,
-// Windows and AI chat come in a later update), the results in groups (at
-// most eight each), a detail pane for the selected one, and its Actions menu
-// (Open, Open with, Copy path, Pin to dock).
+// apps: a search field, the modes, the results in groups, a detail pane for
+// the selected one, and its Actions menu.
+//
+// Modes:
+// - All: apps, files, settings, commands and the calculator (Open, Open
+//   with, Copy path, Pin to dock).
+// - Clipboard: what was copied, pinned items first (Copy, Pin). Nothing a
+//   password manager marks secret is ever kept.
+// - Snippets: short names for text pasted often (Paste copies it; Edit,
+//   Delete, New snippet in a small editor).
+// - Windows: the app windows open (Switch to, Maximise, Minimise, Close).
+// - AI chat: a thread of asks to Pikko's assistant, each reply with where it
+//   ran. Only what is typed in this mode is sent; the thread lives in this
+//   page only, so it goes when the shell frees the view.
 //
 // Keys: the field keeps the keyboard. Up and Down move the selection (it
-// wraps), Enter opens the selected result, Ctrl+K opens its Actions menu
-// (arrows, Enter; Esc closes the menu and gives focus back to the field),
-// Esc anywhere else closes the bar. A click outside the bar closes it too.
-// The page tells the host when the menu opens and closes (`surface_menu`):
-// the host closes the bar on Esc itself unless the menu is open, and even
-// then if the page doesn't answer, so a hung page never keeps the keyboard.
+// wraps), Enter does the selected result's first action (in AI chat, asks),
+// Ctrl+K opens its Actions menu (arrows, Enter; Esc closes the menu and
+// gives focus back to the field), Esc anywhere else closes the editor, then
+// the bar. A click outside the bar closes it too. The page tells the host
+// when a menu or the editor opens and closes (`surface_menu`): the host
+// closes the bar on Esc itself unless one is open, and even then if the
+// page doesn't answer, so a hung page never keeps the keyboard.
 //
-// What is typed goes to the host only (`search_query`), never to the
-// assistant; the host answers with `results`. query_id 0 comes when the bar
-// closes: the field empties so it opens empty; nothing typed after it opens
-// is cleared. Results are opened only by the tokens in the latest results.
-// Names, folders and answers are outside text: text nodes only.
+// What is typed goes to the host only (`search_query`, the lists), never to
+// the assistant, except in AI chat. query_id 0 comes when the bar closes:
+// the field empties and All mode comes back. Results are opened only by the
+// tokens or ids in the latest lists. Names, folders, clipboard text,
+// snippets, window titles and replies are text nodes only.
 import { render } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
 import "./cmdbar.css";
 import { call, on } from "../../lib/bridge";
+import type { AgentCard } from "../../gen/AgentCard";
+import type { ClipView } from "../../gen/ClipView";
 import type { ResultAction } from "../../gen/ResultAction";
 import type { ResultGroup } from "../../gen/ResultGroup";
 import type { ResultItem } from "../../gen/ResultItem";
 import type { ResultKind } from "../../gen/ResultKind";
 import type { SearchMode } from "../../gen/SearchMode";
+import type { SnippetView } from "../../gen/SnippetView";
+import type { Where } from "../../gen/Where";
+import type { WindowAction } from "../../gen/WindowAction";
+import type { WindowView } from "../../gen/WindowView";
+import { WHERE_TAG } from "../../lib/components/Card";
 import { Menu, type MenuItem } from "../../lib/components/Menu";
 
 /** How long typing rests before the host is asked. */
 const QUERY_MS = 60;
-const PLACEHOLDER = "Search apps, files, settings and commands";
 const PINNED = "Pinned to the dock.";
+const COPIED = "Copied. Press Ctrl+V to paste.";
+const PASSWORD_NOTE = "Don’t save from password managers";
+const NEEDS_OK = "Pikko needs your OK first. Answer on the dock.";
+const STILL_ANSWERING = "Pikko is still answering.";
 
 const GROUP_TITLES: Record<ResultKind, string> = {
   apps: "Apps",
@@ -64,15 +85,60 @@ const MODES: { mode: SearchMode; label: string }[] = [
   { mode: "windows", label: "Windows" },
   { mode: "ai_chat", label: "AI chat" },
 ];
+/** The field's name and placeholder, by mode. */
+const FIELD: Record<SearchMode, { label: string; placeholder: string }> = {
+  all: { label: "Search", placeholder: "Search apps, files, settings and commands" },
+  clipboard: { label: "Search the clipboard", placeholder: "Search the clipboard" },
+  snippets: { label: "Search snippets", placeholder: "Search snippets" },
+  windows: { label: "Search windows", placeholder: "Search windows" },
+  ai_chat: { label: "Ask Pikko", placeholder: "Ask Pikko to change something" },
+};
+const EMPTY: Record<SearchMode, string> = {
+  all: "Type to search apps, files, settings and commands.",
+  clipboard: "Nothing copied yet.",
+  snippets: "No snippets yet. Make one with New snippet.",
+  windows: "No windows are open.",
+  ai_chat: "",
+};
 const TILES = ["sky", "coral", "peach", "mist"] as const;
+type Tone = (typeof TILES)[number] | "plain";
 
-type Row = { item: ResultItem; kind: ResultKind };
+/** One result as the list, the pane and the footer show it, whatever the mode. */
+type Row = {
+  key: string;
+  title: string;
+  detail: string;
+  glyph: string;
+  tone: Tone;
+  /** What the detail pane calls it. */
+  kind: string;
+  /** The detail pane's longer text (clipboard text, a snippet). */
+  body?: string;
+  /** What Enter does. */
+  openLabel: string;
+  open(): void;
+  menu(): MenuItem[];
+};
+type Group = { key: string; title: string; rows: Row[] };
+
+type Editor = { id: number | null; short: string; text: string };
+type Turn =
+  | { key: number; who: "you"; text: string }
+  | {
+      key: number;
+      who: "pikko";
+      pending: boolean;
+      place: Where | null;
+      text: string;
+      note?: string;
+      changeId?: string | null;
+    };
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** A result's tile: its first character on a colour from its name. */
+/** A name's tile: its first character on a colour from the name. */
 function tile(name: string): { letter: string; tone: (typeof TILES)[number] } {
   const first = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name)[Symbol.iterator]().next();
   const letter = first.done ? "?" : first.value.segment.toLocaleUpperCase();
@@ -82,41 +148,119 @@ function tile(name: string): { letter: string; tone: (typeof TILES)[number] } {
 }
 
 function Tile({ row, big }: { row: Row; big?: boolean }) {
-  const t = tile(row.item.title);
-  const glyph = row.kind === "calculator" ? "=" : row.kind === "commands" ? "›" : t.letter;
   return (
-    <span class={`tile ${row.kind === "apps" ? t.tone : "plain"}${big ? " big" : ""}`} aria-hidden="true">
-      {glyph}
+    <span class={`tile ${row.tone}${big ? " big" : ""}`} aria-hidden="true">
+      {row.glyph}
     </span>
   );
 }
 
+/** A reply card as one turn of the thread (agentd's words, as text). */
+function replyTurn(key: number, card: AgentCard): Turn {
+  const turn = { key, who: "pikko" as const, pending: false, place: null as Where | null };
+  switch (card.kind) {
+    case "done":
+      return { ...turn, place: card.place, text: card.message, changeId: card.change_id };
+    case "needs_approval":
+      return { ...turn, place: card.place, text: card.summary, note: NEEDS_OK };
+    case "refused":
+    case "error":
+      return { ...turn, text: card.message };
+    case "assistant_off":
+      return { ...turn, text: card.safe_mode ?? "Pikko's assistant isn't running." };
+    case "assistant_too_old":
+      return { ...turn, text: "Update Pikko's assistant to use this." };
+    case "working":
+      return { ...turn, text: "Pikko couldn't answer. Try again." };
+  }
+}
+
 function CommandBar() {
+  const [mode, setMode] = useState<SearchMode>("all");
   const [text, setText] = useState("");
   const [groups, setGroups] = useState<ResultGroup[]>([]);
+  const [clips, setClips] = useState<ClipView[]>([]);
+  const [snippets, setSnippets] = useState<SnippetView[]>([]);
+  const [windows, setWindows] = useState<WindowView[]>([]);
   const [sel, setSel] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [editor, setEditor] = useState<Editor | null>(null);
   const [notice, setNotice] = useState("");
+  const [turns, setTurns] = useState<Turn[]>([]);
   const fieldRef = useRef<HTMLInputElement>(null);
-  const actionsRef = useRef<HTMLButtonElement>(null);
+  const shortRef = useRef<HTMLInputElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
   const lastId = useRef(0);
   const timer = useRef<number | undefined>(undefined);
-
-  const rows: Row[] = groups.flatMap((g) => g.items.map((item) => ({ item, kind: g.kind })));
-  const current: Row | undefined = rows[Math.min(sel, rows.length - 1)];
+  /** The mode shown now, and the number of the latest list asked for. */
+  const modeRef = useRef<SearchMode>("all");
+  modeRef.current = mode;
+  const listSeq = useRef(0);
+  const turnKey = useRef(0);
 
   const focusField = () => fieldRef.current?.focus();
   const close = () => void call({ call: "surface_close" }).catch(() => undefined);
+
+  /** Asks the host for `m`'s list (all of it when nothing is typed). */
+  const list = (m: SearchMode, value: string) => {
+    const seq = ++listSeq.current;
+    const fresh = () => seq === listSeq.current && modeRef.current === m;
+    const blank = value === "";
+    const fail = (e: unknown) => {
+      if (fresh()) setNotice(message(e));
+    };
+    switch (m) {
+      case "clipboard":
+        (blank ? call({ call: "clip_list" }) : call({ call: "search_query", args: { text: value, mode: m } }))
+          .then((ok) => {
+            const items = (ok as { items?: ClipView[] } | null)?.items;
+            if (fresh() && Array.isArray(items)) setClips(items);
+          })
+          .catch(fail);
+        break;
+      case "snippets":
+        (blank ? call({ call: "snippet_list" }) : call({ call: "search_query", args: { text: value, mode: m } }))
+          .then((ok) => {
+            const items = (ok as { items?: SnippetView[] } | null)?.items;
+            if (fresh() && Array.isArray(items)) setSnippets(items);
+          })
+          .catch(fail);
+        break;
+      case "windows":
+        (blank ? call({ call: "windows_list" }) : call({ call: "search_query", args: { text: value, mode: m } }))
+          .then((ok) => {
+            const items = (ok as { windows?: WindowView[] } | null)?.windows;
+            if (fresh() && Array.isArray(items)) setWindows(items);
+          })
+          .catch(fail);
+        break;
+      case "all":
+        call({ call: "search_query", args: { text: value, mode: "all" } }).catch(() => undefined);
+        break;
+      case "ai_chat":
+        break;
+    }
+  };
+
+  /** Asks the host for the current mode's list again (after a change). */
+  const relist = () => list(modeRef.current, fieldRef.current?.value ?? "");
 
   useEffect(() => {
     const offs = [
       on("results", (d) => {
         if (d.query_id === 0) {
-          // Closed: start empty next time.
+          // Closed: start empty, in All mode, next time. The AI chat
+          // thread stays while the page lives.
           window.clearTimeout(timer.current);
           setText("");
           setNotice("");
           setMenuOpen(false);
+          setEditor(null);
+          setMode("all");
+          modeRef.current = "all";
+          setClips([]);
+          setSnippets([]);
+          setWindows([]);
           lastId.current = 0;
           focusField();
         } else if (d.query_id < lastId.current) {
@@ -125,7 +269,18 @@ function CommandBar() {
           lastId.current = d.query_id;
         }
         setGroups(d.groups);
-        setSel(0);
+        if (modeRef.current === "all") setSel(0);
+      }),
+      on("clip", (d) => {
+        if (modeRef.current === "clipboard") setClips(d.items);
+      }),
+      on("windows", (d) => {
+        if (modeRef.current === "windows") setWindows(d.windows);
+      }),
+      on("agent_card", (card) => {
+        // agentd named where the pending ask runs.
+        if (card.kind !== "working" || card.place === null) return;
+        setTurns((ts) => ts.map((t) => (t.who === "pikko" && t.pending ? { ...t, place: card.place } : t)));
       }),
       on("a11y", (d) => {
         document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
@@ -137,13 +292,174 @@ function CommandBar() {
     return () => offs.forEach((off) => off());
   }, []);
 
+  // ------------------------------------------------------------- rows
+
+  const act = (token: string, action: ResultAction) => {
+    setMenuOpen(false);
+    setNotice("");
+    focusField();
+    call({ call: "search_action", args: { token, action } })
+      .then(() => {
+        if (action.kind === "pin_to_dock") setNotice(PINNED);
+      })
+      .catch((e: unknown) => setNotice(message(e)));
+  };
+
+  /** A call from a row or its menu: the menu closes, the host's words show. */
+  const doing = (c: Parameters<typeof call>[0], done?: string, after?: () => void) => {
+    setMenuOpen(false);
+    setNotice("");
+    focusField();
+    call(c)
+      .then(() => {
+        if (done) setNotice(done);
+        after?.();
+      })
+      .catch((e: unknown) => setNotice(message(e)));
+  };
+
+  const resultRow = (item: ResultItem, kind: ResultKind): Row => {
+    const t = tile(item.title);
+    const menu = (): MenuItem[] => {
+      const items: MenuItem[] = [{ label: OPEN_LABELS[kind], onSelect: () => act(item.token, { kind: "open" }) }];
+      for (const app of item.open_with) {
+        items.push({
+          label: `Open with ${app.name}`,
+          onSelect: () => act(item.token, { kind: "open_with", desktop_id: app.desktop_id }),
+        });
+      }
+      if (item.copyable) items.push({ label: "Copy path", onSelect: () => act(item.token, { kind: "copy_path" }) });
+      if (item.pinnable) items.push({ label: "Pin to dock", onSelect: () => act(item.token, { kind: "pin_to_dock" }) });
+      return items;
+    };
+    return {
+      key: item.token,
+      title: item.title,
+      detail: item.detail,
+      glyph: kind === "calculator" ? "=" : kind === "commands" ? "›" : t.letter,
+      tone: kind === "apps" ? t.tone : "plain",
+      kind: KIND_LABELS[kind],
+      openLabel: OPEN_LABELS[kind],
+      open: () => {
+        setNotice("");
+        call({ call: "search_open", args: { token: item.token } }).catch((e: unknown) => setNotice(message(e)));
+      },
+      menu,
+    };
+  };
+
+  const clipRow = (c: ClipView): Row => {
+    const copy = () => doing({ call: "clip_copy", args: { id: c.id } }, COPIED);
+    const pin = (on: boolean) => doing({ call: "clip_pin", args: { id: c.id, on } });
+    return {
+      key: `clip-${c.id}`,
+      title: c.title,
+      detail: c.detail,
+      glyph: c.kind === "image" ? "▣" : "¶",
+      tone: "plain",
+      kind: `${c.kind === "image" ? "Image" : "Text"}${c.pinned ? " · Pinned" : ""}`,
+      body: c.body,
+      openLabel: "Copy",
+      open: copy,
+      menu: () => [
+        { label: "Copy", onSelect: copy },
+        c.pinned ? { label: "Unpin", onSelect: () => pin(false) } : { label: "Pin", onSelect: () => pin(true) },
+      ],
+    };
+  };
+
+  const openEditor = (e: Editor) => {
+    setMenuOpen(false);
+    setNotice("");
+    setEditor(e);
+  };
+
+  const snippetRow = (s: SnippetView): Row => {
+    const t = tile(s.short);
+    const paste = () => doing({ call: "snippet_copy", args: { id: s.id } }, COPIED);
+    return {
+      key: `snippet-${s.id}`,
+      title: s.short,
+      detail: s.text.split("\n")[0] ?? "",
+      glyph: t.letter,
+      tone: t.tone,
+      kind: "Snippet",
+      body: s.text,
+      openLabel: "Paste",
+      open: paste,
+      menu: () => [
+        { label: "Paste", onSelect: paste },
+        { label: "Edit", onSelect: () => openEditor({ id: s.id, short: s.short, text: s.text }) },
+        {
+          label: "Delete",
+          onSelect: () => doing({ call: "snippet_delete", args: { id: s.id } }, "Snippet deleted.", relist),
+        },
+        { label: "New snippet", onSelect: () => openEditor({ id: null, short: "", text: "" }) },
+      ],
+    };
+  };
+
+  const windowRow = (w: WindowView): Row => {
+    const t = tile(w.app);
+    const winAct = (action: WindowAction) => doing({ call: "windows_act", args: { id: w.id, action } });
+    const states = [w.minimised ? "Minimised" : "", w.maximised ? "Maximised" : ""].filter((s) => s !== "");
+    const menu: MenuItem[] = [{ label: "Switch to", onSelect: () => winAct("activate") }];
+    if (!w.maximised) menu.push({ label: "Maximise", onSelect: () => winAct("maximise") });
+    if (!w.minimised) menu.push({ label: "Minimise", onSelect: () => winAct("minimise") });
+    menu.push({ label: "Close", onSelect: () => winAct("close") });
+    return {
+      key: `window-${w.id}`,
+      title: w.title,
+      detail: [w.app, ...states].join(" · "),
+      glyph: t.letter,
+      tone: t.tone,
+      kind: w.active ? "Window · In front" : "Window",
+      openLabel: "Switch to",
+      open: () => winAct("activate"),
+      menu: () => menu,
+    };
+  };
+
+  const shown: Group[] = (() => {
+    switch (mode) {
+      case "all":
+        return groups.map((g) => ({
+          key: g.kind,
+          title: GROUP_TITLES[g.kind],
+          rows: g.items.map((item) => resultRow(item, g.kind)),
+        }));
+      case "clipboard": {
+        const pinned = clips.filter((c) => c.pinned).map(clipRow);
+        const recent = clips.filter((c) => !c.pinned).map(clipRow);
+        return [
+          { key: "pinned", title: "Pinned", rows: pinned },
+          { key: "recent", title: "Recent", rows: recent },
+        ].filter((g) => g.rows.length > 0);
+      }
+      case "snippets":
+        return snippets.length > 0 ? [{ key: "snippets", title: "Snippets", rows: snippets.map(snippetRow) }] : [];
+      case "windows":
+        return windows.length > 0 ? [{ key: "windows", title: "Windows", rows: windows.map(windowRow) }] : [];
+      case "ai_chat":
+        return [];
+    }
+  })();
+  const rows: Row[] = shown.flatMap((g) => g.rows);
+  const current: Row | undefined = rows[Math.min(sel, rows.length - 1)];
+
+  // ------------------------------------------------------------- keys
+
   // Ctrl+K opens (or closes) the selected result's Actions menu, and Esc
-  // closes the menu if it is open, else the bar, wherever focus is (the
-  // menu's own Esc stops there). Listened to once; it reads what is shown
-  // now through refs, so a key pressed right after new results arrive is
-  // never lost.
-  const shownRef = useRef<{ current: Row | undefined; menuOpen: boolean }>({ current: undefined, menuOpen: false });
-  shownRef.current = { current, menuOpen };
+  // closes the menu if it is open, else the editor, else the bar, wherever
+  // focus is (the menu's own Esc stops there). Listened to once; it reads
+  // what is shown now through refs, so a key pressed right after new
+  // results arrive is never lost.
+  const shownRef = useRef<{ current: Row | undefined; menuOpen: boolean; editing: boolean }>({
+    current: undefined,
+    menuOpen: false,
+    editing: false,
+  });
+  shownRef.current = { current, menuOpen, editing: editor !== null };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -151,12 +467,15 @@ function CommandBar() {
         if (shownRef.current.menuOpen) {
           setMenuOpen(false);
           focusField();
+        } else if (shownRef.current.editing) {
+          setEditor(null);
+          focusField();
         } else {
           close();
         }
         return;
       }
-      if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "k") {
+      if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "k" && !shownRef.current.editing) {
         e.preventDefault();
         if (shownRef.current.menuOpen) {
           setMenuOpen(false);
@@ -170,41 +489,85 @@ function CommandBar() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  // The host lets Esc through to the page only while the menu is open.
+  // The host lets Esc through to the page only while a menu (or the
+  // snippet editor) is open.
+  const pageHasEsc = menuOpen || editor !== null;
   const toldMenu = useRef(false);
   useEffect(() => {
-    if (toldMenu.current === menuOpen) return;
-    toldMenu.current = menuOpen;
-    call({ call: "surface_menu", args: { open: menuOpen } }).catch(() => undefined);
-  }, [menuOpen]);
+    if (toldMenu.current === pageHasEsc) return;
+    toldMenu.current = pageHasEsc;
+    call({ call: "surface_menu", args: { open: pageHasEsc } }).catch(() => undefined);
+  }, [pageHasEsc]);
+
+  useLayoutEffect(() => {
+    if (editor !== null) shortRef.current?.focus();
+  }, [editor === null]);
+
+  useLayoutEffect(() => {
+    const t = threadRef.current;
+    if (t) t.scrollTop = t.scrollHeight;
+  }, [turns, mode]);
+
+  const switchMode = (m: SearchMode) => {
+    window.clearTimeout(timer.current);
+    setMode(m);
+    modeRef.current = m;
+    setText("");
+    setSel(0);
+    setMenuOpen(false);
+    setEditor(null);
+    setNotice("");
+    list(m, "");
+    focusField();
+  };
 
   const query = (value: string) => {
     setText(value);
     setNotice("");
+    if (mode === "ai_chat") return;
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => {
-      call({ call: "search_query", args: { text: value, mode: "all" } }).catch(() => undefined);
-    }, QUERY_MS);
+    const m = mode;
+    timer.current = window.setTimeout(() => list(m, value), QUERY_MS);
+    if (m !== "all") setSel(0);
   };
 
-  const open = (row: Row | undefined) => {
-    if (!row) return;
+  const ask = () => {
+    const q = text.trim();
+    if (q === "") return;
+    if (turns.some((t) => t.who === "pikko" && t.pending)) {
+      setNotice(STILL_ANSWERING);
+      return;
+    }
+    setText("");
     setNotice("");
-    call({ call: "search_open", args: { token: row.item.token } }).catch((e: unknown) => setNotice(message(e)));
+    const you = ++turnKey.current;
+    const reply = ++turnKey.current;
+    setTurns((ts) => [
+      ...ts,
+      { key: you, who: "you", text: q },
+      { key: reply, who: "pikko", pending: true, place: null, text: "" },
+    ]);
+    const settle = (t: Turn) => setTurns((ts) => ts.map((x) => (x.key === reply ? t : x)));
+    call({ call: "agent_ask", args: { text: q } })
+      .then((ok) => settle(replyTurn(reply, ok as AgentCard)))
+      .catch((e: unknown) => settle({ key: reply, who: "pikko", pending: false, place: null, text: message(e) }));
   };
 
-  const act = (row: Row, action: ResultAction) => {
-    setMenuOpen(false);
-    setNotice("");
-    focusField();
-    call({ call: "search_action", args: { token: row.item.token, action } })
-      .then(() => {
-        if (action.kind === "pin_to_dock") setNotice(PINNED);
-      })
+  const undo = (changeId: string, from: number) => {
+    setTurns((ts) => ts.map((t) => (t.key === from && t.who === "pikko" ? { ...t, changeId: null } : t)));
+    call({ call: "agent_undo", args: { change_id: changeId } })
+      .then((ok) => setTurns((ts) => [...ts, replyTurn(++turnKey.current, ok as AgentCard)]))
       .catch((e: unknown) => setNotice(message(e)));
+    focusField();
   };
 
   const onFieldKey = (e: KeyboardEvent) => {
+    if (mode === "ai_chat") {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      ask();
+      return;
+    }
     const n = rows.length;
     switch (e.key) {
       case "ArrowDown":
@@ -214,7 +577,7 @@ function CommandBar() {
         if (n > 0) setSel((s) => (Math.min(s, n - 1) - 1 + n) % n);
         break;
       case "Enter":
-        open(current);
+        current?.open();
         break;
       default:
         return;
@@ -222,21 +585,24 @@ function CommandBar() {
     e.preventDefault();
   };
 
-  const menuItems = (row: Row): MenuItem[] => {
-    const items: MenuItem[] = [{ label: OPEN_LABELS[row.kind], onSelect: () => act(row, { kind: "open" }) }];
-    for (const app of row.item.open_with) {
-      items.push({
-        label: `Open with ${app.name}`,
-        onSelect: () => act(row, { kind: "open_with", desktop_id: app.desktop_id }),
-      });
-    }
-    if (row.item.copyable) items.push({ label: "Copy path", onSelect: () => act(row, { kind: "copy_path" }) });
-    if (row.item.pinnable) items.push({ label: "Pin to dock", onSelect: () => act(row, { kind: "pin_to_dock" }) });
-    return items;
+  const saveSnippet = (e: Editor) => {
+    setNotice("");
+    call({ call: "snippet_save", args: { id: e.id, short: e.short, text: e.text } })
+      .then(() => {
+        setEditor(null);
+        setNotice("Snippet saved.");
+        focusField();
+        relist();
+      })
+      .catch((err: unknown) => setNotice(message(err)));
   };
+
+  // ------------------------------------------------------------- view
 
   const optionId = (i: number) => `result-${i}`;
   let index = -1;
+  const chat = mode === "ai_chat";
+  const field = FIELD[mode];
 
   return (
     <>
@@ -257,15 +623,15 @@ function CommandBar() {
             id="q"
             ref={fieldRef}
             type="text"
-            role="combobox"
-            aria-label="Search"
-            aria-autocomplete="list"
-            aria-expanded={rows.length > 0 ? "true" : "false"}
-            aria-controls="results"
+            role={chat ? undefined : "combobox"}
+            aria-label={field.label}
+            aria-autocomplete={chat ? undefined : "list"}
+            aria-expanded={chat ? undefined : rows.length > 0 ? "true" : "false"}
+            aria-controls={chat ? "thread" : "results"}
             aria-activedescendant={current ? optionId(rows.indexOf(current)) : undefined}
             autocomplete="off"
             spellcheck={false}
-            placeholder={PLACEHOLDER}
+            placeholder={field.placeholder}
             value={text}
             onInput={(e) => query(e.currentTarget.value)}
             onKeyDown={onFieldKey}
@@ -277,85 +643,195 @@ function CommandBar() {
               key={m.mode}
               type="button"
               class="mode"
-              aria-pressed={m.mode === "all" ? "true" : "false"}
-              disabled={m.mode !== "all"}
-              title={m.mode === "all" ? undefined : "Coming in a later update"}
-              tabIndex={-1}
+              aria-pressed={m.mode === mode ? "true" : "false"}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => switchMode(m.mode)}
             >
               {m.label}
             </button>
           ))}
+          {mode === "clipboard" && (
+            <p class="note">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+                <rect x="5" y="11" width="14" height="10" rx="2" />
+                <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+              </svg>
+              <span>{PASSWORD_NOTE}</span>
+            </p>
+          )}
         </div>
         <div class="body">
-          <div class="list" id="results" role="listbox" aria-label="Results">
-            {groups.map((g) => (
-              <div key={g.kind} class="group" role="group" aria-labelledby={`group-${g.kind}`}>
-                <div class="group-title" id={`group-${g.kind}`} role="presentation">
-                  {GROUP_TITLES[g.kind]}
+          {chat ? (
+            <div class="thread" id="thread" ref={threadRef} role="log" aria-label="Conversation">
+              {turns.length === 0 && (
+                <p class="thread-empty">Ask Pikko to change something on this computer. Only what you type here is sent.</p>
+              )}
+              {turns.map((t) =>
+                t.who === "you" ? (
+                  <p key={t.key} class="turn you" dir="auto">
+                    {t.text}
+                  </p>
+                ) : (
+                  <div key={t.key} class="turn pikko">
+                    {t.pending && t.place === null ? (
+                      <span class="where thinking">Thinking…</span>
+                    ) : (
+                      t.place !== null && <span class={`where ${t.place}`}>{WHERE_TAG[t.place]}</span>
+                    )}
+                    {t.text !== "" && (
+                      <p class="said" dir="auto">
+                        {t.text}
+                      </p>
+                    )}
+                    {t.note && <p class="said-note">{t.note}</p>}
+                    {t.changeId && (
+                      <button type="button" class="undo" onClick={() => undo(t.changeId!, t.key)}>
+                        Undo
+                      </button>
+                    )}
+                  </div>
+                ),
+              )}
+            </div>
+          ) : (
+            <div class="list" id="results" role="listbox" aria-label="Results">
+              {shown.map((g) => (
+                <div key={g.key} class="group" role="group" aria-labelledby={`group-${g.key}`}>
+                  <div class="group-title" id={`group-${g.key}`} role="presentation">
+                    {g.title}
+                  </div>
+                  {g.rows.map((row) => {
+                    index += 1;
+                    const i = index;
+                    const on = current?.key === row.key;
+                    return (
+                      <div
+                        key={row.key}
+                        id={optionId(i)}
+                        class="option"
+                        role="option"
+                        aria-selected={on ? "true" : "false"}
+                        onPointerDown={(e) => e.preventDefault()}
+                        onPointerMove={() => {
+                          if (!on) setSel(i);
+                        }}
+                        onClick={() => {
+                          setSel(i);
+                          row.open();
+                        }}
+                      >
+                        <Tile row={row} />
+                        <span class="title" dir="auto">
+                          {row.title}
+                        </span>
+                        <span class="detail" dir="auto">
+                          {row.detail}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
-                {g.items.map((item) => {
-                  index += 1;
-                  const i = index;
-                  const row = { item, kind: g.kind };
-                  const on = current?.item.token === item.token;
-                  return (
-                    <div
-                      key={item.token}
-                      id={optionId(i)}
-                      class="option"
-                      role="option"
-                      aria-selected={on ? "true" : "false"}
-                      onPointerDown={(e) => e.preventDefault()}
-                      onPointerMove={() => {
-                        if (!on) setSel(i);
-                      }}
-                      onClick={() => {
-                        setSel(i);
-                        open(row);
-                      }}
-                    >
-                      <Tile row={row} />
-                      <span class="title" dir="auto">
-                        {item.title}
-                      </span>
-                      <span class="detail" dir="auto">
-                        {item.detail}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-          {rows.length === 0 && (
-            <p class="empty">{text.trim() === "" ? "Type to search apps, files, settings and commands." : "No results."}</p>
+              ))}
+            </div>
           )}
-          {current && (
-            <aside class="pane" aria-label="Details">
-              <Tile row={current} big />
-              <h2 class="pane-title" dir="auto">
-                {current.item.title}
-              </h2>
-              <p class="pane-detail" dir="auto">
-                {current.item.detail}
-              </p>
-              <p class="pane-kind">{KIND_LABELS[current.kind]}</p>
-            </aside>
+          {!chat && rows.length === 0 && (
+            <p class="empty">{text.trim() === "" ? EMPTY[mode] : "No results."}</p>
+          )}
+          {editor !== null ? (
+            <form
+              class="pane editor"
+              aria-label="Snippet"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveSnippet(editor);
+              }}
+            >
+              <label class="field-label" for="snippet-short">
+                Short name
+              </label>
+              <input
+                id="snippet-short"
+                ref={shortRef}
+                type="text"
+                autocomplete="off"
+                spellcheck={false}
+                maxLength={40}
+                value={editor.short}
+                onInput={(e) => setEditor({ ...editor, short: e.currentTarget.value })}
+              />
+              <label class="field-label" for="snippet-text">
+                Text
+              </label>
+              <textarea
+                id="snippet-text"
+                spellcheck={false}
+                value={editor.text}
+                onInput={(e) => setEditor({ ...editor, text: e.currentTarget.value })}
+              />
+              <div class="editor-buttons">
+                <button type="submit" class="primary">
+                  Save
+                </button>
+                <button
+                  type="button"
+                  class="secondary"
+                  onClick={() => {
+                    setEditor(null);
+                    focusField();
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : (
+            !chat &&
+            current && (
+              <aside class="pane" aria-label="Details">
+                <Tile row={current} big />
+                <h2 class="pane-title" dir="auto">
+                  {current.title}
+                </h2>
+                <p class="pane-detail" dir="auto">
+                  {current.detail}
+                </p>
+                {current.body !== undefined && current.body !== "" && (
+                  <p class="pane-body" dir="auto">
+                    {current.body}
+                  </p>
+                )}
+                <p class="pane-kind">{current.kind}</p>
+              </aside>
+            )
           )}
         </div>
         <div class="foot">
           <p class="notice" role="status">
             {notice}
           </p>
-          {current && (
+          {chat && (
+            <span class="hint">
+              <kbd>Enter</kbd> Ask
+            </span>
+          )}
+          {mode === "snippets" && (
+            <button
+              type="button"
+              class="actions"
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => openEditor({ id: null, short: "", text: "" })}
+            >
+              New snippet
+            </button>
+          )}
+          {!chat && current && (
             <>
               <span class="hint">
-                <kbd>Enter</kbd> {OPEN_LABELS[current.kind]}
+                <kbd>Enter</kbd> {current.openLabel}
               </span>
               <button
                 type="button"
                 class="actions"
-                ref={actionsRef}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen ? "true" : "false"}
                 aria-controls={menuOpen ? "actions-menu" : undefined}
@@ -371,7 +847,7 @@ function CommandBar() {
           <Menu
             id="actions-menu"
             label="Actions"
-            items={menuItems(current)}
+            items={current.menu()}
             start="first"
             onClose={() => {
               setMenuOpen(false);

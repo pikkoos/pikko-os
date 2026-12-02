@@ -15,11 +15,12 @@ use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use pikko_bridge::{
     AgentCard, Call, Event, IndicatorKind, OpenWithApp, OsdKind, PowerAction, ResultAction,
-    SearchMode, ShellTarget, Surface, WindowAction,
+    SearchMode, ShellTarget, SnippetView, Surface, WindowAction, WindowView,
 };
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
-use pikko_shell_core::cmdbar::{ESC_GRACE, Escape, OneSearch, Turn, on_escape};
+use pikko_shell_core::clip as clipboard;
+use pikko_shell_core::cmdbar::{ESC_GRACE, EscKeys, Escape, OneSearch, Turn, window_views};
 use pikko_shell_core::control::{ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, tier_summary};
 use pikko_shell_core::dock::{DOCK_HEIGHT, DockAgent};
 use pikko_shell_core::launcher::{self, Act, Candidate, Command, ResultTokens, Sources, Target};
@@ -27,6 +28,7 @@ use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, plain_text};
 use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::osd::{OSD_SHOWN, osd_event, stepped, volume_kind};
 use pikko_shell_core::recent::{self, SearchBudget};
+use pikko_shell_core::snippets::{self, SnippetError};
 use pikko_shell_core::test_state::SurfaceInfo;
 use pikko_shell_core::toplevel::Toplevels;
 use pikko_shell_core::wifi::{WifiTokens, networks};
@@ -132,6 +134,18 @@ pub struct Host {
     /// closes the bar if the page doesn't close the menu on Esc.
     cmdbar_menu: Cell<bool>,
     esc_timer: RefCell<Option<glib::SourceId>>,
+    /// The Esc presses on the command bar since it opened (a second one
+    /// within a second always closes it).
+    esc_keys: RefCell<EscKeys>,
+    /// The command bar's mode and what was typed in it: a list that
+    /// changes while that mode shows (clipboard, windows) is sent again.
+    cmdbar_query: RefCell<(SearchMode, String)>,
+    /// The clipboard history as the Wayland worker last sent it (`None`:
+    /// no data control, so no history). Its contents never leave the
+    /// shell, except back to the clipboard.
+    clip_items: RefCell<Option<Vec<clipboard::Item>>>,
+    /// The user's snippets, read when first needed.
+    snippets: RefCell<Option<snippets::Store>>,
 }
 
 /// Key presses that add up while one is being applied.
@@ -213,6 +227,10 @@ impl Host {
             file_turns: RefCell::new(std::collections::HashMap::new()),
             cmdbar_menu: Cell::new(false),
             esc_timer: RefCell::new(None),
+            esc_keys: RefCell::new(EscKeys::default()),
+            cmdbar_query: RefCell::new((SearchMode::All, String::new())),
+            clip_items: RefCell::new(None),
+            snippets: RefCell::new(None),
         }))
     }
 
@@ -1622,13 +1640,20 @@ impl Host {
     }
 
     /// Esc on the command bar (seen by the host first): true to let the
-    /// page have it (its Actions menu is open: it closes the menu), with
-    /// the bar closed anyway [`ESC_GRACE`] later unless the page says the
-    /// menu closed; false to close the bar now.
+    /// page have it (its Actions menu or snippet editor is open: it closes
+    /// that), with the bar closed anyway [`ESC_GRACE`] later unless the
+    /// page says it closed (a held Esc's repeats don't put that off); false
+    /// to close the bar now, as for a second Esc within a second.
     fn cmdbar_escape(self: &Rc<Self>, w: &gtk4::Window) -> bool {
-        match on_escape(self.cmdbar_menu.get()) {
+        let press = self
+            .esc_keys
+            .borrow_mut()
+            .press(std::time::Instant::now(), self.cmdbar_menu.get());
+        match press {
             Escape::CloseNow => false,
-            Escape::PageFirst => {
+            // A held Esc repeats: the first press's timer keeps running.
+            Escape::PageFirst { start_timer: false } => true,
+            Escape::PageFirst { start_timer: true } => {
                 if let Some(t) = self.esc_timer.take() {
                     t.remove();
                 }
@@ -1638,6 +1663,7 @@ impl Host {
                     let Some(host) = host.upgrade() else { return };
                     // This timer is done; forget it rather than remove it.
                     let _done = host.esc_timer.take();
+                    host.esc_keys.borrow_mut().timer_done();
                     if host.cmdbar_menu.get()
                         && let Some(w) = w.upgrade()
                     {
@@ -1650,11 +1676,13 @@ impl Host {
         }
     }
 
-    /// The command bar's page says its Actions menu opened or closed.
+    /// The command bar's page says its Actions menu (or snippet editor)
+    /// opened or closed.
     fn set_cmdbar_menu(&self, open: bool) {
         self.cmdbar_menu.set(open);
         if !open && let Some(t) = self.esc_timer.take() {
             t.remove();
+            self.esc_keys.borrow_mut().timer_done();
         }
     }
 
@@ -1664,6 +1692,8 @@ impl Host {
     /// ever cleared.
     fn cmdbar_closed(&self) {
         self.set_cmdbar_menu(false);
+        self.esc_keys.borrow_mut().reset();
+        *self.cmdbar_query.borrow_mut() = (SearchMode::All, String::new());
         let groups = self
             .results
             .borrow_mut()
@@ -1675,6 +1705,139 @@ impl Host {
                 groups,
             },
         );
+    }
+
+    /// The command bar shows `mode`: a list in it changed (the clipboard,
+    /// the windows), so it is sent again, matching what is typed.
+    fn cmdbar_list_changed(&self, mode: SearchMode) {
+        let visible = self
+            .panel_entry(Surface::CommandBar)
+            .is_some_and(|(w, _)| w.is_visible());
+        let (shown, text) = self.cmdbar_query.borrow().clone();
+        if !visible || shown != mode {
+            return;
+        }
+        let ev = match mode {
+            SearchMode::Clipboard => match self.clip_views(&text) {
+                Ok(items) => Event::Clip { items },
+                Err(_) => return,
+            },
+            SearchMode::Windows => Event::Windows {
+                windows: self.window_list(&text),
+            },
+            _ => return,
+        };
+        self.emit_to(Surface::CommandBar, &ev);
+    }
+
+    /// Remembers what the command bar shows (`surface` is the bar).
+    fn cmdbar_shows(&self, surface: Surface, mode: SearchMode, text: &str) {
+        if surface == Surface::CommandBar {
+            *self.cmdbar_query.borrow_mut() = (mode, text.to_owned());
+        }
+    }
+
+    /// The clipboard items matching `text`, as the command bar shows them.
+    fn clip_views(&self, text: &str) -> Result<Vec<pikko_bridge::ClipView>, String> {
+        let items = self.clip_items.borrow();
+        let items = items.as_ref().ok_or(NO_CLIPBOARD)?;
+        Ok(clipboard::matching(items, text)
+            .into_iter()
+            .map(clipboard::view)
+            .collect())
+    }
+
+    /// Clipboard mode's list (also the reply to `clip_list`).
+    fn clip_list(&self, surface: Surface, text: &str) -> Result<Value, String> {
+        self.cmdbar_shows(surface, SearchMode::Clipboard, text);
+        let items = self.clip_views(text)?;
+        Ok(json!({ "items": items }))
+    }
+
+    /// Item `id` of the clipboard history, if it is still there.
+    fn clip_known(&self, id: u32) -> Result<(), String> {
+        let items = self.clip_items.borrow();
+        let items = items.as_ref().ok_or(NO_CLIPBOARD)?;
+        if items.iter().any(|i| i.id == id) {
+            Ok(())
+        } else {
+            Err(clipboard::ClipError::Gone.words().to_owned())
+        }
+    }
+
+    /// Runs `f` on the user's snippets (read from
+    /// `$XDG_CONFIG_HOME/pikko/snippets.json` the first time).
+    fn with_snippets<T>(&self, f: impl FnOnce(&mut snippets::Store) -> T) -> T {
+        let mut store = self.snippets.borrow_mut();
+        let store = store.get_or_insert_with(|| {
+            snippets::Store::load(glib::user_config_dir().join(snippets::SNIPPETS_FILE))
+        });
+        f(store)
+    }
+
+    /// Snippets mode's list (also the reply to `snippet_list`).
+    fn snippet_list(&self, surface: Surface, text: &str) -> Value {
+        self.cmdbar_shows(surface, SearchMode::Snippets, text);
+        let items: Vec<SnippetView> = self.with_snippets(|s| {
+            s.search(text)
+                .into_iter()
+                .map(|s| SnippetView {
+                    id: s.id,
+                    short: s.short.clone(),
+                    text: s.text.clone(),
+                })
+                .collect()
+        });
+        json!({ "items": items })
+    }
+
+    /// "Paste": the snippet goes to the clipboard (through data control
+    /// when the worker has it, else GTK's clipboard).
+    fn snippet_copy(&self, id: u32) -> Result<Value, String> {
+        let text = self
+            .with_snippets(|s| s.get(id).map(|s| s.text.clone()))
+            .ok_or(SnippetError::Gone.words())?;
+        if self.clip_items.borrow().is_some() {
+            self.window_command(WlCommand::CopyText(text));
+        } else {
+            copy_text(&text);
+        }
+        Ok(json!(true))
+    }
+
+    /// The app windows matching `text`, as Windows mode shows them.
+    fn window_list(&self, text: &str) -> Vec<WindowView> {
+        let windows = self.windows.borrow();
+        let mut dock = self.dock.borrow_mut();
+        window_views(windows.all(), dock.installed(), text)
+    }
+
+    /// The command bar's AI chat: one ask, its answer as the reply (the
+    /// page threads them). Where it runs, as agentd names it, goes to the
+    /// bar as `agent_card` Working events. Only the text typed in AI chat
+    /// is sent. An answer that asks first goes on the dock too, where
+    /// approvals are answered.
+    async fn cmdbar_ask(self: Rc<Self>, text: String) -> Result<Value, String> {
+        let weak = Rc::downgrade(&self);
+        let job = self.assistant.borrow().as_ref().map(|a| {
+            a.ask(text, move |place| {
+                if let Some(host) = weak.upgrade() {
+                    host.emit_to(
+                        Surface::CommandBar,
+                        &Event::AgentCard(AgentCard::Working { place }),
+                    );
+                }
+            })
+        });
+        let r = match job {
+            Some(job) => job.await,
+            None => Err(AgentDown),
+        };
+        let card = self.dock_agent.borrow_mut().settle(r);
+        if matches!(card, AgentCard::NeedsApproval { .. }) {
+            self.show_card(card.clone());
+        }
+        serde_json::to_value(card).map_err(|e| e.to_string())
     }
 
     /// The web views open now (the test hooks look into them).
@@ -1719,7 +1882,8 @@ impl Host {
                 return;
             }
         };
-        let (handle, events) = Worker::spawn(&display);
+        let pins = glib::user_data_dir().join(clipboard::PINS_FILE);
+        let (handle, events) = Worker::spawn(&display, Some(pins));
         *self.wl.borrow_mut() = Some(handle);
         // Night light that was on stays on.
         if self.control.borrow().night_light {
@@ -1737,8 +1901,13 @@ impl Host {
                     WlEvent::Toplevel(ev) => {
                         host.windows.borrow_mut().apply(ev);
                         host.front_changed();
+                        host.cmdbar_list_changed(SearchMode::Windows);
                     }
                     WlEvent::Gamma(infos) => *host.gamma.borrow_mut() = infos,
+                    WlEvent::Clip(items) => {
+                        *host.clip_items.borrow_mut() = Some(items);
+                        host.cmdbar_list_changed(SearchMode::Clipboard);
+                    }
                     WlEvent::Disconnected => break,
                 }
             }
@@ -1756,6 +1925,7 @@ impl Host {
         eprintln!("pikko-shell: Wayland worker disconnected; windows are no longer tracked");
         self.windows.borrow_mut().clear();
         *self.wl.borrow_mut() = None;
+        *self.clip_items.borrow_mut() = None;
         self.front_changed();
     }
 
@@ -1896,6 +2066,12 @@ const NOT_SWITCHED_AI: &str = "Pikko couldn't change where the AI may run. Try a
 const NO_TIERS: &str = "Pikko couldn't read what the AI does without asking.";
 /// An action on a notification that closed, or that it doesn't have.
 const NOTIFICATION_GONE: &str = "That notification is gone.";
+/// `surface_menu` from a surface whose menus the host doesn't follow.
+const NO_MENU: &str = "Only the command bar tells the shell about its menus.";
+/// The compositor gives the shell no data control (or the worker ended).
+const NO_CLIPBOARD: &str = "Pikko can't see the clipboard right now.";
+/// A search in AI chat mode (the page asks with agent_ask instead).
+const ASK_WITH_ENTER: &str = "In AI chat, press Enter to ask.";
 
 async fn handle(
     host: Option<Rc<Host>>,
@@ -1939,8 +2115,10 @@ async fn handle(
             w.close();
             Ok(json!(true))
         }
+        // Only the command bar has a menu the host follows.
+        Call::SurfaceMenu { .. } if surface != Surface::CommandBar => Err(NO_MENU.to_owned()),
         Call::SurfaceMenu { open } => {
-            if let (Some(host), Surface::CommandBar) = (&host, surface) {
+            if let Some(host) = &host {
                 host.set_cmdbar_menu(open);
             }
             Ok(json!(true))
@@ -1952,6 +2130,11 @@ async fn handle(
                 host.dock_engaged.set(false);
             }
             Ok(json!(true))
+        }
+        // The command bar's AI chat: the answer is the reply.
+        Call::AgentAsk { text } if surface == Surface::CommandBar => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.cmdbar_ask(text).await
         }
         Call::AgentAsk { text } => {
             let host = host.ok_or(NOT_OPEN)?;
@@ -2013,7 +2196,17 @@ async fn handle(
             }),
         Call::WindowsAct { id, action } => {
             let host = host.ok_or(NOT_OPEN)?;
-            host.window_act(id, action).map(|()| json!(true))
+            host.window_act(id, action)?;
+            // Switching from the command bar: the bar gets out of the way.
+            if surface == Surface::CommandBar && action == WindowAction::Activate {
+                host.close_command_bar();
+            }
+            Ok(json!(true))
+        }
+        Call::WindowsList => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.cmdbar_shows(surface, SearchMode::Windows, "");
+            Ok(json!({ "windows": host.window_list("") }))
         }
         Call::ShellOpen { target } => shell_open(host.as_ref(), target, window.as_ref()),
         Call::PowerRequest { action } => match action {
@@ -2100,14 +2293,24 @@ async fn handle(
             host.notifications.clear_all();
             Ok(json!(true))
         }
-        // The command bar: what is typed stays in the shell. Clipboard,
-        // Snippets, Windows and AI chat come with Task 22.
+        // The command bar: what is typed stays in the shell (AI chat sends
+        // its asks with agent_ask, never as a search).
         Call::SearchQuery { text, mode } => {
             let host = host.ok_or(NOT_OPEN)?;
-            if mode != SearchMode::All {
-                return Err(NOT_YET.to_owned());
+            let text = clip(text.trim(), launcher::MAX_QUERY).to_owned();
+            match mode {
+                SearchMode::All => {
+                    host.cmdbar_shows(surface, mode, &text);
+                    host.search(surface, text).await
+                }
+                SearchMode::Clipboard => host.clip_list(surface, &text),
+                SearchMode::Snippets => Ok(host.snippet_list(surface, &text)),
+                SearchMode::Windows => {
+                    host.cmdbar_shows(surface, mode, &text);
+                    Ok(json!({ "windows": host.window_list(&text) }))
+                }
+                SearchMode::AiChat => Err(ASK_WITH_ENTER.to_owned()),
             }
-            host.search(surface, text).await
         }
         Call::SearchOpen { token } => {
             let host = host.ok_or(NOT_OPEN)?;
@@ -2116,6 +2319,44 @@ async fn handle(
         Call::SearchAction { token, action } => {
             let host = host.ok_or(NOT_OPEN)?;
             host.search_action(surface, &token, &action).await
+        }
+        // Clipboard mode: by the ids of the latest list; the contents
+        // never come from (or go back to) the page but as plain text shown.
+        Call::ClipList => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.clip_list(surface, "")
+        }
+        Call::ClipPin { id, on } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.clip_known(id)?;
+            host.window_command(WlCommand::ClipPin(id, on));
+            Ok(json!(true))
+        }
+        Call::ClipCopy { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.clip_known(id)?;
+            host.window_command(WlCommand::ClipCopy(id));
+            Ok(json!(true))
+        }
+        Call::SnippetList => {
+            let host = host.ok_or(NOT_OPEN)?;
+            Ok(host.snippet_list(surface, ""))
+        }
+        Call::SnippetSave { id, short, text } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.with_snippets(|s| s.save(id, &short, &text))
+                .map(|id| json!(id))
+                .map_err(|e| e.words().to_owned())
+        }
+        Call::SnippetDelete { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.with_snippets(|s| s.delete(id))
+                .map(|()| json!(true))
+                .map_err(|e| e.words().to_owned())
+        }
+        Call::SnippetCopy { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.snippet_copy(id)
         }
     }
 }

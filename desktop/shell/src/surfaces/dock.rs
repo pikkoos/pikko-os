@@ -78,6 +78,14 @@ impl DockState {
             .unwrap_or_else(|| DEFAULT_PINNED.iter().map(|s| (*s).to_owned()).collect())
     }
 
+    /// Every installed app (read when first needed), for naming windows.
+    pub fn installed(&mut self) -> &[AppEntry] {
+        &self
+            .apps
+            .get_or_insert_with(|| (apps::installed(), apps::launchable()))
+            .0
+    }
+
     /// Installed apps changed: read them again when next needed.
     pub fn forget_apps(&mut self) {
         self.apps = None;

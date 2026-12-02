@@ -8,7 +8,8 @@
 #   toplevel appears and has the keyboard, and the bar closes (hidden, its
 #   view kept).
 # - Super+Space and Esc close it; Super+Space opens it again.
-# - Only the command bar searches. Results are opened only by the tokens
+# - Only the command bar searches, and only its menus are followed
+#   (surface_menu from the dock is refused). Results are opened only by the tokens
 #   the host issued with its latest results; Open with names only an app
 #   the host listed for that result. Lock goes to logind for this session;
 #   the calculator answers.
@@ -154,6 +155,12 @@ expect_bar "[(False, True)]" 10 "Esc closes it"
 # ------------------------------------------------------ the host's tokens
 rig_assert_eq "$(err_of "$(call dock '{"call":"search_query","args":{"text":"Test","mode":"all"}}')")" \
   "not allowed: search" "only the command bar searches"
+# Only the command bar's menus are followed (Esc reaches the page while one
+# is open); another surface saying it has one is refused.
+rig_assert_eq "$(err_of "$(call dock '{"call":"surface_menu","args":{"open":true}}')")" \
+  "Only the command bar tells the shell about its menus." "surface_menu from the dock"
+rig_assert_eq "$(err_of "$(call command_bar '{"call":"surface_menu","args":{"open":false}}')")" None \
+  "surface_menu from the command bar"
 rig_assert_eq "$(err_of "$(call command_bar '{"call":"search_open","args":{"token":"nope"}}')")" \
   "Those results are out of date. Search again." "an unknown token opens nothing"
 first="$(call command_bar '{"call":"search_query","args":{"text":"Test","mode":"all"}}')"
