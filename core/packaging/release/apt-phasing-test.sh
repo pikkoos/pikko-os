@@ -65,7 +65,7 @@ refresh() {
 }
 upgrade() { apt "$1" -s upgrade 2>&1; }
 installs() { upgrade "$1" | grep -q '^Inst phasetest '; }
-kept_back() { upgrade "$1" | grep -A3 'kept back' | grep -q 'phasetest'; }
+kept_back() { upgrade "$1" | grep -A3 -e 'kept back' -e 'deferred due to phasing' | grep -q 'phasetest'; }
 
 refresh
 # At 50%, some machine ids are held back and some are not; hold back must be the
