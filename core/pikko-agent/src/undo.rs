@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::platform::Platform;
-use crate::tool::ActionPlan;
+use crate::tool::{ActionPlan, Outcome};
 
 #[derive(Debug, thiserror::Error)]
 pub enum UndoError {
@@ -52,6 +52,9 @@ pub enum SnapshotKind {
     /// Pairs of (original path, staged path).
     Files { staged: Vec<(PathBuf, PathBuf)> },
     Setting { key: String, previous: String },
+    /// New files a change made. Undo moves them to the safe folder (never
+    /// deletes them). Empty until the change has run.
+    Created { created: Vec<PathBuf> },
 }
 
 /// Runs an external program with a fixed argv. Never goes through a shell.
@@ -195,6 +198,11 @@ pub trait UndoStore: Send + Sync {
     fn can_undo(&self, action: &str) -> bool;
     async fn before(&self, plan: &ActionPlan) -> Result<Snapshot, UndoError>;
     async fn restore(&self, snap: &Snapshot) -> Result<(), UndoError>;
+    /// A restore point for what a change made, taken once it has run, for
+    /// changes that only create new files (the files can't be named before).
+    async fn after(&self, _plan: &ActionPlan, _outcome: &Outcome) -> Option<Snapshot> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------- btrfs
@@ -300,6 +308,7 @@ impl FallbackUndo {
 impl UndoStore for FallbackUndo {
     fn can_undo(&self, action: &str) -> bool {
         action == "storage.delete"
+            || action.starts_with("docs.")
             || action.starts_with("display.")
             || action.starts_with("audio.")
     }
@@ -340,6 +349,8 @@ impl UndoStore for FallbackUndo {
                 let previous = if muted { format!("{percent} muted") } else { percent.to_string() };
                 SnapshotKind::Setting { key: plan.action.clone(), previous }
             }
+            // The files don't exist yet; `after` names them.
+            a if a.starts_with("docs.") => SnapshotKind::Created { created: Vec::new() },
             _ => {
                 return Err(UndoError::Unavailable(
                     "This can't be undone on this computer".into(),
@@ -347,6 +358,24 @@ impl UndoStore for FallbackUndo {
             }
         };
         Ok(Snapshot { id, label, created: SystemTime::now(), kind })
+    }
+
+    async fn after(&self, plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot> {
+        if !matches!(plan.action.as_str(), "docs.create" | "docs.export") {
+            return None;
+        }
+        let Outcome::Done { result: Some(result), .. } = outcome else { return None };
+        let path = PathBuf::from(result.get("path")?.as_str()?);
+        let plain = path.is_absolute() && !path.components().any(|c| matches!(c, Component::ParentDir));
+        if !plain || !fs::symlink_metadata(&path).ok()?.is_file() {
+            return None;
+        }
+        Some(Snapshot {
+            id: Uuid::new_v4().simple().to_string(),
+            label: format!("Before: {}", plan.summary),
+            created: SystemTime::now(),
+            kind: SnapshotKind::Created { created: vec![path] },
+        })
     }
 
     async fn restore(&self, snap: &Snapshot) -> Result<(), UndoError> {
@@ -381,10 +410,46 @@ impl UndoStore for FallbackUndo {
                 }
                 Ok(())
             }
+            SnapshotKind::Created { created } => {
+                let created = created.clone();
+                let dir = self.staging_dir.join(&snap.id);
+                tokio::task::spawn_blocking(move || move_created_aside(&dir, &created))
+                    .await
+                    .map_err(|_| UndoError::Failed("The file work was interrupted".into()))?
+            }
             SnapshotKind::System => Err(UndoError::Unavailable(
                 "That restore point belongs to the system snapshots".into(),
             )),
         }
+    }
+}
+
+/// Undo of new files: moves them into the safe folder, where they stay until
+/// the usual clean-up. Nothing is deleted.
+fn move_created_aside(dir: &Path, created: &[PathBuf]) -> Result<(), UndoError> {
+    let mut gone = Vec::new();
+    for (n, p) in created.iter().enumerate() {
+        match fs::symlink_metadata(p) {
+            Err(_) => gone.push(p.display().to_string()),
+            Ok(m) if m.is_file() => {
+                let name = p.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+                move_path(p, &dir.join(n.to_string()).join(name))?;
+            }
+            Ok(_) => {
+                return Err(UndoError::Unrecoverable(format!(
+                    "{} isn't the file I made any more, so I left it alone.",
+                    p.display()
+                )));
+            }
+        }
+    }
+    if gone.is_empty() {
+        Ok(())
+    } else {
+        Err(UndoError::Unrecoverable(format!(
+            "It's already gone from {}, so there's nothing to put back.",
+            gone.join(", ")
+        )))
     }
 }
 
@@ -755,6 +820,14 @@ impl UndoStore for RoutedUndo {
         match snap.kind {
             SnapshotKind::System => self.system.restore(snap).await,
             _ => self.fallback.restore(snap).await,
+        }
+    }
+
+    async fn after(&self, plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot> {
+        if is_system_action(&plan.action) {
+            self.system.after(plan, outcome).await
+        } else {
+            self.fallback.after(plan, outcome).await
         }
     }
 }

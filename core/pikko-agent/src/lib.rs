@@ -1,6 +1,7 @@
 pub mod computer;
 pub mod events;
 pub mod executor;
+pub mod generate;
 pub mod guard;
 pub mod ipc;
 pub mod lock;

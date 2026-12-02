@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod display;
+pub mod docs;
 pub mod media;
 pub mod storage;
 

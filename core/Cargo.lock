@@ -1591,6 +1591,7 @@ dependencies = [
  "base64 0.22.1",
  "image",
  "libc",
+ "pikko-doc",
  "pikko-ipc",
  "regex",
  "reqwest",

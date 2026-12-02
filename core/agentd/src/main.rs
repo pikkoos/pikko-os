@@ -21,6 +21,7 @@ use pikko_agent::tools::storage::{STAGING_KEEP_DAYS, purge_staging};
 use pikko_agent::platform::Platform;
 use pikko_agent::selfrestart::{self, ExeWatch, InFlight, should_restart};
 use pikko_agent::updates::{self, GithubLatest, ProcessRunner, Updater, Version};
+use pikko_agent::generate::{LateChooser, ModelGenerator};
 use pikko_agent::tools::{default_registry, registry_for};
 use pikko_agent::undo::{load_file_snapshots, CommandRunner, FallbackUndo, SystemRunner, detect_undo_store};
 use pikko_agent::{Executor, Policy};
@@ -109,7 +110,14 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         fake::seed_home(&home)?;
         let runner: Arc<dyn CommandRunner> = Arc::new(fake::FakeSystem);
         let fake_home = home.clone();
-        let mut registry = registry_for(Platform::Linux, runner.clone(), staging.clone(), Some(home));
+        let mut registry = registry_for(Platform::Linux, runner.clone(), staging.clone(), Some(home.clone()));
+        let late = LateChooser::new();
+        pikko_agent::tools::docs::register(
+            &mut registry,
+            Arc::new(ModelGenerator::new(late.clone())),
+            home,
+            runner.clone(),
+        );
         pikko_agent::tools::media::register(&mut registry, Arc::new(fake::FakeMedia));
         let staging_for_history = staging.clone();
         // The pretend system answers in the Linux formats on every machine.
@@ -135,7 +143,9 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         executor.load_history(load_file_snapshots(&staging_for_history));
         // The pretend lock screen: locked while this file exists.
         let lock = Arc::new(FileLock::new(base.join("fake-locked")));
-        return Ok((Service::new(executor, chooser, lock), None));
+        let service = Service::new(executor, chooser, lock);
+        late.set(service.chooser.clone());
+        return Ok((service, None));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -146,8 +156,17 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         eprintln!("{n}");
     }
     let staging = data.join("staging");
-    let registry = default_registry(Arc::new(SystemRunner), staging.clone());
+    let mut registry = default_registry(Arc::new(SystemRunner), staging.clone());
     let home_dir = std::env::var_os("HOME").map(PathBuf::from);
+    let late = LateChooser::new();
+    if let Some(home) = home_dir.clone() {
+        pikko_agent::tools::docs::register(
+            &mut registry,
+            Arc::new(ModelGenerator::new(late.clone())),
+            home,
+            Arc::new(SystemRunner),
+        );
+    }
     let roots: pikko_agent::undo::RootsFn = Arc::new(move || {
         home_dir.as_deref().map(pikko_agent::tools::storage::cleanup_roots).unwrap_or_default()
     });
@@ -169,6 +188,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         device_only_path: Some(device_only_path),
         ..Service::new(executor, chooser, system_lock())
     };
+    late.set(service.chooser.clone());
     Ok((service, Some(staging)))
 }
 

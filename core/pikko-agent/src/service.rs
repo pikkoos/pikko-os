@@ -95,7 +95,15 @@ pub fn save_device_only(path: &std::path::Path, on: bool) -> std::io::Result<()>
 
 fn outcome_response(o: Outcome, change_id: Option<uuid::Uuid>) -> Response {
     match o {
-        Outcome::Done { message, result } => Response::Done { message, place: None, change_id, result },
+        Outcome::Done { message, result } => {
+            // A generated result says where it was made; the reply carries the same tag.
+            let place = result.as_ref().and_then(|r| r.get("where")).and_then(|w| match w.as_str() {
+                Some("cloud") => Some(Where::Cloud),
+                Some("device") => Some(Where::Device),
+                _ => None,
+            });
+            Response::Done { message, place, change_id, result }
+        }
         Outcome::Refused { message } => Response::Refused { message, place: None },
     }
 }
@@ -477,5 +485,24 @@ impl Service {
         // change is everything this reply did.
         let change_id = if changes == 1 && change_ids.len() == 1 { change_ids.pop() } else { None };
         Response::Done { message: format!("{prefix}{}", messages.join("\n")), place: None, change_id, result: None }
+    }
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_generated_result_sets_the_reply_place() {
+        let done = |w: &str| Outcome::Done { message: "m".into(), result: Some(json!({"path": "p", "where": w})) };
+        let place = |o| match outcome_response(o, None) {
+            Response::Done { place, .. } => place,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(place(done("cloud")), Some(Where::Cloud));
+        assert_eq!(place(done("device")), Some(Where::Device));
+        assert_eq!(place(done("elsewhere")), None);
+        assert_eq!(place(Outcome::Done { message: "m".into(), result: None }), None);
     }
 }

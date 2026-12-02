@@ -99,7 +99,7 @@ fn same_setting_restoring(history: &[HistoryEntry], restoring: &HashSet<String>,
 /// otherwise the action does (files moved by cleanup, settings, or else the system).
 fn change_kind(action: &str, snapshot: Option<&Snapshot>) -> ChangeKind {
     match snapshot.map(|s| &s.kind) {
-        Some(SnapshotKind::Files { .. }) => ChangeKind::Files,
+        Some(SnapshotKind::Files { .. } | SnapshotKind::Created { .. }) => ChangeKind::Files,
         Some(SnapshotKind::Setting { .. }) => ChangeKind::Setting,
         Some(SnapshotKind::System) => ChangeKind::System,
         None if action == "storage.delete" => ChangeKind::Files,
@@ -354,6 +354,7 @@ impl Executor {
                     change_id: None,
                 },
                 Ok(outcome) => {
+                    let snapshot = self.snapshot_after(&plan, &outcome, snapshot).await;
                     let change_id = self.record(&plan, snapshot);
                     Submit::Done { outcome, change_id }
                 }
@@ -456,7 +457,8 @@ impl Executor {
                 }
             }
             Ok(outcome) => {
-                let change_id = self.record(&pending.plan, Some(snapshot));
+                let snapshot = self.snapshot_after(&pending.plan, &outcome, Some(snapshot)).await;
+                let change_id = self.record(&pending.plan, snapshot);
                 Ok((outcome, change_id))
             }
             Err(e) => {
@@ -641,6 +643,18 @@ impl Executor {
     }
 
     /// Adds a change to the history. Returns its change id when it can be put back.
+    /// The restore point to keep once a change has run. A change that made
+    /// new files gets one naming them; a placeholder that names nothing is dropped.
+    async fn snapshot_after(&self, plan: &ActionPlan, outcome: &Outcome, before: Option<Snapshot>) -> Option<Snapshot> {
+        if before.is_none() && !self.undo.can_undo(&plan.action) {
+            return None;
+        }
+        if let Some(s) = self.undo.after(plan, outcome).await {
+            return Some(s);
+        }
+        before.filter(|s| !matches!(&s.kind, SnapshotKind::Created { created } if created.is_empty()))
+    }
+
     fn record(&self, plan: &ActionPlan, snapshot: Option<Snapshot>) -> Option<Uuid> {
         let entry = HistoryEntry {
             at: SystemTime::now(),
