@@ -75,6 +75,8 @@ struct MemDisk {
     opens_for_write: Rc<Cell<u32>>,
     corrupt_at: Option<usize>,
     sector: usize,
+    /// Buffer address alignment the handle demands (unbuffered Windows I/O).
+    align: usize,
     /// Models the OS page cache: every write also lands here as written, and reads are served
     /// from it until a handle calls `drop_cache`.
     cache: Option<Rc<RefCell<Option<Vec<u8>>>>>,
@@ -87,6 +89,7 @@ impl MemDisk {
             opens_for_write: Rc::new(Cell::new(0)),
             corrupt_at: None,
             sector: 1,
+            align: 1,
             cache: None,
         }
     }
@@ -114,6 +117,7 @@ impl Read for MemHandle {
         let cached = self.disk.cache.as_ref().and_then(|c| c.borrow().clone());
         let d: &Vec<u8> = cached.as_ref().unwrap_or(&d);
         assert_eq!(buf.len() % self.disk.sector, 0, "read not sector aligned");
+        assert_eq!(buf.as_ptr() as usize % self.disk.align, 0, "read buffer misaligned");
         let n = buf.len().min(d.len().saturating_sub(self.pos));
         buf[..n].copy_from_slice(&d[self.pos..self.pos + n]);
         self.pos += n;
@@ -124,6 +128,7 @@ impl Read for MemHandle {
 impl Write for MemHandle {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         assert_eq!(buf.len() % self.disk.sector, 0, "write not sector aligned");
+        assert_eq!(buf.as_ptr() as usize % self.disk.align, 0, "write buffer misaligned");
         let mut d = self.disk.data.borrow_mut();
         d[self.pos..self.pos + buf.len()].copy_from_slice(buf);
         if let Some(c) = &self.disk.cache {
@@ -160,6 +165,9 @@ impl Target for MemHandle {
     }
     fn sector(&self) -> usize {
         self.disk.sector
+    }
+    fn align(&self) -> usize {
+        self.disk.align
     }
     fn drop_cache(&mut self) -> io::Result<()> {
         if let Some(c) = &self.disk.cache {
@@ -529,3 +537,16 @@ fn prerelease_is_ignored_and_missing_assets_are_plain_errors() {
 
 #[allow(dead_code)]
 fn _unused(_: &Path) {}
+
+#[test]
+fn unbuffered_handles_get_aligned_buffers() {
+    // Windows NO_BUFFERING demands the buffer address, not just the length, be sector aligned.
+    let bytes = pattern((1 << 20) + 700);
+    let s = signed_set(&bytes);
+    let dev = stick("Raw Stick", 4 << 20);
+    let mut disk = MemDisk::new(4 << 20);
+    disk.sector = 512;
+    disk.align = 1 << 20; // far stricter than any allocator hands out by chance
+    write_with(&s.iso, &dev, &confirm("Raw Stick"), &|_| {}, &disk.opener()).unwrap();
+    assert_eq!(&disk.data.borrow()[..bytes.len()], &bytes[..]);
+}

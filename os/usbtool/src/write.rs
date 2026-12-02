@@ -82,6 +82,10 @@ pub trait Target: Read + Write + Seek {
     fn sector(&self) -> usize {
         1
     }
+    /// The buffer address must be a multiple of this (unbuffered Windows I/O needs it).
+    fn align(&self) -> usize {
+        1
+    }
 }
 
 impl Target for File {
@@ -216,10 +220,15 @@ pub fn write_with(
     let sector = out.sector().max(1);
     out.seek(SeekFrom::Start(0)).map_err(io)?;
     let mut want = Sha256::new();
-    let mut buf = vec![0u8; CHUNK];
+    // Unbuffered handles also need the buffer address aligned, which a plain Vec does not
+    // promise: over-allocate and slice from the first aligned byte.
+    let align = out.align().max(1);
+    let mut raw = vec![0u8; CHUNK + align];
+    let off = raw.as_ptr().align_offset(align);
+    let buf = &mut raw[off..off + CHUNK];
     let mut done = 0u64;
     while done < len {
-        let n = read_full(&mut src, &mut buf).map_err(io)?;
+        let n = read_full(&mut src, buf).map_err(io)?;
         if n == 0 {
             return Err(WriteError::Io("the image ended early".into()));
         }

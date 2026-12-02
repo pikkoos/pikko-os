@@ -7,7 +7,7 @@ use crate::write::Target;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_BEGIN, FILE_FLAG_WRITE_THROUGH, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    CreateFileW, FILE_BEGIN, FILE_FLAG_NO_BUFFERING, FILE_FLAG_WRITE_THROUGH, FILE_SHARE_READ, FILE_SHARE_WRITE,
     FlushFileBuffers, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, OPEN_EXISTING, ReadFile,
     SetFilePointerEx, WriteFile,
 };
@@ -247,8 +247,15 @@ impl Target for Drive {
         SECTOR
     }
     fn drop_cache(&mut self) -> io::Result<()> {
-        // Raw drive handles are opened write-through and unbuffered; nothing is cached.
+        // Nothing to drop: `open_physical` opens every raw drive handle with
+        // FILE_FLAG_NO_BUFFERING, which bypasses the cache manager, so reads come from the
+        // device itself. (FILE_FLAG_WRITE_THROUGH alone would not do that for reads.)
         Ok(())
+    }
+    fn align(&self) -> usize {
+        // NO_BUFFERING needs sector-aligned buffer addresses; a page boundary satisfies any
+        // sector size up to 4096.
+        4096
     }
 }
 
@@ -309,6 +316,11 @@ pub fn open_physical(dev: &UsbDevice, write: bool) -> io::Result<Box<dyn Target>
     } else {
         GENERIC_READ.0
     };
-    let handle = open_path(&dev.id, access, true, FILE_FLAG_WRITE_THROUGH)?;
+    let handle = open_path(
+        &dev.id,
+        access,
+        true,
+        FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH,
+    )?;
     Ok(Box::new(Drive { handle, volumes }))
 }
