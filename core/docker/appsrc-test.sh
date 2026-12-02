@@ -84,6 +84,16 @@ done
 if [ "$HIT" = 1 ] && [ -z "$BAD" ]; then ok killed_install_leaves_nothing
 else fail killed_install_leaves_nothing "hit=$HIT bad=$BAD"; fi
 
+# packagekit_source_on_a_real_private_bus: the same tests as the native run, but the fake
+# PackageKit claims org.freedesktop.PackageKit on the dbus-daemon started above, so the helper
+# takes the real bus path (Hello, name lookup, match rules, ServiceUnknown) end to end.
+fresh
+if PIKKO_TEST_REAL_BUS=1 packagekit-test --test-threads=1 >/tmp/pk.txt 2>&1; then
+  ok "packagekit_source_on_a_real_private_bus ($(grep -c '\.\.\. ok' /tmp/pk.txt) tests)"
+else
+  fail packagekit_source_on_a_real_private_bus "$(tail -n 25 /tmp/pk.txt)"
+fi
+
 # helper_peak_memory_recorded (printed, not gated)
 fresh
 /usr/bin/time -v $H search fixture >/dev/null 2>/tmp/time.txt

@@ -24,6 +24,10 @@ RUN sed -i 's/^members = .*/members = ["pikko-appsrc", "pikko-appsrc-helper"]/' 
 # Build the helper with test hooks (this image only; test-hooks is never in a package).
 RUN cd core && cargo build --release -p pikko-appsrc-helper --features test-hooks \
  && install -m 0755 target/release/pikko-appsrc-helper /usr/local/bin/pikko-appsrc-helper
+# The Ubuntu source's tests, built here and run against a fake PackageKit on a real private bus.
+RUN cd core && cargo test --release -p pikko-appsrc-helper --test packagekit --no-run --message-format=json \
+      | python3 -c "import sys,json; [print(m['executable']) for m in map(json.loads, sys.stdin) if m.get('reason')=='compiler-artifact' and m.get('executable') and m['target']['name']=='packagekit']" \
+      | tail -n 1 | xargs -I{} install -m 0755 {} /usr/local/bin/packagekit-test
 COPY core/docker/appsrc-test.sh /usr/local/bin/appsrc-test.sh
 RUN chmod +x /usr/local/bin/appsrc-test.sh && useradd -m tester
 # The fixture repo is built at build time so the run needs no network.

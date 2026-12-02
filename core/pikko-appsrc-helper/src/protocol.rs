@@ -186,9 +186,13 @@ pub fn run(args: &[String], backends: &[Box<dyn SourceBackend>], out: &mut dyn W
         Cmd::Installed => {
             let mut all = Vec::new();
             let mut first_err = None;
+            let mut any_ok = backends.is_empty();
             for b in backends {
                 match b.installed() {
-                    Ok(v) => all.extend(v.into_iter().map(|i| json!({"app": i.app, "name": i.name}))),
+                    Ok(v) => {
+                        any_ok = true;
+                        all.extend(v.into_iter().map(|i| json!({"app": i.app, "name": i.name})))
+                    }
                     Err(e) => {
                         emit(out, json!({"source_error": {"source": source_word(b.source()), "kind": e.kind()}}));
                         first_err.get_or_insert(e);
@@ -196,7 +200,7 @@ pub fn run(args: &[String], backends: &[Box<dyn SourceBackend>], out: &mut dyn W
                 }
             }
             match first_err {
-                Some(e) if all.is_empty() => emit_error(out, &e),
+                Some(e) if !any_ok => emit_error(out, &e),
                 _ => {
                     emit(out, json!({"ok": all}));
                     EXIT_OK
