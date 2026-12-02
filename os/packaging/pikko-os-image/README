@@ -10,8 +10,10 @@ Ubuntu's.
                                  aside as /usr/lib/os-release.ubuntu (a dpkg
                                  diversion, the package's only script work).
   /etc/apt/sources.list.d/pikko.sources
-  /usr/share/keyrings/pikko-archive-keyring.gpg
-                                 Pikko updates from the signed Pikko apt site.
+  /etc/apt/keyrings/pikko.gpg    Pikko updates from the signed Pikko apt site
+                                 (the same key path as the README's steps).
+  /usr/share/icons/hicolor/scalable/apps/pikko.svg
+                                 the LOGO icon os-release names.
   /etc/apt/sources.list.d/mozilla.sources
   /usr/share/keyrings/packages.mozilla.org.asc
   /etc/apt/preferences.d/pikko-firefox-from-mozilla

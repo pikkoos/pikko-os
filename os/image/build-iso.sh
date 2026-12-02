@@ -34,6 +34,10 @@ SUITE="${PIKKO_SUITE:-resolute}"
 MIRROR="${PIKKO_MIRROR:-http://archive.ubuntu.com/ubuntu}"
 SECURITY_MIRROR="${PIKKO_SECURITY_MIRROR:-http://security.ubuntu.com/ubuntu}"
 CMDLINE="boot=casper quiet splash panic=10" # Task 3 CMDLINE (production)
+VOLID=PIKKO_OS # the ISO's volume id; casper finds its medium by this label only
+LIVE_GUARDS="live-media=/dev/disk/by-label/$VOLID systemd.swap=0 noresume"
+IMAGE_MIRROR=http://archive.ubuntu.com/ubuntu # what the image's own apt sources say
+IMAGE_SECURITY_MIRROR=http://security.ubuntu.com/ubuntu
 RECIPE_BASE="ubuntu-minimal,ca-certificates" # Task 3 BUILD_TOOL recipe base
 SQUASH_DEFAULT=() # mksquashfs defaults (gzip, 128K) until trim step 1
 SQUASH_TUNED=(-comp xz -b 1M) # Task 3 SQUASHFS_COMP
@@ -115,7 +119,9 @@ EOF
       ;;
     kernel-generic-not-hwe)
       # Task 3 chose linux-generic; this step only makes sure no HWE kernel got in.
-      if chroot "$r" dpkg-query -W -f '${Package} ${Status}\n' 'linux-*hwe*' 2>/dev/null | grep -q 'install ok installed'; then
+      local hwe
+      hwe="$(chroot "$r" dpkg-query -W -f '${Package} ${Status}\n' 'linux-*hwe*' 2>/dev/null || true)"
+      if echo "$hwe" | grep -q 'install ok installed'; then
         die "an HWE kernel is installed; packages.list must name linux-generic (trim step 3)"
       fi
       ;;
@@ -212,17 +218,22 @@ stage_rootfs() {
   log "rootfs: mmdebstrap $SUITE (Task 3 recipe)"
   mmdebstrap --mode=root --variant=minbase --arch=amd64 --components=main,universe \
     --include="$RECIPE_BASE" "$SUITE" "$r" "$MIRROR" >&2
-  # The image's own apt sources: release, updates, backports and security.
+  # During the build: the build's mirrors (PIKKO_MIRROR may point at a nearby one).
   rm -f "$r/etc/apt/sources.list"
-  cat >"$r/etc/apt/sources.list.d/ubuntu.sources" <<EOF
+  ubuntu_sources "$MIRROR" "$SECURITY_MIRROR" >"$r/etc/apt/sources.list.d/ubuntu.sources"
+}
+
+# deb822 sources: release, updates, backports and security.
+ubuntu_sources() { # MIRROR SECURITY_MIRROR
+  cat <<EOF
 Types: deb
-URIs: $MIRROR
+URIs: $1
 Suites: $SUITE $SUITE-updates $SUITE-backports
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 
 Types: deb
-URIs: $SECURITY_MIRROR
+URIs: $2
 Suites: $SUITE-security
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
@@ -297,6 +308,8 @@ stage_finish() {
     in_chroot "$r" update-initramfs -u -k all >>"$BUILD/initramfs.log" 2>&1 ||
     { tail -n 20 "$BUILD/initramfs.log" >&2; die "update-initramfs failed"; }
   chroot "$r" apt-get -qq clean
+  # The image's own sources are Ubuntu's, never the build's mirror.
+  ubuntu_sources "$IMAGE_MIRROR" "$IMAGE_SECURITY_MIRROR" >"$r/etc/apt/sources.list.d/ubuntu.sources"
   rm -rf "$r"/var/lib/apt/lists/* "$r"/var/cache/apt/*.bin "$r"/var/log/apt/* "$r"/var/log/dpkg.log
   rm -f "$r/etc/resolv.conf"
   ln -s ../run/systemd/resolve/stub-resolv.conf "$r/etc/resolv.conf"
@@ -339,9 +352,10 @@ stage_iso() { # ROOT SQUASHFS ISO
       printf 'terminal_output gfxterm\nset theme=/boot/grub/themes/pikko/theme.txt\n'
     } >"$BUILD/theme.cfg"
   fi
-  awk -v cmd="$CMDLINE" -v tf="$BUILD/theme.cfg" '
+  awk -v cmd="$CMDLINE" -v live="$LIVE_GUARDS" -v tf="$BUILD/theme.cfg" '
     /^@THEME@$/ { while ((getline l < tf) > 0) print l; next }
-    { gsub(/@CMDLINE@/, cmd); print }' "$HERE/grub-live.cfg" >"$isodir/boot/grub/grub.cfg"
+    /^[[:space:]]*linux / { gsub(/@CMDLINE@/, cmd); gsub(/@LIVE@/, live) }
+    { print }' "$HERE/grub-live.cfg" >"$isodir/boot/grub/grub.cfg"
   cat >"$BUILD/stub.cfg" <<'G'
 search --no-floppy --set=root --file /.disk/info
 set prefix=($root)/boot/grub
@@ -369,7 +383,7 @@ G
   cp /usr/lib/grub/i386-pc/*.mod /usr/lib/grub/i386-pc/*.lst "$isodir/boot/grub/i386-pc/"
   mkdir -p "$(dirname "$iso")"
   rm -f "$iso"
-  xorriso -as mkisofs -r -V PIKKO_OS -J -joliet-long -o "$iso" \
+  xorriso -as mkisofs -r -V "$VOLID" -J -joliet-long -o "$iso" \
     --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img \
     -partition_offset 16 \
     -append_partition 2 0xef "$efi" \
@@ -480,25 +494,28 @@ preview_select() { # DEBDIR
 }
 
 preview_customize() { # ROOT
-  local r="$1" bottom=usr/share/initramfs-tools/scripts/casper-bottom/13swap
-  log "preview: greetd initial_session, no automount and no swap on the computer's disks"
-  install -m 644 "$PREVIEW_DIR/greetd-live-preview.toml" "$r/etc/greetd/config.toml"
+  local r="$1" bottom=usr/share/initramfs-tools/scripts/casper-bottom keep=usr/lib/pikko/live-preview
+  log "preview: live-only sign-in, no automount, no swap and no medium search on the computer's disks"
+  mkdir -p "$r/$keep"
+  install -m 644 "$PREVIEW_DIR/greetd-live-preview.toml" "$r/$keep/greetd-live-preview.toml"
+  install -m 755 "$PREVIEW_DIR/26pikko_live_signin" "$r/$bottom/26pikko_live_signin"
   install -D -m 644 "$PREVIEW_DIR/90-pikko-live-no-automount.rules" "$r/etc/udev/rules.d/90-pikko-live-no-automount.rules"
-  # casper's 13swap runs swapon on every swap partition of /dev/[hsv]d*: never in Pikko's
-  # live session. A local diversion keeps it aside through casper upgrades; the no-op
-  # takes its place in the initramfs made by stage_finish.
-  if [ -e "$r/$bottom" ]; then
-    chroot "$r" dpkg-divert --local --rename --divert "/$bottom.pikko-off" --add "/$bottom" >&2
-    cat >"$r/$bottom" <<'EOF'
-#!/bin/sh
-# Pikko OS live preview: casper's swap step is switched off, so the live session
-# never uses a swap partition on the computer's own disks (zram swap stays on).
-PREREQ=""
-case $1 in prereqs) echo "$PREREQ"; exit 0 ;; esac
-exit 0
-EOF
-    chmod 755 "$r/$bottom"
+  # casper's 13swap runs swapon on every swap partition of /dev/[hsv]d*. initramfs-tools runs
+  # every script in casper-bottom, whatever its name, so it is diverted out of scripts/
+  # altogether; the initramfs made by stage_finish then has no swap step.
+  if [ -e "$r/$bottom/13swap" ]; then
+    chroot "$r" dpkg-divert --local --rename --divert "/$keep/casper-13swap.diverted" --add "/$bottom/13swap" >&2
   fi
+  # casper only scans other disks for its medium after LIVEMEDIA_TIMEOUT seconds; it waits
+  # 60 at most, so with this it only ever looks at the live-media= device (the stick).
+  # casper reads the value from /etc/casper.conf (copied into the initramfs), not from
+  # the kernel command line.
+  cat >>"$r/etc/casper.conf" <<'EOF'
+
+# Pikko OS live preview: look for the live medium only where live-media= points (the
+# stick, by its label); never scan the computer's own disks for it.
+export LIVEMEDIA_TIMEOUT=3600
+EOF
 }
 
 main() {

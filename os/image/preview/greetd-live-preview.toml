@@ -1,6 +1,8 @@
 # TEMPORARY (live preview): Task 19 Part B replaces this with greetd-live.toml,
 # bind-mounted by pikko-live-config.service, and SP3 M2 brings the Pikko greeter.
-# build-iso.sh --preview installs it as /etc/greetd/config.toml.
+# build-iso.sh --preview keeps it at /usr/lib/pikko/live-preview/; on live boots only,
+# the casper-bottom hook 26pikko_live_signin writes it to /etc/greetd/config.toml with
+# @USERNAME@ set to casper's live user. The image's own greetd config is not changed.
 [terminal]
 # Ubuntu's greetd.service takes tty7 (Conflicts=getty@tty7.service).
 vt = 7
@@ -15,4 +17,4 @@ user = "_greetd"
 # The command is the Exec= of pikko-desktop's /usr/share/wayland-sessions/pikko-preview.desktop.
 [initial_session]
 command = "/usr/bin/pikko-session"
-user = "pikko"
+user = "@USERNAME@"

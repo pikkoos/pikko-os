@@ -35,16 +35,31 @@ VERSION="${PIKKO_VERSION:-0.0.0~dev}"
 case "$VERSION" in
   *[!A-Za-z0-9.+~-]* | "" | [!0-9]*) echo "build-debs: bad version: $VERSION" >&2; exit 2 ;;
 esac
+# os-release(5) VERSION_ID: only 0-9, a-z, ".", "_", "-" (0.1.0~preview2 -> 0.1.0).
+VERSION_ID="$(printf '%s' "$VERSION" | tr 'A-Z' 'a-z' | sed 's/[^0-9a-z._-].*//')"
 mkdir -p "$1"
 OUT="$(cd "$1" && pwd)"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 
-# dpkg-deb --build, or (under amd64 emulation on an Apple-silicon host, where GNU tar
-# cannot stat a file named on its command line) the same deb assembled by hand.
+# GNU tar under amd64 emulation on an Apple-silicon host cannot create or stat nested
+# paths ("Function not implemented"); true only there, never on a native build machine.
+tar_is_broken() {
+  local d rc=0
+  d="$(mktemp -d)"
+  { mkdir -p "$d/x/y" && tar -cf "$d/x.tar" -C "$d" x && mkdir "$d/z" && tar -C "$d/z" -xf "$d/x.tar"; } 2>/dev/null || rc=$?
+  rm -rf "$d"
+  [ "$rc" != 0 ]
+}
+
+# dpkg-deb --build; only where tar is broken by emulation, the same deb assembled by hand.
 deb_build() { # STAGING DEB
   local s="$1" deb="$2" w
   if dpkg-deb --build --root-owner-group -Zxz "$s" "$deb" >/dev/null 2>"$T/dpkg-deb.err"; then return 0; fi
+  if ! tar_is_broken; then
+    cat "$T/dpkg-deb.err" >&2
+    return 1
+  fi
   rm -f "$deb"
   w="$(mktemp -d)"
   printf '2.0\n' >"$w/debian-binary"
@@ -107,8 +122,8 @@ build_listed() { # PKG ARCH(all|amd64|arm64)
       continue
     fi
     [ -e "$src" ] || { echo "build-debs: $pkg: $src does not exist (build it first)" >&2; exit 1; }
-    if grep -Iq '@VERSION@' "$src" 2>/dev/null; then
-      sed "s/@VERSION@/$VERSION/g" "$src" >"$s/$dst"
+    if grep -Iq '@VERSION' "$src" 2>/dev/null; then
+      sed -e "s/@VERSION@/$VERSION/g" -e "s/@VERSION_ID@/$VERSION_ID/g" "$src" >"$s/$dst"
     else
       cp "$src" "$s/$dst"
     fi

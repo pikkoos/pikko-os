@@ -19,9 +19,18 @@ sed "s/@VERSION@/$VERSION/g" "$HERE/control.in" >"$T/pkg/DEBIAN/control"
 install -m 644 "$HERE/README" "$T/pkg/usr/share/doc/pikko-os/README"
 find "$T/pkg" -type d -exec chmod 755 {} +
 deb="$OUT/pikko-os_${VERSION}_all.deb"
+# GNU tar under amd64 emulation on an Apple-silicon host cannot create or stat nested
+# paths; true only there, never on a native build machine.
+tar_is_broken() {
+  local d rc=0
+  d="$(mktemp -d)"
+  { mkdir -p "$d/x/y" && tar -cf "$d/x.tar" -C "$d" x && mkdir "$d/z" && tar -C "$d/z" -xf "$d/x.tar"; } 2>/dev/null || rc=$?
+  rm -rf "$d"
+  [ "$rc" != 0 ]
+}
 if ! dpkg-deb --build --root-owner-group "$T/pkg" "$deb" >/dev/null 2>"$T/err"; then
-  # Under amd64 emulation on an Apple-silicon host GNU tar cannot stat a file named on
-  # its command line (how dpkg-deb calls it); assemble the same deb by hand.
+  tar_is_broken || { cat "$T/err" >&2; exit 1; }
+  # Only under that emulation: assemble the same deb by hand.
   rm -f "$deb"
   mkdir -p "$T/ar"
   printf '2.0\n' >"$T/ar/debian-binary"
