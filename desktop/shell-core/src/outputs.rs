@@ -1268,6 +1268,12 @@ impl Screens {
         }
         let l = self.change(head, |l| l.present_on(head))?;
         self.presenting = Some(head.to_owned());
+        // As set up, the screen may still be off (the lid closed turns the
+        // laptop's off): then nothing is presented, and nothing is held.
+        self.end_stale_presenting();
+        if self.presenting.is_none() {
+            return Err(CANT_ARRANGE);
+        }
         Ok(l)
     }
 
@@ -1293,14 +1299,16 @@ impl Screens {
     }
 
     /// The screens "Present on {monitor}" may name, as (connector, label):
-    /// every connected screen but the main display.
+    /// every connected screen but the main display that is on as the
+    /// screens are set up (not the laptop's while the lid is closed).
     pub fn present_choices(&self) -> Vec<(String, String)> {
-        let Some(main) = self.main() else {
+        let (Some(main), Some(applied)) = (self.main(), self.applied.as_ref()) else {
             return Vec::new();
         };
         self.heads
             .iter()
             .filter(|h| h.name != main)
+            .filter(|h| applied.get(&h.name).is_some_and(|p| p.config.enabled))
             .map(|h| {
                 let name = if h.internal {
                     format!("the {}", h.screen_name())

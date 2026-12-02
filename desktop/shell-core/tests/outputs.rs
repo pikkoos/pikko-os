@@ -847,6 +847,46 @@ fn the_laptop_screen_is_named_so_in_present_choices() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// With the lid closed the laptop's screen is off: "Present on the laptop
+/// screen" isn't offered, and presenting there is refused (it would end at
+/// once), so notifications are never held for a screen that is off.
+#[test]
+fn a_screen_the_lid_turned_off_is_not_presentable() {
+    let dir = scratch("lid-choices");
+    let mut s = Screens::load(dir.join("pikko/displays.json"));
+    let _ = s.heads_changed(vec![laptop(), monitor()]);
+    s.dismiss();
+    let _ = s.make_main("DP-1").unwrap();
+    assert_eq!(s.present_choices().len(), 1, "lid open: the laptop screen");
+    let _ = s.set_lid(true).unwrap();
+    assert_eq!(s.main(), Some("DP-1"));
+    assert_eq!(s.present_choices(), Vec::<(String, String)>::new());
+    assert!(s.present_on("eDP-1").is_err());
+    assert_eq!(s.presenting(), None);
+    // Open again: offered again, and presenting there works.
+    let _ = s.set_lid(false);
+    assert_eq!(
+        s.present_choices(),
+        vec![("eDP-1".to_owned(), "the laptop screen".to_owned())]
+    );
+    assert!(s.present_on("eDP-1").is_ok());
+    assert_eq!(s.presenting(), Some("eDP-1"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A monitor "Use only the monitor" turned the laptop's screen off: the
+/// laptop screen isn't one of the choices while it is off.
+#[test]
+fn present_choices_list_only_screens_that_are_on() {
+    let dir = scratch("present-on-only");
+    let mut s = Screens::load(dir.join("pikko/displays.json"));
+    let _ = s.heads_changed(vec![laptop(), monitor()]);
+    let _ = s.choose("DP-1", PlugChoice::OnlyMonitor).unwrap();
+    assert_eq!(s.main(), Some("DP-1"));
+    assert_eq!(s.present_choices(), Vec::<(String, String)>::new());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 fn mirror_window(id: u32) -> Toplevel {
     Toplevel {
         id,
