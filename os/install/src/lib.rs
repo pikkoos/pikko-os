@@ -5,6 +5,7 @@
 pub mod boot;
 pub mod checks;
 pub mod disk;
+pub mod guard;
 pub mod journal;
 pub mod plan;
 pub mod progress;
@@ -18,6 +19,10 @@ pub use checks::{
     CheckContext, CheckReport, ReadOnly, checks, is_read_only, probe_disk, probe_disks,
 };
 pub use disk::{DiskSetup, rollback_to_windows};
+pub use guard::{
+    FailureReport, Guard, Inhibit, MediumWatch, PowerWatch, RollbackOutcome, StickPolicy,
+    failure_report,
+};
 pub use journal::{
     Answers, ESP_JOURNAL, InstallJournal, JOURNAL_VERSION, LAYOUT_VERSION, OriginalFacts,
     plan_hash, resume_detect,

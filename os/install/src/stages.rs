@@ -2,6 +2,7 @@
 //! before each one starts, pauses for secrets it does not hold, and decides
 //! whether a half-finished install may carry on.
 
+use crate::guard::{Guard, first_pause};
 use crate::journal::{InstallJournal, resume_detect};
 use crate::plan::{DiskFacts, Mode};
 use crate::progress::Progress;
@@ -83,6 +84,9 @@ pub struct Ctx<'a> {
     stage_count: usize,
     log: &'a mut Vec<String>,
     progress: &'a dyn Fn(Progress),
+    guards: &'a [Box<dyn Guard>],
+    /// The stage says it may be stopped between reports.
+    interruptible: bool,
 }
 
 impl Ctx<'_> {
@@ -100,6 +104,13 @@ impl Ctx<'_> {
             stage_count: self.stage_count,
             units_done: units,
         });
+        // A report is a safe point for a stage that says it may be stopped:
+        // the journal already holds `units`, so the pause resumes from here.
+        if self.interruptible
+            && let Some(why) = first_pause(self.guards)
+        {
+            return Err(StageError::Paused(why));
+        }
         Ok(())
     }
 
@@ -123,6 +134,7 @@ pub struct Engine {
     journal_path: PathBuf,
     secrets: Secrets,
     log: Vec<String>,
+    guards: Vec<Box<dyn Guard>>,
 }
 
 impl Engine {
@@ -137,7 +149,14 @@ impl Engine {
             journal_path,
             secrets: Secrets::default(),
             log: Vec::new(),
+            guards: Vec::new(),
         }
+    }
+
+    /// Guards asked at every safe point (see `guard`).
+    pub fn with_guards(mut self, guards: Vec<Box<dyn Guard>>) -> Engine {
+        self.guards = guards;
+        self
     }
 
     pub fn secrets_mut(&mut self) -> &mut Secrets {
@@ -164,6 +183,7 @@ impl Engine {
             journal_path,
             secrets,
             log,
+            guards,
         } = self;
         let save = |j: &InstallJournal| {
             j.save(journal_path)
@@ -173,6 +193,10 @@ impl Engine {
             let id = st.id();
             if journal.done.contains(&id) {
                 continue;
+            }
+            // Between two stages is always a safe point: the journal is whole.
+            if let Some(why) = first_pause(guards) {
+                return Err(StageError::Paused(why));
             }
             let missing: Vec<SecretKind> = st
                 .needs(journal)
@@ -207,6 +231,8 @@ impl Engine {
                 stage_count: count,
                 log,
                 progress: p,
+                guards,
+                interruptible: st.safe_point(),
             };
             let result = st.run(&mut ctx, resume_from);
             let units = ctx.journal.current.map_or(resume_from, |c| c.1);
@@ -219,6 +245,13 @@ impl Engine {
                 Err(e) => {
                     journal.current = Some((id, units));
                     save(journal)?;
+                    // A read that failed because the stick or the power went
+                    // away is a pause, not a failure: say so, and carry on later.
+                    if matches!(e, StageError::Failed(_))
+                        && let Some(why) = first_pause(guards)
+                    {
+                        return Err(StageError::Paused(why));
+                    }
                     return Err(e);
                 }
             }
@@ -270,7 +303,7 @@ fn parse_dump(dump: &str) -> Vec<(String, Row)> {
     out
 }
 
-fn stage_started(j: &InstallJournal, id: StageId) -> bool {
+pub(crate) fn stage_started(j: &InstallJournal, id: StageId) -> bool {
     j.done.contains(&id) || j.current.is_some_and(|c| c.0 == id)
 }
 

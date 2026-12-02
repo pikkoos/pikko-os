@@ -43,3 +43,8 @@ required-features = ["fault-injection"]
 name = "install-boot-harness"
 path = "src/bin/install-boot-harness.rs"
 required-features = ["fault-injection"]
+
+[[bin]]
+name = "install-guard-harness"
+path = "src/bin/install-guard-harness.rs"
+required-features = ["fault-injection"]

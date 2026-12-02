@@ -8,6 +8,10 @@
 //!       [--fail-copy] [--claim-free-mb N] [--settle "argv..."]...
 //!   install-disk-harness rollback --disk DEV --esp DIR --target DIR --argv-log FILE \
 //!       [--settle "argv..."]...
+//!   install-disk-harness failure --disk DEV --esp DIR --target DIR --argv-log FILE \
+//!       [--settle "argv..."]...
+//!       the failure report (plan Task 29) for the saved journal: roll back where allowed,
+//!       save the log next to the journal, print the words.
 //!
 //! PIKKO_INSTALL_KILL_AT=<StageId>[:<units>] exits 137 like a power cut.
 
@@ -190,7 +194,7 @@ fn main() {
                 }
             }
         }
-        "rollback" => {
+        "rollback" | "failure" => {
             let j = InstallJournal::load(&jpath)
                 .unwrap()
                 .expect("no journal to roll back");
@@ -213,6 +217,19 @@ fn main() {
             let mut setup = DiskSetup::new(&disk, plan, &target);
             setup.top_dir = PathBuf::from(format!("{}.top", target.display()));
             setup.settle = settle(&a);
+            if cmd == "failure" {
+                let err = StageError::Failed("test: the copy failed".into());
+                let notes = ["test note: the copy stage failed".to_string()];
+                let rep = failure_report(&setup, &runner, &jpath, &j, &err, &notes);
+                println!("FAILURE rollback={:?}", rep.rollback);
+                println!(
+                    "FAILURE log={}",
+                    rep.log_on_esp
+                        .map_or("none".into(), |p| p.display().to_string())
+                );
+                println!("FAILURE words={}", rep.words);
+                return;
+            }
             match rollback(&setup, &runner, &jpath, &j) {
                 Ok(()) => println!("ROLLBACK OK"),
                 Err(e) => {

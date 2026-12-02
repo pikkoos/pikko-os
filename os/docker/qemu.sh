@@ -2,11 +2,13 @@
 # QEMU helpers for the run role. Source this file; it defines functions only.
 #   qemu_disk_new PATH SIZE
 #   qemu_start --name N [--iso P] [--disk P]... [--uefi|--bios] [--secureboot] [--mem MB]
-#              [--usb-disk P] [--scsi-disk P] [--nvme-disk P] [--smbios S]
+#              [--usb-disk P] [--scsi-disk P] [--nvme-disk P] [--smbios S] [--stick-disk P]
 #              [--kernel P] [--initrd P] [--append S]
 #   qemu_serial_wait PATTERN TIMEOUT_S     qemu_serial_send TEXT
 #   qemu_screenshot PNG                    qemu_hard_kill
-#   qemu_usb_remove ID                     qemu_stop
+#   qemu_usb_remove ID (also removes a --stick-disk: id stick0)     qemu_stop
+#   --stick-disk P: a virtio disk behind a PCIe root port, hot-unpluggable with
+#   `qemu_usb_remove stick0`; for guests whose kernel has no usb-storage driver (Task 29).
 # TCG always; KVM only if QEMU_ALLOW_KVM=1 and /dev/kvm exists. No display. QEMU_SMP
 # (default 1) sets the CPU count; QEMU_USB_SNAPSHOT=1 keeps --usb-disk files unchanged
 # (writes go to a temporary overlay). The
@@ -41,7 +43,7 @@ _qmp() { # JSON
 
 qemu_start() {
   local name="" iso="" uefi=0 bios=0 sb=0 mem=2048 kernel="" initrd="" append=""
-  local disks=() usbs=() scsis=() nvmes=() smbios=()
+  local disks=() usbs=() scsis=() nvmes=() smbios=() sticks=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --name) name="$2"; shift 2 ;;
@@ -51,6 +53,7 @@ qemu_start() {
       --scsi-disk) scsis+=("$2"); shift 2 ;;
       --nvme-disk) nvmes+=("$2"); shift 2 ;;
       --smbios) smbios+=("$2"); shift 2 ;;
+      --stick-disk) sticks+=("$2"); shift 2 ;;
       --uefi) uefi=1; shift ;;
       --bios) bios=1; shift ;;
       --secureboot) sb=1; uefi=1; shift ;;
@@ -108,6 +111,12 @@ qemu_start() {
   n=0
   for d in ${nvmes[@]+"${nvmes[@]}"}; do
     args+=(-drive "if=none,id=nv$n,format=raw,file=$d" -device "nvme,drive=nv$n,serial=pikkonvme$n")
+    n=$((n + 1))
+  done
+  n=0
+  for d in ${sticks[@]+"${sticks[@]}"}; do
+    args+=(-device "pcie-root-port,id=rpstick$n,chassis=$((n + 1)),slot=$((n + 1))"
+      -drive "if=none,id=stk$n,format=raw,file=$d" -device "virtio-blk-pci,bus=rpstick$n,drive=stk$n,id=stick$n")
     n=$((n + 1))
   done
   for d in ${smbios[@]+"${smbios[@]}"}; do args+=(-smbios "$d"); done

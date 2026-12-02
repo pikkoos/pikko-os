@@ -1,0 +1,58 @@
+local-slot: running (sp6 task 29: t_hard.sh both), 20 GB free
+[t_hard 23:48:03] unit tests and binaries
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+unplugged_below_50_pauses_at_next_safe_point: ok (tests/guard.rs)
+no_battery_never_pauses: ok (tests/guard.rs)
+no_completed_stage_runs_twice: ok (tests/guard.rs)
+   Compiling pikko-install v0.1.0 (/src/os/install)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.13s
+[t_hard 23:48:32] inhibit (python-dbusmock logind)
+bash: os/docker/install-tests/t_hard.sh: No such file or directory
+FAIL inhibit_blocks_sleep_idle_and_lid: see above
+FAIL inhibit_held_for_whole_run: see above
+FAIL inhibit_released_on_drop: see above
+[t_hard 23:48:32] failure report on a loop disk
+RUN STOPPED Failed("test: the copy failed")
+copy_fails_as_planned: ok
+table_has_ours: ok
+FAILURE rollback=RolledBack
+FAILURE log=/src/os/target/install-tests/failure/esp/EFI/pikko-install/install-log.txt
+FAILURE words=The install stopped, so Pikko put the drive back the way it was. Your other system and your files were not changed. A log of what happened was saved on the drive. You can also choose "Save log" to keep a copy on another drive.
+failure_report_rolls_back: ok
+partition_dump_equals_saved: ok
+ntfs_c_sha256_identical: ok
+recovery_sha256_identical: ok
+esp_windows_files_identical: ok
+target_unmounted: ok
+log_saved_on_the_esp: ok (202 bytes)
+report_names_the_log: ok
+words_are_plain: ok
+words_say_what_happened_and_offer_save_log: ok
+no_ntfs_program_started: ok
+[t_hard 23:48:40] guest for the stick test
+HARD TESTS (build phase) OK
+[t_hard 23:48:47] boot 1: install starts, the stick is pulled
+qemu_serial_wait: qemu exited before 'PIKKO T UNIT CreatePartitions 1$'
+PIKKO T UNIT Format 6
+PIKKO T UNIT Format 7
+PIKKO T UNIT Format 8
+PIKKO T UNIT Format 9
+PIKKO T UNIT Format 10
+PIKKO T UNIT Format 11
+PIKKO T UNIT Format 12
+PIKKO T STAGE Format done
+PIKKO T RUN OK
+PIKKO T EXIT 0
+PIKKO T BEGIN RUNS
+Checks 0
+SavePtable 0
+CreatePartitions 0
+Format 0
+PIKKO T END RUNS
+[   52.070033] EXT4-fs (vda): unmounting filesystem e22dcdf9-fedf-4a8f-9828-69aa59dfc313.
+PIKKO T GUEST DONE
+[   52.089957] ACPI: PM: Preparing to enter system sleep state S5
+[   52.092284] reboot: Power down
+HARD TESTS RED: boot 1 never reached CreatePartitions
+exit 1
