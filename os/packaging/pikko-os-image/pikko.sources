@@ -1,0 +1,6 @@
+# Pikko updates, from the signed Pikko apt site (core/packaging/apt, README).
+Types: deb
+URIs: https://pikkoos.github.io/pikko-os
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/pikko-archive-keyring.gpg

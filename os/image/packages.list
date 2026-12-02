@@ -1,0 +1,36 @@
+# The Pikko OS image package set (plan Task 17). One name per line; text after
+# "#" is a comment. build-iso.sh installs these on top of Task 3's rootfs recipe
+# (mmdebstrap minbase + ubuntu-minimal), with --no-install-recommends.
+# Not here, on purpose: GNOME, an indexer (localsearch, tracker-miner-fs), an
+# on-device AI model, snapd (not installed and not blocked: SP7 installs it on
+# the first Snap install).
+pikko-os
+pikko-os-image
+pikko-system
+pikko-live
+casper
+linux-generic # Task 3 KERNEL: generic, not the HWE meta
+shim-signed
+grub-efi-amd64-signed
+grub-pc-bin
+plymouth
+greetd
+calamares
+snapper
+btrfs-progs
+ntfs-3g
+cryptsetup
+efibootmgr
+mokutil
+smartmontools
+fwupd
+network-manager
+systemd-oomd
+systemd-zram-generator
+flatpak
+ubuntu-drivers-common
+unattended-upgrades
+pciutils
+avahi-utils
+libinput-tools
+firefox # from Mozilla's apt repository (apt/mozilla.sources, pinned by apt/pikko-firefox-from-mozilla.pref)

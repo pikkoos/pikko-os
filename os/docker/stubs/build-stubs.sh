@@ -3,7 +3,7 @@
 # a package from sub-projects 1-5 and carries only the final file paths named in those
 # specs, with trivial content and no maintainer scripts, no dependencies.
 #   os/docker/stubs/build-stubs.sh OUTDIR
-# Stubs: pikko-greeter pikko-branding pikko-apps pikko-desktop pikko-labwc
+# Stubs: pikko pikko-greeter pikko-branding pikko-apps pikko-desktop pikko-labwc
 # pikko-branding also ships a test-double /usr/sbin/pikko-boot-theme (see below) which
 # the real script from SP3 Task 8 replaces. STUB_VERSION overrides the version.
 set -euo pipefail
@@ -55,6 +55,24 @@ CTL
 }
 
 placeholder() { echo "# stub"; }
+
+# ---- pikko (agentd and the pikko command, core/packaging) ---------------------------
+put pikko /usr/bin/pikko 755 <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+put pikko /usr/bin/agentd 755 <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+put pikko /usr/lib/systemd/user/pikko-agentd.service <<'EOF'
+[Unit]
+Description=Pikko agent (stub)
+
+[Service]
+ExecStart=/usr/bin/agentd
+EOF
+finish pikko "Pikko agent and command (stub)"
 
 # ---- pikko-desktop (SP1 Task 6, 15) -----------------------------------------------
 put pikko-desktop /usr/share/wayland-sessions/pikko-preview.desktop <<'EOF'

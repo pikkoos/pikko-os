@@ -1,0 +1,6 @@
+# <built path, relative to os/> <installed path> <mode>
+# Every later task that adds a program, unit or data file for pikko-live appends
+# its line here (plan Task 48).
+target/release/pikko-hwcheck usr/bin/pikko-hwcheck 755
+packaging/pikko-live/README usr/share/doc/pikko-live/README 644
+../core/packaging/copyright usr/share/doc/pikko-live/copyright 644

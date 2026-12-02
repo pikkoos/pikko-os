@@ -18,5 +18,16 @@ mkdir -p "$T/pkg/DEBIAN" "$T/pkg/usr/share/doc/pikko-os"
 sed "s/@VERSION@/$VERSION/g" "$HERE/control.in" >"$T/pkg/DEBIAN/control"
 install -m 644 "$HERE/README" "$T/pkg/usr/share/doc/pikko-os/README"
 find "$T/pkg" -type d -exec chmod 755 {} +
-dpkg-deb --build --root-owner-group "$T/pkg" "$OUT/pikko-os_${VERSION}_all.deb" >/dev/null
+deb="$OUT/pikko-os_${VERSION}_all.deb"
+if ! dpkg-deb --build --root-owner-group "$T/pkg" "$deb" >/dev/null 2>"$T/err"; then
+  # Under amd64 emulation on an Apple-silicon host GNU tar cannot stat a file named on
+  # its command line (how dpkg-deb calls it); assemble the same deb by hand.
+  rm -f "$deb"
+  mkdir -p "$T/ar"
+  printf '2.0\n' >"$T/ar/debian-binary"
+  tar -C "$T/pkg/DEBIAN" --owner=0 --group=0 --numeric-owner -czf "$T/ar/control.tar.gz" .
+  tar -C "$T/pkg" --exclude=./DEBIAN --owner=0 --group=0 --numeric-owner -czf "$T/ar/data.tar.gz" .
+  (cd "$T/ar" && ar rc "$deb" debian-binary control.tar.gz data.tar.gz)
+  dpkg-deb -I "$deb" >/dev/null || { cat "$T/err" >&2; exit 1; }
+fi
 echo "built $OUT/pikko-os_${VERSION}_all.deb"

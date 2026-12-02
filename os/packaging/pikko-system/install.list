@@ -1,0 +1,5 @@
+# <built path, relative to os/> <installed path> <mode>
+# Every later task that adds a program, unit or data file for pikko-system appends
+# its line here (plan Task 48).
+packaging/pikko-system/README usr/share/doc/pikko-system/README 644
+../core/packaging/copyright usr/share/doc/pikko-system/copyright 644
