@@ -493,7 +493,7 @@ impl Host {
                 });
             }
             Surface::WallpaperPicker => {
-                self.emit_to(Surface::WallpaperPicker, &self.wallpaper_event());
+                self.emit_to(Surface::WallpaperPicker, &self.wallpaper_event(true));
             }
             _ => {}
         }
@@ -1674,12 +1674,14 @@ impl Host {
     }
 
     /// What the wallpaper picker shows: the bundled wallpapers, and each
-    /// screen plugged in now with the one it shows.
-    fn wallpaper_event(&self) -> Event {
+    /// screen plugged in now with the one it shows (`opened`: the picker
+    /// has just opened).
+    fn wallpaper_event(&self, opened: bool) -> Event {
         let screens = self.screen_labels();
         let (default, per_output) =
             wallpaper::read_choice(self.wallpaper_settings.borrow().as_ref());
         Event::Wallpaper {
+            opened,
             choices: WALLPAPERS.iter().map(|n| (*n).to_owned()).collect(),
             screens: picker_screens(&screens, &default, &per_output),
         }
@@ -1716,7 +1718,7 @@ impl Host {
     /// The choice or the screens changed: an open picker shows it.
     fn wallpaper_changed(&self) {
         if self.has_open(Surface::WallpaperPicker) {
-            self.emit_to(Surface::WallpaperPicker, &self.wallpaper_event());
+            self.emit_to(Surface::WallpaperPicker, &self.wallpaper_event(false));
         }
     }
 

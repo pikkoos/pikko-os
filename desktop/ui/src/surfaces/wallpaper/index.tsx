@@ -37,12 +37,18 @@ function Picker() {
   const [notice, setNotice] = useState("");
   const panelRef = useRef<HTMLDivElement>(null);
   const focused = useRef(false);
+  /** Grows each time the picker opens (it may only have been hidden). */
+  const [opens, setOpens] = useState(0);
 
   useEffect(() => {
     const offs = [
       on("wallpaper", (d) => {
         setChoices(d.choices);
         setScreens(d.screens);
+        if (d.opened) {
+          focused.current = false;
+          setOpens((n) => n + 1);
+        }
       }),
       on("a11y", (d) => {
         document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
@@ -64,7 +70,7 @@ function Picker() {
   }, []);
 
   // Once there is something to choose, the first screen's wallpaper has
-  // the keyboard.
+  // the keyboard: each time the picker opens, wherever it was left.
   useEffect(() => {
     if (focused.current || screens.length === 0) return;
     const first =
@@ -74,7 +80,7 @@ function Picker() {
       first.focus();
       focused.current = true;
     }
-  }, [screens]);
+  }, [screens, opens]);
 
   const close = () => void call({ call: "surface_close" }).catch(() => undefined);
 

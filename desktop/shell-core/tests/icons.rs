@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use pikko_bridge::Rect;
 use pikko_shell_core::icons::{
     CANT_BIN, CELL_HEIGHT, CELL_WIDTH, EntryKind, MARGIN, MAX_DESKTOP, MAX_PINNED, Move,
-    bin_confirm, bin_label, cell_origin, grid, icon_label, input_rect, may_bin, pinned_files,
-    read_desktop, step, trash_count,
+    bin_confirm, bin_label, cell_origin, desktop_folder, grid, icon_label, input_rects, may_bin,
+    pinned_files, read_desktop, step, trash_count,
 };
 
 fn scratch(name: &str) -> PathBuf {
@@ -198,26 +198,36 @@ fn icons_are_laid_out_in_columns_and_take_clicks_only_there() {
         cell_origin(g.rows, g.rows, 32),
         (MARGIN + CELL_WIDTH, 32 + MARGIN)
     );
-    assert_eq!(
-        input_rect(29, g.rows, 32),
-        Some(Rect {
-            x: MARGIN,
+    // One rectangle per column in use, each as tall as its icons: the
+    // last column's empty cells let clicks through.
+    let last = 29 - (g.cols - 1) * g.rows;
+    let mut want: Vec<Rect> = (0..g.cols - 1)
+        .map(|c| Rect {
+            x: MARGIN + c as i32 * CELL_WIDTH,
             y: 32 + MARGIN,
-            width: (g.cols as i32 * CELL_WIDTH) as u32,
+            width: CELL_WIDTH as u32,
             height: (g.rows as i32 * CELL_HEIGHT) as u32,
         })
-    );
+        .collect();
+    want.push(Rect {
+        x: MARGIN + (g.cols as i32 - 1) * CELL_WIDTH,
+        y: 32 + MARGIN,
+        width: CELL_WIDTH as u32,
+        height: (last as i32 * CELL_HEIGHT) as u32,
+    });
+    assert!(last < g.rows, "the last column is short in this layout");
+    assert_eq!(input_rects(29, g.rows, 32), want);
     // Fewer than a column: only as tall as the icons.
     assert_eq!(
-        input_rect(3, g.rows, 32),
-        Some(Rect {
+        input_rects(3, g.rows, 32),
+        vec![Rect {
             x: MARGIN,
             y: 32 + MARGIN,
             width: CELL_WIDTH as u32,
             height: (3 * CELL_HEIGHT) as u32,
-        })
+        }]
     );
-    assert_eq!(input_rect(0, g.rows, 32), None);
+    assert_eq!(input_rects(0, g.rows, 32), Vec::<Rect>::new());
     // A tiny screen still has one row.
     assert_eq!(grid(5, 100, 32, 96).rows, 1);
 }
@@ -238,4 +248,44 @@ fn arrow_keys_move_through_the_columns() {
     assert_eq!(step(9, 10, rows, Move::Left), 5);
     assert_eq!(step(2, 10, rows, Move::Left), 2);
     assert_eq!(step(0, 0, rows, Move::Down), 0, "no icons");
+}
+
+/// A Desktop folder that is home (`~/Desktop` a link to `~`) or above it
+/// lists nothing, and what it holds is judged where it really is: the
+/// Downloads folder reached through it never goes in the Bin.
+#[test]
+fn a_desktop_that_is_home_lists_nothing_and_bins_nothing_kept() {
+    let home = scratch("desktop-is-home");
+    fs::create_dir_all(home.join("Downloads")).unwrap();
+    fs::create_dir_all(home.join(".local/share/Trash/files")).unwrap();
+    fs::write(home.join("notes.txt"), b"x").unwrap();
+    symlink(&home, home.join("Desktop")).unwrap();
+    let real = home.canonicalize().unwrap();
+
+    assert_eq!(desktop_folder(&home.join("Desktop"), &home), None);
+    assert_eq!(desktop_folder(&home, &home), None);
+    assert_eq!(desktop_folder(home.parent().unwrap(), &home), None);
+    assert_eq!(desktop_folder(Path::new("/"), &home), None);
+    fs::create_dir_all(home.join("Real Desktop")).unwrap();
+    assert_eq!(
+        desktop_folder(&home.join("Real Desktop"), &home),
+        Some(real.join("Real Desktop"))
+    );
+    // Missing: nothing to list.
+    assert_eq!(desktop_folder(&home.join("Gone"), &home), None);
+
+    let kept = [home.join("Desktop"), home.join("Downloads")];
+    let trash = home.join(".local/share/Trash");
+    let may = |p: PathBuf| may_bin(&p, &home, &kept, &trash);
+    assert_eq!(may(home.join("Desktop/Downloads")), Err(CANT_BIN));
+    assert_eq!(may(home.join("Desktop/Desktop/Downloads")), Err(CANT_BIN));
+    assert_eq!(may(home.join("Desktop")), Err(CANT_BIN));
+    assert_eq!(
+        may(home.join("Desktop/.local/share/Trash/files/x")),
+        Err(CANT_BIN)
+    );
+    assert_eq!(may(home.join("Desktop/.local/share/Trash")), Err(CANT_BIN));
+    assert_eq!(may(home.join("Downloads/setup.deb")), Ok(()));
+    assert_eq!(may(home.join("Desktop/notes.txt")), Ok(()));
+    let _ = fs::remove_dir_all(&home);
 }

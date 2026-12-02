@@ -97,6 +97,17 @@ pub fn read_desktop(dir: &Path) -> Vec<DesktopEntry> {
     out
 }
 
+/// The Desktop folder the icons list: `dir` with every link in it
+/// followed, unless that is home or a folder above home (a `~/Desktop`
+/// linked to `~` would show home's own folders as desktop entries, and
+/// Delete would bin them). `None` then, and when `dir` can't be resolved
+/// (missing): nothing is listed.
+pub fn desktop_folder(dir: &Path, home: &Path) -> Option<PathBuf> {
+    let real = dir.canonicalize().ok()?;
+    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    (!home.starts_with(&real)).then_some(real)
+}
+
 /// Name order: letters without regard to case, then the exact bytes.
 pub fn name_order(a: &OsStr, b: &OsStr) -> Ordering {
     let (la, lb) = (
@@ -162,7 +173,11 @@ fn plain_path(p: &Path) -> bool {
 
 /// Whether `path` may go in the Bin: an absolute, plain path that isn't
 /// `home` or above it, nor one of `kept` (the folders the icons stand
-/// for), nor the trash or anything in it.
+/// for), nor the trash or anything in it. Each check is made on the path
+/// as given and again on where it really is (the links in its folder,
+/// and in `home`, `kept` and `trash`, followed; never its own last part,
+/// since a link goes in the Bin as itself): `~/Desktop/Downloads` with
+/// `~/Desktop` linked to `~` is the Downloads folder.
 pub fn may_bin(
     path: &Path,
     home: &Path,
@@ -172,13 +187,41 @@ pub fn may_bin(
     if !path.is_absolute() || !plain_path(path) {
         return Err(CANT_BIN);
     }
-    if home.starts_with(path) || kept.iter().any(|k| path == k.as_path()) {
+    let refused = |p: &Path, home: &Path, kept: &[PathBuf], trash: &Path| {
+        home.starts_with(p) || kept.iter().any(|k| p == k.as_path()) || p.starts_with(trash)
+    };
+    if refused(path, home, kept, trash) {
         return Err(CANT_BIN);
     }
-    if path.starts_with(trash) {
-        return Err(CANT_BIN);
+    let real_kept: Vec<PathBuf> = kept.iter().map(|k| resolved(k)).collect();
+    let all_kept: Vec<PathBuf> = kept.iter().cloned().chain(real_kept).collect();
+    let (real_home, real_trash) = (resolved(home), resolved(trash));
+    let real = resolved_parent(path);
+    for p in [path, real.as_path()] {
+        for (h, t) in [(home, trash), (real_home.as_path(), real_trash.as_path())] {
+            if refused(p, h, &all_kept, t) {
+                return Err(CANT_BIN);
+            }
+        }
     }
     Ok(())
+}
+
+/// `p` with every link followed, else `p` as it is (missing).
+fn resolved(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// `p`'s folder with every link followed, then its own last part as it is
+/// (not followed). `p` as it is when its folder can't be resolved.
+fn resolved_parent(p: &Path) -> PathBuf {
+    match (p.parent(), p.file_name()) {
+        (Some(dir), Some(name)) => dir
+            .canonicalize()
+            .map(|d| d.join(name))
+            .unwrap_or_else(|_| p.to_path_buf()),
+        _ => p.to_path_buf(),
+    }
 }
 
 /// The icons' grid: `rows` icons a column, `cols` columns.
@@ -209,21 +252,26 @@ pub fn cell_origin(i: usize, rows: usize, top: i32) -> (i32, i32) {
     (MARGIN + col * CELL_WIDTH, top + MARGIN + row * CELL_HEIGHT)
 }
 
-/// The cells `n` icons use, as one rectangle: where the desktop takes
-/// clicks (everywhere else they go through). `None` without icons.
-pub fn input_rect(n: usize, rows: usize, top: i32) -> Option<Rect> {
-    if n == 0 {
-        return None;
-    }
+/// The cells `n` icons use: one rectangle per column in use, each as tall
+/// as its icons (the last column may be short). That is where the desktop
+/// takes clicks; everywhere else they go through. Empty without icons.
+pub fn input_rects(n: usize, rows: usize, top: i32) -> Vec<Rect> {
     let rows = rows.max(1);
-    let cols = u32::try_from(n.div_ceil(rows)).ok()?;
-    let used_rows = u32::try_from(n.min(rows)).ok()?;
-    Some(Rect {
-        x: MARGIN,
-        y: top + MARGIN,
-        width: cols * CELL_WIDTH.unsigned_abs(),
-        height: used_rows * CELL_HEIGHT.unsigned_abs(),
-    })
+    let (Ok(cell_w), Ok(cell_h)) = (u32::try_from(CELL_WIDTH), u32::try_from(CELL_HEIGHT)) else {
+        return Vec::new();
+    };
+    (0..n.div_ceil(rows))
+        .map_while(|col| {
+            let in_col = u32::try_from((n - col * rows).min(rows)).ok()?;
+            let x = MARGIN.checked_add(i32::try_from(col).ok()?.checked_mul(CELL_WIDTH)?)?;
+            Some(Rect {
+                x,
+                y: top + MARGIN,
+                width: cell_w,
+                height: in_col * cell_h,
+            })
+        })
+        .collect()
 }
 
 /// An arrow key.

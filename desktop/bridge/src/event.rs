@@ -606,8 +606,11 @@ pub enum Event {
     },
     /// What the wallpaper picker shows: the bundled wallpapers by name, in
     /// order, and every screen plugged in now with the one it shows. Sent
-    /// when the picker opens and whenever the choice or the screens change.
+    /// when the picker opens (`opened`: the keyboard starts again on the
+    /// first screen's wallpaper, even when the picker was only hidden) and
+    /// whenever the choice or the screens change.
     Wallpaper {
+        opened: bool,
         choices: Vec<String>,
         screens: Vec<WallpaperScreen>,
     },

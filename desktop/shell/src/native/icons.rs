@@ -427,7 +427,10 @@ impl Inner {
             label: bin_label(self.bin_count.get()),
             icon: themed(bin_icon(self.bin_count.get())),
         });
-        if let Some(dir) = desktop_dir() {
+        // Listed where it really is, and not at all when that is home or
+        // above it (a `~/Desktop` linked to `~`).
+        if let Some(dir) = desktop_dir().and_then(|d| icons::desktop_folder(&d, &glib::home_dir()))
+        {
             for e in icons::read_desktop(&dir) {
                 let name = e.file_name.to_string_lossy().into_owned();
                 out.push(Spec {
@@ -539,9 +542,7 @@ impl Inner {
             self.fixed
                 .move_(&it.widget, f64::from(x + 4), f64::from(y + 4));
         }
-        let rects: Vec<pikko_bridge::Rect> = icons::input_rect(items.len(), g.rows, top)
-            .into_iter()
-            .collect();
+        let rects = icons::input_rects(items.len(), g.rows, top);
         layer::set_input_rects(self.surface.window(), &rects);
     }
 

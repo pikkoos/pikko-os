@@ -952,3 +952,42 @@ fn a_mirror_that_stops_is_started_again_with_a_backoff_and_a_cap() {
     let _ = r.exited(quick);
     assert_eq!(r.exited(MIRROR_STEADY), Some(Duration::from_millis(500)));
 }
+
+/// A refused "Present on" changes nothing: with three screens, presenting
+/// on one, the lid closed and the laptop's screen mirroring the main
+/// display, "Present on the laptop screen" (off with the lid closed) is
+/// refused before anything is set up or remembered, and the screen
+/// presented on before stays presented on (its hold stays right).
+#[test]
+fn a_refused_present_changes_nothing() {
+    let dir = scratch("present-refused");
+    let path = dir.join("pikko/displays.json");
+    let mut s = Screens::load(&path);
+    let _ = s.heads_changed(vec![laptop(), monitor(), other_monitor("HDMI-A-1", "XYZ")]);
+    s.dismiss();
+    while s.next_card().is_some() {
+        s.dismiss();
+    }
+    let _ = s.make_main("DP-1").unwrap();
+    let _ = s.choose("eDP-1", PlugChoice::Mirror).unwrap();
+    assert!(s.present_on("HDMI-A-1").is_ok());
+    assert_eq!(s.presenting(), Some("HDMI-A-1"));
+    let _ = s.set_lid(true);
+    assert_eq!(
+        s.presenting(),
+        Some("HDMI-A-1"),
+        "still on with the lid closed"
+    );
+    let saved = fs::read(&path).unwrap();
+    let layout = s.layout().cloned();
+
+    assert!(s.present_on("eDP-1").is_err(), "off with the lid closed");
+    assert_eq!(
+        s.presenting(),
+        Some("HDMI-A-1"),
+        "the earlier presenting stays"
+    );
+    assert_eq!(s.layout().cloned(), layout, "nothing set up");
+    assert_eq!(fs::read(&path).unwrap(), saved, "nothing remembered");
+    let _ = fs::remove_dir_all(&dir);
+}

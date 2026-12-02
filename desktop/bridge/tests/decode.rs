@@ -1341,6 +1341,7 @@ fn only_the_wallpaper_picker_sets_the_wallpaper() {
 #[test]
 fn wallpaper_event_has_the_documented_shape() {
     let ev = Event::Wallpaper {
+        opened: true,
         choices: vec![
             "sunrise".into(),
             "dawn".into(),
@@ -1356,6 +1357,7 @@ fn wallpaper_event_has_the_documented_shape() {
     assert_eq!(
         serde_json::to_value(&ev).unwrap(),
         serde_json::json!({"event": "wallpaper", "data": {
+            "opened": true,
             "choices": ["sunrise", "dawn", "night", "monsoon"],
             "screens": [{"output": "HDMI-A-1", "label": "DELL U2720Q", "current": "night"}]}})
     );

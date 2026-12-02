@@ -10,8 +10,9 @@ import { calls, clearCalls, emit, mount } from "./harness";
 
 const CHOICES = ["sunrise", "dawn", "night", "monsoon"];
 
-function wallpaper(screens: WallpaperScreen[]) {
-  return { event: "wallpaper", data: { choices: CHOICES, screens } } as const;
+/** The host's `wallpaper` event; `opened` when the picker has just opened. */
+function wallpaper(screens: WallpaperScreen[], opened = true) {
+  return { event: "wallpaper", data: { opened, choices: CHOICES, screens } } as const;
 }
 
 const TWO: WallpaperScreen[] = [
@@ -55,7 +56,7 @@ test("picker sets wallpaper for one screen", async ({ page }) => {
   // The other screen keeps its own.
   await expect(laptop.getByRole("button", { name: "Dawn" })).toHaveAttribute("aria-pressed", "true");
   // The host's next word stands.
-  await emit(page, wallpaper([TWO[0]!, { ...TWO[1]!, current: "night" }]));
+  await emit(page, wallpaper([TWO[0]!, { ...TWO[1]!, current: "night" }], false));
   await expect(monitor.getByRole("button", { name: "Night" })).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -139,4 +140,20 @@ test("axe: the wallpaper picker", async ({ page }) => {
   await mount(page, "wallpaper", [wallpaper(ONE)]);
   await expect(group(page, "Wallpaper for every screen")).toBeVisible();
   expect(await serious(page)).toEqual([]);
+});
+
+// A closed picker is kept a while and shown again as it was: each time it
+// opens, the keyboard starts on the first screen's wallpaper again, not
+// where it was left; a change while it is open moves nothing.
+test("the keyboard starts at the first screen each time the picker opens", async ({ page }) => {
+  await mount(page, "wallpaper", [wallpaper(TWO)]);
+  const laptop = group(page, "laptop screen");
+  const monitor = group(page, "DELL U2720Q");
+  await expect(laptop.getByRole("button", { name: "Dawn" })).toBeFocused();
+  await monitor.getByRole("button", { name: "Monsoon" }).focus();
+  await emit(page, wallpaper(TWO, false));
+  await expect(monitor.getByRole("button", { name: "Monsoon" })).toBeFocused();
+  // Closed and opened again.
+  await emit(page, wallpaper(TWO, true));
+  await expect(laptop.getByRole("button", { name: "Dawn" })).toBeFocused();
 });

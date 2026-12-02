@@ -1266,10 +1266,28 @@ impl Screens {
         if self.main() == Some(head) {
             return Err(CANT_ARRANGE);
         }
-        let l = self.change(head, |l| l.present_on(head))?;
+        // Checked before anything changes: as it would be set up, the
+        // screen may still be off (the lid closed turns the laptop's off)
+        // or be the main display. Then the call is refused with nothing set
+        // up or remembered, and presenting stays as it was.
+        if !self.heads.iter().any(|h| h.name == head) {
+            return Err(NOT_CONNECTED);
+        }
+        let next = self
+            .layout
+            .as_ref()
+            .ok_or(NOT_CONNECTED)?
+            .present_on(head)
+            .ok_or(CANT_ARRANGE)?;
+        let set_up = with_lid(&next, self.lid_closed);
+        let presentable = set_up.get(head).is_some_and(|p| {
+            p.config.enabled && p.config.mirror_of.is_none() && set_up.main() != Some(head)
+        });
+        if !presentable {
+            return Err(CANT_ARRANGE);
+        }
+        let l = self.change(head, |_| Some(next))?;
         self.presenting = Some(head.to_owned());
-        // As set up, the screen may still be off (the lid closed turns the
-        // laptop's off): then nothing is presented, and nothing is held.
         self.end_stale_presenting();
         if self.presenting.is_none() {
             return Err(CANT_ARRANGE);
