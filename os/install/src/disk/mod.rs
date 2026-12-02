@@ -1,0 +1,388 @@
+//! The disk stages: save the partition table, add our partitions in free space
+//! that already exists, format them, mount them. Plus the rollback to Windows.
+//!
+//! Hard rules, all pinned by tests:
+//! - the installer never resizes NTFS and never opens an NTFS volume for
+//!   writing; no program started here is an NTFS tool;
+//! - `CreatePartitions` only appends entries inside a free extent it observes
+//!   on the disk now; it never changes, moves or deletes an existing entry;
+//! - the passphrase goes to `cryptsetup` on stdin only;
+//! - nothing is ever mounted over `/`.
+
+mod create;
+mod format;
+mod mount;
+mod save_ptable;
+
+pub use create::CreatePartitions;
+pub use format::Format;
+pub use mount::MountTarget;
+pub use save_ptable::SavePtable;
+
+use crate::journal::InstallJournal;
+use crate::plan::{DiskOp, PartitionPlan, Role};
+use crate::stages::{Ctx, Stage, StageError, StageId};
+use pikko_os_core::Runner;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+/// Where the saved partition table lives, next to the journal.
+pub const PTABLE_DUMP: &str = "ptable.dump";
+pub const NAME_ESP: &str = "pikko-esp";
+pub const NAME_BOOT: &str = "pikko-boot";
+pub const NAME_ROOT: &str = "pikko-root";
+pub const LINUX_TYPE: &str = "0FC63DAF-8483-4772-8E79-3D69D8478F99";
+pub const ESP_TYPE: &str = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";
+const MIB_SECTORS: u64 = 2048;
+
+/// Everything the four stages share. The disk is a whole-disk device node (or,
+/// in tests, a loop device); the partitions' nodes are derived from it.
+#[derive(Debug, Clone)]
+pub struct DiskSetup {
+    pub disk: String,
+    pub plan: PartitionPlan,
+    /// The fixed `/target`, or Calamares's `rootMountPoint` for Advanced.
+    pub target: PathBuf,
+    /// A second copy of the saved partition table, on another drive the person chose.
+    pub copy_to: Option<PathBuf>,
+    /// Run after the table changes so the kernel and udev know the new nodes.
+    pub settle: Vec<Vec<String>>,
+    pub luks_name: String,
+    /// Scratch mount point for the btrfs top level while the subvolumes are made.
+    pub top_dir: PathBuf,
+}
+
+impl DiskSetup {
+    pub fn new(disk: &str, plan: PartitionPlan, target: &Path) -> DiskSetup {
+        DiskSetup {
+            disk: disk.to_string(),
+            plan,
+            target: target.to_path_buf(),
+            copy_to: None,
+            settle: vec![
+                vec!["partprobe".into(), disk.into()],
+                vec!["udevadm".into(), "settle".into()],
+            ],
+            luks_name: NAME_ROOT.into(),
+            top_dir: PathBuf::from("/run/pikko-install/top"),
+        }
+    }
+
+    /// The four stages, in engine order.
+    pub fn stages(&self) -> Vec<Box<dyn Stage>> {
+        vec![
+            Box::new(SavePtable(self.clone())),
+            Box::new(CreatePartitions(self.clone())),
+            Box::new(Format(self.clone())),
+            Box::new(MountTarget(self.clone())),
+        ]
+    }
+
+    pub(crate) fn advanced(&self) -> bool {
+        !self
+            .plan
+            .ops
+            .iter()
+            .any(|o| matches!(o, DiskOp::Create { .. }))
+    }
+
+    pub(crate) fn replace(&self) -> bool {
+        self.plan.ops.iter().any(|o| matches!(o, DiskOp::WipeDisk))
+    }
+
+    pub(crate) fn mapper(&self) -> String {
+        format!("/dev/mapper/{}", self.luks_name)
+    }
+
+    pub(crate) fn settle(&self, r: &dyn Runner) {
+        for argv in &self.settle {
+            let a: Vec<&str> = argv.iter().map(String::as_str).collect();
+            // Best effort: a missing udev must not stop an install whose table
+            // is already written; the next step finds the node or fails by name.
+            let _ = r.run(&a);
+        }
+    }
+}
+
+/// Node of partition `n`: `nvme0n1p3`, `sda3`, `/dev/loop5p3`.
+pub fn part_node(disk: &str, n: u32) -> String {
+    if disk.chars().last().is_some_and(|c| c.is_ascii_digit()) {
+        format!("{disk}p{n}")
+    } else {
+        format!("{disk}{n}")
+    }
+}
+
+pub(crate) fn dev_path(node: &str) -> String {
+    if node.starts_with('/') {
+        node.to_string()
+    } else {
+        format!("/dev/{node}")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub number: u32,
+    pub start: u64,
+    pub size: u64,
+    pub typ: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TableView {
+    pub entries: Vec<Entry>,
+    first_lba: u64,
+    last_lba: u64,
+}
+
+impl TableView {
+    /// Whole-MiB free gaps as (start, size) in sectors, from the entries now on the disk.
+    pub fn gaps(&self) -> Vec<(u64, u64)> {
+        let mut es: Vec<&Entry> = self.entries.iter().collect();
+        es.sort_by_key(|e| e.start);
+        let mut out = vec![];
+        let mut cursor = self.first_lba;
+        let mut gap = |from: u64, to: u64| {
+            let s = from.div_ceil(MIB_SECTORS) * MIB_SECTORS;
+            let e = to / MIB_SECTORS * MIB_SECTORS;
+            if e > s {
+                out.push((s, e - s));
+            }
+        };
+        for e in es {
+            if e.start > cursor {
+                gap(cursor, e.start);
+            }
+            cursor = cursor.max(e.start + e.size);
+        }
+        if self.last_lba + 1 > cursor {
+            gap(cursor, self.last_lba + 1);
+        }
+        out
+    }
+}
+
+pub(crate) fn fail(msg: impl Into<String>) -> StageError {
+    StageError::Failed(msg.into())
+}
+
+/// Start a program and require success. Never echoes stdin.
+pub(crate) fn run_ok(
+    r: &dyn Runner,
+    argv: &[&str],
+    stdin: Option<&[u8]>,
+) -> Result<Output, StageError> {
+    let res = match stdin {
+        Some(s) => r.run_with_stdin(argv, s),
+        None => r.run(argv),
+    };
+    let o = res.map_err(|e| fail(format!("{} could not start: {e}", argv[0])))?;
+    if o.status.success() {
+        return Ok(o);
+    }
+    let err = String::from_utf8_lossy(&o.stderr);
+    let err: String = err.trim().chars().take(300).collect();
+    Err(fail(format!("{} failed ({}): {err}", argv[0], o.status)))
+}
+
+pub(crate) fn read_table(r: &dyn Runner, disk: &str) -> Result<TableView, StageError> {
+    let o = run_ok(r, &["sfdisk", "-J", disk], None)?;
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout)
+        .map_err(|_| fail("sfdisk gave no partition table (is the drive blank?)"))?;
+    let pt = &v["partitiontable"];
+    if pt["label"].as_str() != Some("gpt") {
+        return Err(fail("the drive does not have a GPT partition table"));
+    }
+    let num = |x: &serde_json::Value| x.as_u64().or_else(|| x.as_str()?.parse().ok());
+    let mut entries = vec![];
+    for p in pt["partitions"].as_array().into_iter().flatten() {
+        let node = p["node"].as_str().unwrap_or("");
+        let digits: String = node
+            .chars()
+            .rev()
+            .take_while(char::is_ascii_digit)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        entries.push(Entry {
+            number: digits.parse().map_err(|_| fail("odd partition node"))?,
+            start: num(&p["start"]).ok_or_else(|| fail("odd partition start"))?,
+            size: num(&p["size"]).ok_or_else(|| fail("odd partition size"))?,
+            typ: p["type"].as_str().unwrap_or("").to_ascii_uppercase(),
+            name: p["name"].as_str().unwrap_or("").to_string(),
+        });
+    }
+    if num(&pt["sectorsize"]).unwrap_or(512) != 512 {
+        return Err(fail("only 512-byte sectors are handled"));
+    }
+    Ok(TableView {
+        entries,
+        first_lba: num(&pt["firstlba"]).unwrap_or(2048),
+        last_lba: num(&pt["lastlba"]).ok_or_else(|| fail("no last sector"))?,
+    })
+}
+
+pub(crate) fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Esp => NAME_ESP,
+        Role::Boot => NAME_BOOT,
+        Role::Root => NAME_ROOT,
+    }
+}
+
+/// The device of a role: the reused Windows ESP by its node, ours by GPT name.
+pub(crate) fn role_dev(
+    setup: &DiskSetup,
+    table: &TableView,
+    role: Role,
+) -> Result<String, StageError> {
+    if role == Role::Esp
+        && let Some(n) = &setup.plan.layout.reuse_esp
+    {
+        return Ok(dev_path(n));
+    }
+    table
+        .entries
+        .iter()
+        .find(|e| e.name == role_name(role))
+        .map(|e| part_node(&setup.disk, e.number))
+        .ok_or_else(|| {
+            fail(format!(
+                "the {} partition is not on the drive",
+                role_name(role)
+            ))
+        })
+}
+
+/// Write a file the way the journal is written: temporary file, fsync, rename,
+/// fsync the folder.
+pub(crate) fn write_atomic(path: &Path, body: &str) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(body.as_bytes())?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    std::fs::File::open(dir)?.sync_all()
+}
+
+/// `sfdisk -d` with the drive's own name blanked, so a dump compares equal
+/// whatever the drive is called this time.
+pub(crate) fn normalise_dump(dump: &str, disk: &str) -> String {
+    dump.replace(disk, "DISK")
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Unmount the target and close the LUKS mapping, ignoring what is not there.
+pub(crate) fn unmount_target(setup: &DiskSetup, r: &dyn Runner) {
+    let t = setup.target.to_string_lossy().into_owned();
+    if is_mounted(r, &t) {
+        let _ = r.run(&["umount", "-R", &t]);
+    }
+    let top = setup.top_dir.to_string_lossy().into_owned();
+    if is_mounted(r, &top) {
+        let _ = r.run(&["umount", &top]);
+    }
+    if luks_active(setup, r) {
+        let _ = r.run(&["cryptsetup", "close", &setup.luks_name]);
+    }
+}
+
+pub(crate) fn is_mounted(r: &dyn Runner, dir: &str) -> bool {
+    matches!(r.run(&["mountpoint", "-q", dir]), Ok(o) if o.status.success())
+}
+
+pub(crate) fn luks_active(setup: &DiskSetup, r: &dyn Runner) -> bool {
+    matches!(r.run(&["cryptsetup", "status", &setup.luks_name]), Ok(o) if o.status.success())
+}
+
+/// Give the way back to Windows, only before the `Bootloader` stage: unmount,
+/// delete our new partitions, write the saved table back and check it matches.
+pub fn rollback_to_windows(setup: &DiskSetup, ctx: &Ctx) -> Result<(), StageError> {
+    rollback(setup, ctx.runner, ctx.journal_path, &ctx.journal)
+}
+
+/// [`rollback_to_windows`] without an engine context (used by the tests and the
+/// harness).
+pub fn rollback(
+    setup: &DiskSetup,
+    r: &dyn Runner,
+    journal_path: &Path,
+    journal: &InstallJournal,
+) -> Result<(), StageError> {
+    if journal.done.contains(&StageId::Bootloader)
+        || journal.current.is_some_and(|c| c.0 == StageId::Bootloader)
+    {
+        return Err(fail(
+            "The boot loader was already set up, so going back to Windows only is not safe \
+             from here.",
+        ));
+    }
+    if setup.advanced() {
+        return Err(fail(
+            "Advanced installs have no rollback; nothing was planned by Pikko.",
+        ));
+    }
+    let saved = std::fs::read_to_string(journal_path.with_file_name(PTABLE_DUMP))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| Some(journal.original.ptable_dump.clone()).filter(|s| !s.trim().is_empty()))
+        .ok_or_else(|| fail("there is no saved partition table to put back"))?;
+    unmount_target(setup, r);
+    let disk = setup.disk.as_str();
+    // Ours: every entry whose start was not in the saved table.
+    let original_starts = dump_starts(&saved);
+    let now = read_table(r, disk)?;
+    let ours: Vec<String> = now
+        .entries
+        .iter()
+        .filter(|e| !original_starts.contains(&e.start))
+        .map(|e| e.number.to_string())
+        .collect();
+    if !ours.is_empty() {
+        let mut argv = vec![
+            "sfdisk",
+            "--no-reread",
+            "--no-tell-kernel",
+            "--delete",
+            disk,
+        ];
+        argv.extend(ours.iter().map(String::as_str));
+        run_ok(r, &argv, None)?;
+    }
+    run_ok(
+        r,
+        &["sfdisk", "--no-reread", "--no-tell-kernel", disk],
+        Some(saved.as_bytes()),
+    )?;
+    setup.settle(r);
+    let now = run_ok(r, &["sfdisk", "-d", disk], None)?;
+    if normalise_dump(&String::from_utf8_lossy(&now.stdout), disk) != normalise_dump(&saved, disk) {
+        return Err(fail(
+            "the partition table does not match the saved one after the rollback",
+        ));
+    }
+    Ok(())
+}
+
+fn dump_starts(dump: &str) -> Vec<u64> {
+    dump.lines()
+        .filter(|l| l.starts_with('/') && l.contains(" : "))
+        .filter_map(|l| {
+            l.split(',')
+                .find_map(|kv| kv.trim().rsplit(" : ").next()?.strip_prefix("start="))
+                .and_then(|v| v.trim().parse().ok())
+        })
+        .collect()
+}

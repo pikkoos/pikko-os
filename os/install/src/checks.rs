@@ -205,11 +205,58 @@ fn part_facts(r: &dyn Runner, p: &Value, sector: u64, gpt: bool) -> Option<PartF
     })
 }
 
+/// The facts of one disk: `sfdisk -J`, `sfdisk -F` and `blkid -p` per partition.
+/// `id` is a node name under /dev, or an absolute path (a loop device in tests).
+/// Read-only.
+pub fn probe_disk(
+    r: &dyn Runner,
+    id: &str,
+    name: &str,
+    size_mb: u64,
+    removable: bool,
+) -> DiskFacts {
+    let r = ReadOnly::new(r);
+    let path = dev(id);
+    let mut table = Table::None;
+    let mut partitions = Vec::new();
+    let mut sector = 512;
+    if let Ok(o) = r.run(&["sfdisk", "-J", &path])
+        && let Some(j) = json_of(&o)
+    {
+        let pt = &j["partitiontable"];
+        table = match pt["label"].as_str() {
+            Some("gpt") => Table::Gpt,
+            Some("dos") => Table::Mbr,
+            _ => Table::None,
+        };
+        sector = as_u64(&pt["sectorsize"]).unwrap_or(512);
+        let gpt = table == Table::Gpt;
+        for p in pt["partitions"].as_array().into_iter().flatten() {
+            if let Some(pf) = part_facts(&r, p, sector, gpt) {
+                partitions.push(pf);
+            }
+        }
+    }
+    let free = match r.run(&["sfdisk", "-F", &path]) {
+        Ok(o) => parse_free(&String::from_utf8_lossy(&o.stdout), sector),
+        Err(_) => vec![],
+    };
+    DiskFacts {
+        id: id.to_string(),
+        name: name.to_string(),
+        size_mb,
+        table,
+        partitions,
+        free,
+        removable,
+        uefi_boot: Path::new("/sys/firmware/efi").exists(),
+    }
+}
+
 /// Reads every whole disk: `lsblk -J -b`, `blkid -p` per partition, `sfdisk -J`
 /// and `sfdisk -F`. Read-only.
 pub fn probe_disks(r: &dyn Runner) -> io::Result<Vec<DiskFacts>> {
     let r = ReadOnly::new(r);
-    let uefi = Path::new("/sys/firmware/efi").exists();
     let lsblk = r.run(&["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,RM,MODEL"])?;
     let v = json_of(&lsblk)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "lsblk gave no JSON"))?;
@@ -222,41 +269,8 @@ pub fn probe_disks(r: &dyn Runner) -> io::Result<Vec<DiskFacts>> {
             continue;
         };
         let size = as_u64(&b["size"]).unwrap_or(0);
-        let path = dev(id);
-        let mut table = Table::None;
-        let mut partitions = Vec::new();
-        let mut sector = 512;
-        if let Ok(o) = r.run(&["sfdisk", "-J", &path])
-            && let Some(j) = json_of(&o)
-        {
-            let pt = &j["partitiontable"];
-            table = match pt["label"].as_str() {
-                Some("gpt") => Table::Gpt,
-                Some("dos") => Table::Mbr,
-                _ => Table::None,
-            };
-            sector = as_u64(&pt["sectorsize"]).unwrap_or(512);
-            let gpt = table == Table::Gpt;
-            for p in pt["partitions"].as_array().into_iter().flatten() {
-                if let Some(pf) = part_facts(&r, p, sector, gpt) {
-                    partitions.push(pf);
-                }
-            }
-        }
-        let free = match r.run(&["sfdisk", "-F", &path]) {
-            Ok(o) => parse_free(&String::from_utf8_lossy(&o.stdout), sector),
-            Err(_) => vec![],
-        };
-        out.push(DiskFacts {
-            id: id.to_string(),
-            name: b["model"].as_str().unwrap_or(id).trim().to_string(),
-            size_mb: size / MIB,
-            table,
-            partitions,
-            free,
-            removable: as_bool(&b["rm"]),
-            uefi_boot: uefi,
-        });
+        let name = b["model"].as_str().unwrap_or(id).trim().to_string();
+        out.push(probe_disk(&r, id, &name, size / MIB, as_bool(&b["rm"])));
     }
     Ok(out)
 }

@@ -28,3 +28,8 @@ fault-injection = []
 name = "install-crash-harness"
 path = "src/bin/install-crash-harness.rs"
 required-features = ["fault-injection"]
+
+[[bin]]
+name = "install-disk-harness"
+path = "src/bin/install-disk-harness.rs"
+required-features = ["fault-injection"]

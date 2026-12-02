@@ -9,6 +9,17 @@ use std::sync::Mutex;
 /// string; `argv[0]` is the program.
 pub trait Runner {
     fn run(&self, argv: &[&str]) -> io::Result<Output>;
+
+    /// Like `run`, with `stdin` piped to the program. For secrets and scripts
+    /// that must never appear in argv, the environment or a file. A runner that
+    /// cannot do it says so; nothing is started.
+    fn run_with_stdin(&self, argv: &[&str], stdin: &[u8]) -> io::Result<Output> {
+        let _ = (argv, stdin);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this runner cannot pipe stdin",
+        ))
+    }
 }
 
 /// The real runner: no shell, argv passed as is.
@@ -21,12 +32,37 @@ impl Runner for SystemRunner {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty argv"))?;
         Command::new(prog).args(args).output()
     }
+
+    fn run_with_stdin(&self, argv: &[&str], stdin: &[u8]) -> io::Result<Output> {
+        use std::io::Write;
+        use std::process::Stdio;
+        let (prog, args) = argv
+            .split_first()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty argv"))?;
+        let mut child = Command::new(prog)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        // Feed from a thread so a program that fills its output pipe before it
+        // has read all its input cannot deadlock us.
+        let mut pipe = child.stdin.take().expect("piped stdin");
+        let data = stdin.to_vec();
+        let writer = std::thread::spawn(move || {
+            let _ = pipe.write_all(&data);
+        });
+        let out = child.wait_with_output();
+        let _ = writer.join();
+        out
+    }
 }
 
 /// Test runner: records every argv and answers with success and empty output.
 #[derive(Default)]
 pub struct Recorder {
     calls: Mutex<Vec<Vec<String>>>,
+    stdins: Mutex<Vec<Vec<u8>>>,
 }
 
 impl Recorder {
@@ -37,6 +73,11 @@ impl Recorder {
     pub fn calls(&self) -> Vec<Vec<String>> {
         self.calls.lock().unwrap().clone()
     }
+
+    /// What was piped to `run_with_stdin`, in order. Not part of `calls()`.
+    pub fn stdins(&self) -> Vec<Vec<u8>> {
+        self.stdins.lock().unwrap().clone()
+    }
 }
 
 impl Runner for Recorder {
@@ -46,6 +87,11 @@ impl Runner for Recorder {
             .unwrap()
             .push(argv.iter().map(|s| s.to_string()).collect());
         Ok(success_output())
+    }
+
+    fn run_with_stdin(&self, argv: &[&str], stdin: &[u8]) -> io::Result<Output> {
+        self.stdins.lock().unwrap().push(stdin.to_vec());
+        self.run(argv)
     }
 }
 

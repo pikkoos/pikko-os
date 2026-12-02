@@ -6,15 +6,24 @@
 #   p3 NTFS "Recovery", directly after C:
 # The known hashes are written beside the image as PATH.sha256 (sha256sum format, names
 # are the file names at the root of C:). Everything is a plain file; no loop devices.
-#   os/docker/make-windows-like-disk.sh /work/windows-like.img
+#   os/docker/make-windows-like-disk.sh [--free-mb N] /work/windows-like.img
+# --free-mb N leaves N MiB of unallocated space directly after C: (before Recovery), as
+# Windows' own "Shrink Volume" leaves a disk. The image file is sparse, so a large N is cheap.
 set -euo pipefail
 
-[ "$#" -eq 1 ] || { echo "usage: make-windows-like-disk.sh PATH" >&2; exit 2; }
+FREE_MB=0
+if [ "${1:-}" = "--free-mb" ]; then
+  [ "$#" -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || { echo "usage: make-windows-like-disk.sh [--free-mb N] PATH" >&2; exit 2; }
+  FREE_MB="$2"
+  shift 2
+fi
+[ "$#" -eq 1 ] || { echo "usage: make-windows-like-disk.sh [--free-mb N] PATH" >&2; exit 2; }
 OUT="$1"
 SECTOR=512
 ESP_START=2048;  ESP_SECTORS=204800   # 100 MiB
 C_START=$((ESP_START + ESP_SECTORS)); C_SECTORS=409600   # 200 MiB
-REC_START=$((C_START + C_SECTORS));   REC_SECTORS=204800 # 100 MiB
+FREE_SECTORS=$((FREE_MB * 2048))
+REC_START=$((C_START + C_SECTORS + FREE_SECTORS)); REC_SECTORS=204800 # 100 MiB
 TOTAL=$((REC_START + REC_SECTORS + 2048))
 
 T="$(mktemp -d "$(dirname "$OUT")/.wld.XXXXXX")"
