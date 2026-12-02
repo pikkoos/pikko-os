@@ -85,7 +85,8 @@ import xml.etree.ElementTree as ET
 
 VERBS = {"focus-ask-bar", "toggle-control-centre", "toggle-notifications", "volume-up", "volume-down",
          "mute-toggle", "brightness-up", "brightness-down", "toggle-command-bar", "open-terminal",
-         "focus-menu-bar", "focus-dock", "open-home", "screenshot", "lock", "close-top-surface"}
+         "focus-menu-bar", "focus-dock", "open-home", "screenshot", "lock", "close-top-surface",
+         "log-out"}
 local = lambda tag: tag.rsplit("}", 1)[-1]
 rc = ET.parse(sys.argv[1]).getroot()
 for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):
@@ -93,6 +94,10 @@ for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):
         sys.exit("rc.xml: <keyboard> loads labwc's <default /> bindings")
 for path in sys.argv[1:]:
     for e in ET.parse(path).getroot().iter():
+        # labwc's Exit ends the session with nothing asked: Log out is the
+        # shell's (pikko-shellctl log-out).
+        if local(e.tag) == "action" and e.get("name", "").lower() == "exit":
+            sys.exit(f"{path}: uses labwc's Exit, not pikko-shellctl log-out")
         if local(e.tag) == "action" and e.get("name", "").lower() == "execute":
             words = (e.get("command") or "").split(" ")
             if e.get("name") != "Execute" or len(words) != 2 or words[0] != "/usr/bin/pikko-shellctl" or words[1] not in VERBS:

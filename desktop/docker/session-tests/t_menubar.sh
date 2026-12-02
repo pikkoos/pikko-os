@@ -7,8 +7,8 @@
 # AT-SPI tree, as a screen reader would. A stand-in agentd (Status and
 # CloudUse lines on the real socket) then drives the indicator: its reports
 # alone set it, "Using the cloud" ends 3 s after the cloud does, and it goes
-# back to "Assistant off" when agentd goes. Log out goes to logind's
-# TerminateSession for this session only.
+# back to "Assistant off" when agentd goes. Log out asks the test app to
+# close, then goes to logind's TerminateSession for this session only.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # A cable reads "Connected by cable", any other connection "Connected", and
 # only no connection "Wi-Fi: not connected"; after
@@ -150,16 +150,20 @@ rig_assert_eq "$(json_get "$reply" 'bool(j["ok"]["version"])')" True "About has 
 reply="$(shell_call_as menu_bar '{"id":3,"body":{"call":"agent_ask","args":{"text":"hi"}}}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" "not allowed: agent" "the menu bar cannot reach agentd"
 
-# Log out: logind's TerminateSession for this session (XDG_SESSION_ID=3).
+# Log out: the shell's flow (the test app is asked to close, and does),
+# then logind's TerminateSession for this session (XDG_SESSION_ID=3).
 reply="$(shell_call_as menu_bar '{"id":4,"body":{"call":"power_request","args":{"action":"log_out"}}}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "log_out is accepted"
 rig_wait 'grep -q "CALL TerminateSession" "$RIG_OUT/mock-logind.calls"' 10 || true
 rig_assert_eq "$(grep -c 'CALL TerminateSession' "$RIG_OUT/mock-logind.calls" || true)" 1 "one TerminateSession"
 rig_assert_eq "$(grep -c 'CALL TerminateSession /org/freedesktop/login1 3$' "$RIG_OUT/mock-logind.calls" || true)" 1 "for this session (3)"
 # Actions not built yet are refused in plain words, not run.
-reply="$(shell_call_as menu_bar '{"id":5,"body":{"call":"power_request","args":{"action":"shut_down"}}}')"
-rig_assert_eq "$(json_get "$reply" 'bool(j["err"])')" True "shut_down is not available from here yet"
-rig_assert_eq "$(grep -c -E 'PowerOff|Reboot' "$RIG_OUT/mock-logind.calls" || true)" 0 "nothing powered off"
+reply="$(shell_call_as menu_bar '{"id":5,"body":{"call":"power_request","args":{"action":"sleep"}}}')"
+rig_assert_eq "$(json_get "$reply" 'bool(j["err"])')" True "sleep is not available from the menu bar"
+rig_assert_eq "$(grep -c -E 'PowerOff|Reboot|Suspend' "$RIG_OUT/mock-logind.calls" || true)" 0 "nothing powered off"
+# The shut-down dialog's answers come only from that dialog.
+reply="$(shell_call_as menu_bar '{"id":6,"body":{"call":"power_confirm"}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" "That's answered in the shut-down dialog." "the menu bar can't confirm a shut down"
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"
 
 # The indicator follows agentd's reports only. A stand-in agentd on the

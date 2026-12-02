@@ -8,10 +8,10 @@ use pikko_bridge::{
     AgentCard, AppGroup, BatteryView, BinEmptyAsk, BinItem, BridgeError, Call, ClipKind, ClipView,
     DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event, FirstPlugView, IndicatorKind, IndicatorView,
     MAX_MESSAGE_BYTES, MovedItem, Namespace, NetworkKind, NotificationAction, NotificationView,
-    OpenWithApp, OsdKind, PlugChoice, PowerAction, Rect, Reply, ResultAction, ResultGroup,
-    ResultItem, ResultKind, SearchMode, ShellTarget, Side, SnippetView, SoundOutput, Surface,
-    TextScale, TierGroup, TierKind, WallpaperScreen, WifiNet, WifiView, WindowAction, WindowView,
-    allowed, decode,
+    OpenWithApp, OsdKind, PlugChoice, PowerAction, PowerView, Rect, Reply, ResultAction,
+    ResultGroup, ResultItem, ResultKind, SearchMode, ShellTarget, Side, SnippetView, SoundOutput,
+    Surface, TextScale, TierGroup, TierKind, ToastChoice, WallpaperScreen, WifiNet, WifiView,
+    WindowAction, WindowView, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -1135,6 +1135,88 @@ fn shell_targets_and_power_actions_are_closed_sets() {
         wire(PowerAction::inline(&Config::new())),
         ["lock", "log_out", "restart", "shut_down", "sleep"]
     );
+    // The restart toast: Now or Remind me. "Tonight" waits for scheduling
+    // (sub-project 6).
+    assert_eq!(
+        wire(ToastChoice::inline(&Config::new())),
+        ["now", "remind_me"]
+    );
+}
+
+/// The shut-down dialog's answers (Shut down anyway, Cancel, Update and
+/// shut down) and the restart toast's: the Power namespace, which the menu
+/// bar, the command bar and the dialog surface have. The host takes each
+/// only from the window it belongs to (the dialog or the toast it opened).
+#[test]
+fn power_answers_are_power_calls_with_nothing_else_in_them() {
+    let cases = [
+        (
+            serde_json::json!({"call": "power_confirm"}),
+            Call::PowerConfirm,
+        ),
+        (
+            serde_json::json!({"call": "power_cancel"}),
+            Call::PowerCancel,
+        ),
+        (
+            serde_json::json!({"call": "power_update_and", "args": {"action": "restart"}}),
+            Call::PowerUpdateAnd {
+                action: PowerAction::Restart,
+            },
+        ),
+        (
+            serde_json::json!({"call": "power_restart_toast", "args": {"choice": "remind_me"}}),
+            Call::PowerRestartToast {
+                choice: ToastChoice::RemindMe,
+            },
+        ),
+    ];
+    for (b, call) in cases {
+        let raw = serde_json::json!({"id": 1, "body": b}).to_string();
+        for s in ALL_SURFACES {
+            let got = decode(s, &raw).map(|e| e.body);
+            if matches!(s, Surface::MenuBar | Surface::CommandBar | Surface::Dialog) {
+                assert_eq!(got, Ok(call.clone()), "{s:?} {raw}");
+            } else {
+                assert_eq!(got, Err(BridgeError::NotAllowed(Namespace::Power)), "{s:?}");
+            }
+        }
+    }
+    for bad in [
+        serde_json::json!({"call": "power_confirm", "args": {"force": true}}),
+        serde_json::json!({"call": "power_cancel", "args": {"id": 1}}),
+        serde_json::json!({"call": "power_update_and"}),
+        serde_json::json!({"call": "power_update_and", "args": {"action": "power-off"}}),
+        serde_json::json!({"call": "power_update_and", "args": {"action": "restart", "when": 1}}),
+        serde_json::json!({"call": "power_restart_toast", "args": {"choice": "tonight"}}),
+        serde_json::json!({"call": "power_restart_toast", "args": {}}),
+        serde_json::json!({"call": "power_off", "args": {"interactive": true}}),
+    ] {
+        let raw = serde_json::json!({"id": 1, "body": bad}).to_string();
+        assert_eq!(
+            decode(Surface::Dialog, &raw),
+            Err(BridgeError::Malformed),
+            "{raw}"
+        );
+    }
+}
+
+/// What the shut-down dialog shows: the action, the apps still open and
+/// what is busy (outside text, made plain by the host), and whether an
+/// update is ready to install first.
+#[test]
+fn power_event_has_the_documented_shape() {
+    let ev = Event::Power(PowerView {
+        action: PowerAction::ShutDown,
+        apps: vec!["TestApp".into()],
+        busy: vec!["Firefox is downloading".into()],
+        update: false,
+    });
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event": "power", "data": {"action": "shut_down",
+            "apps": ["TestApp"], "busy": ["Firefox is downloading"], "update": false}})
+    );
 }
 
 /// The first-plug card (a dialog) arranges the screens; nothing else may.
@@ -1823,6 +1905,30 @@ fn every_call_decodes_and_names_its_namespace() {
             Call::BinEmptyConfirm,
             Namespace::Bin,
         ),
+        (
+            serde_json::json!({"call":"power_confirm"}),
+            Call::PowerConfirm,
+            Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"power_cancel"}),
+            Call::PowerCancel,
+            Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"power_update_and","args":{"action":"shut_down"}}),
+            Call::PowerUpdateAnd {
+                action: PowerAction::ShutDown,
+            },
+            Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"power_restart_toast","args":{"choice":"now"}}),
+            Call::PowerRestartToast {
+                choice: ToastChoice::Now,
+            },
+            Namespace::Power,
+        ),
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
@@ -1988,7 +2094,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 51, "{call_inline}");
+    assert_eq!(variants, 55, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {

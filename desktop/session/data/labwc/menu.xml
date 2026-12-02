@@ -1,15 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  labwc menus for the Pikko (preview) session. The root menu is the safe
-  desktop's fallback: Terminal and Log out, working even when the shell is
-  dead. Terminal runs only /usr/bin/pikko-shellctl open-terminal (it starts a
-  terminal on the apps' socket, never the real one). The window menu keeps
-  the usual actions.
+  labwc menus for the Pikko (preview) session. The root menu: Terminal and
+  Log out. Terminal is the safe desktop's fallback, working even when the
+  shell is dead: it runs only /usr/bin/pikko-shellctl open-terminal (it
+  starts a terminal on the apps' socket, never the real one). Log out runs
+  /usr/bin/pikko-shellctl log-out, the shell's own Log out (apps asked to
+  close first, then the ones still open listed), never labwc's Exit, which
+  would end the session with nothing asked. The window menu keeps the usual
+  actions.
 -->
 <openbox_menu>
   <menu id="root-menu" label="">
     <item label="Terminal"><action name="Execute" command="/usr/bin/pikko-shellctl open-terminal" /></item>
-    <item label="Log out"><action name="Exit" /></item>
+    <item label="Log out"><action name="Execute" command="/usr/bin/pikko-shellctl log-out" /></item>
   </menu>
   <menu id="client-menu" label="">
     <item label="Minimize"><action name="Iconify" /></item>

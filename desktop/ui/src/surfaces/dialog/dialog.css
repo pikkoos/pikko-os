@@ -160,3 +160,41 @@ body {
   min-height: 40px;
   padding: 8px 16px;
 }
+
+/* The restart toast: at the top of its surface (the host puts the surface
+   under the menu bar). */
+.toast.top {
+  top: 12px;
+  bottom: auto;
+}
+
+/* The shut-down dialog: the apps still open, then what holds the computer
+   up, one per line. */
+.lines {
+  margin: -4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lines li {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lines.busy li {
+  background: transparent;
+  padding: 0 2px;
+  color: var(--peach);
+}
+.btn.arming {
+  opacity: 0.45;
+  transition: opacity 0.2s;
+}
+.reduce-motion .btn.arming {
+  transition: none;
+}

@@ -114,6 +114,26 @@ pub enum Call {
     PowerRequest {
         action: PowerAction,
     },
+    /// "Shut down anyway" (or "Restart anyway", "Log out anyway") on the
+    /// shut-down dialog: once per dialog. The host takes it only from the
+    /// dialog it opened for the flow under way.
+    PowerConfirm,
+    /// Cancel (or Esc) on the shut-down dialog: the flow stops; nothing
+    /// more is asked to close.
+    PowerCancel,
+    /// "Update and shut down" / "Update and restart" on the shut-down
+    /// dialog, when an update is ready: PackageKit installs it on the way
+    /// (`Offline.Trigger`), then the computer restarts into it. Only the
+    /// action the dialog is about is taken.
+    PowerUpdateAnd {
+        action: PowerAction,
+    },
+    /// The restart toast's buttons ("Restart to finish updating"): Now
+    /// starts the Restart flow (apps asked to close first); Remind me hides
+    /// it for 4 hours. Nothing restarts by itself.
+    PowerRestartToast {
+        choice: ToastChoice,
+    },
 
     /// The apps the dock may open: `[{desktop_id, name}]`, from the host's
     /// own reading of the installed `.desktop` entries.
@@ -390,6 +410,16 @@ pub enum PowerAction {
     Sleep,
 }
 
+/// The restart toast's answers (design 9.5.2). "Tonight at 1 AM" is not
+/// here: it waits for scheduling (sub-project 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum ToastChoice {
+    Now,
+    RemindMe,
+}
+
 impl Call {
     pub fn namespace(&self) -> Namespace {
         match self {
@@ -408,7 +438,11 @@ impl Call {
             | Call::AgentTiers
             | Call::AgentHistory => Namespace::Agent,
             Call::ShellOpen { .. } => Namespace::Shell,
-            Call::PowerRequest { .. } => Namespace::Power,
+            Call::PowerRequest { .. }
+            | Call::PowerConfirm
+            | Call::PowerCancel
+            | Call::PowerUpdateAnd { .. }
+            | Call::PowerRestartToast { .. } => Namespace::Power,
             Call::AppsList | Call::AppsLaunch { .. } => Namespace::Apps,
             Call::WindowsAct { .. } | Call::WindowsList => Namespace::Windows,
             Call::NetWifiList | Call::NetWifiSetEnabled { .. } | Call::NetWifiConnect { .. } => {

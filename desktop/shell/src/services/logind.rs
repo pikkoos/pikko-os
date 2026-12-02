@@ -1,7 +1,10 @@
 //! This session in logind, by the id in `$XDG_SESSION_ID`:
-//! - logging out (M1): `TerminateSession` for this session only. Task 29
-//!   puts the full flow in front of it (apps asked to close first, a
-//!   confirmation);
+//! - Log out, Restart and Shut down, once the shell's flow goes ahead
+//!   (apps asked to close first, the apps still open listed; see
+//!   `pikko_shell_core::power`): `TerminateSession` for this session only,
+//!   `Reboot(true)` and `PowerOff(true)` (interactive: polkit asks when an
+//!   inhibitor or another user's session needs it). Nothing else calls
+//!   them. What holds the computer up comes from `ListInhibitors`;
 //! - Sleep (the command bar's command): the manager's `Suspend`;
 //! - the lock (Task 23, ruling P6): the shell sets the session's
 //!   `LockedHint` itself around its lock screen ([`set_locked_hint`]) and
@@ -11,6 +14,7 @@
 //!   ([`watch_locked`]; notifications are held while it is true).
 
 use futures_util::StreamExt;
+use pikko_shell_core::power::Inhibitor;
 use zbus::message::Type as MessageType;
 use zbus::wire::OwnedVariant;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath};
@@ -31,7 +35,8 @@ fn session_id() -> Option<String> {
 pub const NO_SESSION: &str = "Pikko can't tell which session to end.";
 pub const NOT_ENDED: &str = "Pikko couldn't log you out. Try again.";
 
-/// Ends this session through logind.
+/// Ends this session through logind. Only the shell's Log out flow calls
+/// it, once it goes ahead.
 pub async fn log_out() -> Result<(), &'static str> {
     let id = session_id().ok_or(NO_SESSION)?;
     let conn = Connection::system().await.map_err(|_| NOT_ENDED)?;
@@ -51,6 +56,55 @@ pub async fn log_out() -> Result<(), &'static str> {
 }
 
 pub const NOT_ASLEEP: &str = "Pikko couldn't put the computer to sleep. Try again.";
+
+/// Turns the computer off (`PowerOff(true)`), or restarts it
+/// (`Reboot(true)`): interactive, so polkit asks when something holds it
+/// up. Only the shell's flow calls it, once it goes ahead.
+pub async fn power_off_or_reboot(reboot: bool) -> Result<(), String> {
+    let method = if reboot { "Reboot" } else { "PowerOff" };
+    let conn = Connection::system().await.map_err(|e| e.to_string())?;
+    conn.call_method(
+        Some(LOGIND),
+        "/org/freedesktop/login1",
+        Some("org.freedesktop.login1.Manager"),
+        method,
+        &(true,),
+    )
+    .await
+    .map_err(|e| format!("logind {method}: {e}"))?;
+    Ok(())
+}
+
+/// logind's inhibitors now (`ListInhibitors`): what, who, why and mode
+/// (outside text, made plain by `pikko_shell_core::power`). Empty when
+/// logind can't be asked.
+pub async fn inhibitors() -> Vec<Inhibitor> {
+    let Ok(conn) = Connection::system().await else {
+        return Vec::new();
+    };
+    let Ok(reply) = conn
+        .call_method(
+            Some(LOGIND),
+            "/org/freedesktop/login1",
+            Some("org.freedesktop.login1.Manager"),
+            "ListInhibitors",
+            &(),
+        )
+        .await
+    else {
+        return Vec::new();
+    };
+    let list: Vec<(String, String, String, String, u32, u32)> =
+        reply.body().deserialize().unwrap_or_default();
+    list.into_iter()
+        .map(|(what, who, why, mode, _, _)| Inhibitor {
+            what,
+            who,
+            why,
+            mode,
+        })
+        .collect()
+}
 
 /// Sets this session's `LockedHint` (`SetLockedHint`): agentd's locked
 /// mode follows it.

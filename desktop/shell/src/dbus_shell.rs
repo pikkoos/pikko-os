@@ -93,6 +93,15 @@ pub fn register(
                     host.close_top_surface();
                     invocation.return_value(None);
                 }
+                // labwc's root menu's Log out: the shell's own flow (apps
+                // asked to close, then the apps still open listed), never
+                // labwc's Exit.
+                Some(Shell1::LogOut) => match host.log_out_request() {
+                    Ok(()) => invocation.return_value(None),
+                    Err(why) => {
+                        invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", &why)
+                    }
+                },
                 None => invocation.return_dbus_error(
                     "org.freedesktop.DBus.Error.UnknownMethod",
                     &format!("no method {method}"),

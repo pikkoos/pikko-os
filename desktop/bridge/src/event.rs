@@ -3,7 +3,7 @@
 
 use pikko_ipc::Where;
 
-use crate::call::Side;
+use crate::call::{PowerAction, Side};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -377,7 +377,7 @@ pub enum ResultKind {
     Files,
     /// The control centre's settings (opening one opens the panel).
     Settings,
-    /// Lock, Sleep, Empty Bin (later: Log out, Restart, Shut down).
+    /// Lock, Sleep, Log out, Restart, Shut down, Empty Bin.
     Commands,
     /// The calculator's answer (opening it copies it).
     Calculator,
@@ -622,6 +622,25 @@ pub enum Event {
         items: Vec<BinItem>,
         moved: Vec<MovedItem>,
     },
+    /// What the shut-down dialog shows (sent when its page is ready and
+    /// whenever it changes, such as an app closing meanwhile).
+    Power(PowerView),
+}
+
+/// The shut-down dialog (design 9.5.3) for `action` (shut down, restart
+/// or log out). `apps`: the apps still open 10 seconds after they were
+/// asked to close; `busy`: what holds the computer up, as "{who} is
+/// {why}" (logind's inhibitors). Both are outside text, made plain and
+/// short by the host, and shown as text nodes only. `update`: an update is
+/// ready to install, so "Update and shut down" (or "Update and restart")
+/// is offered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct PowerView {
+    pub action: PowerAction,
+    pub apps: Vec<String>,
+    pub busy: Vec<String>,
+    pub update: bool,
 }
 
 /// One item in the Bin. `token` names it for `bin_restore` (the latest

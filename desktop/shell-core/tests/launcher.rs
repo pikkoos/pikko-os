@@ -302,6 +302,44 @@ fn all_mode_groups_are_capped_at_eight() {
     assert_eq!(MAX_PER_GROUP, 8);
 }
 
+/// Task 29: Log out, Restart and Shut down are commands too; each goes
+/// through the same flow as the menu bar's (apps asked to close first).
+#[test]
+fn log_out_restart_and_shut_down_are_commands() {
+    let apps = apps();
+    let uses = HashMap::new();
+    let home = PathBuf::from("/home/u");
+    for (query, want) in [
+        ("shut down", Command::ShutDown),
+        ("power off", Command::ShutDown),
+        ("restart", Command::Restart),
+        ("reboot", Command::Restart),
+        ("log out", Command::LogOut),
+        ("sign out", Command::LogOut),
+    ] {
+        let groups = all_groups(&Sources {
+            query,
+            apps: &apps,
+            uses: &uses,
+            pinned: &[],
+            files: &[],
+            home: &home,
+            answer: None,
+        });
+        let commands = groups
+            .iter()
+            .find(|(k, _)| *k == ResultKind::Commands)
+            .unwrap_or_else(|| panic!("no Commands for {query}"));
+        assert_eq!(commands.1[0].target, Target::Command(want), "{query}");
+    }
+    assert_eq!(Command::ShutDown.name(), "Shut down");
+    assert_eq!(Command::Restart.name(), "Restart");
+    assert_eq!(Command::LogOut.name(), "Log out");
+    for c in [Command::ShutDown, Command::Restart, Command::LogOut] {
+        assert!(c.detail().ends_with("(asks apps to close first)"), "{c:?}");
+    }
+}
+
 #[test]
 fn test_lists_testapp_and_commands_and_answers_are_their_own_groups() {
     let apps = apps();

@@ -46,6 +46,7 @@ use webkit6::prelude::*;
 pub use pikko_web_host::{layer, scheme, view};
 
 mod bin;
+mod power;
 
 use crate::assistant::{self, Assistant};
 use crate::native::icons::DesktopIcons;
@@ -196,6 +197,9 @@ pub struct Host {
     apps_loading: Cell<bool>,
     /// The Bin window's list, its Put back and Empty Bin's question.
     bin: RefCell<bin::BinState>,
+    /// Shut down, Restart and Log out under way, the restart toast, and
+    /// "Pikko was updated".
+    power: RefCell<power::PowerState>,
 }
 
 /// Key presses that add up while one is being applied.
@@ -299,6 +303,7 @@ impl Host {
             snippets: RefCell::new(None),
             apps_loading: Cell::new(false),
             bin: RefCell::new(bin::BinState::default()),
+            power: RefCell::new(power::PowerState::default()),
         }))
     }
 
@@ -707,6 +712,9 @@ impl Host {
         }
         self.emit_to(Surface::Banners, &self.notifications.banners());
         self.emit_to(Surface::NotificationHistory, &self.notifications.history());
+        // A hold may have come on or gone (locked, presenting): the
+        // restart toast waits for it.
+        self.restart_toast_sync();
     }
 
     /// Closes (and forgets) every surface of kind `surface`.
@@ -1024,6 +1032,8 @@ impl Host {
         self.sync_card(&current);
         self.sync_panels(&current);
         self.wallpaper_changed();
+        // A restart toast waiting for a screen shows now.
+        self.restart_toast_sync();
     }
 
     /// Lays the surfaces out again on the screens there are now (the main
@@ -1597,8 +1607,12 @@ impl Host {
     }
 
     /// A dialog page is ready: the card gets its monitor, the toast its
-    /// words.
+    /// words, the shut-down dialog what it shows (the restart toast needs
+    /// nothing).
     fn dialog_ready(&self, w: &gtk4::Window) {
+        if self.power_dialog_ready(w) {
+            return;
+        }
         if self.toast_window.borrow().as_ref() == Some(w) {
             self.emit_to_window(w, &self.toast_event());
         } else {
@@ -2644,6 +2658,11 @@ impl Host {
                 match c {
                     Command::Lock => lock::lock_now(),
                     Command::Sleep => logind::suspend().await.map_err(str::to_owned)?,
+                    // The same flow as the menu bar's: apps asked to close
+                    // first, then the apps still open listed.
+                    Command::LogOut => return self.power_request(PowerAction::LogOut),
+                    Command::Restart => return self.power_request(PowerAction::Restart),
+                    Command::ShutDown => return self.power_request(PowerAction::ShutDown),
                     // The Bin window opens and asks first.
                     Command::EmptyBin => self.open_bin_window(true),
                 }
@@ -3002,9 +3021,16 @@ impl Host {
                                 );
                             }
                         }
+                        let closed = match &ev {
+                            ToplevelEvent::Closed(id) => Some(*id),
+                            _ => None,
+                        };
                         host.windows.borrow_mut().apply(ev);
                         host.front_changed();
                         host.cmdbar_list_changed(SearchMode::Windows);
+                        if let Some(id) = closed {
+                            host.power_window_closed(id);
+                        }
                     }
                     WlEvent::Gamma(infos) => *host.gamma.borrow_mut() = infos,
                     WlEvent::Clip(items) => {
@@ -3115,13 +3141,19 @@ impl Host {
             has_view: false,
         });
         let toast = self.toast_window.borrow().clone();
+        let (power_dialog, restart_toast) = self.power_windows();
         self.open
             .borrow()
             .iter()
             .map(|o| SurfaceInfo {
-                // The toast is a dialog surface; told apart for the tests.
+                // The toasts and the shut-down dialog are dialog surfaces;
+                // told apart for the tests.
                 kind: if toast.as_ref() == Some(&o.window) {
                     "toast".to_owned()
+                } else if power_dialog.as_ref() == Some(&o.window) {
+                    "power_dialog".to_owned()
+                } else if restart_toast.as_ref() == Some(&o.window) {
+                    "restart_toast".to_owned()
                 } else {
                     serde_json::to_value(o.surface)
                         .ok()
@@ -3413,21 +3445,28 @@ async fn handle(
         }
         Call::ShellOpen { target } => shell_open(host.as_ref(), target, window.as_ref()),
         Call::PowerRequest { action } => match action {
-            // Task 29 puts the full flow (apps asked to close, a
-            // confirmation) in front of this.
-            PowerAction::LogOut => logind::log_out()
-                .await
-                .map(|()| json!(true))
-                .map_err(str::to_owned),
+            // Every Log out, Restart and Shut down goes through the one
+            // flow: apps asked to close, then the apps still open listed.
+            PowerAction::LogOut | PowerAction::Restart | PowerAction::ShutDown => {
+                let host = host.ok_or(NOT_OPEN)?;
+                host.power_request(action)
+            }
             // The menu bar's Lock: the same lock as Super+L.
             PowerAction::Lock => {
                 lock::lock_now();
                 Ok(json!(true))
             }
-            PowerAction::Restart | PowerAction::ShutDown | PowerAction::Sleep => {
-                Err(NOT_YET.to_owned())
-            }
+            PowerAction::Sleep => Err(NOT_YET.to_owned()),
         },
+        // The shut-down dialog's and the restart toast's answers, each
+        // taken only from its own window.
+        c @ (Call::PowerConfirm
+        | Call::PowerCancel
+        | Call::PowerUpdateAnd { .. }
+        | Call::PowerRestartToast { .. }) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.power_call(c, window.as_ref())
+        }
         Call::NetWifiList => {
             let host = host.ok_or(NOT_OPEN)?;
             host.wifi_list(surface).await

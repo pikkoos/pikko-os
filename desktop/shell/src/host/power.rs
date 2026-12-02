@@ -1,0 +1,613 @@
+//! Shut down, Restart and Log out (design 9.5.3), the restart toast
+//! (9.5.2) and "Pikko was updated", the host's side. The rules are
+//! [`pikko_shell_core::power`]'s.
+//!
+//! - **One flow** for every way in (the menu bar, the command bar, labwc's
+//!   root menu through `pikko-shellctl log-out`, the restart toast's Now):
+//!   every app window is asked to close (apps show their own save
+//!   dialogs); when all have closed it goes ahead; after 10 seconds the
+//!   shut-down dialog lists the apps still open (and what holds the
+//!   computer up), with "Shut down anyway" and Cancel. When something
+//!   holds it up or an update is ready, the dialog shows even once every
+//!   app has closed, so the user chooses.
+//! - **Going ahead** is one fixed call: logind's `PowerOff(true)`,
+//!   `Reboot(true)` or `TerminateSession` (this session), or for "Update
+//!   and …", PackageKit's `Offline.Trigger` then `Reboot(true)`. No shell,
+//!   no other program. Once per flow.
+//! - **The dialog's calls** (`power_confirm`, `power_cancel`,
+//!   `power_update_and`) are taken only from the dialog the host opened,
+//!   and Confirm only a moment after it showed ([`ARMED_AFTER`]); the
+//!   toast's (`power_restart_toast`) only from the toast. Esc on the
+//!   dialog, seen by the host first, is Cancel; the dialog never takes the
+//!   keyboard by itself, and the toast never has it.
+//! - **The restart toast** shows while `/run/reboot-required` exists (a
+//!   GIO file monitor), never while the screen is locked or presenting (it
+//!   waits); Remind me hides it for 4 hours, in memory.
+//! - **Updated**: when `/proc/self/exe` reads "(deleted)" (the package was
+//!   upgraded), "Pikko was updated. Log out and in to finish." shows once.
+//!   The shell never restarts itself.
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gtk4::prelude::*;
+use gtk4::{gdk, gio, glib};
+use pikko_bridge::{Call, Event, PowerAction, PowerView, ToastChoice};
+use pikko_shell_core::notify::HoldReason;
+use pikko_shell_core::power::{
+    self as rules, PowerFlow, PowerStep, REBOOT_REQUIRED, RestartToast, busy_words,
+    exe_was_replaced, failed_words, offline_action, power_view, updated_notification,
+};
+use pikko_shell_core::toplevel::ToplevelId;
+use serde_json::{Value, json};
+
+use super::{Host, NOT_OPEN};
+use crate::services::{logind, packagekit};
+use crate::surfaces::dialog;
+use crate::wl::WlCommand;
+
+/// The dialog's and the toast's buttons take a click only a moment after
+/// they show (the pages arm them at 600 ms).
+pub const ARMED_AFTER: Duration = Duration::from_millis(500);
+/// How long the host waits for logind's inhibitors and PackageKit before
+/// deciding without them.
+const ASK_SERVICES: Duration = Duration::from_secs(3);
+
+const NOT_THE_DIALOG: &str = "That's answered in the shut-down dialog.";
+const NOT_THE_TOAST: &str = "That's answered on the restart toast.";
+const NOTHING_UNDER_WAY: &str = "Nothing is waiting to shut down.";
+const TOO_SOON: &str = "Wait a moment, then try again.";
+const NO_UPDATE: &str = "There is no update to install.";
+const NOT_A_FLOW: &str = "That isn't in this preview of Pikko yet.";
+
+fn under_way(action: PowerAction) -> String {
+    let doing = match action {
+        PowerAction::ShutDown => "shutting down",
+        PowerAction::Restart => "restarting",
+        _ => "logging out",
+    };
+    format!("Pikko is already {doing}. Cancel that first.")
+}
+
+/// What the host keeps for shutting down and the restart toast.
+#[derive(Default)]
+pub struct PowerState {
+    /// The flow under way, if any.
+    flow: Option<PowerFlow>,
+    /// When the list of apps still open is due.
+    timer: Option<glib::SourceId>,
+    /// What holds it up and whether an update is ready (`None` until
+    /// logind and PackageKit have answered).
+    busy: Option<(Vec<String>, bool)>,
+    /// The shut-down dialog, what it shows, and when it first showed.
+    dialog: Option<gtk4::Window>,
+    view: Option<PowerView>,
+    shown_at: Option<Instant>,
+    /// The restart toast: whether it is wanted, its window, when it
+    /// showed, and the timer for the end of Remind me.
+    toast: RestartToast,
+    toast_window: Option<gtk4::Window>,
+    toast_shown_at: Option<Instant>,
+    toast_timer: Option<glib::SourceId>,
+    /// Kept: a file monitor stops when the last reference goes.
+    monitors: Vec<gio::FileMonitor>,
+    /// "Pikko was updated" was shown.
+    updated_shown: bool,
+}
+
+impl Host {
+    // ------------------------------------------------------ the flow
+
+    /// Shut down, Restart or Log out, from anywhere (Lock and Sleep are
+    /// not flows). A flow already under way for the same action carries
+    /// on; another one is refused until it is cancelled.
+    pub(super) fn power_request(self: &Rc<Self>, action: PowerAction) -> Result<Value, String> {
+        if !matches!(
+            action,
+            PowerAction::ShutDown | PowerAction::Restart | PowerAction::LogOut
+        ) {
+            return Err(NOT_A_FLOW.to_owned());
+        }
+        if let Some(flow) = self.power.borrow().flow.as_ref() {
+            return if flow.action() == action {
+                Ok(json!(true))
+            } else {
+                Err(under_way(flow.action()))
+            };
+        }
+        let windows = self.toplevels();
+        let apps = self.menubar.borrow_mut().apps();
+        let now = Instant::now();
+        let (flow, ask) = PowerFlow::start_with_apps(action, &windows, &apps, now);
+        let deadline = flow.deadline();
+        {
+            let mut p = self.power.borrow_mut();
+            p.flow = Some(flow);
+            p.busy = None;
+        }
+        // Each window is asked once, as its close button would.
+        for id in ask {
+            self.window_command(WlCommand::Close(id));
+        }
+        if let Some(at) = deadline {
+            let host = Rc::downgrade(self);
+            let timer =
+                glib::timeout_add_local_once(at.saturating_duration_since(now), move || {
+                    if let Some(host) = host.upgrade() {
+                        // This timer is done; forget it rather than remove it.
+                        let _done = host.power.borrow_mut().timer.take();
+                        host.power_tick();
+                    }
+                });
+            self.power.borrow_mut().timer = Some(timer);
+        }
+        // What holds it up, and whether an update is ready: asked once,
+        // with a limit; the flow decides only once they answered.
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let ask = async {
+                let list = logind::inhibitors().await;
+                let update = match action {
+                    PowerAction::ShutDown | PowerAction::Restart => {
+                        packagekit::update_prepared().await
+                    }
+                    _ => false,
+                };
+                (busy_words(action, &list), update)
+            };
+            let late = glib::timeout_future(ASK_SERVICES);
+            let answer = match futures_util::future::select(Box::pin(ask), late).await {
+                futures_util::future::Either::Left((a, _)) => a,
+                futures_util::future::Either::Right(((), _)) => (Vec::new(), false),
+            };
+            let Some(host) = host.upgrade() else {
+                return;
+            };
+            {
+                let mut p = host.power.borrow_mut();
+                // A flow cancelled (or another started) meanwhile.
+                if p.flow
+                    .as_ref()
+                    .is_none_or(|f| f.is_over() || f.action() != action)
+                {
+                    return;
+                }
+                p.busy = Some(answer);
+            }
+            host.power_tick();
+        });
+        Ok(json!(true))
+    }
+
+    /// `Shell1.LogOut` (labwc's root menu, through `pikko-shellctl
+    /// log-out`): the Log out flow.
+    pub fn log_out_request(self: &Rc<Self>) -> Result<(), String> {
+        self.power_request(PowerAction::LogOut).map(|_| ())
+    }
+
+    /// A window closed: one fewer for the flow to wait for.
+    pub(super) fn power_window_closed(self: &Rc<Self>, id: ToplevelId) {
+        let under_way = {
+            let mut p = self.power.borrow_mut();
+            match p.flow.as_mut() {
+                Some(f) => {
+                    f.on_closed(id);
+                    true
+                }
+                None => false,
+            }
+        };
+        if under_way {
+            self.power_tick();
+        }
+    }
+
+    /// Where the flow is now: wait, show (or update) the dialog, or go
+    /// ahead.
+    fn power_tick(self: &Rc<Self>) {
+        let (step, action, busy, update) = {
+            let mut p = self.power.borrow_mut();
+            let Some((busy, update)) = p.busy.clone() else {
+                // logind and PackageKit haven't answered yet.
+                return;
+            };
+            let Some(flow) = p.flow.as_mut() else {
+                return;
+            };
+            let action = flow.action();
+            let holds = !busy.is_empty() || (update && rules::offline_action(action).is_some());
+            // Every app closed, but something holds it up or an update is
+            // ready: the user chooses (never past it silently).
+            let step = if holds && flow.all_closed() && !flow.is_over() {
+                PowerStep::ShowStillOpen(Vec::new())
+            } else {
+                flow.tick(Instant::now())
+            };
+            (step, action, busy, update)
+        };
+        match step {
+            PowerStep::Waiting => {}
+            PowerStep::ShowStillOpen(apps) => {
+                self.show_power_dialog(power_view(action, &apps, &busy, update));
+            }
+            PowerStep::Proceed => self.power_go(action, false),
+        }
+    }
+
+    /// Opens the shut-down dialog on the main display, or sends it what
+    /// it shows now.
+    fn show_power_dialog(self: &Rc<Self>, view: PowerView) {
+        let open = self.power.borrow().dialog.clone();
+        if let Some(w) = open {
+            let same = self.power.borrow().view.as_ref() == Some(&view);
+            if !same {
+                self.power.borrow_mut().view = Some(view.clone());
+                self.emit_to_window(&w, &Event::Power(view));
+            }
+            return;
+        }
+        let Some(monitor) = self.main_monitor() else {
+            // No screen to ask on: nothing goes ahead by itself.
+            eprintln!("pikko-shell: no screen for the shut-down dialog; cancelled");
+            self.power_end();
+            return;
+        };
+        self.power.borrow_mut().view = Some(view);
+        let window = self.open_web(
+            pikko_bridge::Surface::Dialog,
+            &dialog::spec(&monitor),
+            dialog::POWER_SIZE,
+            dialog::POWER_QUERY,
+        );
+        {
+            let mut p = self.power.borrow_mut();
+            p.dialog = Some(window.clone());
+            p.shown_at = Some(Instant::now());
+        }
+        // Esc is Cancel, seen here before the page (a stuck page can't
+        // keep the dialog up).
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let host = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(host) = host.upgrade()
+            {
+                host.power_cancel();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
+        // Closed by anything else (its screen went): that is Cancel too.
+        let host = Rc::downgrade(self);
+        window.connect_close_request(move |w| {
+            if let Some(host) = host.upgrade() {
+                let ours = host.power.borrow().dialog.as_ref() == Some(w);
+                if ours {
+                    host.power.borrow_mut().dialog = None;
+                    host.power_cancel();
+                }
+            }
+            glib::Propagation::Proceed
+        });
+    }
+
+    /// Closes the shut-down dialog (never the other dialogs).
+    fn close_power_dialog(&self) {
+        let w = {
+            let mut p = self.power.borrow_mut();
+            p.view = None;
+            p.shown_at = None;
+            p.dialog.take()
+        };
+        if let Some(w) = w {
+            w.close();
+        }
+    }
+
+    /// The flow is over (gone ahead or cancelled): its timer and dialog go.
+    fn power_end(&self) {
+        let timer = {
+            let mut p = self.power.borrow_mut();
+            p.flow = None;
+            p.busy = None;
+            p.timer.take()
+        };
+        if let Some(t) = timer {
+            t.remove();
+        }
+        self.close_power_dialog();
+    }
+
+    /// Cancel (the dialog's button, Esc, the dialog going away).
+    fn power_cancel(&self) {
+        if let Some(f) = self.power.borrow_mut().flow.as_mut() {
+            f.cancel();
+        }
+        self.power_end();
+    }
+
+    /// Goes ahead, once: the fixed call for the action (with the update
+    /// first, for "Update and …"). A failure is said in a notification.
+    fn power_go(self: &Rc<Self>, action: PowerAction, with_update: bool) {
+        self.power_end();
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let done = match (action, with_update) {
+                (_, true) => match offline_action(action) {
+                    // The computer restarts into the update, which then
+                    // shuts down or restarts as asked.
+                    Some(a) => match packagekit::trigger(a).await {
+                        Ok(()) => logind::power_off_or_reboot(true).await,
+                        Err(e) => Err(e),
+                    },
+                    None => Err("no update for this action".to_owned()),
+                },
+                (PowerAction::LogOut, false) => logind::log_out().await.map_err(str::to_owned),
+                (PowerAction::Restart, false) => logind::power_off_or_reboot(true).await,
+                (_, false) => logind::power_off_or_reboot(false).await,
+            };
+            if let Err(e) = done {
+                eprintln!("pikko-shell: {e}");
+                if let Some(host) = host.upgrade() {
+                    host.notifications.notify_own(power_failed(action), |_| {});
+                }
+            }
+        });
+    }
+
+    /// The dialog's and the toast's calls, each only from its own window.
+    pub(super) fn power_call(
+        self: &Rc<Self>,
+        call: Call,
+        window: Option<&gtk4::Window>,
+    ) -> Result<Value, String> {
+        if let Call::PowerRestartToast { choice } = call {
+            return self.restart_toast_choice(choice, window);
+        }
+        let (dialog, shown_at, view) = {
+            let p = self.power.borrow();
+            (p.dialog.clone(), p.shown_at, p.view.clone())
+        };
+        if dialog.is_none() || dialog.as_ref() != window {
+            return Err(NOT_THE_DIALOG.to_owned());
+        }
+        match call {
+            Call::PowerCancel => {
+                self.power_cancel();
+                Ok(json!(true))
+            }
+            Call::PowerConfirm | Call::PowerUpdateAnd { .. } => {
+                if shown_at.is_none_or(|t| t.elapsed() < ARMED_AFTER) {
+                    return Err(TOO_SOON.to_owned());
+                }
+                let with_update = matches!(call, Call::PowerUpdateAnd { .. });
+                let (step, action) = {
+                    let mut p = self.power.borrow_mut();
+                    let Some(flow) = p.flow.as_mut() else {
+                        return Err(NOTHING_UNDER_WAY.to_owned());
+                    };
+                    if let Call::PowerUpdateAnd { action } = call
+                        && (action != flow.action() || !view.as_ref().is_some_and(|v| v.update))
+                    {
+                        return Err(NO_UPDATE.to_owned());
+                    }
+                    (flow.force(), flow.action())
+                };
+                match step {
+                    PowerStep::Proceed => {
+                        self.power_go(action, with_update);
+                        Ok(json!(true))
+                    }
+                    _ => Err(NOTHING_UNDER_WAY.to_owned()),
+                }
+            }
+            _ => Err(NOT_OPEN.to_owned()),
+        }
+    }
+
+    /// The dialog's page is ready: it gets what it shows.
+    pub(super) fn power_dialog_ready(&self, w: &gtk4::Window) -> bool {
+        let (dialog, view) = {
+            let p = self.power.borrow();
+            (p.dialog.clone(), p.view.clone())
+        };
+        if dialog.as_ref() != Some(w) {
+            return self.power.borrow().toast_window.as_ref() == Some(w);
+        }
+        if let Some(v) = view {
+            self.emit_to_window(w, &Event::Power(v));
+        }
+        true
+    }
+
+    /// The shut-down dialog's window and the restart toast's (test hooks).
+    pub(super) fn power_windows(&self) -> (Option<gtk4::Window>, Option<gtk4::Window>) {
+        let p = self.power.borrow();
+        (p.dialog.clone(), p.toast_window.clone())
+    }
+
+    // ------------------------------------------------ the restart toast
+
+    /// Follows `/run/reboot-required` (shows the toast while it exists)
+    /// and the shell's own binary (says once that Pikko was updated).
+    pub fn start_power_watch(self: &Rc<Self>) {
+        self.watch_reboot_required();
+        self.watch_own_binary();
+    }
+
+    fn watch_reboot_required(self: &Rc<Self>) {
+        let path = reboot_required_path();
+        let file = gio::File::for_path(&path);
+        match file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+            Ok(m) => {
+                let host = Rc::downgrade(self);
+                let p = path.clone();
+                m.connect_changed(move |_, _, _, _| {
+                    if let Some(host) = host.upgrade() {
+                        host.power.borrow_mut().toast.set_required(p.exists());
+                        host.restart_toast_sync();
+                    }
+                });
+                self.power.borrow_mut().monitors.push(m);
+            }
+            Err(e) => eprintln!("pikko-shell: can't follow {}: {e}", path.display()),
+        }
+        self.power.borrow_mut().toast.set_required(path.exists());
+        self.restart_toast_sync();
+    }
+
+    /// Shows the toast when it is wanted (and hides it while the screen is
+    /// locked or presenting: it waits), and sets the timer for the end of
+    /// Remind me. Called whenever a hold changes too.
+    pub(super) fn restart_toast_sync(self: &Rc<Self>) {
+        let held = self.notifications.holding(HoldReason::Locked)
+            || self.notifications.holding(HoldReason::Presenting);
+        let now = Instant::now();
+        let (want, open, next) = {
+            let p = self.power.borrow();
+            (
+                p.toast.want(now, held),
+                p.toast_window.clone(),
+                p.toast.next_check(now),
+            )
+        };
+        match (want, open) {
+            (true, None) => self.open_restart_toast(),
+            (false, Some(w)) => {
+                self.power.borrow_mut().toast_window = None;
+                w.close();
+            }
+            _ => {}
+        }
+        if let Some(t) = self.power.borrow_mut().toast_timer.take() {
+            t.remove();
+        }
+        if let Some(at) = next {
+            let host = Rc::downgrade(self);
+            let timer =
+                glib::timeout_add_local_once(at.saturating_duration_since(now), move || {
+                    if let Some(host) = host.upgrade() {
+                        let _done = host.power.borrow_mut().toast_timer.take();
+                        host.restart_toast_sync();
+                    }
+                });
+            self.power.borrow_mut().toast_timer = Some(timer);
+        }
+    }
+
+    fn open_restart_toast(self: &Rc<Self>) {
+        let Some(monitor) = self.main_monitor() else {
+            return;
+        };
+        let window = self.open_web(
+            pikko_bridge::Surface::Dialog,
+            &dialog::restart_spec(&monitor),
+            dialog::RESTART_SIZE,
+            dialog::RESTART_QUERY,
+        );
+        {
+            let mut p = self.power.borrow_mut();
+            p.toast_window = Some(window.clone());
+            p.toast_shown_at = Some(Instant::now());
+        }
+        let host = Rc::downgrade(self);
+        window.connect_close_request(move |w| {
+            if let Some(host) = host.upgrade() {
+                let mut p = host.power.borrow_mut();
+                if p.toast_window.as_ref() == Some(w) {
+                    p.toast_window = None;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+    }
+
+    /// Now (the Restart flow; the toast stays away for Remind me's time,
+    /// so a cancelled restart doesn't bring it straight back) or Remind me.
+    fn restart_toast_choice(
+        self: &Rc<Self>,
+        choice: ToastChoice,
+        window: Option<&gtk4::Window>,
+    ) -> Result<Value, String> {
+        let (toast, shown_at) = {
+            let p = self.power.borrow();
+            (p.toast_window.clone(), p.toast_shown_at)
+        };
+        if toast.is_none() || toast.as_ref() != window {
+            return Err(NOT_THE_TOAST.to_owned());
+        }
+        // Now starts something: a click a moment after it showed only.
+        if choice == ToastChoice::Now && shown_at.is_none_or(|t| t.elapsed() < ARMED_AFTER) {
+            return Err(TOO_SOON.to_owned());
+        }
+        self.power.borrow_mut().toast.remind_me(Instant::now());
+        self.restart_toast_sync();
+        match choice {
+            ToastChoice::RemindMe => Ok(json!(true)),
+            ToastChoice::Now => self.power_request(PowerAction::Restart),
+        }
+    }
+
+    // ------------------------------------------------------- updated
+
+    /// "Pikko was updated": the binary this process runs was replaced on
+    /// disk. Only `/proc/self/exe` is read; the shell carries on as it is.
+    fn watch_own_binary(self: &Rc<Self>) {
+        let Ok(exe) = std::fs::read_link("/proc/self/exe") else {
+            return;
+        };
+        if exe_was_replaced(&exe) {
+            self.say_updated();
+            return;
+        }
+        let file = gio::File::for_path(&exe);
+        match file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+            Ok(m) => {
+                let host = Rc::downgrade(self);
+                m.connect_changed(move |_, _, _, _| {
+                    if let Some(host) = host.upgrade()
+                        && std::fs::read_link("/proc/self/exe").is_ok_and(|l| exe_was_replaced(&l))
+                    {
+                        host.say_updated();
+                    }
+                });
+                self.power.borrow_mut().monitors.push(m);
+            }
+            Err(e) => eprintln!("pikko-shell: can't follow {}: {e}", exe.display()),
+        }
+    }
+
+    /// Once per shell process.
+    fn say_updated(&self) {
+        if std::mem::replace(&mut self.power.borrow_mut().updated_shown, true) {
+            return;
+        }
+        self.notifications
+            .notify_own(updated_notification(), |_| {});
+    }
+}
+
+/// `/run/reboot-required` (test builds: `PIKKO_TEST_REBOOT_REQUIRED`, as the
+/// rig's user can't write to `/run`).
+fn reboot_required_path() -> std::path::PathBuf {
+    #[cfg(feature = "test-hooks")]
+    if let Some(p) = std::env::var_os("PIKKO_TEST_REBOOT_REQUIRED").filter(|p| !p.is_empty()) {
+        return p.into();
+    }
+    REBOOT_REQUIRED.into()
+}
+
+/// The notification when going ahead failed.
+fn power_failed(action: PowerAction) -> pikko_shell_core::notify::Incoming {
+    pikko_shell_core::notify::Incoming {
+        app_name: rules::UPDATED_FROM.to_owned(),
+        summary: failed_words(action).to_owned(),
+        body: String::new(),
+        actions: Vec::new(),
+        expire_timeout: -1,
+        replaces_id: 0,
+        desktop_entry: None,
+    }
+}

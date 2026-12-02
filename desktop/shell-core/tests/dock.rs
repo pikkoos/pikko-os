@@ -612,7 +612,8 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "OpenHome",
             "Screenshot",
             "Lock",
-            "CloseTopSurface"
+            "CloseTopSurface",
+            "LogOut"
         ]
     );
     // The two step methods take one i32 each; the rest take nothing.
@@ -665,6 +666,9 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "close-top-surface",
             Shell1::CloseTopSurface,
         ),
+        // Task 29: labwc's root menu's Log out goes through the shell's
+        // Log out (apps asked to close, the still-open dialog).
+        (Verb::LogOut, "log-out", Shell1::LogOut),
     ];
     assert_eq!(Verb::ALL.len(), table.len());
     for (verb, name, call) in table {

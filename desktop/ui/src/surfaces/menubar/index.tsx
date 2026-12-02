@@ -283,10 +283,12 @@ function MenuBar() {
     if ("err" in r) notice(r.err);
   };
 
-  const logOut = async () => {
+  // Log out, Restart and Shut down: the host asks apps to close first and
+  // lists the ones still open; the page only names the action.
+  const power = async (action: "log_out" | "restart" | "shut_down") => {
     setPopup(null);
     release();
-    const r = await settle(call({ call: "power_request", args: { action: "log_out" } }));
+    const r = await settle(call({ call: "power_request", args: { action } }));
     if ("err" in r) notice(r.err);
   };
 
@@ -413,7 +415,9 @@ function MenuBar() {
                     ]
                   : []),
                 { label: "Lock", onSelect: () => void lock() },
-                { label: "Log out", onSelect: () => void logOut() },
+                { label: "Log out", onSelect: () => void power("log_out") },
+                { label: "Restart", onSelect: () => void power("restart") },
+                { label: "Shut down", onSelect: () => void power("shut_down") },
               ]}
             />
           ) : (

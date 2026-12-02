@@ -258,6 +258,11 @@ impl Server {
         self.changed();
     }
 
+    /// Whether the hold `reason` is on.
+    pub fn holding(&self, reason: HoldReason) -> bool {
+        self.store.borrow().holding(reason)
+    }
+
     /// The lock service holds notifications (from before swaylock starts
     /// until the user unlocks) or lets go. Only it clears its own hold:
     /// logind's `LockedHint` going false doesn't.

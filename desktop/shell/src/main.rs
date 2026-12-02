@@ -87,6 +87,9 @@ fn main() -> glib::ExitCode {
         shell.start_control_state();
         shell.arrange_screens(displays);
         shell.watch_outputs(wallpapers, menubars, docks);
+        // The restart toast (while /run/reboot-required exists) and "Pikko
+        // was updated" (this binary replaced on disk).
+        shell.start_power_watch();
         shell.start_wayland_worker();
         shell.start_lid_watch();
         // The shell runs with no window open until something is opened.

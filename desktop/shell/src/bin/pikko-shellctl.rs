@@ -7,7 +7,8 @@
 //! which step by 5%, `Super+Space` → `toggle-command-bar`, `Super+M` →
 //! `focus-menu-bar`, `Super+D` → `focus-dock`, `Super+E` → `open-home`,
 //! `Print` → `screenshot`, `Super+L` → `lock`; `close-top-surface` is not
-//! bound: Esc is each surface's own).
+//! bound: Esc is each surface's own). labwc's root menu runs `log-out`: the
+//! shell's Log out (apps asked to close first), never labwc's own Exit.
 //!
 //! `open-terminal` is the exception: labwc's root menu offers it as the safe
 //! desktop's fallback, and Ctrl+Alt+T runs it, so it works with the shell

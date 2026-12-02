@@ -78,19 +78,25 @@ test("pikko menu is keyboard reachable", async ({ page }) => {
   const about = menu.getByRole("menuitem", { name: "About" });
   const lock = menu.getByRole("menuitem", { name: "Lock" });
   const logOut = menu.getByRole("menuitem", { name: "Log out" });
+  const restart = menu.getByRole("menuitem", { name: "Restart" });
+  const shutDown = menu.getByRole("menuitem", { name: "Shut down" });
   await expect(about).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(lock).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(logOut).toBeFocused();
   await page.keyboard.press("ArrowDown");
+  await expect(restart).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(shutDown).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(about).toBeFocused();
   await page.keyboard.press("ArrowUp");
-  await expect(logOut).toBeFocused();
+  await expect(shutDown).toBeFocused();
   await page.keyboard.press("Home");
   await expect(about).toBeFocused();
   await page.keyboard.press("End");
-  await expect(logOut).toBeFocused();
+  await expect(shutDown).toBeFocused();
 
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
@@ -98,7 +104,7 @@ test("pikko menu is keyboard reachable", async ({ page }) => {
   await expect(mark(page)).toHaveAttribute("aria-expanded", "false");
   // Only these in SP1; Settings and Switch user are hidden.
   await page.keyboard.press("ArrowDown");
-  await expect(menu.getByRole("menuitem")).toHaveText(["About", "Lock", "Log out"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["About", "Lock", "Log out", "Restart", "Shut down"]);
 });
 
 test("the menu grows the surface while open and gives clicks back after", async ({ page }) => {
@@ -138,15 +144,22 @@ test("about shows the preview card with the version", async ({ page }) => {
   await expect(mark(page)).toBeFocused();
 });
 
-test("log out asks the host to log out", async ({ page }) => {
+test("log out, restart and shut down each ask the host once", async ({ page }) => {
   await open(page);
-  await clearCalls(page);
-  await mark(page).click();
-  await page.getByRole("menuitem", { name: "Log out" }).click();
-  const made = await calls(page);
-  expect(made.filter((c) => c.call.startsWith("power_"))).toEqual([
-    { call: "power_request", args: { action: "log_out" } },
-  ]);
+  for (const [name, action] of [
+    ["Log out", "log_out"],
+    ["Restart", "restart"],
+    ["Shut down", "shut_down"],
+  ] as const) {
+    await clearCalls(page);
+    await mark(page).click();
+    await page.getByRole("menuitem", { name }).click();
+    await expect(page.getByRole("menu")).toBeHidden();
+    const made = await calls(page);
+    expect(made.filter((c) => c.call.startsWith("power_"))).toEqual([
+      { call: "power_request", args: { action } },
+    ]);
+  }
 });
 
 test("lock asks the host to lock", async ({ page }) => {
@@ -461,13 +474,26 @@ const present = (available: boolean, on: boolean): Event => ({ event: "present",
 test("Present shows only while two screens extend the desktop, and turns into Stop presenting", async ({ page }) => {
   await open(page, present(false, false));
   await mark(page).click();
-  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["About", "Lock", "Log out"]);
+  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([
+    "About",
+    "Lock",
+    "Log out",
+    "Restart",
+    "Shut down",
+  ]);
   await page.keyboard.press("Escape");
 
   await emit(page, present(true, false));
   await mark(page).click();
   const menu = page.getByRole("menu", { name: "Pikko menu" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["About", "Present", "Lock", "Log out"]);
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "About",
+    "Present",
+    "Lock",
+    "Log out",
+    "Restart",
+    "Shut down",
+  ]);
   await clearCalls(page);
   await menu.getByRole("menuitem", { name: "Present" }).click();
   await expect(page.getByRole("menu")).toBeHidden();
@@ -477,7 +503,14 @@ test("Present shows only while two screens extend the desktop, and turns into St
 
   await emit(page, present(true, true));
   await mark(page).click();
-  await expect(menu.getByRole("menuitem")).toHaveText(["About", "Stop presenting", "Lock", "Log out"]);
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "About",
+    "Stop presenting",
+    "Lock",
+    "Log out",
+    "Restart",
+    "Shut down",
+  ]);
   await clearCalls(page);
   await menu.getByRole("menuitem", { name: "Stop presenting" }).click();
   expect((await calls(page)).filter((c) => c.call === "present_set")).toEqual([

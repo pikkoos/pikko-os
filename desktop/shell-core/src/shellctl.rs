@@ -30,6 +30,7 @@ pub const XML: &str = r#"<node>
     <method name="Screenshot"/>
     <method name="Lock"/>
     <method name="CloseTopSurface"/>
+    <method name="LogOut"/>
   </interface>
 </node>"#;
 
@@ -71,6 +72,9 @@ pub enum Shell1 {
     /// The open shell surface on top closes (what Esc does inside each
     /// surface); no key is bound to it.
     CloseTopSurface,
+    /// Log out through the shell's flow (apps asked to close, then the
+    /// apps still open listed): labwc's root menu's Log out.
+    LogOut,
 }
 
 impl Shell1 {
@@ -90,6 +94,7 @@ impl Shell1 {
             Shell1::Screenshot => "Screenshot",
             Shell1::Lock => "Lock",
             Shell1::CloseTopSurface => "CloseTopSurface",
+            Shell1::LogOut => "LogOut",
         }
     }
 
@@ -120,6 +125,7 @@ impl Shell1 {
             ("Screenshot", None) => Some(Shell1::Screenshot),
             ("Lock", None) => Some(Shell1::Lock),
             ("CloseTopSurface", None) => Some(Shell1::CloseTopSurface),
+            ("LogOut", None) => Some(Shell1::LogOut),
             _ => None,
         }
     }
@@ -155,6 +161,8 @@ pub enum Verb {
     Lock,
     /// Not bound (Esc is each surface's own).
     CloseTopSurface,
+    /// labwc's root menu's Log out (never labwc's own Exit).
+    LogOut,
 }
 
 impl Verb {
@@ -174,6 +182,7 @@ impl Verb {
         Verb::Screenshot,
         Verb::Lock,
         Verb::CloseTopSurface,
+        Verb::LogOut,
     ];
 
     /// The verb as typed.
@@ -194,6 +203,7 @@ impl Verb {
             Verb::Screenshot => "screenshot",
             Verb::Lock => "lock",
             Verb::CloseTopSurface => "close-top-surface",
+            Verb::LogOut => "log-out",
         }
     }
 
@@ -215,6 +225,7 @@ impl Verb {
             Verb::Screenshot => Shell1::Screenshot,
             Verb::Lock => Shell1::Lock,
             Verb::CloseTopSurface => Shell1::CloseTopSurface,
+            Verb::LogOut => Shell1::LogOut,
         }
     }
 
