@@ -1,0 +1,78 @@
+#!/bin/bash
+# Real-libflatpak checks for pikko-appsrc-helper, against the file:// fixture repo.
+# Run inside the image built from core/docker/appsrc.Dockerfile, with --network none.
+set -u
+H=pikko-appsrc-helper
+ID=org.pikko.Fixture
+export PIKKO_FLATHUB_URL=file:///opt/fixture/fixture.flatpakrepo
+FAILS=0
+ok()   { echo "ok   $1"; }
+fail() { echo "FAIL $1: $2"; FAILS=$((FAILS+1)); }
+
+fresh() {   # a clean user installation for every check
+  W=$(mktemp -d)
+  export HOME=$W XDG_DATA_HOME=$W/data XDG_CONFIG_HOME=$W/config XDG_CACHE_HOME=$W/cache XDG_RUNTIME_DIR=$W/run
+  mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+}
+last() { tail -n 1; }
+jq_py() { python3 -c "import sys,json; d=json.loads(sys.stdin.read()); $1"; }
+
+# search_finds_the_fixture_app_with_a_name_and_a_real_icon_file
+fresh
+OUT=$($H search fixture); RC=$?
+LAST=$(echo "$OUT" | last)
+ICON=$(echo "$LAST" | jq_py 'print(d["ok"][0].get("icon") or "")' 2>/dev/null)
+NAME=$(echo "$LAST" | jq_py 'print(d["ok"][0]["name"])' 2>/dev/null)
+GOT=$(echo "$LAST" | jq_py 'print(d["ok"][0]["app"]["id"])' 2>/dev/null)
+if [ "$RC" = 0 ] && [ "$GOT" = "$ID" ] && [ -n "$NAME" ] && [ -n "$ICON" ] && [ -f "$ICON" ] \
+   && [ "$(head -c 4 "$ICON" | tail -c 3)" = "PNG" ]; then
+  ok "search_finds_the_fixture_app_with_a_name_and_a_real_icon_file ($NAME)"
+else
+  fail search_finds_the_fixture_app_with_a_name_and_a_real_icon_file "rc=$RC out=$OUT icon=$ICON"
+fi
+
+# plan_reports_nonzero_download_and_installed_sizes_and_permission_lines
+fresh
+$H refresh >/dev/null
+OUT=$($H plan flatpak $ID); RC=$?
+LAST=$(echo "$OUT" | last)
+CHECK=$(echo "$LAST" | jq_py 'o=d["ok"]; print("yes" if o["download_size"]>0 and o["installed_size"]>0 and len(o["permissions"])>0 and o["needs_snapd"] is False else "no")' 2>/dev/null)
+if [ "$RC" = 0 ] && [ "$CHECK" = yes ]; then ok plan_reports_nonzero_download_and_installed_sizes_and_permission_lines
+else fail plan_reports_nonzero_download_and_installed_sizes_and_permission_lines "rc=$RC out=$OUT"; fi
+# a plan downloads nothing
+[ -z "$($H installed | last | jq_py 'print("".join(a["name"] for a in d["ok"]))')" ] || fail plan_is_read_only "plan installed something"
+
+# install_then_listed_then_uninstall
+fresh
+$H refresh >/dev/null
+OUT=$($H install flatpak $ID); RC=$?
+LISTED=$($H installed | last | jq_py 'print(",".join(a["app"]["id"] for a in d["ok"]))')
+$H uninstall flatpak $ID >/dev/null; URC=$?
+AFTER=$($H installed | last | jq_py 'print(",".join(a["app"]["id"] for a in d["ok"]))')
+if [ "$RC" = 0 ] && [ "$LISTED" = "$ID" ] && [ "$URC" = 0 ] && [ -z "$AFTER" ]; then ok install_then_listed_then_uninstall
+else fail install_then_listed_then_uninstall "rc=$RC listed=$LISTED urc=$URC after=$AFTER out=$OUT"; fi
+
+# install_of_missing_ref_is_not_found
+fresh
+$H refresh >/dev/null
+OUT=$($H install flatpak org.pikko.Missing); RC=$?
+KIND=$(echo "$OUT" | last | jq_py 'print(d["error"]["kind"])' 2>/dev/null)
+if [ "$RC" = 1 ] && [ "$KIND" = not_found ]; then ok install_of_missing_ref_is_not_found
+else fail install_of_missing_ref_is_not_found "rc=$RC kind=$KIND out=$OUT"; fi
+
+# killed_install_leaves_nothing
+fresh
+$H refresh >/dev/null
+timeout -s KILL 0.2 $H install flatpak $ID >/dev/null 2>&1
+LISTED=$($H installed | last | jq_py 'print(",".join(a["app"]["id"] for a in d["ok"]))')
+$H install flatpak $ID >/dev/null; RC=$?
+if [ -z "$LISTED" ] && [ "$RC" = 0 ]; then ok killed_install_leaves_nothing
+else fail killed_install_leaves_nothing "listed=$LISTED second_install_rc=$RC"; fi
+
+# helper_peak_memory_recorded (printed, not gated)
+fresh
+/usr/bin/time -v $H search fixture >/dev/null 2>/tmp/time.txt
+echo "helper_peak_memory: $(grep 'Maximum resident' /tmp/time.txt | sed 's/^[[:space:]]*//')"
+
+if [ "$FAILS" = 0 ]; then echo "APPSRC TEST OK"; exit 0; fi
+echo "APPSRC TEST FAILED ($FAILS)"; exit 1

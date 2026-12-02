@@ -1,0 +1,27 @@
+[package]
+name = "pikko-appsrc-helper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Short-lived helper that reads, plans, installs and removes apps from Flathub through libflatpak"
+
+[[bin]]
+name = "pikko-appsrc-helper"
+path = "src/main.rs"
+
+[features]
+default = []
+# Test-only: a file:// fixture repo, no dependency pulls. Never built into a package.
+test-hooks = []
+
+[dependencies]
+pikko-appsrc = { path = "../pikko-appsrc" }
+serde_json = "~1.0"
+
+# Only this binary links libflatpak, and only on Linux (macOS runs the protocol tests).
+[target.'cfg(target_os = "linux")'.dependencies]
+libflatpak = "0.7"
+flate2 = "1"
+
+[dev-dependencies]
