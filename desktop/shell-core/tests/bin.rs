@@ -711,6 +711,35 @@ fn empty_deletes_only_what_it_asked_about() {
     let _ = fs::remove_dir_all(&home);
 }
 
+/// The question pins each item by device, inode, change time and size:
+/// Linux hands a freed inode number straight to the next file, so the
+/// number alone can name a newer item. An item changed since it was asked
+/// about (same inode, new change time) is skipped, never deleted.
+#[test]
+fn empty_skips_an_item_changed_since_the_question() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = scratch("empty-ctime");
+    let t = home_trash(&home);
+    let j = journal(&home);
+    binned(&t, "a.txt", &home.join("a.txt"), at(T0));
+    binned(&t, "b.txt", &home.join("b.txt"), at(T0));
+    let ask = EmptyAsk::of(std::slice::from_ref(&t));
+    // Same inode, same size: only its change time moves.
+    std::thread::sleep(Duration::from_millis(50));
+    let b = t.root.join("files/b.txt");
+    let ino = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&b).unwrap());
+    fs::set_permissions(&b, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&b, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        std::os::unix::fs::MetadataExt::ino(&fs::metadata(&b).unwrap()),
+        ino
+    );
+    assert_eq!(ask.delete(&j), 1);
+    assert_eq!(names_in(&t.root.join("files")), ["b.txt"]);
+    assert_eq!(names_in(&t.root.join("info")), ["b.txt.trashinfo"]);
+    let _ = fs::remove_dir_all(&home);
+}
+
 /// How long until an item goes reads sensibly: at most 30 days (an item
 /// dated in the future), and no count while purging is held.
 #[test]

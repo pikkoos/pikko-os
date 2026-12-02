@@ -1,6 +1,9 @@
 // The shut-down dialog (design 9.5.3, board: Updates), opened with
-// `?kind=power`: 10 seconds after Shut down (or Restart, or Log out) asked
-// every app to close, the apps still open, what holds the computer up
+// `?kind=power`. First the question (design 9.2.8: Restart, Shut down and
+// Log out ask first): "Shut down now?", with Cancel focused and Shut down
+// armed a moment later; nothing is asked to close before it is answered.
+// Then, 10 seconds after Shut down (or Restart, or Log out) asked every app
+// to close, the apps still open (at most 8, then "and N more"), what holds the computer up
 // ("Firefox is downloading"), with "Shut down anyway" and Cancel, and
 // "Update and shut down" when an update is ready. App names and the busy
 // lines are outside text, made plain by the host and shown as text only.
@@ -30,7 +33,18 @@ const WORDS: Record<PowerAction, { verb: string; doing: string }> = {
 };
 
 export function powerTitle(v: PowerView): string {
+  if (v.ask) return `${WORDS[v.action].verb} now?`;
   return v.apps.length > 0 ? "These apps are still open" : `Before you ${WORDS[v.action].doing}`;
+}
+
+/** What the question says below its title. */
+export const ASK_NOTE = "Pikko asks each app to close first. Apps with unsaved work can ask you to save it.";
+
+/** "Update and shut down" restarts to install first; it says so. */
+function updateLabel(action: PowerAction): string {
+  return action === "shut_down"
+    ? "Update and shut down (restarts to install first)"
+    : `Update and ${WORDS[action].doing}`;
 }
 
 type Props = {
@@ -55,10 +69,14 @@ export function Power({ view, cardRef }: Props) {
     return () => window.clearTimeout(t);
   }, [key]);
 
-  // Cancel has the focus when the dialog first shows.
+  // Cancel has the focus when the dialog shows, and again when the
+  // question turns into the list; a new stage takes a new answer.
   useLayoutEffect(() => {
+    sent.current = false;
+    setBusy(false);
+    setError(null);
     cancelRef.current?.focus();
-  }, []);
+  }, [view.ask]);
 
   const send = (c: Call) => {
     if (sent.current) return;
@@ -82,7 +100,7 @@ export function Power({ view, cardRef }: Props) {
 
   const { verb } = WORDS[view.action];
   const held = view.apps.length > 0 || view.busy.length > 0;
-  const force = held ? `${verb} anyway` : `${verb} without updating`;
+  const force = view.ask ? verb : held ? `${verb} anyway` : `${verb} without updating`;
   const title = powerTitle(view);
   return (
     <div
@@ -98,6 +116,7 @@ export function Power({ view, cardRef }: Props) {
       <h1 class="title" id="power-title">
         {title}
       </h1>
+      {view.ask && <p class="note">{ASK_NOTE}</p>}
       {view.apps.length > 0 && (
         <ul class="lines" aria-label="Apps still open">
           {view.apps.map((a, i) => (
@@ -105,6 +124,7 @@ export function Power({ view, cardRef }: Props) {
               {a}
             </li>
           ))}
+          {view.more > 0 && <li class="more">{`and ${view.more} more`}</li>}
         </ul>
       )}
       {view.busy.length > 0 && (
@@ -135,7 +155,7 @@ export function Power({ view, cardRef }: Props) {
             class={armed ? undefined : "arming"}
             onClick={(e) => go(e, { call: "power_update_and", args: { action: view.action } })}
           >
-            {`Update and ${WORDS[view.action].doing}`}
+            {updateLabel(view.action)}
           </Button>
         )}
       </div>

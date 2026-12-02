@@ -336,7 +336,7 @@ fn log_out_restart_and_shut_down_are_commands() {
     assert_eq!(Command::Restart.name(), "Restart");
     assert_eq!(Command::LogOut.name(), "Log out");
     for c in [Command::ShutDown, Command::Restart, Command::LogOut] {
-        assert!(c.detail().ends_with("(asks apps to close first)"), "{c:?}");
+        assert!(c.detail().ends_with("(asks first)"), "{c:?}");
     }
 }
 

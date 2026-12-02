@@ -198,3 +198,8 @@ body {
 .reduce-motion .btn.arming {
   transition: none;
 }
+.lines li.more {
+  background: transparent;
+  padding: 0 12px;
+  color: #c9d6e0;
+}

@@ -435,6 +435,33 @@ fn read_info(o: &Opened, name: &OsStr) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// Which very item a name held when it was looked at: its device, inode,
+/// change time (seconds and nanoseconds) and size. Linux hands a freed
+/// inode number straight to the next file, so the number alone can name a
+/// newer item; with the change time and size, anything changed or new
+/// since doesn't match, and is skipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pin {
+    dev: u64,
+    ino: u64,
+    ctime: i64,
+    ctime_ns: i64,
+    size: i64,
+}
+
+impl Pin {
+    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+    fn of(st: &Stat) -> Pin {
+        Pin {
+            dev: dev_of(st),
+            ino: ino(st),
+            ctime: st.st_ctime as i64,
+            ctime_ns: st.st_ctime_nsec as i64,
+            size: st.st_size as i64,
+        }
+    }
+}
+
 /// An inode number as u64 (`ino_t`'s width differs between targets).
 #[allow(clippy::unnecessary_cast)]
 fn ino(st: &rustix::fs::Stat) -> u64 {
@@ -465,8 +492,10 @@ pub struct Entry {
     pub name: OsString,
     /// Its `.trashinfo`, when that can be read.
     pub info: Option<TrashInfo>,
-    /// Its inode, so Empty Bin deletes only the very items it asked about.
+    /// Its inode.
     pub ino: u64,
+    /// The very item, so Empty Bin deletes only the items it asked about.
+    pub pin: Pin,
 }
 
 /// Every item in `dirs`: the names in each `files` folder with their
@@ -486,6 +515,7 @@ pub fn list(dirs: &[TrashDir]) -> Vec<Entry> {
                 name,
                 info,
                 ino: ino(&st),
+                pin: Pin::of(&st),
             });
         }
     }
@@ -969,7 +999,7 @@ impl Journal {
 }
 
 /// Removes the item `name` and its `.trashinfo` together, or neither:
-/// only while it is still the item with inode `ino` (when given); checked
+/// only while it is still the very item `want` pinned ([`Pin`]); checked
 /// whole first ([`check_tree`]); then the journal entry, the rename aside,
 /// the removal and last its `.trashinfo`. A removal that fails puts the
 /// item back under its name (with its `.trashinfo`, never touched) and
@@ -979,12 +1009,12 @@ fn remove_opened(
     o: &Opened,
     dir: &TrashDir,
     name: &OsStr,
-    want_ino: Option<u64>,
+    want: Option<Pin>,
     journal: &Journal,
 ) -> io::Result<()> {
     let name = item_name(name)?;
     let st = fs.stat(&o.files, name)?.st;
-    if want_ino.is_some_and(|i| i != ino(&st)) {
+    if want.is_some_and(|p| p != Pin::of(&st)) {
         return Err(io::ErrorKind::NotFound.into());
     }
     let place = fs.here(&o.files)?;
@@ -1025,7 +1055,7 @@ pub fn remove(dir: &TrashDir, name: &OsStr, journal: &Journal) -> io::Result<()>
 /// The purge pass (at shell start and daily, once the clock is trusted):
 /// in each of `dirs`, first finishes removals the journal lists (a pass
 /// cut short), then removes every item that [`expired`] says goes, with
-/// its `.trashinfo`, pinned by inode from reading its info to removing
+/// its `.trashinfo`, pinned ([`Pin`]) from reading its info to removing
 /// it. Items whose `.trashinfo` can't be read stay. Returns how many went.
 pub fn purge(
     dirs: &[TrashDir],
@@ -1053,7 +1083,7 @@ fn purge_with(
             let Ok(node) = fs.stat(&o.files, &name) else {
                 continue;
             };
-            let pinned = ino(&node.st);
+            let pinned = Pin::of(&node.st);
             let Some(info) =
                 read_info(&o, &name).and_then(|t| TrashInfo::parse(&t, d.topdir.as_deref()))
             else {
@@ -1225,7 +1255,7 @@ fn binned_words(deleted: SystemTime, now: SystemTime) -> String {
 /// exactly those (nothing binned after the question).
 #[derive(Debug, Clone)]
 pub struct EmptyAsk {
-    items: Vec<(TrashDir, OsString, u64)>,
+    items: Vec<(TrashDir, OsString, Pin)>,
 }
 
 impl EmptyAsk {
@@ -1234,7 +1264,7 @@ impl EmptyAsk {
         EmptyAsk {
             items: list(dirs)
                 .into_iter()
-                .filter_map(|e| Some((dirs.get(e.dir)?.clone(), e.name, e.ino)))
+                .filter_map(|e| Some((dirs.get(e.dir)?.clone(), e.name, e.pin)))
                 .collect(),
         }
     }
@@ -1251,10 +1281,10 @@ impl EmptyAsk {
         let _w = work();
         self.items
             .iter()
-            .filter(|(d, n, ino)| {
+            .filter(|(d, n, pin)| {
                 d.open().is_ok_and(|o| {
                     journal.finish(&Real, &o, d);
-                    remove_opened(&Real, &o, d, n, Some(*ino), journal).is_ok()
+                    remove_opened(&Real, &o, d, n, Some(*pin), journal).is_ok()
                 })
             })
             .count()
@@ -1287,6 +1317,10 @@ mod tests {
         swap: Option<OsString>,
         swapped: Cell<bool>,
         held: std::cell::RefCell<Option<OwnedFd>>,
+        /// Changed in place (same inode, new change time) right after it
+        /// is first looked at.
+        retouch: Option<OsString>,
+        retouched: Cell<bool>,
     }
 
     impl Fsys for Fake {
@@ -1311,6 +1345,12 @@ mod tests {
                     Mode::RUSR | Mode::WUSR,
                 )?;
                 drop(fd);
+            }
+            if self.retouch.as_deref() == Some(name) && !self.retouched.replace(true) {
+                std::thread::sleep(Duration::from_millis(50));
+                let fd = openat(dir, name, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())?;
+                fchmod(&fd, Mode::from_raw_mode(0o600))?;
+                fchmod(&fd, Mode::from_raw_mode(0o644))?;
             }
             Ok(node)
         }
@@ -1474,6 +1514,25 @@ mod tests {
             "the new item's info stays"
         );
         assert!(j.read().is_empty());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn purge_skips_an_item_changed_in_place_after_its_info_was_read() {
+        let (home, t, j) = setup("retouch");
+        fs::write(t.root.join("files/victim"), b"old").unwrap();
+        info_for(&t, "victim", FIRST + DAY);
+        let fake = Fake {
+            retouch: Some("victim".into()),
+            ..Fake::default()
+        };
+        assert_eq!(
+            purge_with(&fake, std::slice::from_ref(&t), first(), later(), &j),
+            0
+        );
+        assert_eq!(sorted(&t.root.join("files")), ["victim"]);
+        assert_eq!(sorted(&t.root.join("info")), ["victim.trashinfo"]);
+        assert!(j.read().is_empty(), "nothing staged");
         let _ = fs::remove_dir_all(&home);
     }
 

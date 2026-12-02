@@ -250,3 +250,87 @@ fn the_restart_toast_shows_when_needed_and_never_while_held() {
     assert!(!toast.want(t0 + REMIND_AFTER, false));
     assert_eq!(toast.next_check(t0), None);
 }
+
+#[test]
+fn the_dialog_lists_eight_apps_and_says_how_many_more() {
+    use pikko_shell_core::power::{ask_view, power_view};
+    let apps: Vec<String> = (1..=11).map(|i| format!("App {i}")).collect();
+    let v = power_view(PowerAction::ShutDown, &apps, &[], false);
+    assert_eq!(v.apps.len(), 8);
+    assert_eq!(v.more, 3);
+    assert!(!v.ask);
+    let v = power_view(PowerAction::ShutDown, &apps[..8], &[], true);
+    assert_eq!(v.more, 0);
+    assert!(v.update);
+    assert!(!power_view(PowerAction::LogOut, &apps, &[], true).update);
+    // The question asked first lists nothing.
+    let q = ask_view(PowerAction::Restart);
+    assert!(q.ask && q.apps.is_empty() && q.busy.is_empty() && !q.update);
+    assert_eq!(q.action, PowerAction::Restart);
+}
+
+/// "Update and …": PackageKit's Trigger, then Reboot(true). If the restart
+/// is refused or cancelled (polkit), the update is untriggered again
+/// (Offline.Cancel), so a later ordinary shut down doesn't install it.
+#[test]
+fn update_and_go_cancels_the_trigger_when_the_restart_is_refused() {
+    use pikko_shell_core::power::update_and_go;
+    use std::cell::RefCell;
+    let run = |reboot_ok: bool, trigger_ok: bool| {
+        let log = RefCell::new(Vec::<String>::new());
+        let r = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(update_and_go(
+                PowerAction::ShutDown,
+                |a| {
+                    log.borrow_mut().push(format!("Trigger {a}"));
+                    async move {
+                        if trigger_ok {
+                            Ok(())
+                        } else {
+                            Err("no".to_owned())
+                        }
+                    }
+                },
+                || {
+                    log.borrow_mut().push("Reboot".to_owned());
+                    async move {
+                        if reboot_ok {
+                            Ok(())
+                        } else {
+                            Err("refused".to_owned())
+                        }
+                    }
+                },
+                || {
+                    log.borrow_mut().push("Cancel".to_owned());
+                    async { Ok(()) }
+                },
+            ));
+        (r.is_ok(), log.into_inner())
+    };
+    assert_eq!(
+        run(true, true),
+        (true, vec!["Trigger power-off".into(), "Reboot".into()])
+    );
+    assert_eq!(
+        run(false, true),
+        (
+            false,
+            vec!["Trigger power-off".into(), "Reboot".into(), "Cancel".into()]
+        )
+    );
+    assert_eq!(run(true, false), (false, vec!["Trigger power-off".into()]));
+    // Log out has no update to install.
+    let r = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(update_and_go(
+            PowerAction::LogOut,
+            |_| async { Ok(()) },
+            || async { Ok(()) },
+            || async { Ok(()) },
+        ));
+    assert!(r.is_err());
+}

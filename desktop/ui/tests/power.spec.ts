@@ -17,10 +17,22 @@ const ARMED = 700;
 
 const STILL_OPEN: PowerView = {
   action: "shut_down",
+  ask: false,
   apps: ["TestApp", "Text Editor"],
+  more: 0,
   busy: ["Firefox is downloading"],
   update: false,
 };
+
+/** The question asked first, before any app is asked to close. */
+const ASK = (action: PowerView["action"]): PowerView => ({
+  action,
+  ask: true,
+  apps: [],
+  more: 0,
+  busy: [],
+  update: false,
+});
 
 const power = (data: PowerView): Event => ({ event: "power", data });
 
@@ -38,6 +50,76 @@ async function serious(page: Page) {
     .filter((v) => v.impact === "serious" || v.impact === "critical")
     .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
 }
+
+// Design 9.2.8: Restart, Shut down (and Log out) ask first.
+test("the question asked first: its words, Cancel focused, the action armed a moment later", async ({ page }) => {
+  for (const [action, title, verb] of [
+    ["shut_down", "Shut down now?", "Shut down"],
+    ["restart", "Restart now?", "Restart"],
+    ["log_out", "Log out now?", "Log out"],
+  ] as const) {
+    await mount(page, "dialog", [power(ASK(action))], { query: POWER });
+    const dialog = page.getByRole("alertdialog", { name: title });
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByText("Pikko asks each app to close first. Apps with unsaved work can ask you to save it."),
+    ).toBeVisible();
+    await expect(dialog.getByRole("button")).toHaveText(["Cancel", verb]);
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await clearCalls(page);
+    const go = dialog.getByRole("button", { name: verb, exact: true });
+    await expect(go).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Tab");
+    await expect(go).toBeFocused();
+    await page.keyboard.press("Enter");
+    expect(await answers(page)).toEqual([]);
+    await page.waitForTimeout(ARMED);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    expect(await answers(page)).toEqual([{ call: "power_confirm" }]);
+  }
+  // Esc, or Enter on Cancel, cancels at once.
+  await mount(page, "dialog", [power(ASK("restart"))], { query: POWER });
+  await clearCalls(page);
+  await page.keyboard.press("Enter");
+  expect(await answers(page)).toEqual([{ call: "power_cancel" }]);
+  await mount(page, "dialog", [power(ASK("restart"))], { query: POWER });
+  await clearCalls(page);
+  await page.keyboard.press("Escape");
+  expect(await answers(page)).toEqual([{ call: "power_cancel" }]);
+});
+
+test("after the question, the list takes the focus back to Cancel", async ({ page }) => {
+  await mount(page, "dialog", [power(ASK("shut_down"))], { query: POWER });
+  await page.keyboard.press("Tab");
+  await emit(page, power(STILL_OPEN));
+  await expect(page.getByRole("alertdialog", { name: "These apps are still open" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
+});
+
+test("more than eight apps: the rest are counted", async ({ page }) => {
+  const apps = Array.from({ length: 8 }, (_, i) => `App ${i + 1}`);
+  await mount(page, "dialog", [power({ ...STILL_OPEN, apps, more: 3 })], { query: POWER });
+  const list = page.getByRole("list", { name: "Apps still open" }).getByRole("listitem");
+  await expect(list).toHaveCount(9);
+  await expect(list.last()).toHaveText("and 3 more");
+});
+
+test("golden power-ask", async ({ page }) => {
+  await mount(page, "dialog", [power(ASK("shut_down"))], { query: POWER });
+  await page.waitForTimeout(ARMED);
+  await expect(page.getByRole("button", { name: "Shut down", exact: true })).not.toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await expect(page).toHaveScreenshot("power-ask.png");
+});
+
+test("axe: the question", async ({ page }) => {
+  await mount(page, "dialog", [power(ASK("log_out"))], { query: POWER });
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  expect(await serious(page)).toEqual([]);
+});
 
 test("the dialog lists the apps still open and what is busy", async ({ page }) => {
   await mount(page, "dialog", [power(STILL_OPEN)], { query: POWER });
@@ -134,25 +216,30 @@ test("a refused answer can be given again, in the host's words", async ({ page }
 });
 
 test("an update ready offers Update and shut down; restart and log out read their own words", async ({ page }) => {
-  await mount(page, "dialog", [power({ action: "shut_down", apps: [], busy: [], update: true })], { query: POWER });
+  await mount(page, "dialog", [power({ ...STILL_OPEN, apps: [], busy: [], update: true })], { query: POWER });
   const dialog = page.getByRole("alertdialog", { name: "Before you shut down" });
   await expect(dialog.getByText("An update is ready to install.")).toBeVisible();
-  await expect(dialog.getByRole("button")).toHaveText(["Cancel", "Shut down without updating", "Update and shut down"]);
+  // Shutting down to update restarts first: the button says so.
+  await expect(dialog.getByRole("button")).toHaveText([
+    "Cancel",
+    "Shut down without updating",
+    "Update and shut down (restarts to install first)",
+  ]);
   await page.waitForTimeout(ARMED);
   await clearCalls(page);
-  await dialog.getByRole("button", { name: "Update and shut down" }).click();
+  await dialog.getByRole("button", { name: "Update and shut down (restarts to install first)" }).click();
   // One answer per dialog: the other button now does nothing (forced:
   // Playwright would wait for it to look available).
   await dialog.getByRole("button", { name: "Shut down without updating" }).click({ force: true });
   expect(await answers(page)).toEqual([{ call: "power_update_and", args: { action: "shut_down" } }]);
 
-  await mount(page, "dialog", [power({ action: "restart", apps: ["TestApp"], busy: [], update: true })], { query: POWER });
+  await mount(page, "dialog", [power({ ...STILL_OPEN, action: "restart", apps: ["TestApp"], busy: [], update: true })], { query: POWER });
   await expect(page.getByRole("alertdialog").getByRole("button")).toHaveText([
     "Cancel",
     "Restart anyway",
     "Update and restart",
   ]);
-  await mount(page, "dialog", [power({ action: "log_out", apps: ["TestApp"], busy: [], update: false })], { query: POWER });
+  await mount(page, "dialog", [power({ ...STILL_OPEN, action: "log_out", apps: ["TestApp"], busy: [], update: false })], { query: POWER });
   await expect(page.getByRole("alertdialog").getByRole("button")).toHaveText(["Cancel", "Log out anyway"]);
 });
 

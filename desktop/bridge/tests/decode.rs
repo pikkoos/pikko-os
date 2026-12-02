@@ -1208,14 +1208,29 @@ fn power_answers_are_power_calls_with_nothing_else_in_them() {
 fn power_event_has_the_documented_shape() {
     let ev = Event::Power(PowerView {
         action: PowerAction::ShutDown,
+        ask: false,
         apps: vec!["TestApp".into()],
+        more: 2,
         busy: vec!["Firefox is downloading".into()],
         update: false,
     });
     assert_eq!(
         serde_json::to_value(&ev).unwrap(),
-        serde_json::json!({"event": "power", "data": {"action": "shut_down",
-            "apps": ["TestApp"], "busy": ["Firefox is downloading"], "update": false}})
+        serde_json::json!({"event": "power", "data": {"action": "shut_down", "ask": false,
+            "apps": ["TestApp"], "more": 2, "busy": ["Firefox is downloading"], "update": false}})
+    );
+    // The question first ("Shut down now?"): nothing listed yet.
+    let ask = Event::Power(PowerView {
+        action: PowerAction::Restart,
+        ask: true,
+        apps: vec![],
+        more: 0,
+        busy: vec![],
+        update: false,
+    });
+    assert_eq!(
+        serde_json::to_value(&ask).unwrap()["data"]["ask"],
+        serde_json::json!(true)
     );
 }
 

@@ -2,9 +2,13 @@
 //! (9.5.2) and "Pikko was updated", the host's side. The rules are
 //! [`pikko_shell_core::power`]'s.
 //!
-//! - **One flow** for every way in (the menu bar, the command bar, labwc's
-//!   root menu through `pikko-shellctl log-out`, the restart toast's Now):
-//!   every app window is asked to close (apps show their own save
+//! - **It asks first** (design 9.2.8), for every way in (the menu bar, the
+//!   command bar, labwc's root menu through `pikko-shellctl log-out`, the
+//!   restart toast's Now): "Shut down now?" with Cancel focused and the
+//!   action armed a moment later. The question takes the keyboard (it is
+//!   the user's own request) and Esc, seen by the host first, is Cancel.
+//!   Nothing is asked to close before it is answered.
+//! - **Then one flow**: every app window is asked to close (apps show their own save
 //!   dialogs); when all have closed it goes ahead; after 10 seconds the
 //!   shut-down dialog lists the apps still open (and what holds the
 //!   computer up), with "Shut down anyway" and Cancel. When something
@@ -18,8 +22,11 @@
 //!   `power_update_and`) are taken only from the dialog the host opened,
 //!   and Confirm only a moment after it showed ([`ARMED_AFTER`]); the
 //!   toast's (`power_restart_toast`) only from the toast. Esc on the
-//!   dialog, seen by the host first, is Cancel; the dialog never takes the
-//!   keyboard by itself, and the toast never has it.
+//!   dialog, seen by the host first, is always Cancel (never a trap). The
+//!   list of apps still open takes the keyboard only when the question was
+//!   answered from the keyboard (else an app's own save dialog keeps it);
+//!   asking for the same action again puts the keyboard in the open
+//!   dialog. The toast never has the keyboard.
 //! - **The restart toast** shows while `/run/reboot-required` exists (a
 //!   GIO file monitor), never while the screen is locked or presenting (it
 //!   waits); Remind me hides it for 4 hours, in memory.
@@ -32,11 +39,12 @@ use std::time::{Duration, Instant};
 
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
+use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use pikko_bridge::{Call, Event, PowerAction, PowerView, ToastChoice};
 use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::power::{
-    self as rules, PowerFlow, PowerStep, REBOOT_REQUIRED, RestartToast, busy_words,
-    exe_was_replaced, failed_words, offline_action, power_view, updated_notification,
+    self as rules, PowerFlow, PowerStep, REBOOT_REQUIRED, RestartToast, ask_view, busy_words,
+    exe_was_replaced, failed_words, power_view, update_and_go, updated_notification,
 };
 use pikko_shell_core::toplevel::ToplevelId;
 use serde_json::{Value, json};
@@ -59,6 +67,9 @@ const NOTHING_UNDER_WAY: &str = "Nothing is waiting to shut down.";
 const TOO_SOON: &str = "Wait a moment, then try again.";
 const NO_UPDATE: &str = "There is no update to install.";
 const NOT_A_FLOW: &str = "That isn't in this preview of Pikko yet.";
+/// Log out, Restart and Shut down are asked for from the menu bar or the
+/// command bar (or labwc's root menu and the restart toast, host-side).
+pub const NOT_FROM_HERE: &str = "That's asked from the menu bar or the command bar.";
 
 fn under_way(action: PowerAction) -> String {
     let doing = match action {
@@ -72,8 +83,15 @@ fn under_way(action: PowerAction) -> String {
 /// What the host keeps for shutting down and the restart toast.
 #[derive(Default)]
 pub struct PowerState {
-    /// The flow under way, if any.
+    /// The question asked first ("Shut down now?"), while it is open.
+    asking: Option<PowerAction>,
+    /// The flow under way, if any, and whether its question was answered
+    /// from the keyboard (then the list takes the keyboard too).
     flow: Option<PowerFlow>,
+    by_keyboard: bool,
+    /// The last thing that reached the dialog: a key that presses a button
+    /// (true) or a pointer press (false).
+    last_input_key: bool,
     /// When the list of apps still open is due.
     timer: Option<glib::SourceId>,
     /// What holds it up and whether an update is ready (`None` until
@@ -99,8 +117,9 @@ impl Host {
     // ------------------------------------------------------ the flow
 
     /// Shut down, Restart or Log out, from anywhere (Lock and Sleep are
-    /// not flows). A flow already under way for the same action carries
-    /// on; another one is refused until it is cancelled.
+    /// not flows): the question first, with the keyboard. Asked again for
+    /// the same action, the open dialog gets the keyboard; another action
+    /// is refused until this one is cancelled.
     pub(super) fn power_request(self: &Rc<Self>, action: PowerAction) -> Result<Value, String> {
         if !matches!(
             action,
@@ -108,13 +127,28 @@ impl Host {
         ) {
             return Err(NOT_A_FLOW.to_owned());
         }
-        if let Some(flow) = self.power.borrow().flow.as_ref() {
-            return if flow.action() == action {
-                Ok(json!(true))
-            } else {
-                Err(under_way(flow.action()))
-            };
+        let current = {
+            let p = self.power.borrow();
+            p.asking.or_else(|| p.flow.as_ref().map(PowerFlow::action))
+        };
+        if let Some(a) = current {
+            if a != action {
+                return Err(under_way(a));
+            }
+            let dialog = self.power.borrow().dialog.clone();
+            if let Some(w) = dialog {
+                self.dialog_take_keyboard(&w);
+            }
+            return Ok(json!(true));
         }
+        self.power.borrow_mut().asking = Some(action);
+        self.show_power_dialog(ask_view(action), true);
+        Ok(json!(true))
+    }
+
+    /// The question was answered: every app window is asked to close, and
+    /// the flow begins (`by_keyboard`: the answer came from the keyboard).
+    fn start_flow(self: &Rc<Self>, action: PowerAction, by_keyboard: bool) {
         let windows = self.toplevels();
         let apps = self.menubar.borrow_mut().apps();
         let now = Instant::now();
@@ -123,6 +157,7 @@ impl Host {
         {
             let mut p = self.power.borrow_mut();
             p.flow = Some(flow);
+            p.by_keyboard = by_keyboard;
             p.busy = None;
         }
         // Each window is asked once, as its close button would.
@@ -176,7 +211,22 @@ impl Host {
             }
             host.power_tick();
         });
-        Ok(json!(true))
+    }
+
+    /// Puts the keyboard in the shut-down dialog (the user's own request:
+    /// the question, a list they asked for from the keyboard, or asking
+    /// again). Esc, seen by the host first, always cancels.
+    fn dialog_take_keyboard(&self, w: &gtk4::Window) {
+        w.set_keyboard_mode(KeyboardMode::Exclusive);
+        let view = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == w)
+            .and_then(|o| o.view.clone());
+        if let Some(v) = view {
+            v.grab_focus();
+        }
     }
 
     /// `Shell1.LogOut` (labwc's root menu, through `pikko-shellctl
@@ -205,7 +255,7 @@ impl Host {
     /// Where the flow is now: wait, show (or update) the dialog, or go
     /// ahead.
     fn power_tick(self: &Rc<Self>) {
-        let (step, action, busy, update) = {
+        let (step, action, busy, update, keyboard) = {
             let mut p = self.power.borrow_mut();
             let Some((busy, update)) = p.busy.clone() else {
                 // logind and PackageKit haven't answered yet.
@@ -223,20 +273,20 @@ impl Host {
             } else {
                 flow.tick(Instant::now())
             };
-            (step, action, busy, update)
+            (step, action, busy, update, p.by_keyboard)
         };
         match step {
             PowerStep::Waiting => {}
             PowerStep::ShowStillOpen(apps) => {
-                self.show_power_dialog(power_view(action, &apps, &busy, update));
+                self.show_power_dialog(power_view(action, &apps, &busy, update), keyboard);
             }
             PowerStep::Proceed => self.power_go(action, false),
         }
     }
 
     /// Opens the shut-down dialog on the main display, or sends it what
-    /// it shows now.
-    fn show_power_dialog(self: &Rc<Self>, view: PowerView) {
+    /// it shows now; `keyboard`: it takes the keyboard when it opens.
+    fn show_power_dialog(self: &Rc<Self>, view: PowerView, keyboard: bool) {
         let open = self.power.borrow().dialog.clone();
         if let Some(w) = open {
             let same = self.power.borrow().view.as_ref() == Some(&view);
@@ -263,7 +313,31 @@ impl Host {
             let mut p = self.power.borrow_mut();
             p.dialog = Some(window.clone());
             p.shown_at = Some(Instant::now());
+            p.last_input_key = false;
         }
+        // What reached it last: a key that presses a button, or a pointer.
+        let seen = gtk4::EventControllerLegacy::new();
+        seen.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let host = Rc::downgrade(self);
+        seen.connect_event(move |_, ev| {
+            if let Some(host) = host.upgrade() {
+                let key = match ev.event_type() {
+                    gdk::EventType::KeyPress => ev.downcast_ref::<gdk::KeyEvent>().map(|k| {
+                        matches!(
+                            k.keyval(),
+                            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space
+                        )
+                    }),
+                    gdk::EventType::ButtonPress | gdk::EventType::TouchBegin => Some(false),
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    host.power.borrow_mut().last_input_key = key;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(seen);
         // Esc is Cancel, seen here before the page (a stuck page can't
         // keep the dialog up).
         let keys = gtk4::EventControllerKey::new();
@@ -279,6 +353,9 @@ impl Host {
             glib::Propagation::Proceed
         });
         window.add_controller(keys);
+        if keyboard {
+            self.dialog_take_keyboard(&window);
+        }
         // Closed by anything else (its screen went): that is Cancel too.
         let host = Rc::downgrade(self);
         window.connect_close_request(move |w| {
@@ -310,6 +387,7 @@ impl Host {
     fn power_end(&self) {
         let timer = {
             let mut p = self.power.borrow_mut();
+            p.asking = None;
             p.flow = None;
             p.busy = None;
             p.timer.take()
@@ -335,15 +413,17 @@ impl Host {
         let host = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             let done = match (action, with_update) {
-                (_, true) => match offline_action(action) {
-                    // The computer restarts into the update, which then
-                    // shuts down or restarts as asked.
-                    Some(a) => match packagekit::trigger(a).await {
-                        Ok(()) => logind::power_off_or_reboot(true).await,
-                        Err(e) => Err(e),
-                    },
-                    None => Err("no update for this action".to_owned()),
-                },
+                // The computer restarts into the update, which then shuts
+                // down or restarts as asked; a refused restart untriggers it.
+                (_, true) => {
+                    update_and_go(
+                        action,
+                        packagekit::trigger,
+                        || logind::power_off_or_reboot(true),
+                        packagekit::cancel,
+                    )
+                    .await
+                }
                 (PowerAction::LogOut, false) => logind::log_out().await.map_err(str::to_owned),
                 (PowerAction::Restart, false) => logind::power_off_or_reboot(true).await,
                 (_, false) => logind::power_off_or_reboot(false).await,
@@ -372,6 +452,22 @@ impl Host {
         };
         if dialog.is_none() || dialog.as_ref() != window {
             return Err(NOT_THE_DIALOG.to_owned());
+        }
+        // The question's answer: the flow begins (the dialog goes, so apps'
+        // own save dialogs can be used).
+        let asking = self.power.borrow().asking;
+        if let (Some(action), Call::PowerConfirm) = (asking, &call) {
+            if shown_at.is_none_or(|t| t.elapsed() < ARMED_AFTER) {
+                return Err(TOO_SOON.to_owned());
+            }
+            let by_keyboard = self.power.borrow().last_input_key;
+            self.close_power_dialog();
+            self.power.borrow_mut().asking = None;
+            self.start_flow(action, by_keyboard);
+            return Ok(json!(true));
+        }
+        if asking.is_some() && matches!(call, Call::PowerUpdateAnd { .. }) {
+            return Err(NO_UPDATE.to_owned());
         }
         match call {
             Call::PowerCancel => {
@@ -542,12 +638,17 @@ impl Host {
         if choice == ToastChoice::Now && shown_at.is_none_or(|t| t.elapsed() < ARMED_AFTER) {
             return Err(TOO_SOON.to_owned());
         }
-        self.power.borrow_mut().toast.remind_me(Instant::now());
-        self.restart_toast_sync();
-        match choice {
+        // Now asks first ("Restart now?"); the toast stays away for Remind
+        // me's time only once that question is up.
+        let answer = match choice {
             ToastChoice::RemindMe => Ok(json!(true)),
             ToastChoice::Now => self.power_request(PowerAction::Restart),
+        };
+        if answer.is_ok() {
+            self.power.borrow_mut().toast.remind_me(Instant::now());
+            self.restart_toast_sync();
         }
+        answer
     }
 
     // ------------------------------------------------------- updated

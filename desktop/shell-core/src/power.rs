@@ -237,8 +237,9 @@ pub fn busy_words(action: PowerAction, list: &[Inhibitor]) -> Vec<String> {
     out
 }
 
-/// The dialog for `action`: the apps still open (at most [`MAX_LISTED`]),
-/// what is busy, and whether an update is ready (never for Log out).
+/// The dialog for `action`: the apps still open (at most [`MAX_LISTED`],
+/// and how many more), what is busy, and whether an update is ready (never
+/// for Log out).
 pub fn power_view(
     action: PowerAction,
     apps: &[String],
@@ -247,9 +248,24 @@ pub fn power_view(
 ) -> PowerView {
     PowerView {
         action,
+        ask: false,
         apps: apps.iter().take(MAX_LISTED).cloned().collect(),
+        more: u32::try_from(apps.len().saturating_sub(MAX_LISTED)).unwrap_or(u32::MAX),
         busy: busy.iter().take(MAX_LISTED).cloned().collect(),
         update: update && matches!(action, PowerAction::ShutDown | PowerAction::Restart),
+    }
+}
+
+/// The question asked first, before any app is asked to close ("Shut down
+/// now?", with Cancel focused).
+pub fn ask_view(action: PowerAction) -> PowerView {
+    PowerView {
+        action,
+        ask: true,
+        apps: Vec::new(),
+        more: 0,
+        busy: Vec::new(),
+        update: false,
     }
 }
 
@@ -261,6 +277,36 @@ pub fn offline_action(action: PowerAction) -> Option<&'static str> {
         PowerAction::Restart => Some("reboot"),
         _ => None,
     }
+}
+
+/// "Update and {action}": PackageKit installs the prepared update on the
+/// next start, then does the action (`trigger`), and the computer restarts
+/// into it (`reboot`). If the restart is refused or cancelled, the trigger
+/// is undone (`cancel`, PackageKit's `Offline.Cancel`), so a later
+/// ordinary shut down doesn't install it unasked.
+pub async fn update_and_go<T, TF, R, RF, C, CF>(
+    action: PowerAction,
+    trigger: T,
+    reboot: R,
+    cancel: C,
+) -> Result<(), String>
+where
+    T: FnOnce(&'static str) -> TF,
+    TF: std::future::Future<Output = Result<(), String>>,
+    R: FnOnce() -> RF,
+    RF: std::future::Future<Output = Result<(), String>>,
+    C: FnOnce() -> CF,
+    CF: std::future::Future<Output = Result<(), String>>,
+{
+    let a = offline_action(action).ok_or("no update for this action")?;
+    trigger(a).await?;
+    if let Err(e) = reboot().await {
+        if let Err(c) = cancel().await {
+            return Err(format!("{e}; and the update couldn't be untriggered: {c}"));
+        }
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// The words when going ahead failed (logind or PackageKit said no).

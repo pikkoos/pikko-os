@@ -628,17 +628,20 @@ pub enum Event {
 }
 
 /// The shut-down dialog (design 9.5.3) for `action` (shut down, restart
-/// or log out). `apps`: the apps still open 10 seconds after they were
-/// asked to close; `busy`: what holds the computer up, as "{who} is
-/// {why}" (logind's inhibitors). Both are outside text, made plain and
-/// short by the host, and shown as text nodes only. `update`: an update is
-/// ready to install, so "Update and shut down" (or "Update and restart")
-/// is offered.
+/// or log out). `ask`: the question asked first ("Shut down now?"), before
+/// any app is asked to close. Otherwise: `apps`, the apps still open 10
+/// seconds after they were asked to close (at most 8; `more` says how many
+/// others); `busy`, what holds the computer up, as "{who} is {why}"
+/// (logind's inhibitors). Both are outside text, made plain and short by
+/// the host, and shown as text nodes only. `update`: an update is ready to
+/// install, so "Update and shut down" (or "Update and restart") is offered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../ui/src/gen/")]
 pub struct PowerView {
     pub action: PowerAction,
+    pub ask: bool,
     pub apps: Vec<String>,
+    pub more: u32,
     pub busy: Vec<String>,
     pub update: bool,
 }

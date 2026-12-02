@@ -1,7 +1,8 @@
 //! PackageKit's offline updates, for the shut-down dialog: whether an
 //! update is downloaded and ready (`Offline.UpdatePrepared`), and "Update
 //! and shut down" / "Update and restart" (`Offline.Trigger` with
-//! `power-off` or `reboot`, the only two actions). Nothing else.
+//! `power-off` or `reboot`, the only two actions), and `Offline.Cancel`
+//! when the restart that follows is refused. Nothing else.
 
 use zbus::Connection;
 use zbus::wire::OwnedVariant;
@@ -47,5 +48,15 @@ pub async fn trigger(action: &'static str) -> Result<(), String> {
     conn.call_method(Some(PACKAGEKIT), PATH, Some(OFFLINE), "Trigger", &(action,))
         .await
         .map_err(|e| format!("PackageKit Offline.Trigger: {e}"))?;
+    Ok(())
+}
+
+/// Undoes [`trigger`] (`Offline.Cancel`): the restart that should have
+/// installed the update was refused or cancelled.
+pub async fn cancel() -> Result<(), String> {
+    let conn = Connection::system().await.map_err(|e| e.to_string())?;
+    conn.call_method(Some(PACKAGEKIT), PATH, Some(OFFLINE), "Cancel", &())
+        .await
+        .map_err(|e| format!("PackageKit Offline.Cancel: {e}"))?;
     Ok(())
 }

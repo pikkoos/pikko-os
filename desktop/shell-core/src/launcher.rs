@@ -245,9 +245,10 @@ impl Setting {
     }
 }
 
-/// System commands. Log out, Restart and Shut down go through the same
-/// flow as the menu bar's (apps asked to close first, then the apps still
-/// open listed). Empty Bin opens the Bin window, which asks first.
+/// System commands. Log out, Restart and Shut down (which ask first) go
+/// through the same flow as the menu bar's: "Shut down now?" with Cancel
+/// focused, then apps asked to close, then the apps still open listed.
+/// Empty Bin opens the Bin window, which asks first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Command {
     Lock,
@@ -283,9 +284,9 @@ impl Command {
         match self {
             Command::Lock => "Lock the screen",
             Command::Sleep => "Put the computer to sleep",
-            Command::LogOut => "End this session (asks apps to close first)",
-            Command::Restart => "Restart the computer (asks apps to close first)",
-            Command::ShutDown => "Turn the computer off (asks apps to close first)",
+            Command::LogOut => "End this session (asks first)",
+            Command::Restart => "Restart the computer (asks first)",
+            Command::ShutDown => "Turn the computer off (asks first)",
             Command::EmptyBin => "Delete what is in the Bin forever (asks first)",
         }
     }

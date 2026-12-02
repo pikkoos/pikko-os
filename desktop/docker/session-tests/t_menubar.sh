@@ -150,10 +150,18 @@ rig_assert_eq "$(json_get "$reply" 'bool(j["ok"]["version"])')" True "About has 
 reply="$(shell_call_as menu_bar '{"id":3,"body":{"call":"agent_ask","args":{"text":"hi"}}}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" "not allowed: agent" "the menu bar cannot reach agentd"
 
-# Log out: the shell's flow (the test app is asked to close, and does),
+# Log out: it asks first ("Log out now?"); nothing happens until the
+# answer. Then the shell's flow (the test app is asked to close, and does),
 # then logind's TerminateSession for this session (XDG_SESSION_ID=3).
 reply="$(shell_call_as menu_bar '{"id":4,"body":{"call":"power_request","args":{"action":"log_out"}}}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "log_out is accepted"
+power_dialogs() { shell_json '[x["kind"] for x in s["surfaces"] if x["visible"]].count("power_dialog")'; }
+rig_wait '[ "$(power_dialogs)" = 1 ]' 15 ||
+  rig_assert_eq "none" "power_dialog" "Log out asks first"
+sleep 2
+rig_assert_eq "$(grep -c 'CALL TerminateSession' "$RIG_OUT/mock-logind.calls" || true)" 0 "nothing before the answer"
+reply="$(shell_call_as dialog '{"id":7,"body":{"call":"power_confirm"}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the question answered"
 rig_wait 'grep -q "CALL TerminateSession" "$RIG_OUT/mock-logind.calls"' 10 || true
 rig_assert_eq "$(grep -c 'CALL TerminateSession' "$RIG_OUT/mock-logind.calls" || true)" 1 "one TerminateSession"
 rig_assert_eq "$(grep -c 'CALL TerminateSession /org/freedesktop/login1 3$' "$RIG_OUT/mock-logind.calls" || true)" 1 "for this session (3)"

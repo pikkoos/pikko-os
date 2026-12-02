@@ -3444,6 +3444,11 @@ async fn handle(
             Ok(json!({ "windows": host.window_list("") }))
         }
         Call::ShellOpen { target } => shell_open(host.as_ref(), target, window.as_ref()),
+        // Only the menu bar and the command bar ask (the dialog surface
+        // answers; it never starts anything).
+        Call::PowerRequest { .. } if !matches!(surface, Surface::MenuBar | Surface::CommandBar) => {
+            Err(power::NOT_FROM_HERE.to_owned())
+        }
         Call::PowerRequest { action } => match action {
             // Every Log out, Restart and Shut down goes through the one
             // flow: apps asked to close, then the apps still open listed.

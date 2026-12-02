@@ -1,20 +1,30 @@
 #!/usr/bin/env bash
-# Session test: Shut down, Restart and Log out (Task 29, design 9.5.3), the
-# restart toast (9.5.2) and "Pikko was updated", against logind's mock
-# (with inhibitors held) and labwc with the shipped menus.
-# - Shut down with an app that refuses to close (testapp.py
-#   --refuse-close) open: the app is asked to close; nothing shows for 10
-#   seconds; then the shut-down dialog lists "TestApp" and "Firefox is
-#   downloading" (a blocking shutdown inhibitor; a sleep-only one isn't
-#   listed). Nothing is powered off until "Shut down anyway" is clicked;
-#   then logind gets exactly one PowerOff(true).
+# Session test: Shut down, Restart and Log out (Task 29, design 9.5.3 and
+# 9.2.8), the restart toast (9.5.2) and "Pikko was updated", against
+# logind's mock (with inhibitors held), PackageKit's (later, with an update
+# prepared) and labwc with the shipped menus.
+# - Everything asks first: "Restart now?" from the command bar (keyboard)
+#   takes the keyboard; nothing is asked to close until it is answered,
+#   and Esc cancels (the app that would close at once is still open).
+# - Shut down from the command bar, keyboard only, with an app that
+#   refuses to close (testapp.py --refuse-close): Tab and Enter answer the
+#   question; nothing shows for 10 seconds; then the list ("TestApp",
+#   "Firefox is downloading"; a sleep-only inhibitor isn't listed) takes
+#   the keyboard, and Esc cancels: nothing powered off.
+# - Shut down from the menu bar, by pointer: the question, then the list
+#   (which doesn't take the keyboard); the menu bar can't answer it, the
+#   dialog can't ask for another; "Shut down anyway" gives exactly one
+#   PowerOff(true).
 # - labwc's root menu's Log out (right-click on the desktop; W-F10 in the
-#   rig) runs `pikko-shellctl log-out`: the same flow, so the dialog says
-#   "Log out anyway". Esc (the dialog clicked first: it never takes the
-#   keyboard by itself) cancels: no TerminateSession.
+#   rig) runs `pikko-shellctl log-out`: "Log out now?", then the list with
+#   "Log out anyway"; asking again puts the keyboard in it, and Esc
+#   cancels: no TerminateSession.
+# - With an update prepared: "Update and shut down (restarts to install
+#   first)" gives PackageKit's Trigger("power-off"), then Reboot(true).
 # - /run/reboot-required appearing (a test path: the rig's user can't
 #   write /run) shows the restart toast: "Restart to finish updating", Now
-#   and Remind me, no Tonight. Remind me hides it.
+#   and Remind me, no Tonight. Now asks "Restart now?" (and the toast goes
+#   away for a while); Esc cancels it.
 # - The shell's binary replaced on disk (as an upgrade does): "Pikko was
 #   updated" shows once, and the shell keeps running (same PID).
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
@@ -26,7 +36,7 @@ cd "$(dirname "$0")/../../.."
 . desktop/docker/rig/rig.sh
 # shellcheck source=shell.sh
 . desktop/docker/session-tests/shell.sh
-trap 'rig_down; kill ${APP:-} ${INH:-} 2>/dev/null || true' EXIT
+trap 'rig_down; kill ${APP:-} ${PLAIN:-} ${INH:-} 2>/dev/null || true' EXIT
 
 D="$PWD/desktop/session/data"
 TESTAPP="$PWD/desktop/docker/rig/testapp.py"
@@ -47,6 +57,7 @@ sed -i "s#command=\"/usr/bin/pikko-shellctl #command=\"$SHELLCTL #" "$LABWC_DIR/
 rig_up --labwc-config "$LABWC_DIR"
 rig_mock_start_file "$PWD/desktop/docker/rig/logind_mock.py" org.freedesktop.login1
 CALLS="$RIG_OUT/mock-logind.calls"
+PKCALLS="$RIG_OUT/mock-packagekit.calls"
 
 # Two inhibitors, held for the whole test: a download blocking shut down
 # (and sleep), and music blocking sleep only.
@@ -110,37 +121,89 @@ print((min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2, min(xs), min(ys))
 PY
 }
 
-# ------------------------------------------------------ Shut down
+# A dialog's title, then its keyboard state: the host gives the question
+# the keyboard; Esc reaches it only then.
+dialog_says() { # TEXT TIMEOUT WHAT
+  rig_wait 'has_kind power_dialog' "$2" || { tail -30 "$RIG_OUT/shell.log" >&2; rig_assert_eq "$(kinds)" "power_dialog" "$3"; }
+  rig_wait "shell_names | grep -qF -- $(printf %q "$1")" 15 || { shell_names >&2 || true; rig_assert_eq "missing" "$1" "$3"; }
+}
+dialog_gone() { # WHAT
+  rig_wait '! has_kind power_dialog' 10 || rig_assert_eq "$(kinds)" "no power_dialog" "$1"
+}
+# The command bar (Super+Space), a query, then Enter on its first result.
+from_command_bar() { # QUERY RESULT
+  rig_key super+space
+  rig_wait '[[ "$(kinds)" == *command_bar* ]]' 20 || rig_assert_eq "$(kinds)" "command_bar" "Super+Space"
+  rig_wait 'shell_names | grep -q "Search"' 30 || rig_assert_eq "missing" "Search" "the search field"
+  rig_type "$1"
+  rig_wait "shell_names | grep -qF -- $(printf %q "$2")" 20 || { shell_names >&2 || true; rig_assert_eq "missing" "$2" "the command"; }
+  sleep 0.5
+  rig_key Return
+}
+
+# --------------------------------- it asks first (Restart, command bar)
+python3 "$TESTAPP" "Closes at once" >"$RIG_OUT/testapp-plain.log" 2>&1 &
+PLAIN=$!
+rig_wait '[ "$(windows)" = 1 ]' 20 || rig_assert_eq "$(windows)" 1 "a window that closes when asked"
+from_command_bar "restart" "Restart the computer (asks first)"
+dialog_says "Restart now?" 15 "Restart asks first"
+grep -q 'button:Cancel$' < <(shell_names) || rig_assert_eq "missing" "Cancel" "the question's Cancel"
+sleep 2
+kill -0 "$PLAIN" || rig_assert_eq "closed" "open" "nothing is asked to close before the answer"
+rig_assert_eq "$(windows)" 1 "the window is still there"
+rig_key Escape # the question has the keyboard
+dialog_gone "Esc cancels the question"
+sleep 1
+kill -0 "$PLAIN" || rig_assert_eq "closed" "open" "no app was asked to close"
+rig_assert_eq "$(calls_of Reboot)" 0 "no Reboot"
+kill "$PLAIN"
+rig_wait '[ "$(windows)" = 0 ]' 10 || true
+
+# ------------------------- Shut down from the command bar, keyboard only
 python3 "$TESTAPP" --refuse-close "Unsaved work" >"$RIG_OUT/testapp.log" 2>&1 &
 APP=$!
 rig_wait '[ "$(windows)" = 1 ]' 20 || rig_assert_eq "$(windows)" 1 "the test app's window"
+from_command_bar "shut down" "Turn the computer off (asks first)"
+dialog_says "Shut down now?" 15 "Shut down asks first"
+sleep 1 # the action arms
+rig_key Tab
+rig_key Return
 start="$(rig_uptime)"
-reply="$(shell_call_as menu_bar '{"id":1,"body":{"call":"power_request","args":{"action":"shut_down"}}}')"
-rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "Shut down is accepted"
-sleep 6
-has_kind power_dialog && rig_assert_eq "shown" "not yet" "no dialog before 10 seconds"
+dialog_gone "answered: the question goes, the apps are asked"
+sleep 5
+has_kind power_dialog && rig_assert_eq "shown" "not yet" "no list before 10 seconds"
 kill -0 "$APP" || rig_assert_eq "closed" "open" "the test app refused to close"
 rig_assert_eq "$(calls_of PowerOff)" 0 "nothing powered off while apps are asked"
-rig_wait 'has_kind power_dialog' 15 || {
-  tail -30 "$RIG_OUT/shell.log" >&2
-  rig_assert_eq "$(kinds)" "power_dialog" "the dialog after 10 seconds"
-}
+dialog_says "Firefox is downloading" 15 "the list after 10 seconds"
 shown=$(($(rig_uptime) - start))
-[ "$shown" -ge 9 ] || rig_assert_eq "$shown" ">= 9" "seconds before the dialog"
-rig_wait 'shell_names | grep -q "Firefox is downloading"' 15 || {
-  shell_names >&2 || true
-  rig_assert_eq "missing" "Firefox is downloading" "the busy line"
-}
+[ "$shown" -ge 9 ] || rig_assert_eq "$shown" ">= 9" "seconds before the list"
 names="$(shell_names)"
-grep -q ':These apps are still open$' <<<"$names" || rig_assert_eq "missing" "These apps are still open" "the dialog's title"
+grep -q ':These apps are still open$' <<<"$names" || rig_assert_eq "missing" "These apps are still open" "the list's title"
 grep -q ':TestApp$' <<<"$names" || rig_assert_eq "missing" "TestApp" "the app still open"
 grep -q 'Music is playing' <<<"$names" && rig_assert_eq "listed" "not listed" "a sleep-only inhibitor"
 grep -q 'button:Shut down anyway$' <<<"$names" || rig_assert_eq "missing" "Shut down anyway" "the button"
-grep -q 'button:Cancel$' <<<"$names" || rig_assert_eq "missing" "Cancel" "the button"
+# Answered from the keyboard: the list has the keyboard too; Esc cancels.
+rig_key Escape
+dialog_gone "Esc cancels the list"
+sleep 1
+rig_assert_eq "$(calls_of PowerOff)" 0 "cancelled: nothing powered off"
+kill -0 "$APP" || rig_assert_eq "closed" "open" "the test app is still open"
+
+# ------------------------------ Shut down from the menu bar, by pointer
+reply="$(shell_call_as menu_bar '{"id":1,"body":{"call":"power_request","args":{"action":"shut_down"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "Shut down is accepted"
+dialog_says "Shut down now?" 15 "the menu bar's Shut down asks first"
+sleep 1
+read -r bx by _ _ < <(coral_button) || rig_assert_eq "none" "a coral button" "Shut down on screen"
+"$CLICK" "$bx" "$by"
+dialog_gone "answered by pointer"
+dialog_says "Shut down anyway" 20 "the list"
 rig_assert_eq "$(calls_of PowerOff)" 0 "nothing powered off before the click"
-# The menu bar can't answer it; only the dialog can.
+# The menu bar can't answer it; the dialog can't ask for anything.
 reply="$(shell_call_as menu_bar '{"id":2,"body":{"call":"power_confirm"}}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" "That's answered in the shut-down dialog." "the menu bar can't confirm"
+reply="$(shell_call_as dialog '{"id":3,"body":{"call":"power_request","args":{"action":"restart"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" "That's asked from the menu bar or the command bar." "the dialog surface can't ask"
 sleep 1 # the button arms
 read -r bx by _ _ < <(coral_button) || rig_assert_eq "none" "a coral button" "Shut down anyway on screen"
 "$CLICK" "$bx" "$by"
@@ -149,7 +212,7 @@ rig_wait 'grep -q "CALL PowerOff /org/freedesktop/login1 true$" "$CALLS"' 10 ||
 sleep 1
 rig_assert_eq "$(calls_of PowerOff)" 1 "exactly one PowerOff(true)"
 rig_assert_eq "$(calls_of Reboot)" 0 "no Reboot"
-rig_wait '! has_kind power_dialog' 10 || rig_assert_eq "$(kinds)" "no power_dialog" "the dialog goes"
+dialog_gone "the dialog goes"
 
 # ------------------------------------------- the root menu's Log out
 sleep 1
@@ -158,27 +221,46 @@ sleep 1
 rig_key Down
 rig_key Down
 rig_key Return
-rig_wait 'has_kind power_dialog' 20 || {
-  tail -30 "$RIG_OUT/shell.log" >&2
-  rig_assert_eq "$(kinds)" "power_dialog" "the root menu's Log out leads to Pikko's dialog"
-}
-rig_wait 'shell_names | grep -q "button:Log out anyway$"' 15 || {
-  shell_names >&2 || true
-  rig_assert_eq "missing" "Log out anyway" "the Log out dialog"
-}
+dialog_says "Log out now?" 20 "the root menu's Log out asks first"
+sleep 1
+read -r bx by _ _ < <(coral_button) || rig_assert_eq "none" "a coral button" "Log out on screen"
+"$CLICK" "$bx" "$by"
+dialog_gone "answered by pointer"
+dialog_says "Log out anyway" 20 "the Log out list"
 shell_names | grep -q 'Firefox is downloading' && rig_assert_eq "listed" "not listed" "inhibitors don't hold up Log out"
 rig_assert_eq "$(calls_of TerminateSession)" 0 "not logged out without asking"
-# The dialog never took the keyboard: a click on it (above its buttons)
-# gives it the keyboard, then Esc is Cancel.
-sleep 1
-read -r _ _ left top < <(coral_button) || rig_assert_eq "none" "a coral button" "Log out anyway on screen"
-"$CLICK" $((left - 50)) $((top - 25))
+# Answered by pointer: the list didn't take the keyboard. Asking again
+# (the root menu once more) puts the keyboard in it; Esc cancels.
+"$SHELLCTL" log-out
 sleep 0.5
 rig_key Escape
-rig_wait '! has_kind power_dialog' 10 || rig_assert_eq "$(kinds)" "no power_dialog" "Esc cancels"
+dialog_gone "asking again gives the keyboard; Esc cancels"
 sleep 1
 rig_assert_eq "$(calls_of TerminateSession)" 0 "Cancel: no TerminateSession"
 kill -0 "$APP" || rig_assert_eq "closed" "open" "the test app is still open"
+
+# ------------------------------------------- Update and shut down
+rig_mock_start_file "$PWD/desktop/docker/rig/packagekit_mock.py" org.freedesktop.PackageKit
+from_command_bar "shut down" "Turn the computer off (asks first)"
+dialog_says "Shut down now?" 15 "Shut down asks first"
+sleep 1
+rig_key Tab
+rig_key Return
+dialog_gone "answered"
+dialog_says "Update and shut down (restarts to install first)" 25 "the update is offered"
+sleep 1
+rig_key Tab # Shut down anyway
+rig_key Tab # Update and shut down
+rig_key Return
+rig_wait 'grep -q "CALL Reboot /org/freedesktop/login1 true$" "$CALLS"' 15 ||
+  { cat "$PKCALLS" >&2 || true; rig_assert_eq "$(calls_of Reboot)" 1 "Update and shut down restarts"; }
+rig_assert_eq "$(grep -c 'CALL Trigger /org/freedesktop/PackageKit power-off$' "$PKCALLS" || true)" 1 "Trigger(power-off)"
+t_trigger="$(grep 'CALL Trigger ' "$PKCALLS" | head -1 | cut -d' ' -f1)"
+t_reboot="$(grep 'CALL Reboot ' "$CALLS" | head -1 | cut -d' ' -f1)"
+python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= float(sys.argv[2]) else 1)' "$t_trigger" "$t_reboot" ||
+  rig_assert_eq "$t_trigger > $t_reboot" "Trigger first" "the update is triggered before the restart"
+rig_assert_eq "$(grep -c 'CALL Cancel ' "$PKCALLS" || true)" 0 "the restart went: nothing untriggered"
+rig_assert_eq "$(calls_of PowerOff)" 1 "no PowerOff for an update"
 
 # ---------------------------------------------- the restart toast
 has_kind restart_toast && rig_assert_eq "shown" "not yet" "no toast without a restart needed"
@@ -190,10 +272,14 @@ names="$(shell_names)"
 grep -q 'button:Now$' <<<"$names" || rig_assert_eq "missing" "Now" "the toast's button"
 grep -q 'button:Remind me$' <<<"$names" || rig_assert_eq "missing" "Remind me" "the toast's button"
 grep -qi 'tonight' <<<"$names" && rig_assert_eq "Tonight" "none" "no Tonight yet"
-reply="$(shell_call_as dialog '{"id":3,"body":{"call":"power_restart_toast","args":{"choice":"remind_me"}}}')"
-rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "Remind me"
-rig_wait '! has_kind restart_toast' 10 || rig_assert_eq "$(kinds)" "no restart_toast" "Remind me hides it"
-rig_assert_eq "$(calls_of Reboot)" 0 "the toast restarts nothing by itself"
+sleep 1 # Now arms
+reply="$(shell_call_as dialog '{"id":4,"body":{"call":"power_restart_toast","args":{"choice":"now"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "Now"
+dialog_says "Restart now?" 15 "Now asks first"
+rig_wait '! has_kind restart_toast' 10 || rig_assert_eq "$(kinds)" "no restart_toast" "the toast goes away once asked"
+rig_key Escape
+dialog_gone "Esc cancels the restart"
+rig_assert_eq "$(calls_of Reboot)" 1 "the toast restarts nothing by itself (only the update's Reboot)"
 
 # ------------------------------------------------ Pikko was updated
 before="$(notes)"
