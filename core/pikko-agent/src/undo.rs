@@ -55,6 +55,22 @@ pub enum SnapshotKind {
     /// New files a change made. Undo moves them to the safe folder (never
     /// deletes them). Empty until the change has run.
     Created { created: Vec<PathBuf> },
+    /// A change to an app Pikko made. Undo needs the made-apps store.
+    MadeApp { app: String, step: MadeAppStep },
+}
+
+/// How a made-app change is taken back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum MadeAppStep {
+    /// The app was just made: move it (and its launcher) to the safe folder.
+    Remove,
+    /// A version was added or chosen: make this one current again.
+    Revert { to: u32 },
+}
+
+/// The actions on made apps that have a restore point.
+pub fn is_made_app_action(action: &str) -> bool {
+    matches!(action, "apps.make" | "apps.change" | "apps.revert" | "apps.remove_made")
 }
 
 /// Runs an external program with a fixed argv. Never goes through a shell.
@@ -254,11 +270,18 @@ pub struct FallbackUndo {
     runner: Option<Arc<dyn CommandRunner>>,
     file_roots: Option<RootsFn>,
     platform: Platform,
+    made: Option<pikko_genapp::Store>,
 }
 
 impl FallbackUndo {
     pub fn new(staging_dir: PathBuf) -> Self {
-        FallbackUndo { staging_dir, runner: None, file_roots: None, platform: Platform::current() }
+        FallbackUndo { staging_dir, runner: None, file_roots: None, platform: Platform::current(), made: None }
+    }
+
+    /// Lets the store take back changes to apps Pikko made.
+    pub fn with_made_apps(mut self, store: Arc<pikko_genapp::Store>) -> Self {
+        self.made = Some((*store).clone());
+        self
     }
 
     /// Lets the store read and put back display and sound settings.
@@ -309,6 +332,7 @@ impl UndoStore for FallbackUndo {
     fn can_undo(&self, action: &str) -> bool {
         action == "storage.delete"
             || action.starts_with("docs.")
+            || (self.made.is_some() && is_made_app_action(action))
             || action.starts_with("display.")
             || action.starts_with("audio.")
     }
@@ -351,6 +375,8 @@ impl UndoStore for FallbackUndo {
             }
             // The files don't exist yet; `after` names them.
             a if a.starts_with("docs.") => SnapshotKind::Created { created: Vec::new() },
+            // Nothing exists to name yet; `after` says what to put back.
+            a if is_made_app_action(a) && self.made.is_some() => SnapshotKind::Created { created: Vec::new() },
             _ => {
                 return Err(UndoError::Unavailable(
                     "This can't be undone on this computer".into(),
@@ -361,6 +387,9 @@ impl UndoStore for FallbackUndo {
     }
 
     async fn after(&self, plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot> {
+        if is_made_app_action(&plan.action) {
+            return self.made_app_snapshot(plan, outcome);
+        }
         if !matches!(plan.action.as_str(), "docs.create" | "docs.export") {
             return None;
         }
@@ -417,11 +446,111 @@ impl UndoStore for FallbackUndo {
                     .await
                     .map_err(|_| UndoError::Failed("The file work was interrupted".into()))?
             }
+            SnapshotKind::MadeApp { app, step } => {
+                let store = self
+                    .made
+                    .clone()
+                    .ok_or_else(|| UndoError::Unavailable("I can't reach your made apps right now".into()))?;
+                let (app, step) = (app.clone(), step.clone());
+                let dir = self.staging_dir.join(&snap.id);
+                tokio::task::spawn_blocking(move || restore_made_app(&store, &app, &step, &dir))
+                    .await
+                    .map_err(|_| UndoError::Failed("The file work was interrupted".into()))?
+            }
             SnapshotKind::System => Err(UndoError::Unavailable(
                 "That restore point belongs to the system snapshots".into(),
             )),
         }
     }
+}
+
+impl FallbackUndo {
+    /// The restore point for a made-app change, built from what the tool reported.
+    fn made_app_snapshot(&self, plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot> {
+        let store = self.made.as_ref()?;
+        let Outcome::Done { result: Some(r), .. } = outcome else { return None };
+        let id = r.get("id")?.as_str()?;
+        if !pikko_genapp::valid_id(id) {
+            return None;
+        }
+        let label = format!("Before: {}", plan.summary);
+        let (snap_id, kind) = match plan.action.as_str() {
+            "apps.make" => (
+                Uuid::new_v4().simple().to_string(),
+                SnapshotKind::MadeApp { app: id.into(), step: MadeAppStep::Remove },
+            ),
+            "apps.change" | "apps.revert" => {
+                let to = u32::try_from(r.get("previous")?.as_u64()?).ok()?;
+                (
+                    Uuid::new_v4().simple().to_string(),
+                    SnapshotKind::MadeApp { app: id.into(), step: MadeAppStep::Revert { to } },
+                )
+            }
+            // The tool moved the folder (and launcher) into a staging folder
+            // named by this restore point; putting them back is a file restore.
+            "apps.remove_made" => {
+                let rp = r.get("restore_point")?.as_str()?;
+                if rp.len() != 32 || !rp.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
+                let dir = self.staging_dir.join(rp);
+                let mut staged = vec![(store.app_dir(id).ok()?, dir.join("0"))];
+                if let Some(l) = store.launchers_dir()
+                    && dir.join("1").symlink_metadata().is_ok()
+                {
+                    staged.push((pikko_genapp::launcher::entry_path(l, id), dir.join("1")));
+                }
+                if dir.join("0").symlink_metadata().is_err() {
+                    return None;
+                }
+                (rp.to_string(), SnapshotKind::Files { staged })
+            }
+            _ => return None,
+        };
+        Some(Snapshot { id: snap_id, label, created: SystemTime::now(), kind })
+    }
+}
+
+/// Puts a made app back as it was (see [`MadeAppStep`]). Nothing is deleted.
+fn restore_made_app(
+    store: &pikko_genapp::Store,
+    app: &str,
+    step: &MadeAppStep,
+    dir: &Path,
+) -> Result<(), UndoError> {
+    match step {
+        MadeAppStep::Revert { to } => store.revert(app, *to).map_err(|e| match e {
+            pikko_genapp::StoreError::NotFound => {
+                UndoError::Unrecoverable("That app is gone, so there is nothing to put back.".into())
+            }
+            other => UndoError::Failed(other.to_string()),
+        }),
+        MadeAppStep::Remove => {
+            let from = store.app_dir(app).map_err(|e| UndoError::Failed(e.to_string()))?;
+            if !store.exists(app) {
+                return Err(UndoError::Unrecoverable("That app is already gone, so there is nothing to put back.".into()));
+            }
+            let mut staged = vec![(from.clone(), dir.join("0"))];
+            move_path(&from, &dir.join("0"))?;
+            if let Some(launcher) = store.launcher_path(app) {
+                let to = dir.join("1");
+                if let Err(e) = move_path(&launcher, &to) {
+                    let _ = move_path(&dir.join("0"), &from);
+                    return Err(e);
+                }
+                staged.push((launcher, to));
+            }
+            // Kept, but marked as already taken back, so a restart doesn't list it as undoable.
+            let mut m = Manifest::new("Made app moved aside", &staged);
+            m.restored = true;
+            write_manifest(dir, &m)
+        }
+    }
+}
+
+/// Writes the list a restart needs to offer Undo for files staged in `dir`.
+pub(crate) fn write_staged_list(dir: &Path, summary: &str, staged: &[(PathBuf, PathBuf)]) -> Result<(), UndoError> {
+    write_manifest(dir, &Manifest::new(summary, staged))
 }
 
 /// Undo of new files: moves them into the safe folder, where they stay until
@@ -782,7 +911,8 @@ pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 // --------------------------------------------------------------- router
 
 fn is_system_action(action: &str) -> bool {
-    ["apps.", "system.", "packages."].iter().any(|p| action.starts_with(p))
+    // Made apps live in the person's own folders and have their own restore points.
+    !is_made_app_action(action) && ["apps.", "system.", "packages."].iter().any(|p| action.starts_with(p))
 }
 
 /// Picks the undo method per action: system snapshots only for system-level
@@ -841,14 +971,21 @@ fn on_path(program: &str) -> bool {
 }
 
 /// Picks btrfs snapshots when the root filesystem is btrfs and snapper exists.
-pub fn detect_undo_store(staging: PathBuf, file_roots: RootsFn) -> Box<dyn UndoStore> {
+pub fn detect_undo_store(
+    staging: PathBuf,
+    file_roots: RootsFn,
+    made_apps: Option<Arc<pikko_genapp::Store>>,
+) -> Box<dyn UndoStore> {
     let is_btrfs = SystemRunner
         .run(&["findmnt", "-no", "FSTYPE", "/"])
         .map(|s| s.trim() == "btrfs")
         .unwrap_or(false);
-    let fallback = FallbackUndo::new(staging)
+    let mut fallback = FallbackUndo::new(staging)
         .with_runner(Arc::new(SystemRunner))
         .with_file_roots_fn(file_roots);
+    if let Some(store) = made_apps {
+        fallback = fallback.with_made_apps(store);
+    }
     if is_btrfs && on_path("snapper") {
         Box::new(RoutedUndo::new(
             Box::new(BtrfsSnapper { runner: Arc::new(SystemRunner) }),

@@ -1592,6 +1592,7 @@ dependencies = [
  "image",
  "libc",
  "pikko-doc",
+ "pikko-genapp",
  "pikko-ipc",
  "regex",
  "reqwest",
@@ -1657,6 +1658,18 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "pikko-genapp"
+version = "0.3.0"
+dependencies = [
+ "pikko-ipc",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

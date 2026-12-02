@@ -32,11 +32,16 @@ const DEFAULTS: &[(&str, Tier)] = &[
     ("docs.create", Tier::JustDoesIt),
     ("docs.rewrite", Tier::JustDoesIt),
     ("docs.export", Tier::JustDoesIt),
+    // Going back to a kept version of a made app takes nothing away.
+    ("apps.revert", Tier::JustDoesIt),
     // Asks first.
     ("storage.delete", Tier::AsksFirst),
     ("storage.purge", Tier::AsksFirst),
     ("apps.install", Tier::AsksFirst),
     ("apps.remove", Tier::AsksFirst),
+    ("apps.make", Tier::AsksFirst),
+    ("apps.change", Tier::AsksFirst),
+    ("apps.remove_made", Tier::AsksFirst),
     ("network.disconnect", Tier::AsksFirst),
     ("online.send", Tier::AsksFirst),
 ];
@@ -76,7 +81,8 @@ fn default_tier(action: &str) -> Option<Tier> {
 
 /// Actions that change or remove things must never run without asking.
 fn must_ask(action: &str) -> bool {
-    ["storage.", "apps.", "online."].iter().any(|p| action.starts_with(p))
+    // Every kept version of a made app stays, so going back to one may just happen.
+    (["storage.", "apps.", "online."].iter().any(|p| action.starts_with(p)) && action != "apps.revert")
         || action == "network.disconnect"
 }
 

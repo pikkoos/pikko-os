@@ -21,7 +21,8 @@ use pikko_agent::tools::storage::{STAGING_KEEP_DAYS, purge_staging};
 use pikko_agent::platform::Platform;
 use pikko_agent::selfrestart::{self, ExeWatch, InFlight, should_restart};
 use pikko_agent::updates::{self, GithubLatest, ProcessRunner, Updater, Version};
-use pikko_agent::generate::{LateChooser, ModelGenerator};
+use pikko_agent::generate::{LateChooser, ModelAppGenerator, ModelGenerator};
+use pikko_agent::genapp::Store;
 use pikko_agent::tools::{default_registry, registry_for};
 use pikko_agent::undo::{load_file_snapshots, CommandRunner, FallbackUndo, SystemRunner, detect_undo_store};
 use pikko_agent::{Executor, Policy};
@@ -119,11 +120,22 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             runner.clone(),
         );
         pikko_agent::tools::media::register(&mut registry, Arc::new(fake::FakeMedia));
+        let made = Arc::new(
+            Store::new(base.join("fake-home/.local/share/pikko/apps"))
+                .with_launchers(base.join("fake-home/.local/share/applications")),
+        );
+        pikko_agent::tools::apps_made::register(
+            &mut registry,
+            Arc::new(ModelAppGenerator::new(late.clone())),
+            made.clone(),
+            staging.clone(),
+        );
         let staging_for_history = staging.clone();
         // The pretend system answers in the Linux formats on every machine.
         let undo = FallbackUndo::new(staging)
             .with_platform(Platform::Linux)
             .with_runner(runner)
+            .with_made_apps(made.clone())
             .with_file_roots_fn(Arc::new(move || pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &fake_home)));
         let chooser = ModelChooser::new(
             Arc::new(OpenAiCompatClient::local("http://127.0.0.1:1/v1".into(), "none")),
@@ -143,7 +155,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         executor.load_history(load_file_snapshots(&staging_for_history));
         // The pretend lock screen: locked while this file exists.
         let lock = Arc::new(FileLock::new(base.join("fake-locked")));
-        let service = Service::new(executor, chooser, lock);
+        let service = Service::new(executor, chooser, lock).with_made_apps(made);
         late.set(service.chooser.clone());
         return Ok((service, None));
     }
@@ -159,6 +171,18 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     let mut registry = default_registry(Arc::new(SystemRunner), staging.clone());
     let home_dir = std::env::var_os("HOME").map(PathBuf::from);
     let late = LateChooser::new();
+    // ~/.local/share/pikko/apps, with launchers in ~/.local/share/applications.
+    let made = Arc::new(
+        Store::new(data.join("apps")).with_launchers(
+            data.parent().map(|d| d.join("applications")).unwrap_or_else(|| data.join("applications")),
+        ),
+    );
+    pikko_agent::tools::apps_made::register(
+        &mut registry,
+        Arc::new(ModelAppGenerator::new(late.clone())),
+        made.clone(),
+        staging.clone(),
+    );
     if let Some(home) = home_dir.clone() {
         pikko_agent::tools::docs::register(
             &mut registry,
@@ -170,7 +194,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     let roots: pikko_agent::undo::RootsFn = Arc::new(move || {
         home_dir.as_deref().map(pikko_agent::tools::storage::cleanup_roots).unwrap_or_default()
     });
-    let undo = detect_undo_store(staging.clone(), roots);
+    let undo = detect_undo_store(staging.clone(), roots, Some(made.clone()));
     let chooser = ModelChooser::new(
         local,
         cloud_url,
@@ -186,7 +210,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     let service = Service {
         policy_path: Some(policy_path),
         device_only_path: Some(device_only_path),
-        ..Service::new(executor, chooser, system_lock())
+        ..Service::new(executor, chooser, system_lock()).with_made_apps(made)
     };
     late.set(service.chooser.clone());
     Ok((service, Some(staging)))

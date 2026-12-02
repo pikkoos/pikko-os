@@ -99,7 +99,7 @@ fn same_setting_restoring(history: &[HistoryEntry], restoring: &HashSet<String>,
 /// otherwise the action does (files moved by cleanup, settings, or else the system).
 fn change_kind(action: &str, snapshot: Option<&Snapshot>) -> ChangeKind {
     match snapshot.map(|s| &s.kind) {
-        Some(SnapshotKind::Files { .. } | SnapshotKind::Created { .. }) => ChangeKind::Files,
+        Some(SnapshotKind::Files { .. } | SnapshotKind::Created { .. } | SnapshotKind::MadeApp { .. }) => ChangeKind::Files,
         Some(SnapshotKind::Setting { .. }) => ChangeKind::Setting,
         Some(SnapshotKind::System) => ChangeKind::System,
         None if action == "storage.delete" => ChangeKind::Files,

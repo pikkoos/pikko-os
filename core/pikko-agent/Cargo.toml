@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 pikko-ipc = { path = "../pikko-ipc" }
 pikko-doc = { path = "../pikko-doc" }
+pikko-genapp = { path = "../pikko-genapp" }
 image = { version = "~0.25", default-features = false, features = ["png"] }
 async-trait = "~0.1"
 base64 = "~0.22"

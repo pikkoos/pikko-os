@@ -25,7 +25,7 @@ pub fn reply_text(reply: &Reply) -> String {
 }
 
 /// Removes a markdown fence around JSON, if the model added one.
-fn unfence(text: &str) -> &str {
+pub(crate) fn unfence(text: &str) -> &str {
     let t = text.trim();
     if let Some(rest) = t.strip_prefix("```") {
         let rest = rest.split_once('\n').map_or("", |(_, r)| r);

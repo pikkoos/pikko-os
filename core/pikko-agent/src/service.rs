@@ -45,6 +45,8 @@ pub struct Service {
     pub events: Arc<EventHub>,
     /// Whether the screen is locked (see [`crate::lock`]).
     pub lock: Arc<dyn LockWatch>,
+    /// The apps Pikko made for the person, when the store is available.
+    pub made_apps: Option<Arc<pikko_genapp::Store>>,
 }
 
 /// What a request may do while the screen is locked.
@@ -149,7 +151,13 @@ impl Service {
     /// The lock source is required: there is no default to forget.
     pub fn new(executor: Executor, chooser: ModelChooser, lock: Arc<dyn LockWatch>) -> Service {
         let events = executor.events();
-        Service { executor, chooser: Arc::new(chooser), policy_path: None, device_only_path: None, events, lock }
+        Service { executor, chooser: Arc::new(chooser), policy_path: None, device_only_path: None, events, lock, made_apps: None }
+    }
+
+    /// Lets `MadeApps` list the apps Pikko made.
+    pub fn with_made_apps(mut self, store: Arc<pikko_genapp::Store>) -> Service {
+        self.made_apps = Some(store);
+        self
     }
 
     /// Changes the model chooser while setting up (before it is shared).
@@ -304,8 +312,13 @@ impl Service {
             Request::SetCloudKey { key } => self.set_cloud_key(key).await,
             Request::Invoke { tool, args } => self.invoke(tool, args).await,
             Request::SetJobModel { job, model } => self.set_job_model(job, &model),
-            // The made-apps store arrives with the app maker; until then there are none.
-            Request::MadeApps => Response::MadeApps(Vec::new()),
+            Request::MadeApps => match &self.made_apps {
+                Some(store) => {
+                    let store = store.clone();
+                    Response::MadeApps(tokio::task::spawn_blocking(move || store.list()).await.unwrap_or_default())
+                }
+                None => Response::MadeApps(Vec::new()),
+            },
             // Page summaries are added with the browser extension's host.
             Request::SummarisePage { .. } => {
                 Response::Error { message: "I can't summarise pages yet.".into() }

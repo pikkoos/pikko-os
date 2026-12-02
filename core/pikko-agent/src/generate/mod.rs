@@ -5,6 +5,7 @@
 //! second failure saves nothing. With no model to ask, six simple templates
 //! with highlighted placeholders stand in (and no model call is made).
 
+pub mod app;
 pub mod prompts;
 pub mod repair;
 pub mod source;
@@ -19,6 +20,8 @@ use serde::{Deserialize, Serialize};
 use crate::ipc::{Job, Where};
 use crate::model::{ChatClient, ModelChooser, ModelError, Msg};
 use crate::text::strip_control;
+
+pub use app::{AppGenerator, MAKE_NEEDS_CLOUD, ModelAppGenerator};
 
 pub const INVALID_SENTENCE: &str = "I couldn't make that into a document. Nothing was saved.";
 pub const REWRITE_NEEDS_CLOUD: &str =

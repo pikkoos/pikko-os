@@ -1,5 +1,6 @@
 //! The built-in tools.
 
+pub mod apps_made;
 pub mod audio;
 pub mod display;
 pub mod docs;
