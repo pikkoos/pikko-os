@@ -184,7 +184,10 @@ pub fn scrub(text: &str, home: &str, user: &str, host: &str) -> String {
             i += 1;
         }
     }
-    for name in [user, host] {
+    // Longer name first: a host like `kavin-laptop` contains the user `kavin`.
+    let mut names = [user, host];
+    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    for name in names {
         if !name.is_empty() {
             out = out.replace(name, "");
         }
