@@ -1459,6 +1459,7 @@ fn greeter_calls_and_state_have_the_documented_shape() {
         },
         forgot_steps: None,
         layout: Some("us".into()),
+        layout_count: 2,
     };
     assert_eq!(
         serde_json::to_value(Event::Greeter(state)).unwrap(),
@@ -1469,6 +1470,6 @@ fn greeter_calls_and_state_have_the_documented_shape() {
             "notice":null,"wifi":null,
             "battery":{"percent":80,"charging":false},
             "access":{"screen_reader":false,"bigger_text":true,"high_contrast":false},
-            "forgot_steps":null,"layout":"us"}})
+            "forgot_steps":null,"layout":"us","layout_count":2}})
     );
 }

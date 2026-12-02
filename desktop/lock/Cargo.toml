@@ -37,6 +37,8 @@ zbus.workspace = true
 [dev-dependencies]
 uuid = "~1.29"
 
+# Packaged inside pikko-greeter (desktop/greeter/Cargo.toml [package.metadata.deb]).
+
 [lib]
 name = "pikko_lock"
 path = "src/lib.rs"

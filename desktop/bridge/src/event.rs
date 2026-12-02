@@ -391,6 +391,9 @@ pub struct GreeterState {
     pub forgot_steps: Option<Vec<String>>,
     /// The keyboard layout name, when known.
     pub layout: Option<String>,
+    /// How many keyboard layouts are set up (the page shows the
+    /// "Alt+Shift changes the keyboard layout" hint only for two or more).
+    pub layout_count: u32,
 }
 
 /// What kind of "While you slept" card this is.

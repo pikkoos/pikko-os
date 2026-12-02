@@ -25,4 +25,9 @@ forgot_steps: Array<string> | null,
 /**
  * The keyboard layout name, when known.
  */
-layout: string | null, };
+layout: string | null, 
+/**
+ * How many keyboard layouts are set up (the page shows the
+ * "Alt+Shift changes the keyboard layout" hint only for two or more).
+ */
+layout_count: number, };

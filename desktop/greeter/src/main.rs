@@ -73,6 +73,7 @@ struct Model {
     access: AccessView,
     forgot: bool,
     layout: Option<String>,
+    layout_count: u32,
 }
 
 /// The window that holds the page, on the first output.
@@ -104,6 +105,15 @@ fn layout_name() -> Option<String> {
         .ok()
         .and_then(|l| l.split(',').next().map(str::trim).map(str::to_owned))
         .filter(|l| !l.is_empty())
+}
+
+/// How many layouts XKB was given (the greeter's labwc starts with the
+/// list from /etc/default/keyboard).
+fn layout_count() -> u32 {
+    let n = std::env::var("XKB_DEFAULT_LAYOUT")
+        .map(|l| l.split(',').filter(|x| !x.trim().is_empty()).count())
+        .unwrap_or(0);
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 /// The wallpaper file for outputs without the page.
@@ -142,6 +152,7 @@ impl Greeter {
                 .forgot
                 .then(|| FORGOT_STEPS.iter().map(|s| (*s).to_owned()).collect()),
             layout: m.layout.clone(),
+            layout_count: m.layout_count,
         }
     }
 
@@ -754,6 +765,7 @@ fn start(app: &gtk4::Application, exit: Rc<Cell<u8>>) -> Option<Rc<Greeter>> {
             access: AccessView::default(),
             forgot: false,
             layout: layout_name(),
+            layout_count: layout_count(),
         }),
         avatars,
         tx,
