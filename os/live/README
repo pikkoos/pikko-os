@@ -1,0 +1,31 @@
+Live session files (plan Task 19)
+=================================
+
+Part A (medium rules; the untouched-disk guarantee). Shipped by the pikko-live package
+(packaging/pikko-live/install.list), active only when the image boots live (boot=casper):
+
+  udev/90-pikko-live-no-automount.rules
+      The computer's own disks (every block device not on the USB bus) get UDISKS_IGNORE=1,
+      UDISKS_AUTO=0; a swap partition on them never becomes ready for systemd. The rule gates
+      itself on boot=casper (IMPORT{cmdline}), so the same image installed to disk does not
+      hide its own disks. A stick the user plugs in (USB) stays visible.
+  initramfs/pikko-live-no-swap  (initramfs-tools hook)
+      In a casper initramfs: removes casper-bottom/13swap (casper's only swap path: swapon on
+      every swap partition of /dev/[hsv]d*; casper has no option to turn it off) and appends
+      pikko-live-no-swap.conf to casper.conf. Does nothing without casper's scripts.
+  pikko-live-no-swap.conf
+      export LIVEMEDIA_TIMEOUT=3600. casper reads it only from /etc/casper.conf (copied into
+      the initramfs), not from the kernel line. Its wait loop stops at 60, so the scan of
+      other disks for the medium never runs; the stick is found by live-media= only.
+  Kernel line (build-iso.sh LIVE_GUARDS, every entry): live-media=/dev/disk/by-label/PIKKO_OS
+      systemd.swap=0 noresume.
+  fsck: the live system has an empty /etc/fstab and no unit checks a foreign disk; nothing
+      mounts one, and the rule hides them from udisks.
+
+Tests: docker/image-tests/t_live_medium.sh (static: rule, hook, initrd, rootfs; part of run.sh)
+and docker/image-tests/t_live_untouched.sh (QEMU: Windows-like NTFS disk and a dirty-ext4-plus-swap
+disk stay byte-identical through a live boot and the hardware check; with a negative control).
+Task 22 reruns the boot test with the real session and the real UI-run hardware check.
+
+Part B (the Try-mode note, greetd-live.toml, pikko-live-config.service, dconf default) needs
+SP1/SP3 parts and is not here yet.

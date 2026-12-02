@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Image tests (plan Task 17). Build role only, --privileged; it builds the floor ISO and
 # inspects the rootfs and the ISO, it never boots anything:
-#   os/docker/os-run.sh --privileged os/docker/image-tests/run.sh [t_packages t_identity t_size t_trim]
+#   os/docker/os-run.sh --privileged os/docker/image-tests/run.sh [t_packages t_identity t_size t_trim t_live_medium]
 # Floor build: stubs for the SP1-5 debs (at the release version), the real SP6 debs from
 # build-debs.sh, the real archive set of packages.list + floor-extra.list.
 # IMAGE_TRIM_UPTO (default 1) is the trim step build-iso.sh goes up to.
@@ -24,7 +24,7 @@ export IMG_OUT="${IMAGE_TESTS_OUT:-/work/image-tests}"
 export IMG_SQUASH="$IMG_WORK/filesystem.squashfs"
 TRIM="${IMAGE_TRIM_UPTO:-1}"
 TESTS=("$@")
-[ "${#TESTS[@]}" -gt 0 ] || TESTS=(t_packages t_identity t_size t_trim)
+[ "${#TESTS[@]}" -gt 0 ] || TESTS=(t_packages t_identity t_size t_trim t_live_medium)
 
 mkdir -p "$IMG_WORK" "$IMG_OUT"
 log() { echo "[image-tests $(date +%H:%M:%S)] $*" >&2; }
