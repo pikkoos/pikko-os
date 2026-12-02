@@ -447,6 +447,73 @@ fn a_purge_cut_short_is_finished_from_the_journal() {
     let _ = fs::remove_dir_all(&home);
 }
 
+/// A pass cut short after the item and its info both went (only the
+/// journal entry left). Meanwhile something new is binned under the same
+/// name: its info is written before the item reaches `files`. Finishing
+/// the old removal must not take the new item's info.
+#[test]
+fn finishing_an_old_removal_keeps_a_new_items_info() {
+    let home = scratch("purge-race");
+    let t = home_trash(&home);
+    let j = journal(&home);
+    binned(&t, "doc.txt", &home.join("doc.txt"), at(T0 + 99 * DAY));
+    let staged = j.stage(&t, "doc.txt".as_ref()).unwrap();
+    fs::remove_file(t.root.join("files").join(&staged)).unwrap();
+    fs::remove_file(t.root.join("info/doc.txt.trashinfo")).unwrap();
+    // The new item: same name, its info first (as GIO bins).
+    let new_info = info_text(&home.join("Documents/doc.txt"), Some(at(T0 + 100 * DAY)));
+    write_info(&t, "doc.txt", &new_info);
+    assert_eq!(
+        purge(std::slice::from_ref(&t), at(T0), at(T0 + 100 * DAY), &j),
+        0
+    );
+    assert_eq!(
+        fs::read_to_string(t.root.join("info/doc.txt.trashinfo")).unwrap(),
+        new_info,
+        "the new item's info stays"
+    );
+    // Then the item arrives; it is listed with its info.
+    fs::write(t.root.join("files/doc.txt"), b"new").unwrap();
+    let l = list(std::slice::from_ref(&t));
+    assert_eq!(l.len(), 1);
+    assert!(l[0].info.is_some());
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// The same, while the item is still aside: its own info goes with it,
+/// but only while that info is still the one it was staged with.
+#[test]
+fn finishing_an_old_removal_takes_only_its_own_info() {
+    let home = scratch("purge-own-info");
+    let t = home_trash(&home);
+    let j = journal(&home);
+    binned(&t, "a.txt", &home.join("a.txt"), at(T0 + 99 * DAY));
+    // Staged with no info at all: no info is ever removed for it.
+    fs::write(t.root.join("files/b.txt"), b"b").unwrap();
+    j.stage(&t, "a.txt".as_ref()).unwrap();
+    j.stage(&t, "b.txt".as_ref()).unwrap();
+    // A new b.txt is being binned: its info is there, the item not yet.
+    write_info(
+        &t,
+        "b.txt",
+        &info_text(&home.join("b.txt"), Some(at(T0 + 100 * DAY))),
+    );
+    assert_eq!(
+        purge(std::slice::from_ref(&t), at(T0), at(T0 + 100 * DAY), &j),
+        0
+    );
+    assert!(
+        names_in(&t.root.join("files")).is_empty(),
+        "both staged items went"
+    );
+    assert_eq!(
+        names_in(&t.root.join("info")),
+        ["b.txt.trashinfo"],
+        "a's own info went; the new b's stays"
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
 #[test]
 fn remove_takes_an_item_and_its_info_together() {
     let home = scratch("remove");
@@ -631,7 +698,10 @@ fn empty_deletes_only_what_it_asked_about() {
     binned(&t, "b.txt", &home.join("b.txt"), at(T0));
     let ask = EmptyAsk::of(std::slice::from_ref(&t));
     assert_eq!(ask.count(), 2);
-    // b.txt replaced by another item under the same name; c.txt new.
+    // b.txt replaced by another item under the same name; c.txt new. The
+    // old b.txt stays open meanwhile, so Linux can't give its inode number
+    // to the new one at once.
+    let _old = fs::File::open(t.root.join("files/b.txt")).unwrap();
     fs::remove_file(t.root.join("files/b.txt")).unwrap();
     fs::write(t.root.join("files/b-new"), b"new").unwrap();
     fs::rename(t.root.join("files/b-new"), t.root.join("files/b.txt")).unwrap();

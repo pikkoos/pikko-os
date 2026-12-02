@@ -11,8 +11,9 @@
 //!   item's own `.trashinfo`), and no link is ever followed: a link is
 //!   removed as itself, a folder is emptied by descriptor
 //!   ([`remove`]).
-//! - **Nothing on another drive** is deleted: a folder holding a mount
-//!   point (another device) isn't removed at all.
+//! - **Nothing on another drive or mount** is deleted: a folder holding a
+//!   mount point (another device, or a bind mount of the same one: the
+//!   mount ids differ) isn't removed at all.
 //! - **An item and its `.trashinfo` go together, or not at all.** The item
 //!   is checked first (depth, devices, folders it may empty), then a
 //!   journal entry is written in Pikko's own state folder ([`Journal`],
@@ -501,10 +502,36 @@ fn work() -> std::sync::MutexGuard<'static, ()> {
     WORK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// One entry as removal sees it: its `stat` (never through a link) and the
+/// id of the mount it is on (`None` where the system has no mount ids).
+struct Node {
+    st: Stat,
+    mnt: Option<u64>,
+}
+
+/// Where an item lives: its device and its mount. Two mounts of one
+/// device (a bind mount) share `dev` but not `mnt`, so both are compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place {
+    dev: u64,
+    mnt: Option<u64>,
+}
+
+impl Place {
+    fn of(n: &Node) -> Place {
+        Place {
+            dev: dev_of(&n.st),
+            mnt: n.mnt,
+        }
+    }
+}
+
 /// What removal does to the file system, so tests can make it fail or
-/// report another device.
+/// report another device or mount.
 trait Fsys {
-    fn stat(&self, dir: &OwnedFd, name: &OsStr) -> io::Result<Stat>;
+    fn stat(&self, dir: &OwnedFd, name: &OsStr) -> io::Result<Node>;
+    /// Where the folder `dir` itself is.
+    fn here(&self, dir: &OwnedFd) -> io::Result<Place>;
     fn unlink(&self, dir: &OwnedFd, name: &OsStr, folder: bool) -> io::Result<()>;
 }
 
@@ -512,8 +539,17 @@ trait Fsys {
 struct Real;
 
 impl Fsys for Real {
-    fn stat(&self, dir: &OwnedFd, name: &OsStr) -> io::Result<Stat> {
-        statat(dir, name, AtFlags::SYMLINK_NOFOLLOW).map_err(Into::into)
+    fn stat(&self, dir: &OwnedFd, name: &OsStr) -> io::Result<Node> {
+        let st = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        let mnt = mount_id(dir, Some(name))?;
+        Ok(Node { st, mnt })
+    }
+
+    fn here(&self, dir: &OwnedFd) -> io::Result<Place> {
+        Ok(Place {
+            dev: dev_of(&fstat(dir)?),
+            mnt: mount_id(dir, None)?,
+        })
     }
 
     fn unlink(&self, dir: &OwnedFd, name: &OsStr, folder: bool) -> io::Result<()> {
@@ -524,6 +560,53 @@ impl Fsys for Real {
         };
         unlinkat(dir, name, flags).map_err(Into::into)
     }
+}
+
+/// The id of the mount `name` in `dir` is on (`dir` itself without a
+/// name), never following a link: `statx`'s `STATX_MNT_ID`, or, on a
+/// kernel without it, the `mnt_id` in `/proc/self/fdinfo` (the same ids
+/// as `/proc/self/mountinfo`). On Linux an id that can't be read is an
+/// error (nothing is removed); other systems have no bind mounts (`None`).
+#[cfg(target_os = "linux")]
+fn mount_id(dir: &OwnedFd, name: Option<&OsStr>) -> io::Result<Option<u64>> {
+    use rustix::fs::{StatxFlags, statx};
+    use std::os::fd::AsRawFd;
+    let (path, flags) = match name {
+        Some(n) => (n, AtFlags::SYMLINK_NOFOLLOW),
+        None => (
+            OsStr::new(""),
+            AtFlags::SYMLINK_NOFOLLOW | AtFlags::EMPTY_PATH,
+        ),
+    };
+    match statx(dir, path, flags, StatxFlags::MNT_ID) {
+        Ok(x) if x.stx_mask & StatxFlags::MNT_ID.bits() != 0 => return Ok(Some(x.stx_mnt_id)),
+        Ok(_) | Err(Errno::NOSYS | Errno::INVAL | Errno::PERM) => {}
+        Err(e) => return Err(e.into()),
+    }
+    let opened;
+    let fd = match name {
+        Some(n) => {
+            opened = openat(
+                dir,
+                n,
+                OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?;
+            &opened
+        }
+        None => dir,
+    };
+    let text = fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd()))?;
+    text.lines()
+        .find_map(|l| l.strip_prefix("mnt_id:"))
+        .and_then(|v| v.trim().parse().ok())
+        .map(Some)
+        .ok_or_else(|| io::Error::other("no mount id"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn mount_id(_dir: &OwnedFd, _name: Option<&OsStr>) -> io::Result<Option<u64>> {
+    Ok(None)
 }
 
 fn is_dir(st: &Stat) -> bool {
@@ -542,21 +625,23 @@ fn open_sub(dir: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
 }
 
 /// Checks, before anything changes, that `name` in `dir` can be removed
-/// whole: everything in it is on device `dev` (no mount point inside),
+/// whole: everything in it is at `place`, the same device and the same
+/// mount (no mount point inside, not even a bind mount of the same drive),
 /// no deeper than [`MAX_DEPTH`], and every folder in it is the user's
 /// (made writable when removed) or writable already.
 fn check_tree(
     fs: &dyn Fsys,
     dir: &OwnedFd,
     name: &OsStr,
-    dev: u64,
+    place: Place,
     uid: u32,
     depth: usize,
 ) -> io::Result<()> {
-    let st = fs.stat(dir, name)?;
-    if dev_of(&st) != dev {
-        return Err(io::Error::other("on another drive"));
+    let node = fs.stat(dir, name)?;
+    if Place::of(&node) != place {
+        return Err(io::Error::other("on another drive or mount"));
     }
+    let st = node.st;
     if !is_dir(&st) {
         return Ok(());
     }
@@ -576,27 +661,28 @@ fn check_tree(
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     for child in names(&sub)? {
-        check_tree(fs, &sub, &child, dev, uid, depth + 1)?;
+        check_tree(fs, &sub, &child, place, uid, depth + 1)?;
     }
     Ok(())
 }
 
 /// Removes `name` from `dir` (a folder opened by descriptor): a folder is
 /// emptied first, by descriptor, its links removed as themselves and
-/// never followed, nothing on another device touched; a folder of the
+/// never followed, nothing on another device or mount touched; a folder of the
 /// user's that can't be written to is made writable first.
 fn remove_tree(
     fs: &dyn Fsys,
     dir: &OwnedFd,
     name: &OsStr,
-    dev: u64,
+    place: Place,
     uid: u32,
     depth: usize,
 ) -> io::Result<()> {
-    let st = fs.stat(dir, name)?;
-    if dev_of(&st) != dev {
-        return Err(io::Error::other("on another drive"));
+    let node = fs.stat(dir, name)?;
+    if Place::of(&node) != place {
+        return Err(io::Error::other("on another drive or mount"));
     }
+    let st = node.st;
     if !is_dir(&st) {
         return fs.unlink(dir, name, false);
     }
@@ -611,7 +697,7 @@ fn remove_tree(
         fchmod(&sub, mode | Mode::RWXU)?;
     }
     for child in names(&sub)? {
-        remove_tree(fs, &sub, &child, dev, uid, depth + 1)?;
+        remove_tree(fs, &sub, &child, place, uid, depth + 1)?;
     }
     fs.unlink(dir, name, true)
 }
@@ -621,13 +707,103 @@ fn dev_of(st: &Stat) -> u64 {
     st.st_dev as u64
 }
 
-/// One item being removed: in which trash, the name Pikko gave it, and
-/// its own name.
+/// One item being removed: in which trash, the name Pikko gave it, its
+/// own name, and the `.trashinfo` it had when it was staged (`None`: it
+/// had none, so no `.trashinfo` is ever removed for it).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Staged {
     root: PathBuf,
     staged: OsString,
     original: OsString,
+    info: Option<InfoId>,
+}
+
+/// Which `.trashinfo` file an item was staged with: its inode, its size and
+/// a checksum (FNV-1a) of its bytes (0 for anything that isn't a regular
+/// file of at most [`MAX_INFO`] bytes). Only that very file is removed with
+/// the item: once the item has left `files`, something new may be binned
+/// under the same name, and its `.trashinfo` comes first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct InfoId {
+    ino: u64,
+    size: u64,
+    sum: u64,
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// The `.trashinfo` of `name` as it is now (`None`: there is none).
+fn info_id(o: &Opened, name: &OsStr) -> Option<InfoId> {
+    let n = info_name(name);
+    let st = statat(&o.info, n.as_os_str(), AtFlags::SYMLINK_NOFOLLOW).ok()?;
+    let size = u64::try_from(st.st_size).unwrap_or(u64::MAX);
+    let regular = FileType::from_raw_mode(st.st_mode) == FileType::RegularFile;
+    let sum = if regular && size <= MAX_INFO as u64 {
+        let fd = openat(
+            &o.info,
+            n.as_os_str(),
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .ok()?;
+        if ino(&fstat(&fd).ok()?) != ino(&st) {
+            return None;
+        }
+        let mut out = Vec::new();
+        fs::File::from(fd)
+            .take(MAX_INFO as u64 + 1)
+            .read_to_end(&mut out)
+            .ok()?;
+        fnv1a(&out)
+    } else {
+        0
+    };
+    Some(InfoId {
+        ino: ino(&st),
+        size,
+        sum,
+    })
+}
+
+/// Removes the `.trashinfo` of `name` only while it is still `id`.
+fn remove_info_if(o: &Opened, name: &OsStr, id: Option<InfoId>) -> io::Result<()> {
+    let Some(id) = id else {
+        return Ok(());
+    };
+    if info_id(o, name) != Some(id) {
+        return Ok(());
+    }
+    match unlinkat(&o.info, info_name(name).as_os_str(), AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+impl InfoId {
+    fn word(id: Option<InfoId>) -> String {
+        id.map_or_else(
+            || "-".to_owned(),
+            |i| format!("{:x}.{:x}.{:x}", i.ino, i.size, i.sum),
+        )
+    }
+
+    fn from_word(w: &str) -> Option<Option<InfoId>> {
+        if w == "-" {
+            return Some(None);
+        }
+        let mut f = w.split('.');
+        let n = |x: Option<&str>| x.and_then(|x| u64::from_str_radix(x, 16).ok());
+        let id = InfoId {
+            ino: n(f.next())?,
+            size: n(f.next())?,
+            sum: n(f.next())?,
+        };
+        f.next().is_none().then_some(Some(id))
+    }
 }
 
 /// Pikko's journal of items being removed (`$XDG_STATE_HOME/`
@@ -680,11 +856,19 @@ impl Journal {
                 let root = PathBuf::from(OsStr::from_bytes(&unhex(f.next()?)?));
                 let staged = OsStr::from_bytes(&unhex(f.next()?)?).to_os_string();
                 let original = OsStr::from_bytes(&unhex(f.next()?)?).to_os_string();
+                // An entry from before the info was recorded: no info is
+                // removed for it (a stray one is harmless; a new item's
+                // info lost is not).
+                let info = match f.next() {
+                    Some(w) => InfoId::from_word(w)?,
+                    None => None,
+                };
                 (f.next().is_none() && is_staged_name(&staged) && item_name(&original).is_ok())
                     .then_some(Staged {
                         root,
                         staged,
                         original,
+                        info,
                     })
             })
             .collect()
@@ -695,10 +879,11 @@ impl Journal {
             .iter()
             .map(|e| {
                 format!(
-                    "{} {} {}\n",
+                    "{} {} {} {}\n",
                     hex(e.root.as_os_str().as_bytes()),
                     hex(e.staged.as_bytes()),
-                    hex(e.original.as_bytes())
+                    hex(e.original.as_bytes()),
+                    InfoId::word(e.info)
                 )
             })
             .collect();
@@ -737,6 +922,7 @@ impl Journal {
             root: dir.root.clone(),
             staged,
             original: name.to_os_string(),
+            info: info_id(o, name),
         };
         self.add(&e)?;
         if let Err(err) = renameat_noreplace(&o.files, name, &o.files, &e.staged) {
@@ -752,15 +938,15 @@ impl Journal {
     /// goes back under its name. Entries for other trash folders (a drive
     /// not plugged in) are kept.
     fn finish(&self, fs: &dyn Fsys, o: &Opened, dir: &TrashDir) {
-        let Ok(dev) = fstat(&o.files).map(|st| dev_of(&st)) else {
+        let Ok(place) = fs.here(&o.files) else {
             return;
         };
         for e in self.read().into_iter().filter(|e| e.root == dir.root) {
             let aside = exists_at(&o.files, &e.staged);
             let back = exists_at(&o.files, &e.original);
             if aside {
-                let gone = check_tree(fs, &o.files, &e.staged, dev, dir.uid, 0)
-                    .and_then(|()| remove_tree(fs, &o.files, &e.staged, dev, dir.uid, 0));
+                let gone = check_tree(fs, &o.files, &e.staged, place, dir.uid, 0)
+                    .and_then(|()| remove_tree(fs, &o.files, &e.staged, place, dir.uid, 0));
                 if gone.is_err() {
                     if !back {
                         let _ = renameat_noreplace(&o.files, &e.staged, &o.files, &e.original);
@@ -770,14 +956,12 @@ impl Journal {
                 }
             }
             // Gone (now, or before the pass was cut short): its info goes,
-            // unless the name is in use again. Never renamed aside: nothing
-            // to do.
+            // unless the name is in use again, and only while it is still
+            // the info it was staged with (a new item binned under the
+            // same name writes its info first). Never renamed aside:
+            // nothing to do.
             if (aside || !back) && !exists_at(&o.files, &e.original) {
-                let _ = unlinkat(
-                    &o.info,
-                    info_name(&e.original).as_os_str(),
-                    AtFlags::empty(),
-                );
+                let _ = remove_info_if(o, &e.original, e.info);
             }
             self.drop_entry(&e);
         }
@@ -799,14 +983,14 @@ fn remove_opened(
     journal: &Journal,
 ) -> io::Result<()> {
     let name = item_name(name)?;
-    let st = fs.stat(&o.files, name)?;
+    let st = fs.stat(&o.files, name)?.st;
     if want_ino.is_some_and(|i| i != ino(&st)) {
         return Err(io::ErrorKind::NotFound.into());
     }
-    let dev = dev_of(&fstat(&o.files)?);
-    check_tree(fs, &o.files, name, dev, dir.uid, 0)?;
+    let place = fs.here(&o.files)?;
+    check_tree(fs, &o.files, name, place, dir.uid, 0)?;
     let e = journal.stage_opened(o, dir, name)?;
-    if let Err(err) = remove_tree(fs, &o.files, &e.staged, dev, dir.uid, 0) {
+    if let Err(err) = remove_tree(fs, &o.files, &e.staged, place, dir.uid, 0) {
         // Back under its own name, listed as before; the journal keeps the
         // entry only if it can't go back (the next pass finishes it).
         if renameat_noreplace(&o.files, &e.staged, &o.files, name).is_ok() {
@@ -814,10 +998,9 @@ fn remove_opened(
         }
         return Err(err);
     }
-    match unlinkat(&o.info, info_name(name).as_os_str(), AtFlags::empty()) {
-        Ok(()) | Err(Errno::NOENT) => {}
-        Err(err) => return Err(err.into()),
-    }
+    // Its own info only: once the item left `files`, something new may
+    // have been binned under its name.
+    remove_info_if(o, name, e.info)?;
     journal.drop_entry(&e);
     Ok(())
 }
@@ -867,10 +1050,10 @@ fn purge_with(
         journal.finish(fs, &o, d);
         let Ok(all) = names(&o.files) else { continue };
         for name in all {
-            let Ok(st) = fs.stat(&o.files, &name) else {
+            let Ok(node) = fs.stat(&o.files, &name) else {
                 continue;
             };
-            let pinned = ino(&st);
+            let pinned = ino(&node.st);
             let Some(info) =
                 read_info(&o, &name).and_then(|t| TrashInfo::parse(&t, d.topdir.as_deref()))
             else {
@@ -1089,23 +1272,37 @@ mod tests {
     use super::*;
 
     /// The real file system, but `other_dev` reports another device,
+    /// `other_mount` the same device on another mount,
     /// unlinking `fail` fails, and `swap` is replaced by a new file right
     /// after it is first looked at.
     #[derive(Default)]
     struct Fake {
         other_dev: Option<OsString>,
+        /// Same device, another mount (a bind mount).
+        other_mount: Option<OsString>,
+        /// While a staged item is removed, a new item's info appears at
+        /// this path (something new binned under the same name).
+        plant_info: Option<PathBuf>,
         fail: Option<OsString>,
         swap: Option<OsString>,
         swapped: Cell<bool>,
+        held: std::cell::RefCell<Option<OwnedFd>>,
     }
 
     impl Fsys for Fake {
-        fn stat(&self, dir: &OwnedFd, name: &OsStr) -> io::Result<Stat> {
-            let mut st = Real.stat(dir, name)?;
+        fn stat(&self, dir: &OwnedFd, name: &OsStr) -> io::Result<Node> {
+            let mut node = Real.stat(dir, name)?;
             if self.other_dev.as_deref() == Some(name) {
-                st.st_dev = st.st_dev.wrapping_add(1);
+                node.st.st_dev = node.st.st_dev.wrapping_add(1);
+            }
+            if self.other_mount.as_deref() == Some(name) {
+                node.mnt = Some(node.mnt.map_or(1, |m| m.wrapping_add(1)));
             }
             if self.swap.as_deref() == Some(name) && !self.swapped.replace(true) {
+                // The old file stays open, so its inode isn't free for the
+                // new one (Linux reuses a freed inode number at once).
+                let old = openat(dir, name, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())?;
+                *self.held.borrow_mut() = Some(old);
                 Real.unlink(dir, name, false)?;
                 let fd = openat(
                     dir,
@@ -1115,12 +1312,21 @@ mod tests {
                 )?;
                 drop(fd);
             }
-            Ok(st)
+            Ok(node)
+        }
+
+        fn here(&self, dir: &OwnedFd) -> io::Result<Place> {
+            Real.here(dir)
         }
 
         fn unlink(&self, dir: &OwnedFd, name: &OsStr, folder: bool) -> io::Result<()> {
             if self.fail.as_deref() == Some(name) {
                 return Err(io::Error::other("refused on purpose"));
+            }
+            if let Some(p) = &self.plant_info
+                && is_staged_name(name)
+            {
+                fs::write(p, "[Trash Info]\nPath=/home/u/new\n").unwrap();
             }
             Real.unlink(dir, name, folder)
         }
@@ -1191,6 +1397,40 @@ mod tests {
     }
 
     #[test]
+    fn nothing_on_another_mount_of_the_same_device_is_removed() {
+        let (home, t, j) = setup("mnt");
+        let item = t.root.join("files/folder");
+        fs::create_dir_all(item.join("bind")).unwrap();
+        fs::write(item.join("bind/data"), b"x").unwrap();
+        fs::write(item.join("a.txt"), b"x").unwrap();
+        info_for(&t, "folder", FIRST + DAY);
+        let fake = Fake {
+            other_mount: Some("bind".into()),
+            ..Fake::default()
+        };
+        assert_eq!(
+            purge_with(&fake, std::slice::from_ref(&t), first(), later(), &j),
+            0
+        );
+        assert_eq!(sorted(&item), ["a.txt", "bind"], "nothing in it removed");
+        assert!(item.join("bind/data").exists());
+        assert_eq!(sorted(&t.root.join("info")), ["folder.trashinfo"]);
+        assert!(!j.path.exists(), "refused before anything was staged");
+        // Staged by an earlier pass and finished now: still refused, and
+        // the item goes back under its name.
+        let staged = j.stage(&t, OsStr::new("folder")).unwrap();
+        let o = t.open().unwrap();
+        j.finish(&fake, &o, &t);
+        assert_eq!(
+            sorted(&t.root.join("files")),
+            ["folder"],
+            "back, not {staged:?}"
+        );
+        assert!(item.join("bind/data").exists());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn a_removal_that_fails_puts_the_item_back_with_its_info() {
         let (home, t, j) = setup("fail");
         let item = t.root.join("files/folder");
@@ -1214,6 +1454,26 @@ mod tests {
         assert!(item.join("b.txt").exists());
         assert!(j.read().is_empty(), "nothing left for a later pass");
         assert_eq!(list(std::slice::from_ref(&t)).len(), 1, "still listed");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_new_info_planted_during_removal_stays() {
+        let (home, t, j) = setup("plant");
+        fs::write(t.root.join("files/x"), b"x").unwrap();
+        let fake = Fake {
+            plant_info: Some(t.root.join("info/x.trashinfo")),
+            ..Fake::default()
+        };
+        let o = t.open().unwrap();
+        remove_opened(&fake, &o, &t, OsStr::new("x"), None, &j).unwrap();
+        assert!(sorted(&t.root.join("files")).is_empty());
+        assert_eq!(
+            sorted(&t.root.join("info")),
+            ["x.trashinfo"],
+            "the new item's info stays"
+        );
+        assert!(j.read().is_empty());
         let _ = fs::remove_dir_all(&home);
     }
 
