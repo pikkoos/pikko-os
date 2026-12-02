@@ -51,11 +51,15 @@ pub fn parse_locale_a(out: &str) -> Vec<Locale> {
     let mut seen: Vec<String> = Vec::new();
     let mut res = Vec::new();
     for line in out.lines().map(str::trim) {
-        let Some((base, enc)) = line.split_once('.') else { continue };
+        let Some((base, enc)) = line.split_once('.') else {
+            continue;
+        };
         if !enc.eq_ignore_ascii_case("utf8") && !enc.eq_ignore_ascii_case("utf-8") {
             continue;
         }
-        let Some((lang, region)) = base.split_once('_') else { continue };
+        let Some((lang, region)) = base.split_once('_') else {
+            continue;
+        };
         if lang.is_empty() || region.is_empty() || !lang.chars().all(|c| c.is_ascii_lowercase()) {
             continue;
         }

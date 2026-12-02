@@ -34,7 +34,10 @@ fn item(node: roxmltree::Node) -> Option<(String, String)> {
 pub fn layouts(evdev_xml: &str) -> Vec<Layout> {
     let Ok(doc) = roxmltree::Document::parse_with_options(
         evdev_xml,
-        roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
     ) else {
         return Vec::new();
     };
@@ -56,7 +59,11 @@ pub fn layouts(evdev_xml: &str) -> Vec<Layout> {
                         .collect()
                 })
                 .unwrap_or_default();
-            Some(Layout { name, description, variants })
+            Some(Layout {
+                name,
+                description,
+                variants,
+            })
         })
         .collect()
 }

@@ -1,10 +1,12 @@
 //! fcitx5 `profile` file: one group "Default", the keyboard layout first, then each input method.
 
 pub fn profile(ims: &[String], default_layout: &str) -> String {
-    let first = ims.first().cloned().unwrap_or_else(|| format!("keyboard-{default_layout}"));
-    let mut s = format!(
-        "[Groups/0]\nName=Default\nDefault Layout={default_layout}\nDefaultIM={first}\n\n"
-    );
+    let first = ims
+        .first()
+        .cloned()
+        .unwrap_or_else(|| format!("keyboard-{default_layout}"));
+    let mut s =
+        format!("[Groups/0]\nName=Default\nDefault Layout={default_layout}\nDefaultIM={first}\n\n");
     let mut n = 0;
     let mut push = |name: &str| {
         s.push_str(&format!("[Groups/0/Items/{n}]\nName={name}\nLayout=\n\n"));

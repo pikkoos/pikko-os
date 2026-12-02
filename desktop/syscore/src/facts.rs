@@ -94,7 +94,10 @@ fn os_value<'a>(os_release: &'a str, key: &str) -> Option<&'a str> {
 }
 
 pub fn about_title(os_release: &str, pikko_label: &str) -> String {
-    match (os_value(os_release, "ID"), os_value(os_release, "VERSION_ID")) {
+    match (
+        os_value(os_release, "ID"),
+        os_value(os_release, "VERSION_ID"),
+    ) {
         (Some("ubuntu"), Some(v)) => format!("Pikko OS {pikko_label} on Ubuntu {v} LTS"),
         _ => format!("Pikko OS {pikko_label}"),
     }

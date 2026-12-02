@@ -44,8 +44,14 @@ pub fn samples(region: &str, now: NaiveDateTime) -> FormatSamples {
     let number = format!("{}.50", group_number(1_234_567, grouping));
     let money = format!("{symbol}{number}");
     let (date, time) = match country {
-        "IN" => (now.format("%d/%m/%Y").to_string(), now.format("%H:%M").to_string()),
-        "GB" => (now.format("%d/%m/%Y").to_string(), now.format("%H:%M").to_string()),
+        "IN" => (
+            now.format("%d/%m/%Y").to_string(),
+            now.format("%H:%M").to_string(),
+        ),
+        "GB" => (
+            now.format("%d/%m/%Y").to_string(),
+            now.format("%H:%M").to_string(),
+        ),
         _ => {
             let h = now.hour() % 12;
             let h = if h == 0 { 12 } else { h };
@@ -56,5 +62,10 @@ pub fn samples(region: &str, now: NaiveDateTime) -> FormatSamples {
             )
         }
     };
-    FormatSamples { number, money, date, time }
+    FormatSamples {
+        number,
+        money,
+        date,
+        time,
+    }
 }
