@@ -38,7 +38,8 @@
 //! can't be read as profiles is ignored, not fatal: the screens are planned
 //! as if never seen, and the next change writes it again.
 
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -47,7 +48,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::clip::{read_capped, write_private};
 use crate::menubar::plain_text;
-use crate::toplevel::{Toplevel, ToplevelId};
+use crate::toplevel::{Toplevel, ToplevelEvent, ToplevelId};
 
 /// The profiles file, under `$XDG_CONFIG_HOME` (`~/.config`).
 pub const DISPLAYS_FILE: &str = "pikko/displays.json";
@@ -73,10 +74,23 @@ pub const CANT_ARRANGE: &str = "Pikko can't arrange that screen that way.";
 /// The mirroring program: the only one the screens start, with a fixed argv
 /// ([`mirror_args`]).
 pub const WL_MIRROR: &str = "/usr/bin/wl-mirror";
+/// The app id wl-mirror gives its window (seen in the rig: wl-mirror 0.18).
+pub const WL_MIRROR_APP_ID: &str = "at.yrlf.wl_mirror";
+/// A wl-mirror that stops by itself is started again after
+/// [`MIRROR_FIRST_RETRY`], doubling up to [`MIRROR_MAX_RETRY`]; after
+/// [`MIRROR_MAX_QUICK`] stops in a row that each came within
+/// [`MIRROR_STEADY`] of starting, it is left stopped until it is wanted
+/// afresh.
+pub const MIRROR_FIRST_RETRY: Duration = Duration::from_millis(500);
+pub const MIRROR_MAX_RETRY: Duration = Duration::from_secs(8);
+pub const MIRROR_STEADY: Duration = Duration::from_secs(30);
+pub const MIRROR_MAX_QUICK: u32 = 5;
 /// How long after a window left a screen it still counts as that screen's
 /// when the screen goes (the compositor may move windows off a screen a
 /// moment before it reports the screen gone).
-pub const MOVE_GRACE: Duration = Duration::from_secs(5);
+/// Short: a window the user moved off a screen just before unplugging it
+/// would otherwise count too.
+pub const MOVE_GRACE: Duration = Duration::from_secs(1);
 /// The most windows [`WindowMoves`] keeps.
 const MAX_MOVES: usize = 256;
 
@@ -124,6 +138,16 @@ impl Head {
             .map(|f| plain_text(f, MAX_LABEL))
             .find(|f| !f.is_empty())
             .unwrap_or_else(|| "Monitor".to_owned())
+    }
+
+    /// What people call it: "laptop screen" for the built-in panel, else
+    /// its label.
+    pub fn screen_name(&self) -> String {
+        if self.internal {
+            "laptop screen".to_owned()
+        } else {
+            self.label()
+        }
     }
 
     /// Its size in pixels now: the current mode, else the preferred one,
@@ -177,7 +201,7 @@ pub fn suggest_scale(px_w: u32, mm_w: u32) -> f64 {
 /// connector order) get `#2`, `#3`… so each still has one of its own.
 pub fn head_keys(heads: &[Head]) -> Vec<(String, String)> {
     let mut sorted: Vec<&Head> = heads.iter().collect();
-    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    sorted.sort_by(|a, b| connector_order(&a.name, &b.name));
     let mut seen: BTreeMap<String, u32> = BTreeMap::new();
     sorted
         .into_iter()
@@ -189,6 +213,37 @@ pub fn head_keys(heads: &[Head]) -> Vec<(String, String)> {
             (h.name.clone(), key)
         })
         .collect()
+}
+
+/// Connector names in natural order: runs of digits compare as numbers
+/// (`DP-9` before `DP-10`), the rest byte by byte.
+pub fn connector_order(a: &str, b: &str) -> Ordering {
+    fn parts(s: &str) -> Vec<(bool, &str)> {
+        let mut out = Vec::new();
+        let b = s.as_bytes();
+        let mut start = 0;
+        for i in 1..=b.len() {
+            if i == b.len() || b[i].is_ascii_digit() != b[start].is_ascii_digit() {
+                out.push((b[start].is_ascii_digit(), &s[start..i]));
+                start = i;
+            }
+        }
+        out
+    }
+    let (pa, pb) = (parts(a), parts(b));
+    for (x, y) in pa.iter().zip(pb.iter()) {
+        let o = match (x, y) {
+            ((true, x), (true, y)) => {
+                let (x, y) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
+                x.len().cmp(&y.len()).then_with(|| x.cmp(y))
+            }
+            ((_, x), (_, y)) => x.cmp(y),
+        };
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    pa.len().cmp(&pb.len()).then_with(|| a.cmp(b))
 }
 
 /// The key of a set of heads: their keys, sorted, joined with `;`.
@@ -496,13 +551,8 @@ pub fn moved_windows(windows: &[Toplevel], removed: &str) -> usize {
 /// The unplug toast: "1 window moved to the laptop screen", "3 windows
 /// moved to the DELL U2720Q" (`to`'s model, made plain and short).
 pub fn moved_toast(n: usize, to: &Head) -> String {
-    let place = if to.internal {
-        "laptop screen".to_owned()
-    } else {
-        to.label()
-    };
     let windows = if n == 1 { "window" } else { "windows" };
-    format!("{n} {windows} moved to the {place}")
+    format!("{n} {windows} moved to the {}", to.screen_name())
 }
 
 /// The windows that left their only screen a moment ago, so that a screen
@@ -548,6 +598,67 @@ impl WindowMoves {
                 }
             })
             .collect()
+    }
+}
+
+/// wl-mirror's own window, kept off the list of the user's windows (the
+/// dock, Windows mode, the front app and the unplug toast all read that
+/// list). The foreign-toplevel protocol says nothing of a window's process,
+/// so it is known by wl-mirror's app id, and only while the shell runs a
+/// wl-mirror: a window taken for it then stays off the list until it closes.
+#[derive(Debug, Default)]
+pub struct MirrorWindows {
+    ids: BTreeSet<ToplevelId>,
+}
+
+impl MirrorWindows {
+    /// `ev` as the list of the user's windows should see it (`None`:
+    /// nothing to change), `mirroring` while a wl-mirror of the shell's
+    /// runs.
+    pub fn filter(&mut self, ev: ToplevelEvent, mirroring: bool) -> Option<ToplevelEvent> {
+        let is_mirror = |t: &Toplevel| mirroring && t.app_id == WL_MIRROR_APP_ID;
+        match ev {
+            ToplevelEvent::New(t) | ToplevelEvent::Changed(t) if self.ids.contains(&t.id) => None,
+            ToplevelEvent::New(t) if is_mirror(&t) => {
+                self.ids.insert(t.id);
+                None
+            }
+            // It said what it is after it was listed: off the list.
+            ToplevelEvent::Changed(t) if is_mirror(&t) => {
+                self.ids.insert(t.id);
+                Some(ToplevelEvent::Closed(t.id))
+            }
+            ToplevelEvent::Closed(id) if self.ids.remove(&id) => None,
+            ev => Some(ev),
+        }
+    }
+}
+
+/// When to start a wl-mirror again that stopped by itself (see
+/// [`MIRROR_FIRST_RETRY`]).
+#[derive(Debug, Default)]
+pub struct MirrorRestarts {
+    quick: u32,
+}
+
+impl MirrorRestarts {
+    /// It stopped after running `ran_for`: how long to wait before starting
+    /// it again, or `None` to leave it stopped.
+    pub fn exited(&mut self, ran_for: Duration) -> Option<Duration> {
+        if ran_for >= MIRROR_STEADY {
+            self.quick = 0;
+        }
+        self.quick = self.quick.saturating_add(1);
+        if self.quick > MIRROR_MAX_QUICK {
+            return None;
+        }
+        let delay = MIRROR_FIRST_RETRY.saturating_mul(1 << (self.quick - 1).min(16));
+        Some(delay.min(MIRROR_MAX_RETRY))
+    }
+
+    /// Wanted afresh: the count starts again.
+    pub fn reset(&mut self) {
+        self.quick = 0;
     }
 }
 
@@ -1052,6 +1163,7 @@ impl Screens {
         let before = self.applied.clone();
         let layout = self.layout.clone();
         self.set_layout(layout);
+        self.end_stale_presenting();
         (self.applied != before)
             .then(|| self.applied.clone())
             .flatten()
@@ -1149,6 +1261,11 @@ impl Screens {
     /// the card's Extend) and is presented on until [`Screens::stop_presenting`]
     /// or until it goes.
     pub fn present_on(&mut self, head: &str) -> Result<Layout, &'static str> {
+        // Never on the main display as the screens are set up (with the
+        // lid closed, a monitor may be).
+        if self.main() == Some(head) {
+            return Err(CANT_ARRANGE);
+        }
         let l = self.change(head, |l| l.present_on(head))?;
         self.presenting = Some(head.to_owned());
         Ok(l)
@@ -1184,16 +1301,24 @@ impl Screens {
         self.heads
             .iter()
             .filter(|h| h.name != main)
-            .map(|h| (h.name.clone(), h.label()))
+            .map(|h| {
+                let name = if h.internal {
+                    format!("the {}", h.screen_name())
+                } else {
+                    h.screen_name()
+                };
+                (h.name.clone(), name)
+            })
             .collect()
     }
 
-    /// Presenting ends when its screen is gone, off, mirroring or main.
+    /// Presenting ends when its screen is gone, off, mirroring or main, as
+    /// the screens are set up (the lid closed turns the laptop's off).
     fn end_stale_presenting(&mut self) {
         let Some(head) = self.presenting.as_deref() else {
             return;
         };
-        let fine = self.layout.as_ref().is_some_and(|l| {
+        let fine = self.applied.as_ref().is_some_and(|l| {
             l.get(head).is_some_and(|p| {
                 p.config.enabled && p.config.mirror_of.is_none() && l.main() != Some(head)
             })

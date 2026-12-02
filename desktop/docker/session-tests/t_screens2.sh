@@ -12,7 +12,10 @@
 #   first-plug card (Mirror closes the card) leaves it showing, and it
 #   can't answer a card.
 # - Mirror runs wl-mirror --fullscreen-output <monitor> <main display> while
-#   mirroring, and nothing once that screen extends.
+#   mirroring (started again if it stops), and nothing once that screen
+#   extends or goes. Its window is never one of the user's windows: not
+#   listed, not on the dock, not in Windows mode, and unplugging the
+#   mirroring screen shows no toast.
 # - Present (the menu bar's item, and the command bar's "Present on …"):
 #   notifications are held (held grows on notify-send, no banner), until
 #   "Stop presenting".
@@ -176,6 +179,45 @@ rig_wait '[ "$(mirrors)" = "/usr/bin/wl-mirror --fullscreen-output HEADLESS-2 HE
 # Dismiss: gone.
 reply="$(call dialog@HEADLESS-1 '{"call":"surface_close"}')"
 rig_wait '[ "$(count toast)" = 0 ]' 10 || rig_assert_eq "$(count toast)" 0 "Dismiss closes the toast"
+
+# wl-mirror's own window is not a user window: not listed (the dock and the
+# front app follow this list), not in Windows mode, not on the dock.
+sleep 2
+rig_log "windows while mirroring: $(shell_json 's["toplevels"]')"
+mirror_listed() {
+  shell_json "[t['app_id'] + ' ' + t['title'] for t in s['toplevels'] if 'mirror' in (t['app_id'] + t['title']).lower()]"
+}
+rig_assert_eq "$(mirror_listed)" "[]" "wl-mirror's window is not one of the windows"
+reply="$(call command_bar '{"call":"windows_list"}')"
+rig_assert_eq "$(json_get "$reply" '[w for w in j["ok"]["windows"] if "mirror" in json.dumps(w).lower()]')" "[]" \
+  "nor in the command bar's Windows mode"
+rig_assert_eq "$(shell_names | grep -ci mirror || true)" 0 "nor on the dock or the menu bar"
+
+# Unplugging the mirroring screen with only wl-mirror's window on it moves
+# no window: no toast, no wl-mirror. (The mirror's screen is still desktop
+# space: the user's windows are brought back to HEADLESS-1 first.)
+for id in $(shell_json "' '.join(str(t['id']) for t in s['toplevels'] if 'HEADLESS-2' in t['outputs'])"); do
+  shell_test Window Activate "$id" >/dev/null
+  rig_wait '[ "$(shell_json "[t[\"activated\"] for t in s[\"toplevels\"] if t[\"id\"] == '"$id"']")" = "[True]" ]' 10 ||
+    rig_assert_eq "not focused" "focused" "window $id has focus"
+  rig_window_to HEADLESS-1
+  rig_wait '[ "$(shell_json "[t[\"outputs\"] for t in s[\"toplevels\"] if t[\"id\"] == '"$id"']")" = "[['"'"'HEADLESS-1'"'"']]" ]' 10 ||
+    rig_assert_eq "elsewhere" "on HEADLESS-1" "window $id back on HEADLESS-1"
+done
+# (A window moved off a screen within a second of it going would count.)
+sleep 2
+rig_output_remove HEADLESS-2
+rig_wait '[ -z "$(mirrors)" ]' 10 || rig_assert_eq "$(mirrors)" "" "the mirror goes with its screen"
+sleep 2
+rig_assert_eq "$(count toast)" 0 "unplugging a mirroring screen: no toast"
+
+# Plugged in again: mirrored as remembered. A wl-mirror that stops by
+# itself is started again at once.
+rig_output_add HEADLESS-2
+MIRROR="/usr/bin/wl-mirror --fullscreen-output HEADLESS-2 HEADLESS-1"
+rig_wait '[ "$(mirrors)" = "$MIRROR" ]' 15 || rig_assert_eq "$(mirrors)" "$MIRROR" "mirrored again, as remembered"
+pkill -x wl-mirror
+rig_wait '[ "$(mirrors)" = "$MIRROR" ]' 10 || rig_assert_eq "$(mirrors)" "$MIRROR" "a stopped wl-mirror starts again"
 
 # ------------------------------------------- Present (the menu bar)
 reply="$(call menu_bar@HEADLESS-1 '{"call":"present_set","args":{"on":true}}')"

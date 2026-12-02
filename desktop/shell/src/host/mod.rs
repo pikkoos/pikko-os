@@ -29,7 +29,8 @@ use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, plain_text};
 use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::osd::{OSD_SHOWN, osd_event, stepped, volume_kind};
 use pikko_shell_core::outputs::{
-    DISPLAYS_FILE, Head, Layout, NOT_CONNECTED, Screens, WindowMoves, moved_toast, moved_windows,
+    DISPLAYS_FILE, Head, Layout, MirrorRestarts, MirrorWindows, NOT_CONNECTED, Screens,
+    WindowMoves, moved_toast, moved_windows,
 };
 use pikko_shell_core::recent::{self, SearchBudget};
 use pikko_shell_core::screenshot;
@@ -92,8 +93,14 @@ pub struct Host {
     /// The toast's words, and the timer that closes it.
     toast_text: RefCell<String>,
     toast_timer: RefCell<Option<glib::SourceId>>,
-    /// The wl-mirror processes running now, by their argv.
-    mirrors: RefCell<Vec<(Vec<String>, gio::Subprocess)>>,
+    /// The wl-mirror processes running now, by their argv, with when each
+    /// started; when to start one again that stopped by itself, and those
+    /// left stopped (until they are no longer wanted).
+    mirrors: RefCell<Vec<(Vec<String>, gio::Subprocess, std::time::Instant)>>,
+    mirror_restarts: RefCell<std::collections::HashMap<Vec<String>, MirrorRestarts>>,
+    mirrors_given_up: RefCell<Vec<Vec<String>>>,
+    /// wl-mirror's own window, kept off the list of windows.
+    mirror_windows: RefCell<MirrorWindows>,
     /// Windows that just left their only screen (for the unplug toast).
     window_moves: RefCell<WindowMoves>,
     /// A panel the compositor closed (its screen went) while it was open:
@@ -237,6 +244,9 @@ impl Host {
             toast_text: RefCell::new(String::new()),
             toast_timer: RefCell::new(None),
             mirrors: RefCell::new(Vec::new()),
+            mirror_restarts: RefCell::new(std::collections::HashMap::new()),
+            mirrors_given_up: RefCell::new(Vec::new()),
+            mirror_windows: RefCell::new(MirrorWindows::default()),
             window_moves: RefCell::new(WindowMoves::default()),
             panel_lost: RefCell::new(None),
             presenting_held: Cell::new(false),
@@ -1122,6 +1132,9 @@ impl Host {
             screens.heads_changed(heads)
         };
         self.log_unsaved();
+        // A mirror whose screen went stops first; its window is never one
+        // of the windows counted.
+        self.sync_mirrors();
         let moved = self.moved_off(&step.gone);
         if let Some(layout) = step.apply {
             self.window_command(WlCommand::ApplyLayout(layout));
@@ -1142,7 +1155,6 @@ impl Host {
         if moved > 0 {
             self.show_moved_toast(moved);
         }
-        self.sync_mirrors();
         self.presenting_changed();
         self.restore_lost_panel(false);
     }
@@ -1412,19 +1424,27 @@ impl Host {
             .as_ref()
             .map(Screens::mirror_commands)
             .unwrap_or_default();
+        // No longer wanted: its restarts start again from nothing.
+        self.mirror_restarts
+            .borrow_mut()
+            .retain(|argv, _| wanted.contains(argv));
+        self.mirrors_given_up
+            .borrow_mut()
+            .retain(|argv| wanted.contains(argv));
         let stale: Vec<gio::Subprocess> = {
             let mut running = self.mirrors.borrow_mut();
             let (keep, stale): (Vec<_>, Vec<_>) = running
                 .drain(..)
-                .partition(|(argv, _)| wanted.contains(argv));
+                .partition(|(argv, _, _)| wanted.contains(argv));
             *running = keep;
-            stale.into_iter().map(|(_, p)| p).collect()
+            stale.into_iter().map(|(_, p, _)| p).collect()
         };
         for p in stale {
             stop_mirror(&p);
         }
         for argv in wanted {
-            if self.mirrors.borrow().iter().any(|(a, _)| *a == argv) {
+            let running = self.mirrors.borrow().iter().any(|(a, _, _)| *a == argv);
+            if running || self.mirrors_given_up.borrow().contains(&argv) {
                 continue;
             }
             match spawn_mirror(&argv) {
@@ -1433,20 +1453,55 @@ impl Host {
                     let (child, args) = (p.clone(), argv.clone());
                     p.wait_async(None::<&gio::Cancellable>, move |_| {
                         if let Some(host) = host.upgrade() {
-                            let mut running = host.mirrors.borrow_mut();
-                            let before = running.len();
-                            running.retain(|(_, q)| *q != child);
-                            if running.len() != before {
-                                eprintln!(
-                                    "pikko-shell: wl-mirror stopped ({})",
-                                    args[2..].join(" ")
-                                );
-                            }
+                            host.mirror_exited(&child, &args);
                         }
                     });
-                    self.mirrors.borrow_mut().push((argv, p));
+                    let now = std::time::Instant::now();
+                    self.mirrors.borrow_mut().push((argv, p, now));
                 }
                 Err(e) => eprintln!("pikko-shell: wl-mirror didn't start: {e}"),
+            }
+        }
+    }
+
+    /// A wl-mirror ended. One the shell stopped is forgotten already; one
+    /// that stopped by itself while still wanted starts again after a
+    /// short wait (growing; given up after a few quick stops in a row).
+    fn mirror_exited(self: &Rc<Self>, child: &gio::Subprocess, argv: &[String]) {
+        let started = {
+            let mut running = self.mirrors.borrow_mut();
+            let i = running.iter().position(|(_, q, _)| q == child);
+            i.map(|i| running.remove(i).2)
+        };
+        let Some(started) = started else { return };
+        let what = argv.get(2..).map(|a| a.join(" ")).unwrap_or_default();
+        let wanted = self
+            .screens
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| s.mirror_commands().iter().any(|a| a == argv));
+        if !wanted {
+            return;
+        }
+        let delay = self
+            .mirror_restarts
+            .borrow_mut()
+            .entry(argv.to_vec())
+            .or_default()
+            .exited(started.elapsed());
+        match delay {
+            Some(delay) => {
+                eprintln!("pikko-shell: wl-mirror stopped ({what}); starting it again");
+                let host = Rc::downgrade(self);
+                glib::timeout_add_local_once(delay, move || {
+                    if let Some(host) = host.upgrade() {
+                        host.sync_mirrors();
+                    }
+                });
+            }
+            None => {
+                eprintln!("pikko-shell: wl-mirror keeps stopping ({what}); left stopped");
+                self.mirrors_given_up.borrow_mut().push(argv.to_vec());
             }
         }
     }
@@ -2781,6 +2836,12 @@ impl Host {
                 };
                 match event {
                     WlEvent::Toplevel(ev) => {
+                        // wl-mirror's window is never one of the user's.
+                        let mirroring = !host.mirrors.borrow().is_empty();
+                        let Some(ev) = host.mirror_windows.borrow_mut().filter(ev, mirroring)
+                        else {
+                            continue;
+                        };
                         if let ToplevelEvent::Changed(after) = &ev {
                             let windows = host.windows.borrow();
                             if let Some(before) = windows.all().iter().find(|w| w.id == after.id) {

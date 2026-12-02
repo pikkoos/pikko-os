@@ -8,12 +8,15 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use pikko_bridge::{PlugChoice, Side};
+use std::time::Duration;
+
 use pikko_shell_core::outputs::{
-    Head, HeadConfig, Layout, MAX_SETS, Mode, Plan, Profiles, Screens, Step, WL_MIRROR,
-    WindowMoves, head_keys, mirror_args, moved_toast, moved_windows, set_key, suggest_scale,
+    Head, HeadConfig, Layout, MAX_SETS, MIRROR_MAX_QUICK, MIRROR_STEADY, MirrorRestarts,
+    MirrorWindows, Mode, Plan, Profiles, Screens, Step, WL_MIRROR, WL_MIRROR_APP_ID, WindowMoves,
+    connector_order, head_keys, mirror_args, moved_toast, moved_windows, set_key, suggest_scale,
     with_lid,
 };
-use pikko_shell_core::toplevel::Toplevel;
+use pikko_shell_core::toplevel::{Toplevel, ToplevelEvent};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("pikko-outputs-{name}-{}", std::process::id()));
@@ -506,8 +509,8 @@ fn windows_that_left_a_screen_just_before_it_went_still_count() {
     ];
     let before = moves.before_loss(&now, "DP-1", t0);
     assert_eq!(moved_windows(&before, "DP-1"), 2, "{before:?}");
-    // Long after, a window the user moved by hand isn't counted.
-    let later = t0 + std::time::Duration::from_secs(60);
+    // A moment later (a window the user moved by hand), it isn't counted.
+    let later = t0 + std::time::Duration::from_secs(2);
     assert_eq!(
         moved_windows(&moves.before_loss(&now, "DP-1", later), "DP-1"),
         1
@@ -777,4 +780,135 @@ fn a_file_from_before_last_used_times_still_loads() {
     assert_eq!(l.main(), Some("DP-1"));
     assert_eq!(config(&l, "eDP-1").x, 2560);
     let _ = fs::remove_dir_all(&dir);
+}
+
+// ------------------------------------------------------ Task 26, round 1
+
+#[test]
+fn identical_monitors_are_numbered_in_natural_connector_order() {
+    let mut nine = monitor();
+    nine.name = "DP-9".into();
+    let mut ten = monitor();
+    ten.name = "DP-10".into();
+    let keys = head_keys(&[ten, nine]);
+    assert_eq!(
+        keys,
+        vec![
+            ("DP-9".to_owned(), "Dell Inc.|DELL U2720Q|ABC123".to_owned()),
+            (
+                "DP-10".to_owned(),
+                "Dell Inc.|DELL U2720Q|ABC123#2".to_owned()
+            ),
+        ]
+    );
+    let mut names = vec!["HDMI-A-1", "DP-10", "DP-9", "DP-1", "eDP-1"];
+    names.sort_by(|a, b| connector_order(a, b));
+    assert_eq!(names, ["DP-1", "DP-9", "DP-10", "HDMI-A-1", "eDP-1"]);
+}
+
+#[test]
+fn closing_the_lid_ends_presenting_on_the_laptop_screen() {
+    let dir = scratch("lid-present");
+    let mut s = Screens::load(dir.join("pikko/displays.json"));
+    let _ = s.heads_changed(vec![laptop(), monitor()]);
+    s.dismiss();
+    let _ = s.make_main("DP-1").unwrap();
+    assert!(
+        s.present_on("eDP-1").is_ok(),
+        "presenting on the laptop's screen"
+    );
+    assert_eq!(s.presenting(), Some("eDP-1"));
+    let _ = s.set_lid(true).unwrap();
+    assert_eq!(
+        s.presenting(),
+        None,
+        "its screen is off with the lid closed"
+    );
+    // With the lid closed the monitor is the main display: not presentable.
+    let _ = s.set_lid(false).unwrap();
+    let _ = s.make_main("eDP-1").unwrap();
+    let _ = s.set_lid(true);
+    assert_eq!(s.main(), Some("DP-1"));
+    assert!(s.present_on("DP-1").is_err());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_laptop_screen_is_named_so_in_present_choices() {
+    let dir = scratch("present-names");
+    let mut s = Screens::load(dir.join("pikko/displays.json"));
+    let _ = s.heads_changed(vec![laptop(), monitor()]);
+    s.dismiss();
+    let _ = s.make_main("DP-1").unwrap();
+    assert_eq!(
+        s.present_choices(),
+        vec![("eDP-1".to_owned(), "the laptop screen".to_owned())]
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn mirror_window(id: u32) -> Toplevel {
+    Toplevel {
+        id,
+        app_id: WL_MIRROR_APP_ID.into(),
+        title: "Wayland Output Mirror for eDP-1".into(),
+        outputs: vec!["DP-1".into()],
+        ..Toplevel::default()
+    }
+}
+
+#[test]
+fn the_mirror_window_is_not_a_user_window() {
+    let mut f = MirrorWindows::default();
+    // While the shell mirrors, wl-mirror's window never reaches the list.
+    assert_eq!(f.filter(ToplevelEvent::New(mirror_window(7)), true), None);
+    assert_eq!(
+        f.filter(ToplevelEvent::Changed(mirror_window(7)), false),
+        None
+    );
+    // Its close too (it was never listed).
+    assert_eq!(f.filter(ToplevelEvent::Closed(7), false), None);
+    // A window that only says so later is taken off the list.
+    let mut late = mirror_window(8);
+    late.app_id.clear();
+    let ev = ToplevelEvent::New(late.clone());
+    assert_eq!(f.filter(ev.clone(), true), Some(ev));
+    assert_eq!(
+        f.filter(ToplevelEvent::Changed(mirror_window(8)), true),
+        Some(ToplevelEvent::Closed(8))
+    );
+    assert_eq!(f.filter(ToplevelEvent::Closed(8), true), None);
+    // With no mirror of the shell's running, that app id is an app like any.
+    let ev = ToplevelEvent::New(mirror_window(9));
+    assert_eq!(f.filter(ev.clone(), false), Some(ev));
+    // Other windows pass as they are.
+    let ev = ToplevelEvent::New(window(10, &["DP-1"]));
+    assert_eq!(f.filter(ev.clone(), true), Some(ev));
+    let ev = ToplevelEvent::Closed(10);
+    assert_eq!(f.filter(ev.clone(), true), Some(ev));
+    // And so the toast counts nothing on a mirroring screen.
+    let listed: Vec<Toplevel> = Vec::new();
+    assert_eq!(moved_windows(&listed, "DP-1"), 0);
+}
+
+#[test]
+fn a_mirror_that_stops_is_started_again_with_a_backoff_and_a_cap() {
+    let mut r = MirrorRestarts::default();
+    let quick = Duration::from_millis(200);
+    let mut delays = Vec::new();
+    while let Some(d) = r.exited(quick) {
+        delays.push(d);
+        assert!(delays.len() <= MIRROR_MAX_QUICK as usize, "{delays:?}");
+    }
+    assert_eq!(delays.len(), MIRROR_MAX_QUICK as usize);
+    assert_eq!(delays[0], Duration::from_millis(500), "promptly at first");
+    assert!(delays.windows(2).all(|w| w[1] >= w[0]), "{delays:?}");
+    assert!(delays.iter().all(|d| *d <= Duration::from_secs(8)));
+    // Given up: no more restarts until it is wanted afresh.
+    assert_eq!(r.exited(quick), None);
+    r.reset();
+    assert_eq!(r.exited(quick), Some(Duration::from_millis(500)));
+    // One that ran a good while starts again promptly.
+    let _ = r.exited(quick);
+    assert_eq!(r.exited(MIRROR_STEADY), Some(Duration::from_millis(500)));
 }

@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use pikko_shell_core::outputs::{Head, Layout, Mode, is_internal};
+use pikko_shell_core::outputs::{Head, Layout, Mode, connector_order, is_internal};
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::GlobalList;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
@@ -138,7 +138,7 @@ fn heads(state: &State) -> Vec<Head> {
             }
         })
         .collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out.sort_by(|a, b| connector_order(&a.name, &b.name));
     out
 }
 
