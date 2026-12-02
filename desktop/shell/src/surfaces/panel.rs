@@ -2,13 +2,15 @@
 //! layer), on the screen where they were opened, and close on Esc, on a
 //! click outside the panel (the page's click catcher) or on the key or
 //! button that opened them. One is open at a time. Today: the control
-//! centre (`pikko://shell/control/`) and the notification history
-//! (`pikko://shell/history/`, [`super::history`]).
+//! centre (`pikko://shell/control/`), the notification history
+//! (`pikko://shell/history/`, [`super::history`]) and the command bar
+//! (`pikko://shell/cmdbar/`, [`super::cmdbar`]).
 //!
 //! A closed panel is hidden, not destroyed: opened again within
 //! [`FREE_AFTER`] it comes back at once, with its page as it was. After
 //! that its web view is freed (`State().surfaces` reports `has_view:
-//! false`) and the next open loads the page again.
+//! false`) and the next open loads the page again. The command bar is
+//! kept longer, from its first open ([`super::cmdbar::KEEP`]).
 //!
 //! The surface covers its screen's free area (between the menu bar and
 //! the dock, which reserve theirs) and holds the keyboard exclusively while
@@ -29,11 +31,23 @@ pub const NAMESPACE: &str = "pikko-control-centre";
 pub const FREE_AFTER: Duration = Duration::from_secs(60);
 
 /// The surfaces that are panels (hidden on close, freed later).
-pub const PANELS: [Surface; 2] = [Surface::ControlCentre, Surface::NotificationHistory];
+pub const PANELS: [Surface; 3] = [
+    Surface::ControlCentre,
+    Surface::NotificationHistory,
+    Surface::CommandBar,
+];
 
 /// Whether `surface` is a panel (hidden on close, freed later).
 pub fn is_panel(surface: Surface) -> bool {
     PANELS.contains(&surface)
+}
+
+/// Whether `surface`'s view is freed [`FREE_AFTER`] after it closes (and
+/// the host closes it on Esc itself). The command bar's is freed by the
+/// time from its first open instead, and its page handles Esc (the
+/// Actions menu closes first).
+pub fn frees_after_close(surface: Surface) -> bool {
+    surface != Surface::CommandBar
 }
 
 /// Where a panel sits: over the free area of `monitor` (the compositor's
@@ -41,6 +55,7 @@ pub fn is_panel(surface: Surface) -> bool {
 pub fn spec(surface: Surface, monitor: Option<&gdk::Monitor>) -> LayerSpec {
     let namespace = match surface {
         Surface::NotificationHistory => super::history::NAMESPACE,
+        Surface::CommandBar => super::cmdbar::NAMESPACE,
         _ => NAMESPACE,
     };
     LayerSpec {
@@ -86,6 +101,8 @@ pub fn size(monitor: Option<&gdk::Monitor>) -> (i32, i32) {
 pub struct PanelHost {
     /// The timers that free hidden panels' views, one per panel.
     free_timers: Vec<(Surface, glib::SourceId)>,
+    /// Panels whose time ran out while they were open: freed on close.
+    expired: Vec<Surface>,
 }
 
 impl PanelHost {
@@ -106,5 +123,19 @@ impl PanelHost {
     pub fn forget(&mut self, surface: Surface) -> Option<glib::SourceId> {
         let i = self.free_timers.iter().position(|(s, _)| *s == surface)?;
         Some(self.free_timers.remove(i).1)
+    }
+
+    /// `surface`'s time ran out while it was open: free it when it closes.
+    pub fn set_expired(&mut self, surface: Surface) {
+        if !self.expired.contains(&surface) {
+            self.expired.push(surface);
+        }
+    }
+
+    /// Whether `surface`'s time had run out (and forgets that it had).
+    pub fn take_expired(&mut self, surface: Surface) -> bool {
+        let had = self.expired.contains(&surface);
+        self.expired.retain(|s| *s != surface);
+        had
     }
 }

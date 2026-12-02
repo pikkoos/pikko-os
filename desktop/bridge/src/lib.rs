@@ -17,11 +17,14 @@ mod decode;
 mod event;
 mod surface;
 
-pub use call::{Call, Envelope, PowerAction, Rect, ShellTarget, WindowAction};
+pub use call::{
+    Call, Envelope, PowerAction, Rect, ResultAction, SearchMode, ShellTarget, WindowAction,
+};
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
 pub use event::{
     AgentCard, AppGroup, BatteryView, DEFAULT_APPROVE_LABEL, DockApp, Event, IndicatorKind,
-    IndicatorView, NetworkKind, NotificationAction, NotificationView, OsdKind, Reply, SoundOutput,
-    TextScale, TierGroup, TierKind, WhereTs, WifiNet, WifiView,
+    IndicatorView, NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, Reply,
+    ResultGroup, ResultItem, ResultKind, SoundOutput, TextScale, TierGroup, TierKind, WhereTs,
+    WifiNet, WifiView,
 };
 pub use surface::{Namespace, Surface, allowed};

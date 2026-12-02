@@ -23,6 +23,7 @@ pub const XML: &str = r#"<node>
       <arg name="step" type="i" direction="in"/>
     </method>
     <method name="MuteToggle"/>
+    <method name="ToggleCommandBar"/>
   </interface>
 </node>"#;
 
@@ -47,6 +48,8 @@ pub enum Shell1 {
     BrightnessStep(i32),
     /// The sound is muted, or unmuted (OSD shown).
     MuteToggle,
+    /// Super+Space: the command bar opens, or closes when it is open.
+    ToggleCommandBar,
 }
 
 impl Shell1 {
@@ -59,6 +62,7 @@ impl Shell1 {
             Shell1::VolumeStep(_) => "VolumeStep",
             Shell1::BrightnessStep(_) => "BrightnessStep",
             Shell1::MuteToggle => "MuteToggle",
+            Shell1::ToggleCommandBar => "ToggleCommandBar",
         }
     }
 
@@ -82,6 +86,7 @@ impl Shell1 {
             ("VolumeStep", Some(s)) => Some(Shell1::VolumeStep(s)),
             ("BrightnessStep", Some(s)) => Some(Shell1::BrightnessStep(s)),
             ("MuteToggle", None) => Some(Shell1::MuteToggle),
+            ("ToggleCommandBar", None) => Some(Shell1::ToggleCommandBar),
             _ => None,
         }
     }
@@ -103,6 +108,8 @@ pub enum Verb {
     BrightnessUp,
     /// XF86MonBrightnessDown.
     BrightnessDown,
+    /// Super+Space.
+    ToggleCommandBar,
 }
 
 impl Verb {
@@ -115,6 +122,7 @@ impl Verb {
         Verb::MuteToggle,
         Verb::BrightnessUp,
         Verb::BrightnessDown,
+        Verb::ToggleCommandBar,
     ];
 
     /// The verb as typed.
@@ -128,6 +136,7 @@ impl Verb {
             Verb::MuteToggle => "mute-toggle",
             Verb::BrightnessUp => "brightness-up",
             Verb::BrightnessDown => "brightness-down",
+            Verb::ToggleCommandBar => "toggle-command-bar",
         }
     }
 
@@ -142,6 +151,7 @@ impl Verb {
             Verb::MuteToggle => Shell1::MuteToggle,
             Verb::BrightnessUp => Shell1::BrightnessStep(KEY_STEP),
             Verb::BrightnessDown => Shell1::BrightnessStep(-KEY_STEP),
+            Verb::ToggleCommandBar => Shell1::ToggleCommandBar,
         }
     }
 

@@ -2,6 +2,9 @@
 //! - logging out (M1): `TerminateSession` for this session only. Task 29
 //!   puts the full flow in front of it (apps asked to close first, a
 //!   confirmation);
+//! - Lock and Sleep (the command bar's commands): the session's `Lock`
+//!   (logind tells the session's locker; Task 23's swaylock stopgap
+//!   answers it) and the manager's `Suspend`;
 //! - whether it is locked: the session's `LockedHint`, followed
 //!   ([`watch_locked`]; notifications are held while it is true).
 
@@ -41,6 +44,45 @@ pub async fn log_out() -> Result<(), &'static str> {
     .map_err(|e| {
         eprintln!("pikko-shell: logind TerminateSession failed: {e}");
         NOT_ENDED
+    })?;
+    Ok(())
+}
+
+pub const NOT_LOCKED: &str = "Pikko couldn't lock the screen. Try again.";
+pub const NO_SESSION_TO_LOCK: &str = "Pikko can't tell which session to lock.";
+pub const NOT_ASLEEP: &str = "Pikko couldn't put the computer to sleep. Try again.";
+
+/// Asks logind to lock this session (`Session.Lock`).
+pub async fn lock() -> Result<(), &'static str> {
+    let id = session_id().ok_or(NO_SESSION_TO_LOCK)?;
+    let conn = Connection::system().await.map_err(|_| NOT_LOCKED)?;
+    let path = session_path(&conn, &id).await.map_err(|e| {
+        eprintln!("pikko-shell: logind GetSession failed: {e}");
+        NOT_LOCKED
+    })?;
+    conn.call_method(Some(LOGIND), path.as_str(), Some(SESSION), "Lock", &())
+        .await
+        .map_err(|e| {
+            eprintln!("pikko-shell: logind Lock failed: {e}");
+            NOT_LOCKED
+        })?;
+    Ok(())
+}
+
+/// Asks logind to suspend (`Suspend`, interactive: polkit may ask).
+pub async fn suspend() -> Result<(), &'static str> {
+    let conn = Connection::system().await.map_err(|_| NOT_ASLEEP)?;
+    conn.call_method(
+        Some(LOGIND),
+        "/org/freedesktop/login1",
+        Some("org.freedesktop.login1.Manager"),
+        "Suspend",
+        &(true,),
+    )
+    .await
+    .map_err(|e| {
+        eprintln!("pikko-shell: logind Suspend failed: {e}");
+        NOT_ASLEEP
     })?;
     Ok(())
 }

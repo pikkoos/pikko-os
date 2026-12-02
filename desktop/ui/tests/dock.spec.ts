@@ -527,6 +527,19 @@ test("apps open, raise and minimise", async ({ page }) => {
   ]);
 });
 
+test("All apps opens the command bar", async ({ page }) => {
+  await open(page);
+  await clearCalls(page);
+  // The last thing in the dock, after the apps.
+  const all = page.getByRole("button", { name: "All apps" });
+  await expect(all).toBeVisible();
+  await all.click();
+  expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "command_bar" } }]);
+  // With no apps at all it is still there.
+  await emit(page, { event: "dock", data: { pinned: [], running: [] } });
+  await expect(all).toBeVisible();
+});
+
 test("a launch the host refuses is said in words", async ({ page }) => {
   await open(page, [], { apps_launch: { err: "That app isn't installed." } });
   await page.getByRole("button", { name: "Files", exact: true }).click();

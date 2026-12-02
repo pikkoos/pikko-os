@@ -43,6 +43,8 @@
     <keybind key="W-c"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-control-centre" /></keybind>
     <!-- Super+N opens the notification history (and closes it when open). -->
     <keybind key="W-n"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-notifications" /></keybind>
+    <!-- Super+Space opens the command bar (and closes it when open). -->
+    <keybind key="W-space"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-command-bar" /></keybind>
     <!-- The volume and brightness keys change the level through the shell,
          which shows the OSD. -->
     <keybind key="XF86AudioRaiseVolume"><action name="Execute" command="/usr/bin/pikko-shellctl volume-up" /></keybind>

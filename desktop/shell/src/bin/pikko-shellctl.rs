@@ -4,7 +4,7 @@
 //! `focus-ask-bar`, `Super+C` → `toggle-control-centre`, `Super+N` →
 //! `toggle-notifications`, the volume keys → `volume-up`, `volume-down`,
 //! `mute-toggle`, the brightness keys → `brightness-up`, `brightness-down`,
-//! which step by 5%).
+//! which step by 5%, `Super+Space` → `toggle-command-bar`).
 //!
 //! `open-terminal` is the exception: labwc's root menu offers it as the safe
 //! desktop's fallback, so it works with the shell dead. It starts the first

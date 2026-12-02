@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use pikko_bridge::{
     AgentCard, AppGroup, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope,
     Event, IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NetworkKind,
-    NotificationAction, NotificationView, OsdKind, PowerAction, Rect, Reply, ShellTarget,
-    SoundOutput, Surface, TextScale, TierGroup, TierKind, WifiNet, WifiView, WindowAction, allowed,
-    decode,
+    NotificationAction, NotificationView, OpenWithApp, OsdKind, PowerAction, Rect, Reply,
+    ResultAction, ResultGroup, ResultItem, ResultKind, SearchMode, ShellTarget, SoundOutput,
+    Surface, TextScale, TierGroup, TierKind, WifiNet, WifiView, WindowAction, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -719,6 +719,165 @@ fn notification_and_osd_events_have_the_documented_shape() {
     );
 }
 
+/// Only the command bar searches. A query names the text and the mode; a
+/// result is opened or acted on only by the token the host issued for it
+/// in its latest results, and "Open with" names a desktop id from the list
+/// the host gave with that result. Nothing names a path or a command.
+#[test]
+fn only_the_command_bar_searches() {
+    let cases = [
+        (
+            serde_json::json!({"call":"search_query","args":{"text":"Test","mode":"all"}}),
+            Call::SearchQuery {
+                text: "Test".into(),
+                mode: SearchMode::All,
+            },
+        ),
+        (
+            serde_json::json!({"call":"search_query","args":{"text":"","mode":"ai_chat"}}),
+            Call::SearchQuery {
+                text: String::new(),
+                mode: SearchMode::AiChat,
+            },
+        ),
+        (
+            serde_json::json!({"call":"search_open","args":{"token":"r1"}}),
+            Call::SearchOpen { token: "r1".into() },
+        ),
+        (
+            serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"open"}}}),
+            Call::SearchAction {
+                token: "r1".into(),
+                action: ResultAction::Open,
+            },
+        ),
+        (
+            serde_json::json!({"call":"search_action","args":{"token":"r1",
+                "action":{"kind":"open_with","desktop_id":"org.gnome.TextEditor.desktop"}}}),
+            Call::SearchAction {
+                token: "r1".into(),
+                action: ResultAction::OpenWith {
+                    desktop_id: "org.gnome.TextEditor.desktop".into(),
+                },
+            },
+        ),
+        (
+            serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"copy_path"}}}),
+            Call::SearchAction {
+                token: "r1".into(),
+                action: ResultAction::CopyPath,
+            },
+        ),
+        (
+            serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"pin_to_dock"}}}),
+            Call::SearchAction {
+                token: "r1".into(),
+                action: ResultAction::PinToDock,
+            },
+        ),
+    ];
+    for (b, call) in cases {
+        let raw = body(b.clone());
+        let env = decode(Surface::CommandBar, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        assert_eq!(env.body, call);
+        assert_eq!(env.body.namespace(), Namespace::Search);
+        for s in ALL_SURFACES
+            .into_iter()
+            .filter(|s| *s != Surface::CommandBar)
+        {
+            assert_eq!(
+                decode(s, &raw),
+                Err(BridgeError::NotAllowed(Namespace::Search)),
+                "{s:?}: {raw}"
+            );
+        }
+    }
+    for bad in [
+        serde_json::json!({"call":"search_query","args":{"text":"x"}}),
+        serde_json::json!({"call":"search_query","args":{"text":"x","mode":"files"}}),
+        serde_json::json!({"call":"search_query","args":{"text":"x","mode":"all","path":"/etc"}}),
+        serde_json::json!({"call":"search_query","args":{"text":7,"mode":"all"}}),
+        serde_json::json!({"call":"search_open","args":{"token":3}}),
+        serde_json::json!({"call":"search_open","args":{"path":"/etc/passwd"}}),
+        serde_json::json!({"call":"search_open","args":{"token":"r1","desktop_id":"x.desktop"}}),
+        serde_json::json!({"call":"search_action","args":{"token":"r1","action":"open"}}),
+        serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"open_with"}}}),
+        serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"open","desktop_id":"x.desktop"}}}),
+        serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"run","command":"rm"}}}),
+        serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"open_with":{"desktop_id":"x.desktop"}}}}),
+        serde_json::json!({"call":"search_action","args":{"action":{"kind":"open"}}}),
+    ] {
+        assert_eq!(
+            decode(Surface::CommandBar, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+    let wire = |ts: String| {
+        let mut v: Vec<String> = ts
+            .split(" | ")
+            .map(|s| s.trim_matches('"').to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        wire(SearchMode::inline(&Config::new())),
+        ["ai_chat", "all", "clipboard", "snippets", "windows"]
+    );
+    assert_eq!(
+        wire(ResultKind::inline(&Config::new())),
+        ["apps", "calculator", "commands", "files", "settings"]
+    );
+}
+
+/// The command bar's results: groups of at most eight, each result with
+/// the token that opens it (valid for these results only), its words
+/// (outside text, made plain by the host), the apps it may be opened with
+/// and whether its path may be copied or it may be pinned to the dock.
+#[test]
+fn results_event_has_the_documented_shape() {
+    let ev = Event::Results {
+        query_id: 7,
+        groups: vec![
+            ResultGroup {
+                kind: ResultKind::Apps,
+                items: vec![ResultItem {
+                    token: "t1".into(),
+                    title: "TestApp".into(),
+                    detail: "Application".into(),
+                    open_with: vec![],
+                    copyable: false,
+                    pinnable: true,
+                }],
+            },
+            ResultGroup {
+                kind: ResultKind::Files,
+                items: vec![ResultItem {
+                    token: "t2".into(),
+                    title: "<b>notes</b>.txt".into(),
+                    detail: "~/Documents".into(),
+                    open_with: vec![OpenWithApp {
+                        desktop_id: "org.gnome.TextEditor.desktop".into(),
+                        name: "Text Editor".into(),
+                    }],
+                    copyable: true,
+                    pinnable: false,
+                }],
+            },
+        ],
+    };
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event":"results","data":{"query_id":7,"groups":[
+            {"kind":"apps","items":[{"token":"t1","title":"TestApp","detail":"Application",
+                "open_with":[],"copyable":false,"pinnable":true}]},
+            {"kind":"files","items":[{"token":"t2","title":"<b>notes</b>.txt","detail":"~/Documents",
+                "open_with":[{"desktop_id":"org.gnome.TextEditor.desktop","name":"Text Editor"}],
+                "copyable":true,"pinnable":false}]}]}})
+    );
+}
+
 #[test]
 fn shell_targets_and_power_actions_are_closed_sets() {
     let wire = |ts: String| {
@@ -990,6 +1149,29 @@ fn every_call_decodes_and_names_its_namespace() {
             Call::NotifyClearAll,
             Namespace::Notify,
         ),
+        (
+            serde_json::json!({"call":"search_query","args":{"text":"15% of 2400","mode":"all"}}),
+            Call::SearchQuery {
+                text: "15% of 2400".into(),
+                mode: SearchMode::All,
+            },
+            Namespace::Search,
+        ),
+        (
+            serde_json::json!({"call":"search_open","args":{"token":"abc"}}),
+            Call::SearchOpen {
+                token: "abc".into(),
+            },
+            Namespace::Search,
+        ),
+        (
+            serde_json::json!({"call":"search_action","args":{"token":"abc","action":{"kind":"copy_path"}}}),
+            Call::SearchAction {
+                token: "abc".into(),
+                action: ResultAction::CopyPath,
+            },
+            Namespace::Search,
+        ),
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
@@ -1148,7 +1330,7 @@ fn no_call_takes_a_path_or_command() {
     // Each variant is one arm of Call's union.
     let call_inline = &types[0].1;
     let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 30, "{call_inline}");
+    assert_eq!(variants.len(), 33, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -1168,6 +1350,9 @@ fn no_call_takes_a_path_or_command() {
         "ap_token",
         "percent",
         "node",
+        "mode",
+        "token",
+        "desktop_id",
     ] {
         assert!(
             seen_fields.iter().any(|f| f == expected),
@@ -1228,6 +1413,9 @@ fn no_event_carries_a_secret() {
         "action",
         "notifications",
         "percent",
+        "query_id",
+        "open_with",
+        "desktop_id",
     ] {
         assert!(seen.iter().any(|f| f == expected), "{expected}: {seen:?}");
     }

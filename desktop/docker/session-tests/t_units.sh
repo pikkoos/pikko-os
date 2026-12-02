@@ -84,7 +84,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 VERBS = {"focus-ask-bar", "toggle-control-centre", "toggle-notifications", "volume-up", "volume-down",
-         "mute-toggle", "brightness-up", "brightness-down", "open-terminal"}
+         "mute-toggle", "brightness-up", "brightness-down", "toggle-command-bar", "open-terminal"}
 local = lambda tag: tag.rsplit("}", 1)[-1]
 rc = ET.parse(sys.argv[1]).getroot()
 for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):
@@ -102,9 +102,11 @@ grep -q '<keybind key="Super_L" onRelease="yes"><action name="Execute" command="
 grep -q '<keybind key="W-c"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-control-centre" /></keybind>' "$D/labwc/rc.xml" ||
   rig_assert_eq "missing" "W-c" "Super+C opens the control centre"
 # Super+N opens the notification history; the volume and brightness keys
-# change the level through the shell (which shows the OSD).
+# change the level through the shell (which shows the OSD); Super+Space
+# opens the command bar.
 for b in 'W-n:toggle-notifications' 'XF86AudioRaiseVolume:volume-up' 'XF86AudioLowerVolume:volume-down' \
-  'XF86AudioMute:mute-toggle' 'XF86MonBrightnessUp:brightness-up' 'XF86MonBrightnessDown:brightness-down'; do
+  'XF86AudioMute:mute-toggle' 'XF86MonBrightnessUp:brightness-up' 'XF86MonBrightnessDown:brightness-down' \
+  'W-space:toggle-command-bar'; do
   grep -q "<keybind key=\"${b%%:*}\"><action name=\"Execute\" command=\"/usr/bin/pikko-shellctl ${b#*:}\" /></keybind>" "$D/labwc/rc.xml" ||
     rig_assert_eq "missing" "${b%%:*}" "rc.xml binds ${b#*:}"
 done

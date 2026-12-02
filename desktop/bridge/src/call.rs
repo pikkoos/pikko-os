@@ -179,6 +179,53 @@ pub enum Call {
     },
     /// The history panel's "Clear all".
     NotifyClearAll,
+
+    /// The command bar's search field: what was typed and the mode it is
+    /// in. The host answers with `Event::Results` (also the reply); typed
+    /// text never leaves the shell (only AI chat mode talks to agentd).
+    SearchQuery {
+        text: String,
+        mode: SearchMode,
+    },
+    /// Opens the result `token` names (one from the latest results): an
+    /// app starts, a file opens in its default app, a setting opens the
+    /// control centre, a command runs, an answer is copied.
+    SearchOpen {
+        token: String,
+    },
+    /// One of the Actions menu's entries for the result `token` names.
+    SearchAction {
+        token: String,
+        action: ResultAction,
+    },
+}
+
+/// The command bar's modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum SearchMode {
+    /// Apps, files, settings, commands and the calculator.
+    All,
+    Clipboard,
+    Snippets,
+    Windows,
+    AiChat,
+}
+
+/// What [`Call::SearchAction`] does to a result. `OpenWith` names an app
+/// from the list the host gave with that result, never any other.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum ResultAction {
+    Open,
+    OpenWith {
+        desktop_id: String,
+    },
+    /// The file's path, as text, to the clipboard.
+    CopyPath,
+    PinToDock,
 }
 
 /// What [`Call::WindowsAct`] may do to a window.
@@ -250,6 +297,9 @@ impl Call {
             Call::FocusSet { .. } => Namespace::Focus,
             Call::NotifyDismiss { .. } | Call::NotifyAction { .. } | Call::NotifyClearAll => {
                 Namespace::Notify
+            }
+            Call::SearchQuery { .. } | Call::SearchOpen { .. } | Call::SearchAction { .. } => {
+                Namespace::Search
             }
         }
     }

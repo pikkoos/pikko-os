@@ -1,13 +1,15 @@
-//! Installed apps, and starting them for the dock.
+//! Installed apps, and starting them for the dock and the command bar.
 //!
 //! An app starts only from its `.desktop` entry, by a desktop id GIO lists
 //! and would show ([`launch`] refuses anything else), through GIO's own
 //! launcher (no shell, the entry's `Exec=` as GIO reads it), with the apps'
 //! restricted Wayland socket, and in a systemd transient scope of its own
-//! so it outlives the shell.
+//! so it outlives the shell. A file is opened the same way, by the app GIO
+//! names for its type ([`open_file`]) or one of the apps it lists for it
+//! ([`open_file_with`]); GIO hands the app the file, never a shell.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
@@ -21,6 +23,8 @@ use super::systemd;
 pub enum LaunchError {
     /// Not an installed app GIO would show.
     NotListed,
+    /// No installed app opens this kind of file.
+    NoApp,
     /// The session's app socket isn't known (apps never get the shell's).
     NoAppsDisplay,
     /// GIO couldn't start it.
@@ -32,6 +36,7 @@ impl LaunchError {
     pub fn words(&self) -> &'static str {
         match self {
             LaunchError::NotListed => "That app isn't installed.",
+            LaunchError::NoApp => "No installed app opens that file.",
             LaunchError::NoAppsDisplay => "Apps can't be opened right now. Log out and in again.",
             LaunchError::Failed(_) => "That app didn't open. Try again.",
         }
@@ -83,6 +88,68 @@ pub async fn launch(desktop_id: &str) -> Result<(), LaunchError> {
     let app = shown()
         .find(|a| a.id().is_some_and(|id| id == desktop_id))
         .ok_or(LaunchError::NotListed)?;
+    start(&app, desktop_id, &[]).await
+}
+
+/// The content type GIO gives `path` by its name alone (a folder is
+/// `inode/directory`): the file is never read to guess it.
+fn content_type(path: &Path) -> String {
+    if path.is_dir() {
+        return "inode/directory".to_owned();
+    }
+    gio::content_type_guess(Some(path), None::<&[u8]>)
+        .0
+        .to_string()
+}
+
+/// The apps that open `path`'s type, as `(desktop id, name)`: the default
+/// one first, then the others GIO lists, only ones it would show; at most
+/// `max`.
+pub fn handlers(path: &Path, max: usize) -> Vec<(String, String)> {
+    let ct = content_type(path);
+    let default = gio::AppInfo::default_for_type(&ct, false);
+    let mut out: Vec<(String, String)> = Vec::new();
+    for app in default.into_iter().chain(gio::AppInfo::all_for_type(&ct)) {
+        if out.len() >= max {
+            break;
+        }
+        let Some(id) = app.id().map(|s| s.to_string()) else {
+            continue;
+        };
+        if app.should_show() && !out.iter().any(|(i, _)| *i == id) {
+            out.push((id, app.name().to_string()));
+        }
+    }
+    out
+}
+
+/// Opens `path` in the app GIO names for its type (see the module notes).
+pub async fn open_file(path: &Path) -> Result<(), LaunchError> {
+    let ct = content_type(path);
+    let app = gio::AppInfo::default_for_type(&ct, false).ok_or(LaunchError::NoApp)?;
+    let id = app.id().map(|s| s.to_string()).ok_or(LaunchError::NoApp)?;
+    start(&app, &id, &[gio::File::for_path(path)]).await
+}
+
+/// Opens `path` in the app `desktop_id`, one of [`handlers`]'s for it.
+pub async fn open_file_with(path: &Path, desktop_id: &str) -> Result<(), LaunchError> {
+    let ct = content_type(path);
+    let app = gio::AppInfo::all_for_type(&ct)
+        .into_iter()
+        .chain(gio::AppInfo::default_for_type(&ct, false))
+        .filter(|a| a.should_show())
+        .find(|a| a.id().is_some_and(|id| id == desktop_id))
+        .ok_or(LaunchError::NotListed)?;
+    start(&app, desktop_id, &[gio::File::for_path(path)]).await
+}
+
+/// Starts `app` (desktop id `desktop_id`) with `files`, on the apps'
+/// socket, each process it starts in a scope of its own.
+async fn start(
+    app: &gio::AppInfo,
+    desktop_id: &str,
+    files: &[gio::File],
+) -> Result<(), LaunchError> {
     let display = systemd::apps_wayland_display()
         .await
         .ok_or(LaunchError::NoAppsDisplay)?;
@@ -106,7 +173,7 @@ pub async fn launch(desktop_id: &str) -> Result<(), LaunchError> {
             seen.borrow_mut().push(pid);
         }
     });
-    let launched = app.launch(&[], Some(&ctx));
+    let launched = app.launch(files, Some(&ctx));
     ctx.disconnect(handler);
     launched.map_err(|e| LaunchError::Failed(e.to_string()))?;
     let pids = pids.take();

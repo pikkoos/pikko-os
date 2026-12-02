@@ -1,5 +1,6 @@
 // The dock, on the main screen: the ask bar (with suggestion chips while it
-// is empty), the microphone, pinned apps and running apps, and above it the
+// is empty), the microphone, pinned apps, running apps and All apps (which
+// opens the command bar), and above it the
 // assistant's card: Working, Done (with Undo), Needs your OK (agentd's exact
 // lists, its approve label and Not now), Refused, an error (Try again), or
 // the assistant being off (Start it) or in safe mode (Check my settings).
@@ -448,6 +449,12 @@ function Dock() {
     }, START_MS);
   };
 
+  /** All apps: the command bar opens (and takes the keyboard). */
+  const openCommandBar = () => {
+    release();
+    call({ call: "shell_open", args: { target: "command_bar" } }).catch((e: unknown) => say(message(e)));
+  };
+
   const openApp = (app: DockApp) => {
     // The app gets the keyboard, not the dock.
     release();
@@ -620,6 +627,20 @@ function Dock() {
             );
           })}
         </ul>
+        <span class="sep" aria-hidden="true" />
+        <button type="button" class="app all-apps" aria-label="All apps" title="All apps" onClick={openCommandBar}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="6" cy="6" r="2" />
+            <circle cx="12" cy="6" r="2" />
+            <circle cx="18" cy="6" r="2" />
+            <circle cx="6" cy="12" r="2" />
+            <circle cx="12" cy="12" r="2" />
+            <circle cx="18" cy="12" r="2" />
+            <circle cx="6" cy="18" r="2" />
+            <circle cx="12" cy="18" r="2" />
+            <circle cx="18" cy="18" r="2" />
+          </svg>
+        </button>
       </nav>
     </>
   );

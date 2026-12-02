@@ -8,6 +8,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+chrono = { workspace = true }
+chrono-tz = "0.10"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 pikko-bridge = { path = "../bridge" }
 pikko-ipc = { path = "../../core/pikko-ipc" }

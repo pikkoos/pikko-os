@@ -605,7 +605,8 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "ToggleNotifications",
             "VolumeStep",
             "BrightnessStep",
-            "MuteToggle"
+            "MuteToggle",
+            "ToggleCommandBar"
         ]
     );
     // The two step methods take one i32 each; the rest take nothing.
@@ -640,6 +641,11 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             Verb::BrightnessDown,
             "brightness-down",
             Shell1::BrightnessStep(-5),
+        ),
+        (
+            Verb::ToggleCommandBar,
+            "toggle-command-bar",
+            Shell1::ToggleCommandBar,
         ),
     ];
     assert_eq!(Verb::ALL.len(), table.len());

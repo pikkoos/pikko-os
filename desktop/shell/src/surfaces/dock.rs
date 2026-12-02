@@ -71,6 +71,13 @@ impl DockState {
         });
     }
 
+    /// The pinned apps' desktop ids (the default list until read).
+    pub fn pinned(&self) -> Vec<String> {
+        self.pinned
+            .clone()
+            .unwrap_or_else(|| DEFAULT_PINNED.iter().map(|s| (*s).to_owned()).collect())
+    }
+
     /// Installed apps changed: read them again when next needed.
     pub fn forget_apps(&mut self) {
         self.apps = None;
@@ -97,4 +104,21 @@ impl DockState {
         self.last = Some(ev.clone());
         Some(ev)
     }
+}
+
+/// Why an app couldn't be pinned.
+pub const NOT_PINNED: &str = "Pikko couldn't pin that app. Try again.";
+
+/// Adds `desktop_id` to the end of the pinned apps in `settings` (the
+/// dock follows the setting). Already pinned: nothing changes.
+pub fn pin(settings: Option<&gio::Settings>, desktop_id: &str) -> Result<(), &'static str> {
+    let s = settings.ok_or(NOT_PINNED)?;
+    let mut ids: Vec<String> = s.strv(PINNED_KEY).iter().map(|g| g.to_string()).collect();
+    if ids.iter().any(|i| i == desktop_id) {
+        return Ok(());
+    }
+    ids.push(desktop_id.to_owned());
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    s.set_strv(PINNED_KEY, refs.as_slice())
+        .map_err(|_| NOT_PINNED)
 }

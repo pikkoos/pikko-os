@@ -366,6 +366,53 @@ pub enum OsdKind {
     Brightness,
 }
 
+/// A group of the command bar's results, in the order shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum ResultKind {
+    Apps,
+    Files,
+    /// The control centre's settings (opening one opens the panel).
+    Settings,
+    /// Lock, Sleep (later: Log out, Restart, Shut down, Empty Bin).
+    Commands,
+    /// The calculator's answer (opening it copies it).
+    Calculator,
+}
+
+/// An app a result may be opened with, from the host's own list for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct OpenWithApp {
+    pub desktop_id: String,
+    pub name: String,
+}
+
+/// One result. `token` is the host's name for it, valid for the latest
+/// results only; `title` and `detail` are outside text (app and file
+/// names, folders), made plain and short by the host and shown as text
+/// nodes only. `copyable`: its path may be copied; `pinnable`: it may be
+/// pinned to the dock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct ResultItem {
+    pub token: String,
+    pub title: String,
+    pub detail: String,
+    pub open_with: Vec<OpenWithApp>,
+    pub copyable: bool,
+    pub pinnable: bool,
+}
+
+/// One group of results (at most eight).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct ResultGroup {
+    pub kind: ResultKind,
+    pub items: Vec<ResultItem>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
 #[ts(export, export_to = "../../ui/src/gen/")]
@@ -451,5 +498,13 @@ pub enum Event {
     Osd {
         kind: OsdKind,
         percent: u8,
+    },
+    /// The command bar's results, replacing any shown before (their tokens
+    /// stop working). `query_id` grows with each query; 0 means the bar
+    /// has just been opened: the field starts empty and these are its
+    /// first results.
+    Results {
+        query_id: u32,
+        groups: Vec<ResultGroup>,
     },
 }

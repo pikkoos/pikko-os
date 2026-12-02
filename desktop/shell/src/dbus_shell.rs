@@ -59,6 +59,11 @@ pub fn register(
                     host.mute_toggle();
                     invocation.return_value(None);
                 }
+                // Super+Space: on the screen in use.
+                Some(Shell1::ToggleCommandBar) => {
+                    host.toggle_command_bar();
+                    invocation.return_value(None);
+                }
                 None => invocation.return_dbus_error(
                     "org.freedesktop.DBus.Error.UnknownMethod",
                     &format!("no method {method}"),
