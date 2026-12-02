@@ -53,8 +53,8 @@ impl Refusal {
                 startup) and hasn't shut down fully. In Windows, choose Restart (not Shut down), \
                 or turn off Fast startup. Then try again. Nothing was changed."
                 .into(),
-            Refusal::WindowsMarkedForCheck => "Windows wants to check its drive for problems \
-                first. Start Windows and let it finish, then restart and try again. Nothing was \
+            Refusal::WindowsMarkedForCheck => "Windows wants to check its disk. Start Windows \
+                once, let it finish, shut it down fully (not Sleep), then try again. Nothing was \
                 changed."
                 .into(),
             Refusal::NeedPower { percent } => match percent {
