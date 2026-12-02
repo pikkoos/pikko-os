@@ -33,3 +33,8 @@ required-features = ["fault-injection"]
 name = "install-disk-harness"
 path = "src/bin/install-disk-harness.rs"
 required-features = ["fault-injection"]
+
+[[bin]]
+name = "install-system-harness"
+path = "src/bin/install-system-harness.rs"
+required-features = ["fault-injection"]

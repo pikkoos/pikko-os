@@ -10,6 +10,7 @@ pub mod progress;
 pub mod refusal;
 pub mod secrets;
 pub mod stages;
+pub mod system;
 
 pub use checks::{
     CheckContext, CheckReport, ReadOnly, checks, is_read_only, probe_disk, probe_disks,
@@ -27,3 +28,4 @@ pub use progress::Progress;
 pub use refusal::Refusal;
 pub use secrets::{SecretKind, Secrets};
 pub use stages::{Ctx, Engine, PauseReason, Resume, Stage, StageError, StageId, resume_verdict};
+pub use system::{Configure, CopySystem};

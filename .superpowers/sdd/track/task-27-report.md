@@ -1,0 +1,10 @@
+# Task 27 report: copy and configure stages
+
+Implemented in the first pass (CopySystem, Configure, account, install-system-harness, t_configure.sh). This file did not exist before; it is created in fix round 1.
+
+## Fix round 1
+
+1. Snapper (blocking). `Configure::snapper` no longer runs `snapper create-config /` on the R3 layout, where @snapshots is already mounted at /.snapshots. It now writes the config by hand as the Task 5 spike did: the image's `/usr/share/snapper/config-templates/default` with `SUBVOLUME="/"` into `/etc/snapper/configs/root`, and `SNAPPER_CONFIGS="root"` in `/etc/default/snapper`. `create-config` stays only as the fallback when the image has no template. Rust tests: `snapper_config_is_written_by_hand_when_snapshots_is_mounted` (red first, then green) and `snapper_create_config_is_only_the_fallback_without_a_template`. The privileged script now also checks that no `create-config` appears in the recorded argv and that `/etc/default/snapper` lists root.
+2. Evidence (blocking). `task-27-red.txt` and `task-27-green.txt` now exist, plus `task-27-run1.txt` and `task-27-run2.txt` (the intermediate runs). The first real run of `t_configure.sh` was red with 17 failures, and it exposed two faults in the test script, not in the product code: the chroot spy exec'd `/usr/sbin/chroot`, which does not exist in the rig (now the `chroot` found on PATH), and the test image had no initrd for `update-initramfs -u -k all` to rebuild (the image now carries a placeholder initrd, and the check is `initrd_rebuilt_in_boot`, which fails if the placeholder is still there; the cache file is renamed `filesystem-v2.squashfs` so it is rebuilt).
+   Final run: `OS_RIG_SUFFIX=-sp6 local-slot.sh ... os/docker/os-run.sh --privileged os/docker/install-tests/t_configure.sh` ends `== t_configure: all ok`, exit 0. That covers the resume tree hash, mode 0600, the chpasswd stdin spy (argv, environment, open files; spy_ran confirms it saw the call), snapper, initramfs and mount release.
+3. Native: `cargo test -p pikko-install` all pass, clippy (all targets, fault-injection) and fmt clean.

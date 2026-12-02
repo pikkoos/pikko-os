@@ -1,0 +1,83 @@
+local-slot: running (sp6 task 27: t_configure privileged fix round 1), 19 GB free
+   Compiling pikko-os-core v0.1.0 (/src/os/core)
+   Compiling pikko-install v0.1.0 (/src/os/install)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.24s
+[t_configure] building the test image (cached after the first run)
+[build-iso 21:44:57] tar shim installed (amd64 emulation)
+I: chroot architecture amd64 is equal to the host's architecture
+I: finding correct signed-by value...
+I: automatically chosen format: directory
+I: running apt-get update...
+I: downloading packages with apt...
+I: extracting archives...
+I: installing essential packages...
+I: installing remaining packages inside the chroot...
+I: cleaning package lists and apt cache...
+I: success in 52.7280 seconds
+Unrecognised xattr prefix system.posix_acl_access
+Unrecognised xattr prefix system.posix_acl_default
+image: 97 MB
+copy_runs: ok
+copy_equals_plain_unsquashfs: ok
+stopped_at_half: ok (rc=137, >= 715 of 1430 MB)
+copy_was_partial: ok
+partial_tree_differs: ok
+resume_completes: ok
+copy_interrupted_at_half_then_resume_has_identical_tree: ok
+disk_stages_run: ok
+stopped_inside_configure: ok
+account_not_yet_made: ok
+RUN STOPPED Failed("chroot failed (exit status: 127): /src/os/target/install-tests/cfg/spybin/chroot: line 12: /usr/sbin/chroot: No such file or directory")
+FAIL configure_after_resume_runs: rc=3
+FAIL configure_after_resume_with_new_password_succeeds: the shadow hash does not match the new password
+FAIL old_password_not_set: old password matches
+account_is_created_by_pikko_not_calamares: ok (chroot useradd from pikko-install)
+FAIL home_made: no /home/tester
+password_not_in_argv: ok
+password_not_in_argv_env_or_open_files: ok
+FAIL spy_ran: the spy saw no chpasswd start
+FAIL chpasswd_stdin_is_a_pipe: stdin is not a pipe
+open files of pikko-install besides dev/proc/src/work/tmp: 0
+fstab_has_ten_lines: ok
+fstab_uses_uuids: ok
+fstab_all_lines_by_uuid: ok
+fstab_root_uuid: ok
+fstab_r3_@home: ok
+fstab_r3_@log: ok
+fstab_r3_@flatpak: ok
+fstab_r3_@snapshots: ok
+fstab_r3_@roots: ok
+fstab_r3_@snapd: ok
+fstab_r3_@varsnap: ok
+fstab_boot: ok
+fstab_esp_reused_uuid: ok
+crypttab_absent_when_not_encrypted: ok
+hostname: ok
+locale: ok
+keyboard: ok
+timezone: ok
+localtime_link: ok
+FAIL first_run_marker: no
+FAIL snapup_marker_on_r3_btrfs: no
+stat: cannot statx '/src/os/target/install-tests/cfg/target/etc/NetworkManager/system-connections/Home.nmconnection': No such file or directory
+FAIL network_connection_Home_mode_0600: stat: cannot statx '/src/os/target/install-tests/cfg/target/etc/NetworkManager/system-connections/Home.nmconnection': No such file or directory
+FAIL network_connection_Home_unchanged: differs
+stat: cannot statx '/src/os/target/install-tests/cfg/target/etc/NetworkManager/system-connections/Cafe.nmconnection': No such file or directory
+FAIL network_connection_Cafe_mode_0600: stat: cannot statx '/src/os/target/install-tests/cfg/target/etc/NetworkManager/system-connections/Cafe.nmconnection': No such file or directory
+FAIL network_connection_Cafe_unchanged: differs
+wifi_secret_not_read_by_pikko: ok
+FAIL snapper_root_config_exists_after_configure: no /etc/snapper/configs/root
+grep: /src/os/target/install-tests/cfg/target/etc/snapper/configs/root: No such file or directory
+FAIL snapper_config_is_for_root: no
+snapper_config_not_made_by_create_config: ok
+FAIL snapper_default_lists_root: no
+still_eight_subvolumes: ok
+snapshots_still_mounted: ok
+FAIL update_initramfs_started: no
+FAIL initrd_made_in_boot: no initrd in /boot
+chroot_mounts_released: ok
+live_mounts_intact: ok
+no_password_text_in_target: ok
+no_password_text_in_logs_journal_or_esp: ok
+== t_configure: 17 failed
+exit 1
