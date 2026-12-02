@@ -78,12 +78,18 @@ impl DockState {
             .unwrap_or_else(|| DEFAULT_PINNED.iter().map(|s| (*s).to_owned()).collect())
     }
 
-    /// Every installed app (read when first needed), for naming windows.
-    pub fn installed(&mut self) -> &[AppEntry] {
-        &self
-            .apps
-            .get_or_insert_with(|| (apps::installed(), apps::launchable()))
-            .0
+    /// Every installed app, if already read (never read here), for naming
+    /// windows.
+    pub fn cached_installed(&self) -> Option<&[AppEntry]> {
+        self.apps.as_ref().map(|(all, _)| all.as_slice())
+    }
+
+    /// The installed apps and the launchable ids, read elsewhere (off the
+    /// main loop); kept unless the dock read them first.
+    pub fn prime(&mut self, apps: (Vec<AppEntry>, Vec<String>)) {
+        if self.apps.is_none() {
+            self.apps = Some(apps);
+        }
     }
 
     /// Installed apps changed: read them again when next needed.

@@ -478,6 +478,11 @@ pub enum Event {
     /// control), safe mode, or an agentd too old. The dock queues these, so
     /// they never replace the answer to the user's ask, nor it them.
     AgentCardPushed(AgentCard),
+    /// The answer to an ask from the command bar's AI chat that the dock
+    /// must show: an approval (approvals are answered on the dock only).
+    /// The dock queues it like agentd's own cards, so it never replaces the
+    /// card shown, nor is replaced by a later answer.
+    AgentCardQueued(AgentCard),
     A11y {
         high_contrast: bool,
         reduce_motion: bool,

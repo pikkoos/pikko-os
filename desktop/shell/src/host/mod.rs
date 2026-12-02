@@ -146,6 +146,9 @@ pub struct Host {
     clip_items: RefCell<Option<Vec<clipboard::Item>>>,
     /// The user's snippets, read when first needed.
     snippets: RefCell<Option<snippets::Store>>,
+    /// The installed apps are being read off the main loop (for Windows
+    /// mode's names).
+    apps_loading: Cell<bool>,
 }
 
 /// Key presses that add up while one is being applied.
@@ -231,6 +234,7 @@ impl Host {
             cmdbar_query: RefCell::new((SearchMode::All, String::new())),
             clip_items: RefCell::new(None),
             snippets: RefCell::new(None),
+            apps_loading: Cell::new(false),
         }))
     }
 
@@ -1709,7 +1713,7 @@ impl Host {
 
     /// The command bar shows `mode`: a list in it changed (the clipboard,
     /// the windows), so it is sent again, matching what is typed.
-    fn cmdbar_list_changed(&self, mode: SearchMode) {
+    fn cmdbar_list_changed(self: &Rc<Self>, mode: SearchMode) {
         let visible = self
             .panel_entry(Surface::CommandBar)
             .is_some_and(|(w, _)| w.is_visible());
@@ -1805,17 +1809,36 @@ impl Host {
         Ok(json!(true))
     }
 
-    /// The app windows matching `text`, as Windows mode shows them.
-    fn window_list(&self, text: &str) -> Vec<WindowView> {
+    /// The app windows matching `text`, as Windows mode shows them, named
+    /// after the installed apps the dock already read. Never read here, on
+    /// the main loop: until they are (off the main loop, once), windows go
+    /// by their app ids, and the list is sent again when the names come.
+    fn window_list(self: &Rc<Self>, text: &str) -> Vec<WindowView> {
         let windows = self.windows.borrow();
-        let mut dock = self.dock.borrow_mut();
-        window_views(windows.all(), dock.installed(), text)
+        let dock = self.dock.borrow();
+        if let Some(apps) = dock.cached_installed() {
+            return window_views(windows.all(), apps, text);
+        }
+        drop(dock);
+        if !self.apps_loading.replace(true) {
+            let host = Rc::downgrade(self);
+            glib::MainContext::default().spawn_local(async move {
+                let read = gio::spawn_blocking(|| (apps::installed(), apps::launchable())).await;
+                let Some(host) = host.upgrade() else { return };
+                host.apps_loading.set(false);
+                if let Ok(apps) = read {
+                    host.dock.borrow_mut().prime(apps);
+                    host.cmdbar_list_changed(SearchMode::Windows);
+                }
+            });
+        }
+        window_views(windows.all(), &[], text)
     }
 
     /// The command bar's AI chat: one ask, its answer as the reply (the
     /// page threads them). Where it runs, as agentd names it, goes to the
     /// bar as `agent_card` Working events. Only the text typed in AI chat
-    /// is sent. An answer that asks first goes on the dock too, where
+    /// is sent. An answer that asks first is queued on the dock too, where
     /// approvals are answered.
     async fn cmdbar_ask(self: Rc<Self>, text: String) -> Result<Value, String> {
         let weak = Rc::downgrade(&self);
@@ -1833,11 +1856,14 @@ impl Host {
             Some(job) => job.await,
             None => Err(AgentDown),
         };
-        let card = self.dock_agent.borrow_mut().settle(r);
-        if matches!(card, AgentCard::NeedsApproval { .. }) {
-            self.show_card(card.clone());
+        // An approval goes to the dock's queue: never in front of, nor in
+        // place of, the card the dock shows, and outside its asks' sequence
+        // (no older answer of the dock's can replace it).
+        let answer = self.dock_agent.borrow_mut().chat(r);
+        if let Some(card) = answer.queue {
+            self.emit_to(Surface::Dock, &Event::AgentCardQueued(card));
         }
-        serde_json::to_value(card).map_err(|e| e.to_string())
+        serde_json::to_value(answer.reply).map_err(|e| e.to_string())
     }
 
     /// The web views open now (the test hooks look into them).

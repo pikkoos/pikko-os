@@ -7,8 +7,9 @@
 # - A source offering the password managers' hint (x-kde-passwordManagerHint,
 #   as KeePassXC marks a secret) is never read and never listed; the same
 #   source without the hint is read and listed.
-# - Pinning saves the text to $XDG_DATA_HOME/pikko/clipboard-pins.json, mode
-#   0600 in a folder made 0700; unpinned text is never written. After the
+# - Pinning saves the text to $XDG_DATA_HOME/pikko/clipboard/pins.json, mode
+#   0600 in a folder of its own made 0700 (under a shared pikko/ at 0755, as
+#   agentd makes it); unpinned text is never written. After the
 #   shell restarts, the pinned item is back and the earlier unpinned ones
 #   are gone.
 # - clip_copy puts an item back on the clipboard: wl-paste reads it from the
@@ -36,6 +37,9 @@ shell_build
 rig_up
 export XDG_CONFIG_HOME="$RIG_RUNTIME/config"
 export XDG_DATA_HOME="$RIG_RUNTIME/data"
+# agentd usually makes ~/.local/share/pikko first, shared, at 0755.
+mkdir -p "$XDG_DATA_HOME/pikko"
+chmod 755 "$XDG_DATA_HOME/pikko"
 # Test hooks only: a read of the selection may take 6 s (500 ms otherwise).
 export PIKKO_CLIP_READ_TIMEOUT_MS=6000
 shell_start
@@ -82,10 +86,11 @@ rig_assert_eq "$(cat "$SENDS")" "send text/plain;charset=utf-8" "read once, as t
 # ------------------------------------------------------------------ pins
 hello="$(id_of hello)"
 rig_assert_eq "$(err_of "$(call "{\"call\":\"clip_pin\",\"args\":{\"id\":$hello,\"on\":true}}")")" None "pin hello"
-PINS="$XDG_DATA_HOME/pikko/clipboard-pins.json"
+PINS="$XDG_DATA_HOME/pikko/clipboard/pins.json"
 rig_wait '[ -f "$PINS" ]' 5 || rig_assert_eq "missing" "$PINS" "pinned text is saved"
 rig_assert_eq "$(mode_of "$PINS")" 600 "the pins file is the user's alone"
-rig_assert_eq "$(mode_of "$(dirname "$PINS")")" 700 "its folder, made by the shell, too"
+rig_assert_eq "$(mode_of "$(dirname "$PINS")")" 700 "its own folder, made by the shell, too"
+rig_assert_eq "$(mode_of "$XDG_DATA_HOME/pikko")" 755 "the shared folder is left as it was"
 grep -q hello "$PINS" || rig_assert_eq "$(cat "$PINS")" "hello" "the pinned text is in it"
 if grep -q -e "after the secret" -e "from the source" "$PINS"; then
   rig_assert_eq "$(cat "$PINS")" "hello only" "unpinned text stays in memory"

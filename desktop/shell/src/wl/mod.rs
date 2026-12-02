@@ -311,7 +311,7 @@ fn run(
             state.command(cmd);
         }
         if clip_ready {
-            clip::reads_done(&mut state);
+            clip::reads_done(&mut state, &conn);
         }
     }
 }

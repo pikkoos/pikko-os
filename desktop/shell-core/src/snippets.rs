@@ -185,7 +185,7 @@ impl Store {
                 .collect(),
         };
         let json = serde_json::to_vec_pretty(&file).map_err(|_| SnippetError::NotSaved)?;
-        write_private(&self.path, &json).map_err(|_| SnippetError::NotSaved)
+        write_private(&self.path, &json, false).map_err(|_| SnippetError::NotSaved)
     }
 
     pub fn get(&self, id: u32) -> Option<&Snippet> {

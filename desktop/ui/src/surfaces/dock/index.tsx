@@ -9,8 +9,9 @@
 // page is ready. The answer to the user's ask comes as `agent_card`; the
 // answer to an approve or an undo comes back as that call's reply, in the
 // place of the card clicked; agentd's own cards (pushed approvals, safe
-// mode) come as `agent_card_pushed` and wait in a queue behind the user's
-// answer. No card is ever dropped. Every name, title and word from agentd
+// mode) come as `agent_card_pushed`, and approvals asked for in the command
+// bar's AI chat as `agent_card_queued`; both wait in a queue behind the
+// user's answer. No card is ever dropped or replaced unseen. Every name, title and word from agentd
 // is outside text: text nodes only.
 //
 // Asks-first stays asks-first: one approve per click (a double-click or a
@@ -63,13 +64,17 @@ const ALREADY_UNDONE = "That's already being put back.";
 const NOT_STARTED = "Pikko's assistant didn't start. Try again in a moment.";
 /** What a card agentd raised by itself says, in the shell's own words. */
 const PUSHED_ASKER = "Pikko is asking on its own";
+/** What a card asked for in the command bar's AI chat says. */
+const CHAT_ASKER = "You asked in AI chat";
 
 type Busy = "approve" | "undo" | "start" | null;
 /** Where a card came from: the user's ask, an approve's or undo's answer,
- * or agentd by itself. Only an ask's error offers Try again. */
-type Origin = "ask" | "answer" | "push";
-/** `pushed`: agentd raised it (or it answers one it raised). */
-type Shown = { card: AgentCard; key: number; origin: Origin; pushed: boolean };
+ * agentd by itself, or an ask in AI chat. Only an ask's error offers Try
+ * again. */
+type Origin = "ask" | "answer" | "push" | "chat";
+/** `asker`: the shell's words for who raised it when the user didn't ask
+ * here (kept by the card that answers it). */
+type Shown = { card: AgentCard; key: number; origin: Origin; asker: string | undefined };
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -170,18 +175,20 @@ function Dock() {
     quietFocus.current = false;
   };
 
-  const make = (card: AgentCard, origin: Origin, pushed = origin === "push"): Shown => ({
+  const askerOf = (origin: Origin) =>
+    origin === "push" ? PUSHED_ASKER : origin === "chat" ? CHAT_ASKER : undefined;
+  const make = (card: AgentCard, origin: Origin, asker = askerOf(origin)): Shown => ({
     card,
     key: ++keyRef.current,
     origin,
-    pushed,
+    asker,
   });
 
   /** The card with `key` becomes `card` (an approve's or undo's answer); if
    * that card is gone, the answer still shows (in front, or queued). */
   const replace = (key: number, card: AgentCard) => {
     const was = ownRef.current?.key === key ? ownRef.current : queueRef.current.find((s) => s.key === key);
-    const next = make(card, "answer", was?.pushed ?? false);
+    const next = make(card, "answer", was?.asker);
     if (ownRef.current?.key === key) {
       setOwn(next);
     } else if (queueRef.current.some((s) => s.key === key)) {
@@ -207,6 +214,7 @@ function Dock() {
       }),
       on("agent_card", (c) => setOwn(make(c, "ask"))),
       on("agent_card_pushed", (c) => setQueue((q) => [...q, make(c, "push")])),
+      on("agent_card_queued", (c) => setQueue((q) => [...q, make(c, "chat")])),
       on("indicator", (d) => {
         // agentd is back: the "isn't running" cards go by themselves.
         if (d.state.kind === "off") return;
@@ -538,7 +546,7 @@ function Dock() {
               note={note?.key === shown.key ? note.text : null}
               headingRef={headingRef}
               canRetry={shown.origin === "ask" && lastAsk.current !== null}
-              asker={shown.pushed ? PUSHED_ASKER : undefined}
+              asker={shown.asker}
               onDown={() => {
                 downRef.current = shown.key;
               }}

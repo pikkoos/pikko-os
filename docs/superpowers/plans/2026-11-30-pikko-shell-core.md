@@ -877,7 +877,7 @@ Covers 9.2.8, part 2.
     - `fn offer(&mut self, mimes: &[String], read: impl FnOnce(&str) -> Option<Vec<u8>>) -> bool`. If any mime is `x-kde-passwordManagerHint` it returns `false` before reading.
     - Text up to 64 KB is stored. Images (`image/png`) up to 2 MB are stored as bytes.
     - `const CAP: usize = 50`.
-    - `fn pin(&mut self, id, on)`. Pins are saved to `~/.local/share/pikko/clipboard-pins.json` (text only); everything else stays in memory.
+    - `fn pin(&mut self, id, on)`. Pins are saved to `~/.local/share/pikko/clipboard/pins.json` (text only; the folder its own, 0700, the file 0600; Task 22 review I3); everything else stays in memory.
   - `wl::clip` watches the selection through `ext_data_control_manager_v1`, falling back to `zwlr_data_control_manager_v1`, and sets the selection on `ClipCopy`/`SnippetCopy`.
   - `snippets::Store` is saved to `~/.config/pikko/snippets.json`. **Ruling:** "paste" copies the snippet to the clipboard and says "Copied. Press Ctrl+V to paste." Typing into apps needs the input-method design, which comes later.
   - Windows mode lists toplevels with switch, maximise, minimise and close (`WindowsAct`). Halves, thirds and next-screen wait for sub-project 2.

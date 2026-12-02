@@ -989,6 +989,7 @@ dependencies = [
  "futures-util",
  "pikko-bridge",
  "pikko-ipc",
+ "rustix",
  "serde",
  "serde_json",
  "tokio",

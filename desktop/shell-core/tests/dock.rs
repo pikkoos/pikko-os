@@ -7,8 +7,8 @@ use pikko_ipc::{Response, StatusInfo, Where};
 use pikko_shell_core::agent::{AgentDown, AgentSignal, UNREADABLE_REPLY};
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::dock::{
-    ALREADY_ANSWERED, ALREADY_UNDONE, DEFAULT_PINNED, DOCK_HEIGHT, DockAgent, NOT_OFFERED,
-    app_scope_name, card_for, card_text, dock_apps,
+    ALREADY_ANSWERED, ALREADY_UNDONE, ChatAnswer, DEFAULT_PINNED, DOCK_HEIGHT, DockAgent,
+    NOT_OFFERED, app_scope_name, card_for, card_text, dock_apps,
 };
 use pikko_shell_core::shellctl::{self, Shell1, Verb};
 use pikko_shell_core::toplevel::Toplevel;
@@ -679,4 +679,66 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
     assert_eq!(Shell1::from_call("VolumeStep", None), None);
     assert_eq!(Shell1::from_call("MuteToggle", Some(5)), None);
     assert_eq!(Shell1::from_call("Exec", None), None);
+}
+
+fn needs(n: u128) -> Response {
+    Response::NeedsApproval {
+        id: id(n),
+        summary: format!("approval {n}"),
+        details: vec![],
+        not_run: vec![],
+        approve_label: None,
+        place: Some(Where::Device),
+    }
+}
+
+/// Task 22 review I1: an approval asked for in the command bar's AI chat
+/// goes to the dock's queue (never in front of, nor in place of, the
+/// dock's own card), and never touches the dock's own asks: an ask in
+/// flight on the dock still shows its answer, and an answer older than it
+/// still never does.
+#[test]
+fn a_chat_approval_is_queued_and_never_touches_the_dock_asks() {
+    let mut d = DockAgent::new();
+    // The dock's ask is in flight when the chat's approval comes.
+    let seq = d.begin();
+    let ChatAnswer { reply, queue } = d.chat(Ok(needs(1)));
+    assert!(matches!(reply, AgentCard::NeedsApproval { id: i, .. } if i == id(1)));
+    assert!(
+        matches!(queue, Some(AgentCard::NeedsApproval { id: i, .. }) if i == id(1)),
+        "queued on the dock"
+    );
+    assert!(d.show_working(seq), "the dock's ask is still the newest");
+    // Its answer still shows, in front, and the chat's approval stays
+    // answerable from the dock (it was offered there).
+    assert!(d.finish(seq, done(Some(7))).is_some());
+    assert_eq!(d.approve(id(1)), Ok(()));
+
+    // The other way round: the dock shows its own approval and a change
+    // that can be undone; the chat's answers never replace them.
+    let mut d = DockAgent::new();
+    let seq = d.begin();
+    assert!(d.finish(seq, Ok(needs(2))).is_some());
+    let ChatAnswer { queue, .. } = d.chat(Ok(needs(3)));
+    assert!(queue.is_some(), "queued behind the dock's approval");
+    // A plain answer stays in the chat: nothing goes to the dock.
+    let ChatAnswer { reply, queue } = d.chat(done(Some(8)));
+    assert!(matches!(reply, AgentCard::Done { .. }));
+    assert_eq!(queue, None);
+    // Both approvals answerable, once each.
+    assert_eq!(d.approve(id(2)), Ok(()));
+    assert_eq!(d.approve(id(3)), Ok(()));
+    assert_eq!(d.approve(id(3)), Err(ALREADY_ANSWERED));
+    // The chat's change is the latest one reported (P4 undo).
+    assert_eq!(d.undo(id(8)), Ok(true));
+    // An older dock ask's answer still never shows after a chat answer.
+    let old = d.begin();
+    let newer = d.begin();
+    let _ = d.chat(done(None));
+    assert!(d.finish(old, done(None)).is_none());
+    assert!(d.finish(newer, done(None)).is_some());
+    // agentd down: the chat says so; nothing goes to the dock.
+    let ChatAnswer { reply, queue } = d.chat(Err(AgentDown));
+    assert!(matches!(reply, AgentCard::AssistantOff { .. }));
+    assert_eq!(queue, None);
 }

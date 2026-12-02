@@ -9,17 +9,20 @@
 //! The worker asks for it (`receive`) and a short-lived thread reads the
 //! pipe, at most [`READ_TIMEOUT`] and one byte over the limit, so a slow
 //! or hung app never holds up the worker (windows, outputs, Night light and
-//! every command go on meanwhile). The bytes come back to the worker, which
-//! hands them to [`History::offer`]; an older selection whose read ends
-//! after a newer one's is dropped. The history lives here, on the worker's
+//! every command go on meanwhile). At most two reads run at once; a newer
+//! selection waits in place of the one waiting before. The bytes come back
+//! to the worker, which hands them to [`History::offer`]; a read that ends
+//! after a newer selection's was used, or after an item was copied back
+//! from the command bar, is dropped (`clip::Reads`). The history lives here, on the worker's
 //! thread; the main loop gets a copy of the list (`WlEvent::Clip`, the
 //! contents shared, not copied) after each change and sends back
 //! `ClipPin`, `ClipCopy` and `CopyText`.
 //!
 //! Putting something on the clipboard (`ClipCopy`, `CopyText`) makes the
 //! worker the selection's source: it hands the bytes to whoever pastes, on
-//! a thread of their own, until another selection replaces it. Its own
-//! selection is never read back.
+//! a thread of their own within 2 s, at most four at once
+//! (`clip::Pastes`), until another selection replaces it. Its own selection
+//! is never read back.
 //!
 //! Nothing here logs, sends or stores clipboard contents (pinned text is
 //! saved by the history, to a file only the user can read).
@@ -32,7 +35,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use pikko_shell_core::clip::{self, ClipId, Content, History};
+use pikko_shell_core::clip::{
+    self, ClipId, Content, History, MAX_PASTES, PASTE_DEADLINE, Pastes, Reads, Selection,
+};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::GlobalList;
@@ -182,11 +187,18 @@ pub struct Clipboard {
     own: Option<(ObjectId, Arc<Content>)>,
     /// Reads finish here: their results, and a socket pair whose read end
     /// the worker polls (a byte per result).
-    reads: Option<Reads>,
-    /// The number of the latest selection read started, and of the latest
-    /// one whose result was used.
-    started: u64,
-    used: u64,
+    reads: Option<Finishing>,
+    /// The reads under way (at most two, the newest waiting), newest wins.
+    queue: Reads<Pending>,
+    /// The pastes of the shell's selection being written now.
+    pastes: Pastes,
+}
+
+/// A selection to read: its offer, the types it announced, the one read.
+struct Pending {
+    offer: Offer,
+    mimes: Vec<String>,
+    mime: &'static str,
 }
 
 /// One finished read of selection `seq`.
@@ -197,7 +209,7 @@ struct ReadDone {
     bytes: Option<Vec<u8>>,
 }
 
-struct Reads {
+struct Finishing {
     tx: mpsc::Sender<ReadDone>,
     rx: mpsc::Receiver<ReadDone>,
     wake_rx: UnixStream,
@@ -218,7 +230,7 @@ impl Clipboard {
             .ok()
             .map(|(wake_rx, wake_tx)| {
                 let (tx, rx) = mpsc::channel();
-                Reads {
+                Finishing {
                     tx,
                     rx,
                     wake_rx,
@@ -317,11 +329,17 @@ fn set_selection(state: &mut State, content: Arc<Content>) {
     // The one it replaces (if it was the shell's) is cancelled and
     // destroyed when the compositor says so.
     c.own = Some((source.id(), content));
+    // The newest of all: no read started before it lands above it, and the
+    // selection waiting to be read is not read.
+    if let Some(p) = c.queue.copied() {
+        p.offer.destroy();
+    }
 }
 
 /// A new selection: unless it is the shell's own, or the history wants
 /// nothing of it (a password manager's secret, no type it keeps), its one
-/// type is asked for and read on a thread of its own.
+/// type is asked for and read on a thread of its own: at most two at once,
+/// a newer one waiting (in place of the one waiting before).
 fn selection(state: &mut State, conn: &Connection, offer: Option<Offer>) {
     let Some(offer) = offer else { return };
     let mimes = state.clip.offers.remove(&offer.id()).unwrap_or_default();
@@ -329,51 +347,75 @@ fn selection(state: &mut State, conn: &Connection, offer: Option<Offer>) {
         (Some(history), None) => history.wants(&mimes),
         _ => None,
     };
-    let (Some(mime), Some(reads)) = (mime, &state.clip.reads) else {
+    let (Some(mime), true) = (mime, state.clip.reads.is_some()) else {
         offer.destroy();
         return;
     };
-    let Ok((reader, writer)) = io::pipe() else {
+    match state.clip.queue.selection(Pending { offer, mimes, mime }) {
+        Selection::Start(seq, p) => start_read(state, conn, seq, p),
+        Selection::Wait { dropped } => {
+            if let Some(p) = dropped {
+                p.offer.destroy();
+            }
+        }
+    }
+}
+
+/// Asks for selection `p` and reads it on a thread of its own, as read
+/// number `seq`; its result comes back through `reads_done`.
+fn start_read(state: &mut State, conn: &Connection, seq: u64, p: Pending) {
+    let Pending { offer, mimes, mime } = p;
+    let Some(reads) = &state.clip.reads else {
         offer.destroy();
         return;
     };
-    // The request carries its own copy of the write end (the connection
-    // duplicates it): ours closes now, so the pipe ends when the app's does.
-    offer.receive(mime, writer.as_fd());
-    drop(writer);
+    let tx = reads.tx.clone();
+    let wake = reads.wake_tx.clone();
+    let pipe = io::pipe();
+    if let Ok((_, writer)) = &pipe {
+        // The request carries its own copy of the write end (the
+        // connection duplicates it): ours closes below, so the pipe ends
+        // when the app's does.
+        offer.receive(mime, writer.as_fd());
+    }
     offer.destroy();
     // Sent now rather than at the next turn of the loop (a full socket is
     // flushed by the loop later).
     let _ = conn.flush();
-    state.clip.started += 1;
-    let seq = state.clip.started;
-    let tx = reads.tx.clone();
-    let wake = reads.wake_tx.clone();
+    let reader = pipe.ok().map(|(reader, _writer)| reader);
     let timeout = read_timeout();
+    let finish = move |bytes: Option<Vec<u8>>| {
+        if tx
+            .send(ReadDone {
+                seq,
+                mimes,
+                mime,
+                bytes,
+            })
+            .is_ok()
+        {
+            // Non-blocking: a full buffer already holds a wake-up.
+            let _ = (&*wake).write(&[1]);
+        }
+    };
+    let Some(reader) = reader else {
+        // No pipe: this read ends at once, empty (its slot comes back).
+        finish(None);
+        return;
+    };
+    let finish_here = finish.clone();
     let started = std::thread::Builder::new()
         .name("pikko-clip-read".into())
-        .spawn(move || {
-            let bytes = read_pipe(reader, clip::read_cap(mime), timeout);
-            if tx
-                .send(ReadDone {
-                    seq,
-                    mimes,
-                    mime,
-                    bytes,
-                })
-                .is_ok()
-            {
-                // Non-blocking: a full buffer already holds a wake-up.
-                let _ = (&*wake).write(&[1]);
-            }
-        });
+        .spawn(move || finish(read_pipe(reader, clip::read_cap(mime), timeout)));
     if let Err(e) = started {
         eprintln!("pikko-shell: clipboard not read: {e}");
+        finish_here(None);
     }
 }
 
-/// Reads that finished: each goes to the history, newest selection wins.
-pub fn reads_done(state: &mut State) {
+/// Reads that finished: each goes to the history unless a newer selection's
+/// read (or a copy from the bar) came first; a waiting selection starts.
+pub fn reads_done(state: &mut State, conn: &Connection) {
     let Some(reads) = &mut state.clip.reads else {
         return;
     };
@@ -382,16 +424,16 @@ pub fn reads_done(state: &mut State) {
     let done: Vec<ReadDone> = reads.rx.try_iter().collect();
     let mut changed = false;
     for d in done {
-        // A newer selection's read already ended: this one is older.
-        if d.seq <= state.clip.used {
-            continue;
+        let finished = state.clip.queue.finished(d.seq);
+        if finished.use_it
+            && let (Some(history), Some(bytes)) = (state.clip.history.as_mut(), d.bytes)
+        {
+            let mime = d.mime;
+            changed |= history.offer(&d.mimes, move |m| (m == mime).then_some(bytes));
         }
-        state.clip.used = d.seq;
-        let (Some(history), Some(bytes)) = (state.clip.history.as_mut(), d.bytes) else {
-            continue;
-        };
-        let mime = d.mime;
-        changed |= history.offer(&d.mimes, move |m| (m == mime).then_some(bytes));
+        if let Some((seq, p)) = finished.next {
+            start_read(state, conn, seq, p);
+        }
     }
     if changed && let Some(h) = &state.clip.history {
         let items = h.items().to_vec();
@@ -434,23 +476,20 @@ fn read_pipe(mut reader: PipeReader, cap: usize, timeout: Duration) -> Option<Ve
 }
 
 /// Someone pastes the shell's selection: its bytes go to `fd` on a thread
-/// of their own (a slow reader never holds up the worker).
+/// of their own, within [`PASTE_DEADLINE`] (a reader that doesn't read
+/// gives up the thread then), at most [`MAX_PASTES`] at once (more get
+/// their pipe closed at once: an empty paste).
 fn send(state: &State, source: &ObjectId, mime: &str, fd: OwnedFd) {
     let Some((id, content)) = &state.clip.own else {
         return;
     };
-    if id != source || content.bytes_for(mime).is_none() {
+    if id != source {
         return;
     }
-    let content = content.clone();
-    let mime = mime.to_owned();
-    let _ = std::thread::Builder::new()
-        .name("pikko-paste".into())
-        .spawn(move || {
-            if let Some(bytes) = content.bytes_for(&mime) {
-                let _ = std::fs::File::from(fd).write_all(bytes);
-            }
-        });
+    let _ = state
+        .clip
+        .pastes
+        .start(fd, content.clone(), mime, PASTE_DEADLINE, MAX_PASTES);
 }
 
 /// A source of the shell's was replaced: forgotten.

@@ -2091,3 +2091,21 @@ fn bindings_are_current() {
         );
     }
 }
+
+/// Task 22 review I1: an approval asked for in the command bar's AI chat
+/// reaches the dock as its own event, which the dock queues (never in front
+/// of, nor in place of, the card it shows).
+#[test]
+fn a_queued_chat_card_has_its_own_event() {
+    let card = AgentCard::NeedsApproval {
+        id: Uuid::nil(),
+        summary: "Move 3 files to the Bin".into(),
+        details: vec!["a.txt".into()],
+        not_run: vec![],
+        approve_label: "Move them".into(),
+        place: Some(pikko_ipc::Where::Device),
+    };
+    let v = serde_json::to_value(Event::AgentCardQueued(card.clone())).unwrap();
+    assert_eq!(v["event"], "agent_card_queued");
+    assert_eq!(v["data"], serde_json::to_value(&card).unwrap());
+}

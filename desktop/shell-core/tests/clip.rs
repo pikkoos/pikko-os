@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use pikko_bridge::ClipKind;
 use pikko_shell_core::clip::{
-    CAP, ClipError, Content, History, IMAGE_BUDGET, MAX_IMAGE, MAX_TEXT, PASSWORD_HINT, matching,
-    read_cap, view,
+    CAP, ClipError, Content, History, IMAGE_BUDGET, MAX_IMAGE, MAX_READS, MAX_TEXT, PASSWORD_HINT,
+    PINS_FILE, Pastes, Reads, Selection, matching, read_cap, view, write_within,
 };
 
 fn scratch(name: &str) -> PathBuf {
@@ -199,7 +199,8 @@ fn cap_50_drops_oldest_unpinned() {
 fn pins_survive_reload_unpinned_do_not() {
     let dir = scratch("reload");
     // The folder doesn't exist yet: it is made private (0700).
-    let path = dir.join("share/pikko/clipboard-pins.json");
+    let path = dir.join("share").join(PINS_FILE);
+    assert_eq!(PINS_FILE, "pikko/clipboard/pins.json");
     let mut h = History::load(&path);
     assert!(h.items().is_empty());
     assert!(copy(&mut h, "keep me\nsecond line"));
@@ -340,4 +341,169 @@ fn matching_puts_pins_first_and_views_are_plain() {
     );
     // Images match no text.
     assert!(matching(h.items(), "image").is_empty());
+}
+
+/// Task 22 review I3: agentd usually makes `~/.local/share/pikko` first, at
+/// 0755. The pins live in a folder of their own, `pikko/clipboard/`, made
+/// 0700, and put back to 0700 if it was made wider.
+#[test]
+fn pins_folder_is_private_even_under_a_shared_parent() {
+    let dir = scratch("shared-parent");
+    let share = dir.join("share");
+    let pikko = share.join("pikko");
+    fs::create_dir_all(&pikko).unwrap();
+    fs::set_permissions(&pikko, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = share.join(PINS_FILE);
+    let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let mut h = History::load(&path);
+    copy(&mut h, "keep");
+    let id = h.items()[0].id;
+    h.pin(id, true).unwrap();
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(
+        mode(&pikko.join("clipboard")),
+        0o700,
+        "its own folder, private"
+    );
+    assert_eq!(mode(&pikko), 0o755, "the shared parent is left alone");
+    // Its own folder made wider since: put back.
+    fs::set_permissions(pikko.join("clipboard"), fs::Permissions::from_mode(0o755)).unwrap();
+    h.pin(id, false).unwrap();
+    assert_eq!(mode(&pikko.join("clipboard")), 0o700);
+    assert_eq!(mode(&path), 0o600);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Task 22 review minor: with every item pinned, a new one isn't kept, and
+/// `offer` says so.
+#[test]
+fn with_50_pinned_a_new_item_is_not_kept() {
+    let mut h = History::in_memory();
+    for n in 1..=CAP {
+        assert!(copy(&mut h, &format!("pin {n}")));
+        let id = h.items()[0].id;
+        h.pin(id, true).unwrap();
+    }
+    assert!(!copy(&mut h, "one too many"));
+    assert_eq!(h.items().len(), CAP);
+    assert!(!texts(&h).contains(&"one too many".to_owned()));
+}
+
+/// Task 22 review I2: pasting the shell's selection writes within a
+/// deadline (a reader that never reads gives up its thread and its pipe
+/// then), and only a few writers run at once; more are refused (their pipe
+/// is closed at once: the paste gets nothing).
+#[test]
+fn paste_writers_give_up_at_the_deadline_and_are_capped() {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+    let big = std::sync::Arc::new(Content::Image {
+        png: png(10, 10, MAX_IMAGE),
+        width: 10,
+        height: 10,
+    });
+    // One write, the reader never reading: it ends at the deadline.
+    let (_reader, writer) = std::io::pipe().unwrap();
+    let t0 = Instant::now();
+    let r = write_within(
+        writer.into(),
+        big.bytes_for("image/png").unwrap(),
+        Duration::from_millis(300),
+    );
+    let took = t0.elapsed();
+    assert!(
+        r.is_err(),
+        "a reader that never reads isn't written to in full"
+    );
+    assert!(
+        took >= Duration::from_millis(300) && took < Duration::from_secs(2),
+        "{took:?}"
+    );
+
+    // A reader that reads gets everything.
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let content = big.clone();
+    let w = std::thread::spawn(move || {
+        write_within(
+            writer.into(),
+            content.bytes_for("image/png").unwrap(),
+            Duration::from_secs(5),
+        )
+    });
+    let mut got = Vec::new();
+    reader.read_to_end(&mut got).unwrap();
+    assert!(w.join().unwrap().is_ok());
+    assert_eq!(got.len(), MAX_IMAGE);
+
+    // At most `max` at once; more are refused while they run.
+    let pastes = Pastes::default();
+    let mut readers = Vec::new();
+    let mut started = Vec::new();
+    for _ in 0..3 {
+        let (r, w) = std::io::pipe().unwrap();
+        readers.push(r);
+        started.push(pastes.start(
+            w.into(),
+            big.clone(),
+            "image/png",
+            Duration::from_millis(400),
+            2,
+        ));
+    }
+    assert_eq!(started.iter().filter(|s| s.is_some()).count(), 2);
+    assert!(started[2].is_none(), "the third is refused");
+    assert_eq!(pastes.in_flight(), 2);
+    // The refused one's pipe is closed: its reader sees the end at once.
+    let mut rest = Vec::new();
+    readers[2].read_to_end(&mut rest).unwrap();
+    assert!(rest.is_empty());
+    for h in started.into_iter().flatten() {
+        assert!(h.join().unwrap().is_err(), "nobody read: given up");
+    }
+    assert_eq!(pastes.in_flight(), 0);
+    // A type it isn't offered as: refused.
+    let (_r, w) = std::io::pipe().unwrap();
+    assert!(
+        pastes
+            .start(w.into(), big, "text/plain", Duration::from_millis(100), 2)
+            .is_none()
+    );
+}
+
+/// Task 22 review minors: at most two selections are read at once; a newer
+/// one waits (replacing the one waiting) and starts when a read ends; the
+/// newest selection wins over an older read that ends late, and an item
+/// copied from the bar counts as the newest of all.
+#[test]
+fn two_reads_at_once_newest_wins_and_a_copy_counts_as_newest() {
+    assert_eq!(MAX_READS, 2);
+    let mut r: Reads<&str> = Reads::default();
+    assert_eq!(r.selection("a"), Selection::Start(1, "a"));
+    assert_eq!(r.selection("b"), Selection::Start(2, "b"));
+    assert_eq!(r.selection("c"), Selection::Wait { dropped: None });
+    assert_eq!(r.selection("d"), Selection::Wait { dropped: Some("c") });
+    assert_eq!(r.in_flight(), 2);
+    // b ends first: used, and the newest waiting one starts.
+    let f = r.finished(2);
+    assert!(f.use_it);
+    assert_eq!(f.next, Some((3, "d")));
+    // a ends late: older than b, dropped.
+    let f = r.finished(1);
+    assert!(!f.use_it);
+    assert_eq!(f.next, None);
+    // Copied from the bar meanwhile: d's read, still running, is older.
+    assert_eq!(r.copied(), None);
+    assert!(!r.finished(3).use_it);
+    assert_eq!(r.in_flight(), 0);
+    // After the copy, a new selection is read and used.
+    assert_eq!(r.selection("e"), Selection::Start(4, "e"));
+    assert!(r.finished(4).use_it);
+    // A copy while one waits: the waiting one is dropped (handed back).
+    assert!(matches!(r.selection("f"), Selection::Start(5, "f")));
+    assert!(matches!(r.selection("g"), Selection::Start(6, "g")));
+    assert_eq!(r.selection("h"), Selection::Wait { dropped: None });
+    assert_eq!(r.copied(), Some("h"));
+    let f = r.finished(5);
+    assert!(!f.use_it);
+    assert_eq!(f.next, None);
 }

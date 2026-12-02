@@ -19,9 +19,17 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::io::Errno;
 
 use pikko_bridge::{ClipKind, ClipView};
 use serde::{Deserialize, Serialize};
@@ -53,8 +61,20 @@ pub const TEXT_MIMES: [&str; 5] = [
     "STRING",
     "TEXT",
 ];
-/// The pins file, under `$XDG_DATA_HOME` (`~/.local/share`).
-pub const PINS_FILE: &str = "pikko/clipboard-pins.json";
+/// The pins file, under `$XDG_DATA_HOME` (`~/.local/share`), in a folder
+/// of its own made private (0700): `~/.local/share/pikko` itself is shared
+/// with agentd, which makes it 0755.
+pub const PINS_FILE: &str = "pikko/clipboard/pins.json";
+/// How long writing a paste of the shell's selection may take before it is
+/// given up (its pipe closed). A reading app takes milliseconds for even
+/// [`MAX_IMAGE`] over a local pipe; two seconds covers an app busy for a
+/// moment, and after that a thread (and a reference to up to 2 MB) held
+/// for an app that isn't reading helps nobody.
+pub const PASTE_DEADLINE: Duration = Duration::from_secs(2);
+/// How many pastes may be written at once; more are refused (their pipe
+/// closed at once). A paste is one per app action; four covers several apps
+/// pasting together and bounds the threads a stuck app can hold.
+pub const MAX_PASTES: usize = 4;
 /// How much of an item's text the command bar shows: one line in the list,
 /// the start of the text in the detail pane (graphemes).
 pub const MAX_TITLE: usize = 120;
@@ -260,7 +280,8 @@ impl History {
                 None => break,
             }
         }
-        true
+        // Every other item pinned: the new one was the one to go.
+        self.items.iter().any(|i| i.id == id)
     }
 
     /// Drops the oldest unpinned images until `len` more bytes of image fit
@@ -328,7 +349,7 @@ impl History {
                 .collect(),
         };
         let json = serde_json::to_vec(&pins).map_err(|_| ClipError::NotSaved)?;
-        write_private(path, &json).map_err(|_| ClipError::NotSaved)
+        write_private(path, &json, true).map_err(|_| ClipError::NotSaved)
     }
 
     /// Item `id` was put back on the clipboard: it moves to the top. Its
@@ -431,7 +452,9 @@ pub(crate) fn read_capped(path: &Path, max: usize) -> Option<Vec<u8>> {
 
 /// Writes `bytes` to `path` for the user alone: the file is replaced
 /// atomically and is mode 0600; its folder, when missing, is made 0700.
-pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// `own_dir`: the folder is this file's alone, so it is put back to 0700
+/// if it was made wider.
+pub(crate) fn write_private(path: &Path, bytes: &[u8], own_dir: bool) -> io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     if !dir.exists() {
         fs::DirBuilder::new()
@@ -439,6 +462,8 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
             .mode(0o700)
             .create(dir)?;
         // Whatever the umask: private.
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    } else if own_dir && fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     let name = path
@@ -458,4 +483,183 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         f.sync_all()?;
     }
     fs::rename(&tmp, path)
+}
+
+/// The pastes of the shell's selection being written now.
+#[derive(Debug, Default, Clone)]
+pub struct Pastes {
+    in_flight: Arc<AtomicUsize>,
+}
+
+impl Pastes {
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::SeqCst)
+    }
+
+    /// Writes `content` as `mime` to `fd` on a thread of its own, giving up
+    /// after `deadline`. `None` (and `fd` closed at once: the paste gets
+    /// nothing) when `max` are already being written, when the content
+    /// isn't offered as `mime`, or when no thread starts.
+    pub fn start(
+        &self,
+        fd: OwnedFd,
+        content: Arc<Content>,
+        mime: &str,
+        deadline: Duration,
+        max: usize,
+    ) -> Option<JoinHandle<io::Result<()>>> {
+        content.bytes_for(mime)?;
+        self.in_flight
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < max).then_some(n + 1)
+            })
+            .ok()?;
+        let in_flight = self.in_flight.clone();
+        let done = in_flight.clone();
+        let mime = mime.to_owned();
+        let started = std::thread::Builder::new()
+            .name("pikko-paste".into())
+            .spawn(move || {
+                let r = match content.bytes_for(&mime) {
+                    Some(bytes) => write_within(fd, bytes, deadline),
+                    None => Ok(()),
+                };
+                done.fetch_sub(1, Ordering::SeqCst);
+                r
+            });
+        match started {
+            Ok(h) => Some(h),
+            Err(_) => {
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+                None
+            }
+        }
+    }
+}
+
+/// Writes all of `bytes` to `fd` (made non-blocking) within `deadline`;
+/// `fd` is closed either way. An error when the reader went away or didn't
+/// read it all in time.
+pub fn write_within(fd: OwnedFd, bytes: &[u8], deadline: Duration) -> io::Result<()> {
+    let flags = fcntl_getfl(&fd)?;
+    fcntl_setfl(&fd, flags | OFlags::NONBLOCK)?;
+    let end = Instant::now() + deadline;
+    let mut off = 0;
+    while off < bytes.len() {
+        match rustix::io::write(&fd, &bytes[off..]) {
+            Ok(n) => off += n,
+            Err(Errno::INTR) => {}
+            Err(Errno::AGAIN) => {
+                let left = end.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                let wait = Timespec::try_from(left)
+                    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?;
+                let mut fds = [PollFd::new(&fd, PollFlags::OUT)];
+                match poll(&mut fds, Some(&wait)) {
+                    Ok(_) | Err(Errno::INTR) => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+/// How many selections are read at once (each on a thread of its own, each
+/// up to its timeout). A newer selection waits for a free slot.
+pub const MAX_READS: usize = 2;
+
+/// What happens to a new selection to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selection<T> {
+    /// Read it now, as read number `seq`.
+    Start(u64, T),
+    /// Two reads run: it waits, in place of the one waiting before
+    /// (`dropped`, never read: a newer selection replaced it).
+    Wait { dropped: Option<T> },
+}
+
+/// A read ended: whether its bytes go to the history (no newer selection's
+/// read was used, nor an item copied, since it started) and the waiting
+/// selection to read next, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finished<T> {
+    pub use_it: bool,
+    pub next: Option<(u64, T)>,
+}
+
+/// The selection reads under way: at most [`MAX_READS`] at once, one more
+/// waiting (the newest), and the newest wins: a read that ends after a
+/// newer one's was used, or after an item was copied back from the
+/// command bar, is dropped.
+#[derive(Debug)]
+pub struct Reads<T> {
+    in_flight: usize,
+    waiting: Option<T>,
+    started: u64,
+    used: u64,
+}
+
+impl<T> Default for Reads<T> {
+    fn default() -> Self {
+        Reads {
+            in_flight: 0,
+            waiting: None,
+            started: 0,
+            used: 0,
+        }
+    }
+}
+
+impl<T> Reads<T> {
+    pub fn in_flight(&self) -> usize {
+        self.in_flight
+    }
+
+    /// A new selection to read.
+    pub fn selection(&mut self, item: T) -> Selection<T> {
+        if self.in_flight >= MAX_READS {
+            return Selection::Wait {
+                dropped: self.waiting.replace(item),
+            };
+        }
+        // Read now: anything waiting is older.
+        let _ = self.waiting.take();
+        let seq = self.start();
+        Selection::Start(seq, item)
+    }
+
+    fn start(&mut self) -> u64 {
+        self.in_flight += 1;
+        self.started += 1;
+        self.started
+    }
+
+    /// Read `seq` ended.
+    pub fn finished(&mut self, seq: u64) -> Finished<T> {
+        self.in_flight = self.in_flight.saturating_sub(1);
+        let use_it = seq > self.used;
+        if use_it {
+            self.used = seq;
+        }
+        let next = match self.waiting.take() {
+            Some(item) if self.in_flight < MAX_READS => Some((self.start(), item)),
+            other => {
+                self.waiting = other;
+                None
+            }
+        };
+        Finished { use_it, next }
+    }
+
+    /// An item was put on the clipboard from the bar: it is the newest, so
+    /// every read started before it is dropped when it ends, and the one
+    /// waiting (handed back) is never read.
+    pub fn copied(&mut self) -> Option<T> {
+        self.used = self.started;
+        self.waiting.take()
+    }
 }
