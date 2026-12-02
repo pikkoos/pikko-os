@@ -8,7 +8,8 @@ use std::path::PathBuf;
 
 use pikko_bridge::ClipKind;
 use pikko_shell_core::clip::{
-    CAP, ClipError, Content, History, MAX_IMAGE, MAX_TEXT, PASSWORD_HINT, matching, read_cap, view,
+    CAP, ClipError, Content, History, IMAGE_BUDGET, MAX_IMAGE, MAX_TEXT, PASSWORD_HINT, matching,
+    read_cap, view,
 };
 
 fn scratch(name: &str) -> PathBuf {
@@ -77,6 +78,92 @@ fn password_manager_hint_never_stored() {
     assert_eq!(read.get(), 0, "the secret was read");
     assert!(h.items().is_empty());
     assert_eq!(PASSWORD_HINT, "x-kde-passwordManagerHint");
+    // What the worker asks before it reads anything at all.
+    assert_eq!(h.wants(&mimes(&["text/plain", PASSWORD_HINT])), None);
+    assert_eq!(
+        h.wants(&mimes(&["image/png", "text/plain"])),
+        Some("text/plain")
+    );
+    assert_eq!(h.wants(&mimes(&["image/png"])), Some("image/png"));
+    assert_eq!(h.wants(&mimes(&["text/html"])), None);
+}
+
+/// Ruling P20: images share a 16 MB budget (each still at most 2 MB). A
+/// new image that would go over it drops the oldest unpinned images; if it
+/// still doesn't fit (pinned images fill it), it isn't kept. Text is not
+/// counted. Images are never written to disk.
+#[test]
+fn image_budget_16mb_drops_oldest_unpinned_images() {
+    assert_eq!(IMAGE_BUDGET, 16 * 1024 * 1024);
+    let dir = scratch("budget");
+    let path = dir.join("pins.json");
+    let mut h = History::load(&path);
+    let image_bytes = |h: &History| -> usize {
+        h.items()
+            .iter()
+            .map(|i| match &*i.content {
+                Content::Image { png, .. } => png.len(),
+                Content::Text(_) => 0,
+            })
+            .sum()
+    };
+    let sizes = |h: &History| -> Vec<u32> {
+        h.items()
+            .iter()
+            .filter_map(|i| match &*i.content {
+                Content::Image { width, .. } => Some(*width),
+                Content::Text(_) => None,
+            })
+            .collect()
+    };
+    let image =
+        |h: &mut History, n: u32| h.offer(&mimes(&["image/png"]), |_| Some(png(n, 1, MAX_IMAGE)));
+    assert!(copy(&mut h, "some text"));
+    // Eight 2 MB images fill the budget exactly.
+    for n in 1..=8 {
+        assert!(image(&mut h, n));
+    }
+    assert_eq!(image_bytes(&h), IMAGE_BUDGET);
+    // The oldest image is pinned: the next one drops the oldest unpinned.
+    let oldest = h
+        .items()
+        .iter()
+        .find(|i| matches!(&*i.content, Content::Image { width: 1, .. }))
+        .unwrap()
+        .id;
+    h.pin(oldest, true).unwrap();
+    assert!(image(&mut h, 9));
+    assert_eq!(sizes(&h), [9, 8, 7, 6, 5, 4, 3, 1]);
+    assert!(image_bytes(&h) <= IMAGE_BUDGET);
+    // A smaller image makes room by dropping just enough.
+    assert!(h.offer(&mimes(&["image/png"]), |_| Some(png(10, 1, 1000))));
+    assert_eq!(sizes(&h), [10, 9, 8, 7, 6, 5, 4, 1]);
+    assert!(image_bytes(&h) <= IMAGE_BUDGET);
+    // Text is untouched by all of it.
+    assert!(texts(&h).contains(&"some text".to_owned()));
+    // Every image pinned and the budget full: a new image isn't kept, and
+    // nothing pinned goes; text still is.
+    let ids: Vec<u32> = h
+        .items()
+        .iter()
+        .filter(|i| matches!(&*i.content, Content::Image { .. }))
+        .map(|i| i.id)
+        .collect();
+    for id in ids {
+        h.pin(id, true).unwrap();
+    }
+    // An unpinned image is not dropped for one that can't fit anyway.
+    assert!(h.offer(&mimes(&["image/png"]), |_| Some(png(20, 1, 500))));
+    let before = sizes(&h);
+    assert!(!image(&mut h, 11), "pinned images leave no room");
+    assert_eq!(sizes(&h), before, "nothing goes for it");
+    assert!(copy(&mut h, "text still fits"));
+    assert_eq!(texts(&h)[0], "text still fits");
+    // Images never reach the pins file.
+    let saved = fs::read(&path).unwrap();
+    assert!(!saved.windows(4).any(|w| w == b"IHDR"));
+    assert!(saved.len() < 1024);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

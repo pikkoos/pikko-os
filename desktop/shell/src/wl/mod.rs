@@ -30,7 +30,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
 use pikko_shell_core::clip::{ClipId, Item as ClipItem};
-
 use rustix::event::{PollFd, PollFlags, poll};
 use wayland_client::backend::{ObjectId, WaylandError};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -268,16 +267,20 @@ fn run(
         let Some(guard) = conn.prepare_read() else {
             continue;
         };
-        let (wayland_ready, wake_ready) = {
+        let (wayland_ready, wake_ready, clip_ready) = {
             let wayland_flags = if want_write {
                 PollFlags::IN | PollFlags::OUT
             } else {
                 PollFlags::IN
             };
-            let mut fds = [
+            let mut fds = vec![
                 PollFd::from_borrowed_fd(guard.connection_fd(), wayland_flags),
                 PollFd::new(&wake, PollFlags::IN),
             ];
+            // Clipboard reads that finished on their own threads.
+            if let Some(fd) = state.clip.wake_fd() {
+                fds.push(PollFd::from_borrowed_fd(fd, PollFlags::IN));
+            }
             match poll(&mut fds, None) {
                 Ok(_) => {}
                 Err(rustix::io::Errno::INTR) => continue,
@@ -287,6 +290,7 @@ fn run(
             (
                 wl.intersects(PollFlags::IN | PollFlags::ERR | PollFlags::HUP),
                 !fds[1].revents().is_empty(),
+                fds.get(2).is_some_and(|f| !f.revents().is_empty()),
             )
         };
         // Writable only: drop the guard; the next turn flushes again.
@@ -305,6 +309,9 @@ fn run(
         }
         while let Ok(cmd) = commands.try_recv() {
             state.command(cmd);
+        }
+        if clip_ready {
+            clip::reads_done(&mut state);
         }
     }
 }

@@ -3,13 +3,18 @@
 //! the compositor has only that. Both are privileged: labwc offers them on
 //! its real socket only, never to apps.
 //!
-//! Each new selection goes to [`History::offer`] with the types offered and
-//! a reader. The history reads nothing a password manager marks secret
-//! (`x-kde-passwordManagerHint`) and only the one type it keeps; the reader
-//! waits at most [`READ_TIMEOUT`] and reads at most one byte over the
-//! limit. The history lives here, on the worker's thread; the main loop gets
-//! a copy of the list (`WlEvent::Clip`, the contents shared, not copied)
-//! after each change and sends back `ClipPin`, `ClipCopy` and `CopyText`.
+//! Each new selection is checked with [`History::wants`] before anything is
+//! read: nothing a password manager marks secret
+//! (`x-kde-passwordManagerHint`) and only the one type the history keeps.
+//! The worker asks for it (`receive`) and a short-lived thread reads the
+//! pipe, at most [`READ_TIMEOUT`] and one byte over the limit, so a slow
+//! or hung app never holds up the worker (windows, outputs, Night light and
+//! every command go on meanwhile). The bytes come back to the worker, which
+//! hands them to [`History::offer`]; an older selection whose read ends
+//! after a newer one's is dropped. The history lives here, on the worker's
+//! thread; the main loop gets a copy of the list (`WlEvent::Clip`, the
+//! contents shared, not copied) after each change and sends back
+//! `ClipPin`, `ClipCopy` and `CopyText`.
 //!
 //! Putting something on the clipboard (`ClipCopy`, `CopyText`) makes the
 //! worker the selection's source: it hands the bytes to whoever pastes, on
@@ -20,15 +25,16 @@
 //! saved by the history, to a file only the user can read).
 
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io::{self, PipeReader, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use pikko_shell_core::clip::{self, ClipId, Content, History};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use wayland_client::backend::{ObjectId, WaylandError};
+use wayland_client::backend::ObjectId;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
@@ -49,6 +55,21 @@ use super::{State, WlEvent};
 
 /// How long one selection may take to be read before it is skipped.
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// [`READ_TIMEOUT`]; with test hooks, `PIKKO_CLIP_READ_TIMEOUT_MS` (100 to
+/// 10000) when set, so the rig can hold a read open long enough to see
+/// whether anything else waits for it.
+fn read_timeout() -> Duration {
+    #[cfg(feature = "test-hooks")]
+    if let Some(ms) = std::env::var("PIKKO_CLIP_READ_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|ms| (100..=10_000).contains(ms))
+    {
+        return Duration::from_millis(ms);
+    }
+    READ_TIMEOUT
+}
 /// The most types one offer may list (more are ignored).
 const MAX_MIMES: usize = 64;
 
@@ -159,14 +180,61 @@ pub struct Clipboard {
     /// The types each offer announced so far, by offer.
     offers: HashMap<ObjectId, Vec<String>>,
     own: Option<(ObjectId, Arc<Content>)>,
+    /// Reads finish here: their results, and a socket pair whose read end
+    /// the worker polls (a byte per result).
+    reads: Option<Reads>,
+    /// The number of the latest selection read started, and of the latest
+    /// one whose result was used.
+    started: u64,
+    used: u64,
+}
+
+/// One finished read of selection `seq`.
+struct ReadDone {
+    seq: u64,
+    mimes: Vec<String>,
+    mime: &'static str,
+    bytes: Option<Vec<u8>>,
+}
+
+struct Reads {
+    tx: mpsc::Sender<ReadDone>,
+    rx: mpsc::Receiver<ReadDone>,
+    wake_rx: UnixStream,
+    wake_tx: Arc<UnixStream>,
 }
 
 impl Clipboard {
+    /// The clipboard, saving pins at `pins`. Without a socket pair for the
+    /// reads (logged) there is no history.
     pub fn new(pins: Option<PathBuf>) -> Clipboard {
+        let reads = UnixStream::pair()
+            .and_then(|(a, b)| {
+                a.set_nonblocking(true)?;
+                b.set_nonblocking(true)?;
+                Ok((a, b))
+            })
+            .map_err(|e| eprintln!("pikko-shell: no clipboard history: {e}"))
+            .ok()
+            .map(|(wake_rx, wake_tx)| {
+                let (tx, rx) = mpsc::channel();
+                Reads {
+                    tx,
+                    rx,
+                    wake_rx,
+                    wake_tx: Arc::new(wake_tx),
+                }
+            });
         Clipboard {
             pins,
+            reads,
             ..Clipboard::default()
         }
+    }
+
+    /// What the worker polls for finished reads.
+    pub fn wake_fd(&self) -> Option<BorrowedFd<'_>> {
+        self.reads.as_ref().map(|r| r.wake_rx.as_fd())
     }
 }
 
@@ -190,6 +258,9 @@ pub fn bind(state: &mut State, globals: &GlobalList, qh: &QueueHandle<State>) {
         eprintln!("pikko-shell: no seat; there is no clipboard history");
         return;
     };
+    if state.clip.reads.is_none() {
+        return;
+    }
     let device = manager.device(&seat, qh);
     let history = match &state.clip.pins {
         Some(path) => History::load(path),
@@ -248,45 +319,90 @@ fn set_selection(state: &mut State, content: Arc<Content>) {
     c.own = Some((source.id(), content));
 }
 
-/// A new selection: read (unless it is the shell's own) and offered to the
-/// history.
+/// A new selection: unless it is the shell's own, or the history wants
+/// nothing of it (a password manager's secret, no type it keeps), its one
+/// type is asked for and read on a thread of its own.
 fn selection(state: &mut State, conn: &Connection, offer: Option<Offer>) {
     let Some(offer) = offer else { return };
     let mimes = state.clip.offers.remove(&offer.id()).unwrap_or_default();
-    let ours = state.clip.own.is_some();
-    let changed = match state.clip.history.as_mut() {
-        Some(history) if !ours => history.offer(&mimes, |mime| read_offer(conn, &offer, mime)),
-        _ => false,
+    let mime = match (&state.clip.history, &state.clip.own) {
+        (Some(history), None) => history.wants(&mimes),
+        _ => None,
     };
+    let (Some(mime), Some(reads)) = (mime, &state.clip.reads) else {
+        offer.destroy();
+        return;
+    };
+    let Ok((reader, writer)) = io::pipe() else {
+        offer.destroy();
+        return;
+    };
+    // The request carries its own copy of the write end (the connection
+    // duplicates it): ours closes now, so the pipe ends when the app's does.
+    offer.receive(mime, writer.as_fd());
+    drop(writer);
     offer.destroy();
+    // Sent now rather than at the next turn of the loop (a full socket is
+    // flushed by the loop later).
+    let _ = conn.flush();
+    state.clip.started += 1;
+    let seq = state.clip.started;
+    let tx = reads.tx.clone();
+    let wake = reads.wake_tx.clone();
+    let timeout = read_timeout();
+    let started = std::thread::Builder::new()
+        .name("pikko-clip-read".into())
+        .spawn(move || {
+            let bytes = read_pipe(reader, clip::read_cap(mime), timeout);
+            if tx
+                .send(ReadDone {
+                    seq,
+                    mimes,
+                    mime,
+                    bytes,
+                })
+                .is_ok()
+            {
+                // Non-blocking: a full buffer already holds a wake-up.
+                let _ = (&*wake).write(&[1]);
+            }
+        });
+    if let Err(e) = started {
+        eprintln!("pikko-shell: clipboard not read: {e}");
+    }
+}
+
+/// Reads that finished: each goes to the history, newest selection wins.
+pub fn reads_done(state: &mut State) {
+    let Some(reads) = &mut state.clip.reads else {
+        return;
+    };
+    let mut buf = [0u8; 64];
+    while matches!((&reads.wake_rx).read(&mut buf), Ok(n) if n > 0) {}
+    let done: Vec<ReadDone> = reads.rx.try_iter().collect();
+    let mut changed = false;
+    for d in done {
+        // A newer selection's read already ended: this one is older.
+        if d.seq <= state.clip.used {
+            continue;
+        }
+        state.clip.used = d.seq;
+        let (Some(history), Some(bytes)) = (state.clip.history.as_mut(), d.bytes) else {
+            continue;
+        };
+        let mime = d.mime;
+        changed |= history.offer(&d.mimes, move |m| (m == mime).then_some(bytes));
+    }
     if changed && let Some(h) = &state.clip.history {
         let items = h.items().to_vec();
         state.emit(WlEvent::Clip(items));
     }
 }
 
-/// Reads the selection as `mime`: at most `clip::read_cap(mime)` bytes,
-/// within [`READ_TIMEOUT`]. `None` when it couldn't be read in time.
-fn read_offer(conn: &Connection, offer: &Offer, mime: &str) -> Option<Vec<u8>> {
-    let (mut reader, writer) = io::pipe().ok()?;
-    offer.receive(mime, writer.as_fd());
-    let deadline = Instant::now() + READ_TIMEOUT;
-    // The request (with its copy of the write end) must reach the
-    // compositor before anything can arrive.
-    loop {
-        match conn.flush() {
-            Ok(()) => break,
-            Err(WaylandError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {
-                if Instant::now() >= deadline {
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            Err(_) => return None,
-        }
-    }
-    drop(writer);
-    let cap = clip::read_cap(mime);
+/// Reads a selection's pipe: at most `cap` bytes, within `timeout`. `None`
+/// when it couldn't be read in time (a slow or hung app).
+fn read_pipe(mut reader: PipeReader, cap: usize, timeout: Duration) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + timeout;
     let mut out = Vec::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -294,9 +410,9 @@ fn read_offer(conn: &Connection, offer: &Offer, mime: &str) -> Option<Vec<u8>> {
         if left.is_zero() {
             return None;
         }
-        let timeout = Timespec::try_from(left).ok()?;
+        let wait = Timespec::try_from(left).ok()?;
         let mut fds = [PollFd::new(&reader, PollFlags::IN)];
-        match poll(&mut fds, Some(&timeout)) {
+        match poll(&mut fds, Some(&wait)) {
             Ok(0) => return None,
             Ok(_) => {}
             Err(rustix::io::Errno::INTR) => continue,

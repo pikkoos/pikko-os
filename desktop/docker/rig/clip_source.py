@@ -1,15 +1,16 @@
 #!/usr/bin/python3 -I
 """A clipboard source for the rig, the way a password manager copies.
 
-    clip_source.py TEXT LOG [--hint]
+    clip_source.py TEXT LOG [--hint] [--stall]
 
 Connects to $WAYLAND_DISPLAY (the compositor's real socket), binds data
 control (ext_data_control_manager_v1, else zwlr_data_control_manager_v1)
 and sets the selection to TEXT, offered as text/plain;charset=utf-8 and
 text/plain, plus x-kde-passwordManagerHint with --hint (as KeePassXC marks a
 secret). Each time anyone reads the selection it writes "send MIME" to LOG
-(and the text to them). Prints "ready" once the selection is set; exits 0
-when another selection replaces it.
+(and the text to them; with --stall, nothing: the pipe is held open and
+never written, like a hung app). Prints "ready" once the selection is set;
+exits 0 when another selection replaces it.
 
 The Wayland wire protocol is spoken directly (the rig has no Python
 Wayland bindings): only what this needs.
@@ -76,7 +77,10 @@ class Wayland:
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a != "--hint"]
+    flags = {"--hint", "--stall"}
+    args = [a for a in sys.argv[1:] if a not in flags]
+    stall = "--stall" in sys.argv[1:]
+    held = []
     if len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2
@@ -129,6 +133,9 @@ def main():
                     fd = wl.fds.pop(0)
                     log.write(f"send {mime}\n")
                     log.flush()
+                    if stall:
+                        held.append(fd)
+                        continue
                     try:
                         os.write(fd, text)
                     finally:

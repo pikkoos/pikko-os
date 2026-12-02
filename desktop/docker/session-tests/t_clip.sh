@@ -9,12 +9,16 @@
 #   source without the hint is read and listed.
 # - Pinning saves the text to $XDG_DATA_HOME/pikko/clipboard-pins.json, mode
 #   0600 in a folder made 0700; unpinned text is never written. After the
-#   shell restarts, the pinned item is back and the unpinned ones are gone.
+#   shell restarts, the pinned item is back and the earlier unpinned ones
+#   are gone.
 # - clip_copy puts an item back on the clipboard: wl-paste reads it from the
 #   shell. An id not in the history is refused.
 # - A snippet is saved ($XDG_CONFIG_HOME/pikko/snippets.json, 0600), found
 #   by search and "pasted": wl-paste reads its text.
 # - Windows mode lists an app window by its title; Close closes it.
+# - A selection whose app never answers (a hung app) holds up nothing else:
+#   with the read allowed 6 s (PIKKO_CLIP_READ_TIMEOUT_MS, test hooks only),
+#   closing a window and the next copy still happen at once.
 # - AI chat answers in the bar (here: the assistant isn't running).
 # - Nothing copied reaches the shell's log.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
@@ -32,6 +36,8 @@ shell_build
 rig_up
 export XDG_CONFIG_HOME="$RIG_RUNTIME/config"
 export XDG_DATA_HOME="$RIG_RUNTIME/data"
+# Test hooks only: a read of the selection may take 6 s (500 ms otherwise).
+export PIKKO_CLIP_READ_TIMEOUT_MS=6000
 shell_start
 
 call() { shell_call_as command_bar "{\"id\":1,\"body\":$1}"; }
@@ -113,6 +119,32 @@ win="$(json_get "$(call '{"call":"windows_list"}')" 'j["ok"]["windows"][0]["id"]
 rig_assert_eq "$(err_of "$(call "{\"call\":\"windows_act\",\"args\":{\"id\":$win,\"action\":\"close\"}}")")" None "Close"
 rig_wait '[ "$(win_titles)" = "[]" ]' 10 || rig_assert_eq "$(win_titles)" "[]" "the window closed"
 
+# ------------------------------------------- a hung app holds up nothing
+rig_spawn python3 "$PWD/desktop/docker/rig/testapp.py" "Stall test window" >"$RIG_OUT/testapp-stall.log" 2>&1
+rig_wait '[ "$(win_titles)" = "['"'"'Stall test window'"'"']" ]' 20 ||
+  rig_assert_eq "$(win_titles)" "['Stall test window']" "a window to close"
+win="$(json_get "$(call '{"call":"windows_list"}')" 'j["ok"]["windows"][0]["id"]')"
+STALLS="$RIG_OUT/clip-source-stall.sends"
+: >"$STALLS"
+rig_spawn python3 -I "$PWD/desktop/docker/rig/clip_source.py" "never sent" "$STALLS" --stall \
+  >"$RIG_OUT/clip-source-stall.out" 2>&1
+# The shell is reading it now (and the app will never answer).
+rig_wait '[ -s "$STALLS" ]' 10 || rig_assert_eq "no read" "a read" "the shell reads the hung app's selection"
+rig_assert_eq "$(err_of "$(call "{\"call\":\"windows_act\",\"args\":{\"id\":$win,\"action\":\"close\"}}")")" None \
+  "Close while a read hangs"
+rig_wait '[ "$(win_titles)" = "[]" ]' 2 ||
+  rig_assert_eq "$(win_titles)" "[]" "the window closes at once while the clipboard read hangs"
+wl-copy "after the stall"
+rig_wait 'listed "after the stall"' 3 ||
+  rig_assert_eq "$(titles)" "after the stall" "the next copy is listed at once while the old read hangs"
+# The hung read ends later; the older selection never goes over the newer.
+sleep 1
+rig_assert_eq "$(json_get "$(clips)" '[i["title"] for i in j["ok"]["items"] if not i["pinned"]][0]')" \
+  "after the stall" "still the newest (after the pinned one)"
+if listed "never sent"; then
+  rig_assert_eq "listed" "not listed" "the hung app's selection"
+fi
+
 # ---------------------------------------------------------------- AI chat
 answer="$(call '{"call":"agent_ask","args":{"text":"hello there"}}')"
 rig_assert_eq "$(json_get "$answer" 'j["ok"]["kind"]')" "assistant_off" "AI chat answers in the bar"
@@ -125,8 +157,15 @@ shell_start
 if ! rig_wait '[ "$(err_of "$(clips)")" = None ]' 20; then
   rig_assert_eq "$(err_of "$(clips)")" None "the restarted shell lists the clipboard"
 fi
-rig_assert_eq "$(json_get "$(clips)" '[(i["title"], i["pinned"]) for i in j["ok"]["items"]]')" "[('hello', True)]" \
-  "after a restart: the pinned item only"
+# Pinned: back. Unpinned: gone (the clipboard's current content, still
+# held by wl-copy, is read again as the shell starts).
+rig_assert_eq "$(json_get "$(clips)" '[(i["title"], i["pinned"]) for i in j["ok"]["items"] if i["pinned"]]')" \
+  "[('hello', True)]" "after a restart: the pinned item is back"
+for gone in "after the secret" "from the source"; do
+  if listed "$gone"; then
+    rig_assert_eq "listed" "gone" "after a restart: unpinned '$gone'"
+  fi
+done
 
 # ------------------------------------------------------------ the log
 if grep -q -e hello -e hunter2 -e "after the secret" -e "from the source" -e "12 Main St" \

@@ -35,6 +35,10 @@ pub const CAP: usize = 50;
 pub const MAX_TEXT: usize = 64 * 1024;
 /// The largest image kept, in bytes of PNG.
 pub const MAX_IMAGE: usize = 2 * 1024 * 1024;
+/// All images kept together, in bytes (ruling P20): a new image that would
+/// go over it drops the oldest unpinned images first, and isn't kept if it
+/// still doesn't fit. Text isn't counted. Images are never written to disk.
+pub const IMAGE_BUDGET: usize = 16 * 1024 * 1024;
 /// Offered by password managers (KeePassXC, KDE's, and others) with a
 /// secret: the selection is never read, so the secret is never kept.
 pub const PASSWORD_HINT: &str = "x-kde-passwordManagerHint";
@@ -170,23 +174,28 @@ impl History {
         h
     }
 
+    /// The one type to read from a selection offered as `mimes`, or `None`
+    /// to read nothing: a password manager marked it secret, or it offers
+    /// no type kept here. Text comes first ([`TEXT_MIMES`]), then PNG.
+    pub fn wants(&self, mimes: &[String]) -> Option<&'static str> {
+        if mimes.iter().any(|m| m == PASSWORD_HINT) {
+            return None;
+        }
+        TEXT_MIMES
+            .iter()
+            .find(|t| mimes.iter().any(|m| m == *t))
+            .copied()
+            .or_else(|| mimes.iter().any(|m| m == PNG).then_some(PNG))
+    }
+
     /// A new selection was offered as `mimes`. Returns whether the history
     /// changed. Nothing is read when a password manager marked it secret,
     /// nor when it offers no type kept here; otherwise `read` is called
     /// once, with the best type, and should return at most
     /// [`read_cap`]`(mime)` bytes (`None`: it couldn't be read).
     pub fn offer(&mut self, mimes: &[String], read: impl FnOnce(&str) -> Option<Vec<u8>>) -> bool {
-        if mimes.iter().any(|m| m == PASSWORD_HINT) {
+        let Some(mime) = self.wants(mimes) else {
             return false;
-        }
-        let text = TEXT_MIMES
-            .iter()
-            .find(|t| mimes.iter().any(|m| m == *t))
-            .copied();
-        let mime = match text {
-            Some(t) => t,
-            None if mimes.iter().any(|m| m == PNG) => PNG,
-            None => return false,
         };
         let Some(bytes) = read(mime) else {
             return false;
@@ -215,18 +224,24 @@ impl History {
             }
             Content::Text(text)
         };
-        self.add(content);
-        true
+        self.add(content)
     }
 
     /// `content` goes to the top: the item already holding it moves there
     /// (its id and pin kept), else a new item; then the oldest unpinned
-    /// items go until at most [`CAP`] are left.
-    fn add(&mut self, content: Content) {
+    /// items go until at most [`CAP`] are left. A new image first makes room
+    /// within [`IMAGE_BUDGET`] (false: even with every unpinned image gone
+    /// it wouldn't fit, and nothing changes).
+    fn add(&mut self, content: Content) -> bool {
         if let Some(i) = self.items.iter().position(|i| *i.content == content) {
             let item = self.items.remove(i);
             self.items.insert(0, item);
-            return;
+            return true;
+        }
+        if let Content::Image { png, .. } = &content
+            && !self.room_for_image(png.len())
+        {
+            return false;
         }
         let id = self.next_id();
         self.items.insert(
@@ -245,6 +260,33 @@ impl History {
                 None => break,
             }
         }
+        true
+    }
+
+    /// Drops the oldest unpinned images until `len` more bytes of image fit
+    /// in [`IMAGE_BUDGET`]; false when they can't (pinned images fill it).
+    fn room_for_image(&mut self, len: usize) -> bool {
+        let image_len = |i: &Item| match &*i.content {
+            Content::Image { png, .. } => png.len(),
+            Content::Text(_) => 0,
+        };
+        // Pinned images alone leave no room: nothing is dropped for it.
+        let pinned: usize = self.items.iter().filter(|i| i.pinned).map(image_len).sum();
+        if pinned + len > IMAGE_BUDGET {
+            return false;
+        }
+        let mut used: usize = self.items.iter().map(image_len).sum();
+        while used + len > IMAGE_BUDGET {
+            let oldest = self
+                .items
+                .iter()
+                .rposition(|i| !i.pinned && image_len(i) > 0);
+            match oldest {
+                Some(i) => used -= image_len(&self.items.remove(i)),
+                None => return false,
+            }
+        }
+        true
     }
 
     fn next_id(&mut self) -> ClipId {
