@@ -6,7 +6,9 @@
 #   qemu_serial_wait PATTERN TIMEOUT_S     qemu_serial_send TEXT
 #   qemu_screenshot PNG                    qemu_hard_kill
 #   qemu_usb_remove ID                     qemu_stop
-# TCG always; KVM only if QEMU_ALLOW_KVM=1 and /dev/kvm exists. No display. The
+# TCG always; KVM only if QEMU_ALLOW_KVM=1 and /dev/kvm exists. No display. QEMU_SMP
+# (default 1) sets the CPU count; QEMU_USB_SNAPSHOT=1 keeps --usb-disk files unchanged
+# (writes go to a temporary overlay). The
 # serial console is logged to $QEMU_OUT/serial-<name>.log (and takes input on a socket).
 
 # Real names in the Ubuntu 26.04 ovmf package (checked by selftest.sh).
@@ -66,7 +68,7 @@ qemu_start() {
   local accel=(-accel tcg) machine=q35
   [ "$sb" = 1 ] && machine=q35,smm=on
   if [ "${QEMU_ALLOW_KVM:-0}" = 1 ] && [ -e /dev/kvm ]; then accel=(-accel kvm); fi
-  local args=(-name "$name" -machine "$machine" "${accel[@]}" -cpu max -m "$mem"
+  local args=(-name "$name" -machine "$machine" "${accel[@]}" -cpu max -m "$mem" -smp "${QEMU_SMP:-1}"
     -display none -monitor none -no-reboot
     -qmp "unix:$(_qemu_sock qmp),server=on,wait=off"
     -chardev "socket,id=ser0,path=$(_qemu_sock serial),server=on,wait=off,logfile=$(_qemu_serial_log)"
@@ -96,7 +98,9 @@ qemu_start() {
   n=0
   if [ "${#usbs[@]}" -gt 0 ]; then args+=(-device "qemu-xhci,id=xhci"); fi
   for d in ${usbs[@]+"${usbs[@]}"}; do
-    args+=(-drive "if=none,id=usbd$n,format=raw,file=$d" -device "usb-storage,bus=xhci.0,drive=usbd$n,id=usb$n")
+    local snap=""
+    [ "${QEMU_USB_SNAPSHOT:-0}" = 1 ] && snap=",snapshot=on"
+    args+=(-drive "if=none,id=usbd$n,format=raw,file=$d$snap" -device "usb-storage,bus=xhci.0,drive=usbd$n,id=usb$n")
     n=$((n + 1))
   done
   [ -z "$kernel" ] || args+=(-kernel "$kernel")

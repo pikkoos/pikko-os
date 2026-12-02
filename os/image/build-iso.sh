@@ -19,6 +19,12 @@
 #   --trim-report ROOT                measures each trim step on ROOT, read-only
 # Extra build options: --sp6-debs DIR, --stub-debs DIR (use these instead of building),
 # --keep-rootfs PATH, --keep-squashfs PATH (keep them for the image tests).
+# TEMPORARY, until the sign-in track's greeter (SP3 M2) and Task 19 Part B land:
+#   --preview  (with --local-debs) the live preview from milestone 1's real packages:
+#              preview/preview-extra.list instead of pikko-os, greetd's initial_session
+#              signs the live user into the Pikko session, the computer's own disks are
+#              never mounted or used for swap, and an ISO over the asset limit is a
+#              warning, not a failure (see os/image/preview/README).
 # Image files only; never a real disk.
 set -euo pipefail
 
@@ -192,6 +198,7 @@ SP6_DEBS=""
 STUB_DEBS=""
 KEEP_ROOTFS=""
 KEEP_SQUASHFS=""
+PREVIEW=0 # TEMPORARY (live preview)
 
 usage() {
   echo "usage: build-iso.sh (--stub-pikko | --local-debs DIR) --out DIR --version V [--trim-upto K]" >&2
@@ -405,8 +412,10 @@ main_build() {
       [ -d "$DEBS_DIR" ] && ls "$DEBS_DIR"/*.deb >/dev/null 2>&1 || die "no .deb files in $DEBS_DIR"
       cp "$DEBS_DIR"/*.deb "$debs/"
       names="$(list_names "$HERE/packages.list")"
+      if [ "$PREVIEW" = 1 ]; then preview_select "$debs"; fi
       ;;
   esac
+  [ "$PREVIEW" = 0 ] || [ "$MODE" = local ] || die "--preview needs --local-debs"
   for f in "$debs"/*.deb; do
     case "$(dpkg-deb -f "$f" Architecture)" in amd64 | all) ;; *) die "$(basename "$f") is not amd64 or all" ;; esac
   done
@@ -414,6 +423,7 @@ main_build() {
   # shellcheck disable=SC2086
   stage_packages "$root" "$debs" $names
   stage_image_steps "$root"
+  if [ "$PREVIEW" = 1 ]; then preview_customize "$root"; fi
   for name in $(trim_plan "$TRIM_UPTO"); do
     log "trim step: $name"
     trim_apply_step "$name" "$root"
@@ -441,11 +451,53 @@ main_build() {
   fi
   rm -rf "$debs" "$BUILD/stubs" "$BUILD/sp6-debs"
   log "done: $iso ($sz bytes, trim steps 1..$TRIM_UPTO)"
-  if [ "$sz" -ge "$ASSET_LIMIT" ]; then
+  if [ "$sz" -ge "$ASSET_LIMIT" ] && [ "$PREVIEW" = 1 ]; then
+    log "WARNING: the preview ISO is $sz bytes, over $ASSET_LIMIT (trim steps 1..$TRIM_UPTO); kept, as a preview is not a release asset"
+  elif [ "$sz" -ge "$ASSET_LIMIT" ]; then
     if [ "$TRIM_UPTO" -lt "$(trim_names | wc -l)" ]; then
       die "the ISO is $sz bytes, not under $ASSET_LIMIT: build again with --trim-upto $((TRIM_UPTO + 1))"
     fi
     die "the ISO is $sz bytes, still not under $ASSET_LIMIT after every trim step. How to host it (a split asset or another host) is the founder's choice; stopping here."
+  fi
+}
+
+# ---- live preview (TEMPORARY) -----------------------------------------------------------
+# Until the sign-in track's greeter (SP3 M2) and Task 19 Part B (pikko-live-config.service,
+# greetd-live.toml) land. Task 19 Part A takes over the untouched-disk rules with its test.
+PREVIEW_DIR="$HERE/preview"
+
+# Package names: packages.list without pikko-os (milestone 1's packages carry their own
+# versions, pikko-os wants one for all), plus preview-extra.list. A missing pikko-branding
+# deb is replaced by Task 1's stub so the image steps still find pikko-boot-theme.
+preview_select() { # DEBDIR
+  local debs="$1"
+  if ! ls "$debs"/pikko-branding_*.deb >/dev/null 2>&1; then
+    log "preview: no pikko-branding deb; using Task 1's stub (plain boot look)"
+    STUB_VERSION="0.0.0~stub1" bash "$OS/docker/stubs/build-stubs.sh" "$BUILD/stubs" >&2
+    cp "$BUILD/stubs"/pikko-branding_*.deb "$debs/"
+  fi
+  names="$(list_names "$HERE/packages.list" "$PREVIEW_DIR/preview-extra.list" | grep -vx pikko-os)"
+}
+
+preview_customize() { # ROOT
+  local r="$1" bottom=usr/share/initramfs-tools/scripts/casper-bottom/13swap
+  log "preview: greetd initial_session, no automount and no swap on the computer's disks"
+  install -m 644 "$PREVIEW_DIR/greetd-live-preview.toml" "$r/etc/greetd/config.toml"
+  install -D -m 644 "$PREVIEW_DIR/90-pikko-live-no-automount.rules" "$r/etc/udev/rules.d/90-pikko-live-no-automount.rules"
+  # casper's 13swap runs swapon on every swap partition of /dev/[hsv]d*: never in Pikko's
+  # live session. A local diversion keeps it aside through casper upgrades; the no-op
+  # takes its place in the initramfs made by stage_finish.
+  if [ -e "$r/$bottom" ]; then
+    chroot "$r" dpkg-divert --local --rename --divert "/$bottom.pikko-off" --add "/$bottom" >&2
+    cat >"$r/$bottom" <<'EOF'
+#!/bin/sh
+# Pikko OS live preview: casper's swap step is switched off, so the live session
+# never uses a swap partition on the computer's own disks (zram swap stays on).
+PREREQ=""
+case $1 in prereqs) echo "$PREREQ"; exit 0 ;; esac
+exit 0
+EOF
+    chmod 755 "$r/$bottom"
   fi
 }
 
@@ -468,6 +520,7 @@ main() {
       --stub-debs) [ "$#" -ge 2 ] || usage; STUB_DEBS="$2"; shift 2 ;;
       --keep-rootfs) [ "$#" -ge 2 ] || usage; KEEP_ROOTFS="$2"; shift 2 ;;
       --keep-squashfs) [ "$#" -ge 2 ] || usage; KEEP_SQUASHFS="$2"; shift 2 ;;
+      --preview) PREVIEW=1; shift ;; # TEMPORARY (live preview)
       *) usage ;;
     esac
   done

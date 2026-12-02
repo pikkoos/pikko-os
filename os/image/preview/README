@@ -1,0 +1,21 @@
+Live preview additions (TEMPORARY)
+==================================
+
+build-iso.sh --preview uses these files to make a live preview ISO from the real
+Pikko packages of milestone 1. They go away when the sign-in track's greeter
+(SP3 M2) and Task 19 Part B (live session: pikko-live-config.service,
+greetd-live.toml, the Try-mode note) land; Task 19 Part A takes over the
+untouched-disk rules with its test.
+
+  greetd-live-preview.toml          greetd's initial_session signs the live user
+                                    (pikko, made by casper) straight into the Pikko
+                                    session; after logging out greetd shows a
+                                    plain text login (agreety).
+  90-pikko-live-no-automount.rules  the computer's own disks are never offered for
+                                    mounting and their swap is never used.
+  (casper's 13swap)                 build-iso.sh --preview diverts casper's
+                                    casper-bottom/13swap, which would swapon every
+                                    swap partition on /dev/[hsv]d*, to a no-op
+                                    (zram swap in memory stays on).
+  preview-extra.list                packages the preview adds so the session runs
+                                    (graphics drivers, icons, the session bus).
