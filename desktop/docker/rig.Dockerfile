@@ -68,5 +68,11 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends desktop-file-utils \
  && rm -rf /var/lib/apt/lists/*
 
+# Printers and scanners (sub-project 4 Task 5): CUPS client tools, ipptool and
+# ippfind, and a CUPS daemon whose output the parser fixtures are recorded from.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends cups cups-client cups-ipp-utils \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /src
 CMD ["bash"]

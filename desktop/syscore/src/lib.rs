@@ -8,6 +8,8 @@ pub mod labwc_cfg;
 pub mod locales;
 pub mod lowres;
 pub mod prefs;
+pub mod printers;
+pub mod scanpdf;
 pub mod schedule;
 pub mod shortcuts;
 pub mod sun;
