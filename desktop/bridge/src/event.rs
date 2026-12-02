@@ -500,9 +500,9 @@ pub enum Event {
         percent: u8,
     },
     /// The command bar's results, replacing any shown before (their tokens
-    /// stop working). `query_id` grows with each query; 0 means the bar
-    /// has just been opened: the field starts empty and these are its
-    /// first results.
+    /// stop working). `query_id` grows with each search; 0 means the bar
+    /// was closed: the field empties (and the menu closes) so it opens
+    /// empty, and nothing typed after it opens is ever cleared.
     Results {
         query_id: u32,
         groups: Vec<ResultGroup>,

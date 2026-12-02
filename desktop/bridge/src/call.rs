@@ -66,6 +66,13 @@ pub enum Call {
     /// puts it in the dock's ask bar until Esc or a click elsewhere). A page
     /// can only give the keyboard up, never take it.
     SurfaceReleaseKeyboard,
+    /// The page opened (or closed) a menu of its own, such as the command
+    /// bar's Actions menu. While one is open the host lets Esc reach the
+    /// page to close it; if the page doesn't say it closed soon after, the
+    /// host closes the surface itself (a page can never keep the keyboard).
+    SurfaceMenu {
+        open: bool,
+    },
 
     /// Ask the assistant. agentd decides whether it runs, asks first or refuses.
     AgentAsk {
@@ -273,7 +280,8 @@ impl Call {
             | Call::SurfaceSetInputRects { .. }
             | Call::SurfaceRequestHeight { .. }
             | Call::SurfaceClose
-            | Call::SurfaceReleaseKeyboard => Namespace::Surface,
+            | Call::SurfaceReleaseKeyboard
+            | Call::SurfaceMenu { .. } => Namespace::Surface,
             Call::AgentAsk { .. }
             | Call::AgentApprove { .. }
             | Call::AgentDecline { .. }

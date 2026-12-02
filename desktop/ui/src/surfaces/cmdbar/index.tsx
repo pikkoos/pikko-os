@@ -7,13 +7,16 @@
 // Keys: the field keeps the keyboard. Up and Down move the selection (it
 // wraps), Enter opens the selected result, Ctrl+K opens its Actions menu
 // (arrows, Enter; Esc closes the menu and gives focus back to the field),
-// Esc closes the bar. A click outside the bar closes it too.
+// Esc anywhere else closes the bar. A click outside the bar closes it too.
+// The page tells the host when the menu opens and closes (`surface_menu`):
+// the host closes the bar on Esc itself unless the menu is open, and even
+// then if the page doesn't answer, so a hung page never keeps the keyboard.
 //
 // What is typed goes to the host only (`search_query`), never to the
-// assistant; the host answers with `results`, and query_id 0 means the bar
-// has just been opened: the field starts empty. Results are opened only by
-// the tokens in the latest results. Names, folders and answers are outside
-// text: text nodes only.
+// assistant; the host answers with `results`. query_id 0 comes when the bar
+// closes: the field empties so it opens empty; nothing typed after it opens
+// is cleared. Results are opened only by the tokens in the latest results.
+// Names, folders and answers are outside text: text nodes only.
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
@@ -109,7 +112,7 @@ function CommandBar() {
     const offs = [
       on("results", (d) => {
         if (d.query_id === 0) {
-          // Just opened: start empty.
+          // Closed: start empty next time.
           window.clearTimeout(timer.current);
           setText("");
           setNotice("");
@@ -134,13 +137,25 @@ function CommandBar() {
     return () => offs.forEach((off) => off());
   }, []);
 
-  // Ctrl+K opens (or closes) the selected result's Actions menu, from
-  // anywhere. Listened to once; it reads what is shown now through refs,
-  // so a key pressed right after new results arrive is never lost.
+  // Ctrl+K opens (or closes) the selected result's Actions menu, and Esc
+  // closes the menu if it is open, else the bar, wherever focus is (the
+  // menu's own Esc stops there). Listened to once; it reads what is shown
+  // now through refs, so a key pressed right after new results arrive is
+  // never lost.
   const shownRef = useRef<{ current: Row | undefined; menuOpen: boolean }>({ current: undefined, menuOpen: false });
   shownRef.current = { current, menuOpen };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (shownRef.current.menuOpen) {
+          setMenuOpen(false);
+          focusField();
+        } else {
+          close();
+        }
+        return;
+      }
       if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (shownRef.current.menuOpen) {
@@ -154,6 +169,14 @@ function CommandBar() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+
+  // The host lets Esc through to the page only while the menu is open.
+  const toldMenu = useRef(false);
+  useEffect(() => {
+    if (toldMenu.current === menuOpen) return;
+    toldMenu.current = menuOpen;
+    call({ call: "surface_menu", args: { open: menuOpen } }).catch(() => undefined);
+  }, [menuOpen]);
 
   const query = (value: string) => {
     setText(value);
@@ -192,9 +215,6 @@ function CommandBar() {
         break;
       case "Enter":
         open(current);
-        break;
-      case "Escape":
-        close();
         break;
       default:
         return;

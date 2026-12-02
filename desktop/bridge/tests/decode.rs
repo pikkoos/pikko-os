@@ -878,6 +878,32 @@ fn results_event_has_the_documented_shape() {
     );
 }
 
+/// A page says when it has a menu open (the command bar's Actions menu):
+/// the host then lets Esc reach the page to close the menu, and closes the
+/// surface itself if the page doesn't answer. Every surface may say so.
+#[test]
+fn any_surface_may_say_its_menu_is_open() {
+    for open in [true, false] {
+        let raw = body(serde_json::json!({"call":"surface_menu","args":{"open":open}}));
+        for s in ALL_SURFACES {
+            let env = decode(s, &raw).unwrap_or_else(|e| panic!("{s:?} {raw}: {e:?}"));
+            assert_eq!(env.body, Call::SurfaceMenu { open });
+        }
+    }
+    for bad in [
+        serde_json::json!({"call":"surface_menu"}),
+        serde_json::json!({"call":"surface_menu","args":{}}),
+        serde_json::json!({"call":"surface_menu","args":{"open":1}}),
+        serde_json::json!({"call":"surface_menu","args":{"open":true,"label":"Actions"}}),
+    ] {
+        assert_eq!(
+            decode(Surface::CommandBar, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+}
+
 #[test]
 fn shell_targets_and_power_actions_are_closed_sets() {
     let wire = |ts: String| {
@@ -1008,6 +1034,11 @@ fn every_call_decodes_and_names_its_namespace() {
         (
             serde_json::json!({"call":"surface_release_keyboard"}),
             Call::SurfaceReleaseKeyboard,
+            Namespace::Surface,
+        ),
+        (
+            serde_json::json!({"call":"surface_menu","args":{"open":true}}),
+            Call::SurfaceMenu { open: true },
             Namespace::Surface,
         ),
         (
@@ -1330,7 +1361,7 @@ fn no_call_takes_a_path_or_command() {
     // Each variant is one arm of Call's union.
     let call_inline = &types[0].1;
     let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 33, "{call_inline}");
+    assert_eq!(variants.len(), 34, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {

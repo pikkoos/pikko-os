@@ -19,6 +19,7 @@ use pikko_bridge::{
 };
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
+use pikko_shell_core::cmdbar::{ESC_GRACE, Escape, OneSearch, Turn, on_escape};
 use pikko_shell_core::control::{ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, tier_summary};
 use pikko_shell_core::dock::{DOCK_HEIGHT, DockAgent};
 use pikko_shell_core::launcher::{self, Act, Candidate, Command, ResultTokens, Sources, Target};
@@ -122,6 +123,15 @@ pub struct Host {
     /// its latest search (an older one's results are never shown).
     results: RefCell<ResultTokens>,
     search_gen: Cell<u32>,
+    /// The search reading files now, and those waiting for it (by search
+    /// number), told whether to read (true) or that a newer one replaced
+    /// them (false).
+    file_search: RefCell<OneSearch>,
+    file_turns: RefCell<std::collections::HashMap<u32, async_channel::Sender<bool>>>,
+    /// The command bar's page said its Actions menu is open; the timer that
+    /// closes the bar if the page doesn't close the menu on Esc.
+    cmdbar_menu: Cell<bool>,
+    esc_timer: RefCell<Option<glib::SourceId>>,
 }
 
 /// Key presses that add up while one is being applied.
@@ -199,6 +209,10 @@ impl Host {
             brightness_steps: Steps::default(),
             results: RefCell::new(ResultTokens::default()),
             search_gen: Cell::new(0),
+            file_search: RefCell::new(OneSearch::default()),
+            file_turns: RefCell::new(std::collections::HashMap::new()),
+            cmdbar_menu: Cell::new(false),
+            esc_timer: RefCell::new(None),
         }))
     }
 
@@ -345,24 +359,25 @@ impl Host {
             glib::Propagation::Stop
         });
         // Esc always closes it, even if the page is stuck: seen here first.
-        // (Not the command bar's: Esc there closes its Actions menu first;
-        // Super+Space closes it from here whatever the page does.)
-        if panel::frees_after_close(surface) {
-            let keys = gtk4::EventControllerKey::new();
-            keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-            let host = Rc::downgrade(self);
-            keys.connect_key_pressed(move |c, key, _, _| {
-                if key == gdk::Key::Escape
-                    && let Some(host) = host.upgrade()
-                    && let Some(w) = c.widget().and_downcast::<gtk4::Window>()
-                {
-                    host.hide_panel(&w);
-                    return glib::Propagation::Stop;
+        // The command bar's page gets it only while its Actions menu is
+        // open, and only for a moment (see `cmdbar_escape`).
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let host = Rc::downgrade(self);
+        keys.connect_key_pressed(move |c, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(host) = host.upgrade()
+                && let Some(w) = c.widget().and_downcast::<gtk4::Window>()
+            {
+                if surface == Surface::CommandBar && host.cmdbar_escape(&w) {
+                    return glib::Propagation::Proceed;
                 }
-                glib::Propagation::Proceed
-            });
-            window.add_controller(keys);
-        }
+                host.hide_panel(&w);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
         // Each time it shows, the page has the keyboard (Esc, the arrows).
         window.connect_map(|w| {
             if let Some(child) = w.child() {
@@ -385,7 +400,7 @@ impl Host {
             Surface::CommandBar => {
                 let host = self.clone();
                 glib::MainContext::default().spawn_local(async move {
-                    let _ = host.search(Surface::CommandBar, String::new(), true).await;
+                    let _ = host.search(Surface::CommandBar, String::new()).await;
                 });
             }
             _ => {}
@@ -433,6 +448,9 @@ impl Host {
             return;
         };
         w.set_visible(false);
+        if surface == Surface::CommandBar {
+            self.cmdbar_closed();
+        }
         if !panel::frees_after_close(surface) {
             // Its time ran out while it was open: freed now.
             if self.panel.borrow_mut().take_expired(surface) {
@@ -1415,17 +1433,12 @@ impl Host {
 
     /// The command bar's search: what `text` finds in All mode, with fresh
     /// tokens for `surface` (its earlier ones stop working), sent to it as
-    /// an `Event::Results` and returned as that event's data. `opened`: the
-    /// bar has just opened (query_id 0, the field empty). A search that a
-    /// newer one (or an open) overtook shows nothing. Files are read off
-    /// the main loop, within the name search's budget. Nothing here goes
-    /// to agentd or the network.
-    async fn search(
-        self: &Rc<Self>,
-        surface: Surface,
-        text: String,
-        opened: bool,
-    ) -> Result<Value, String> {
+    /// an `Event::Results` and returned as that event's data. A search
+    /// that a newer one overtook shows nothing. Files are read off the main
+    /// loop, within the name search's budget, one search at a time (one
+    /// waiting at most: the newest). Nothing here goes to agentd or the
+    /// network.
+    async fn search(self: &Rc<Self>, surface: Surface, text: String) -> Result<Value, String> {
         let generation = match self.search_gen.get().wrapping_add(1) {
             0 => 1,
             n => n,
@@ -1434,8 +1447,11 @@ impl Host {
         let query = clip(text.trim(), launcher::MAX_QUERY).to_owned();
         let home = glib::home_dir();
         let xbel = glib::user_data_dir().join("recently-used.xbel");
+        if !self.file_turn(generation).await {
+            return Err(SUPERSEDED.to_owned());
+        }
         let (q, h) = (query.clone(), home.clone());
-        let (recent, found) = gio::spawn_blocking(move || {
+        let read = gio::spawn_blocking(move || {
             let recent = recent::recent_files(&xbel, RECENT_READ);
             let found = if q.chars().count() >= launcher::MIN_NAME_SEARCH {
                 recent::name_search(&h, &q, SearchBudget::DEFAULT)
@@ -1444,8 +1460,9 @@ impl Host {
             };
             (recent, found)
         })
-        .await
-        .unwrap_or_default();
+        .await;
+        self.pass_file_turn();
+        let (recent, found) = read.unwrap_or_default();
         if self.search_gen.get() != generation {
             return Err(SUPERSEDED.to_owned());
         }
@@ -1485,7 +1502,7 @@ impl Host {
         }
         let groups = self.results.borrow_mut().issue(surface, groups);
         let ev = Event::Results {
-            query_id: if opened { 0 } else { generation },
+            query_id: generation,
             groups,
         };
         self.emit_to(surface, &ev);
@@ -1569,6 +1586,95 @@ impl Host {
         if let Some((w, _)) = self.panel_entry(Surface::CommandBar) {
             self.hide_panel(&w);
         }
+    }
+
+    /// Waits until search `generation` may read files: true to read now,
+    /// false when a newer search replaced it (it reads nothing).
+    async fn file_turn(&self, generation: u32) -> bool {
+        let turn = self.file_search.borrow_mut().request(generation);
+        match turn {
+            Turn::Run => true,
+            Turn::Wait { dropped } => {
+                if let Some(old) = dropped
+                    && let Some(tx) = self.file_turns.borrow_mut().remove(&old)
+                {
+                    let _ = tx.try_send(false);
+                }
+                let (tx, rx) = async_channel::bounded(1);
+                self.file_turns.borrow_mut().insert(generation, tx);
+                rx.recv().await.unwrap_or(false)
+            }
+        }
+    }
+
+    /// The search reading files is done: the one waiting reads next.
+    fn pass_file_turn(&self) {
+        loop {
+            let next = self.file_search.borrow_mut().done();
+            let Some(next) = next else { return };
+            let tx = self.file_turns.borrow_mut().remove(&next);
+            match tx {
+                Some(tx) if tx.try_send(true).is_ok() => return,
+                // Its search is gone: the turn goes on (never stuck).
+                _ => continue,
+            }
+        }
+    }
+
+    /// Esc on the command bar (seen by the host first): true to let the
+    /// page have it (its Actions menu is open: it closes the menu), with
+    /// the bar closed anyway [`ESC_GRACE`] later unless the page says the
+    /// menu closed; false to close the bar now.
+    fn cmdbar_escape(self: &Rc<Self>, w: &gtk4::Window) -> bool {
+        match on_escape(self.cmdbar_menu.get()) {
+            Escape::CloseNow => false,
+            Escape::PageFirst => {
+                if let Some(t) = self.esc_timer.take() {
+                    t.remove();
+                }
+                let host = Rc::downgrade(self);
+                let w = w.downgrade();
+                let timer = glib::timeout_add_local_once(ESC_GRACE, move || {
+                    let Some(host) = host.upgrade() else { return };
+                    // This timer is done; forget it rather than remove it.
+                    let _done = host.esc_timer.take();
+                    if host.cmdbar_menu.get()
+                        && let Some(w) = w.upgrade()
+                    {
+                        host.hide_panel(&w);
+                    }
+                });
+                *self.esc_timer.borrow_mut() = Some(timer);
+                true
+            }
+        }
+    }
+
+    /// The command bar's page says its Actions menu opened or closed.
+    fn set_cmdbar_menu(&self, open: bool) {
+        self.cmdbar_menu.set(open);
+        if !open && let Some(t) = self.esc_timer.take() {
+            t.remove();
+        }
+    }
+
+    /// The command bar closed: no menu is open any more, its results stop
+    /// working, and its page empties its field (`Results` with query_id 0)
+    /// so it opens empty next time; nothing typed after it opens again is
+    /// ever cleared.
+    fn cmdbar_closed(&self) {
+        self.set_cmdbar_menu(false);
+        let groups = self
+            .results
+            .borrow_mut()
+            .issue(Surface::CommandBar, Vec::new());
+        self.emit_to(
+            Surface::CommandBar,
+            &Event::Results {
+                query_id: 0,
+                groups,
+            },
+        );
     }
 
     /// The web views open now (the test hooks look into them).
@@ -1833,6 +1939,12 @@ async fn handle(
             w.close();
             Ok(json!(true))
         }
+        Call::SurfaceMenu { open } => {
+            if let (Some(host), Surface::CommandBar) = (&host, surface) {
+                host.set_cmdbar_menu(open);
+            }
+            Ok(json!(true))
+        }
         Call::SurfaceReleaseKeyboard => {
             let w = window.ok_or(NOT_OPEN)?;
             release_keyboard(&w);
@@ -1995,7 +2107,7 @@ async fn handle(
             if mode != SearchMode::All {
                 return Err(NOT_YET.to_owned());
             }
-            host.search(surface, text, false).await
+            host.search(surface, text).await
         }
         Call::SearchOpen { token } => {
             let host = host.ok_or(NOT_OPEN)?;

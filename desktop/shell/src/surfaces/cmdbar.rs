@@ -7,8 +7,11 @@
 //! Unlike the other panels, its view is kept [`KEEP`] after it is first
 //! opened (opened again within that time it comes back at once), then
 //! freed as soon as it is closed; the next open loads the page again.
-//! Esc is the page's (it closes the Actions menu first, then the bar);
-//! Super+Space closes it from the host's side whatever the page does.
+//! Esc closes it from the host's side (seen before the page), unless the
+//! page has said its Actions menu is open: then the page closes the menu,
+//! and the host closes the bar anyway if the page doesn't answer within
+//! `pikko_shell_core::cmdbar::ESC_GRACE` (a hung page never keeps the
+//! keyboard). Super+Space closes it too.
 //!
 //! What is typed and what is found stay in the shell: queries and results
 //! never go to agentd or the network. Results are opened only by the

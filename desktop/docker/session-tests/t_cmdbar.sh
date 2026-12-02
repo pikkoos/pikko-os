@@ -15,6 +15,11 @@
 # - The view is kept a while after the first open, then freed: with
 #   PIKKO_CMDBAR_KEEP_S=10 (test hooks only; 5 min otherwise), 15 s after
 #   it closes has_view=false, and Super+Space loads it again.
+# - Esc always closes it: with focus out of the field (Tab), and with its
+#   web process stopped (SIGSTOP), with or without the Actions menu open (a
+#   hung page never keeps the keyboard). With the page working, Esc with the
+#   Actions menu open closes only the menu. Typed at once after opening, a
+#   search still runs ("lock" lists Lock).
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -177,4 +182,70 @@ expect_bar "[(True, True)]" 20 "Super+Space loads it again"
 rig_key super+space
 expect_bar "[(False, True)]" 5 "closed at once: its view is kept"
 expect_bar "[(False, False)]" 16 "and freed again later"
+kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"
+
+# --------------------------------------------------- Esc always closes it
+visible() { shell_json '[x["visible"] for x in s["surfaces"] if x["kind"] == "command_bar"]'; }
+expect_visible() { # WANT TIMEOUT WHAT
+  if ! rig_wait "[ \"\$(visible)\" = \"$1\" ]" "$2"; then
+    shell_state >&2 || true
+    tail -20 "$RIG_OUT/shell.log" >&2 || true
+    rig_assert_eq "$(visible)" "$1" "$3"
+  fi
+}
+open_with_results() { # WHAT
+  rig_key super+space
+  expect_visible "[True]" 20 "$1: Super+Space opens it"
+  rig_type "Test"
+  expect 'TestApp' 20 "$1: typing Test lists TestApp"
+}
+web_pids() { shell_json '" ".join(str(p) for p in s["web_process_pids"])'; }
+
+open_with_results "Tab"
+rig_key Tab
+rig_key Escape
+expect_visible "[False]" 5 "Tab, then Esc closes the bar"
+
+open_with_results "the Actions menu"
+rig_key ctrl+k
+expect '^menu item:Pin to dock' 10 "Ctrl+K opens the Actions menu"
+rig_key Escape
+sleep 1
+rig_assert_eq "$(visible)" "[True]" "Esc with the Actions menu open closes only the menu"
+rig_key Escape
+expect_visible "[False]" 5 "a second Esc closes the bar"
+
+# Typed at once after it opens: the search for it still runs.
+rig_key super+space
+rig_type "lock"
+expect 'Lock the screen' 20 "typing at once after opening still searches"
+rig_key Escape
+expect_visible "[False]" 5 "Esc closes it"
+
+# The page stops answering: Esc still closes the bar and frees the keyboard.
+open_with_results "a stuck page"
+PIDS="$(web_pids)"
+# shellcheck disable=SC2086 # one or more pids
+kill -STOP $PIDS
+rig_key Escape
+ok=0
+rig_wait '[ "$(visible)" = "[False]" ]' 3 && ok=1
+# shellcheck disable=SC2086
+kill -CONT $PIDS
+[ "$ok" = 1 ] || rig_assert_eq "$(visible)" "[False]" "with the page stuck, Esc closes the bar"
+
+# Stuck with its Actions menu open: the host gives the page a moment to
+# close the menu, then closes the bar itself.
+open_with_results "a stuck page with its menu open"
+rig_key ctrl+k
+expect '^menu item:Pin to dock' 10 "Ctrl+K opens the Actions menu"
+PIDS="$(web_pids)"
+# shellcheck disable=SC2086
+kill -STOP $PIDS
+rig_key Escape
+ok=0
+rig_wait '[ "$(visible)" = "[False]" ]' 3 && ok=1
+# shellcheck disable=SC2086
+kill -CONT $PIDS
+[ "$ok" = 1 ] || rig_assert_eq "$(visible)" "[False]" "with the page stuck and its menu open, Esc still closes the bar"
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"

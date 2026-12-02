@@ -136,6 +136,59 @@ test("Esc closes and focus returns", async ({ page }) => {
   await expect.poll(() => named(page, "surface_close")).toEqual([{ call: "surface_close" }]);
 });
 
+test("Tab then Esc closes the bar", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Tab");
+  await expect(field(page)).not.toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => named(page, "surface_close")).toEqual([{ call: "surface_close" }]);
+});
+
+test("click the detail pane then Esc closes the bar", async ({ page }) => {
+  await open(page);
+  await page.getByRole("complementary", { name: "Details" }).click();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => named(page, "surface_close")).toEqual([{ call: "surface_close" }]);
+});
+
+test("Esc with the Actions menu open closes only the menu", async ({ page }) => {
+  await open(page);
+  await clearCalls(page);
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("menu", { name: "Actions" });
+  await expect(menu).toBeVisible();
+  // The host is told, so it lets this Esc reach the page.
+  await expect.poll(() => named(page, "surface_menu")).toEqual([{ call: "surface_menu", args: { open: true } }]);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => named(page, "surface_menu")).toEqual([
+    { call: "surface_menu", args: { open: true } },
+    { call: "surface_menu", args: { open: false } },
+  ]);
+  expect(await named(page, "surface_close")).toEqual([]);
+  // A click elsewhere leaves the menu open without focus in it: Esc still
+  // closes only the menu.
+  await page.getByRole("button", { name: "Actions" }).click();
+  await expect(menu).toBeVisible();
+  await page.getByRole("complementary", { name: "Details" }).click();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  expect(await named(page, "surface_close")).toEqual([]);
+});
+
+test("the first results after opening don't clear what is typed", async ({ page }) => {
+  await mount(page, "cmdbar", [results([], 0)]);
+  await expect(field(page)).toBeFocused();
+  // Typed before the opening listing arrives (and before its search is sent).
+  await page.keyboard.type("fi");
+  await emit(page, results(GROUPS, 4));
+  await expect(field(page)).toHaveValue("fi");
+  await expect.poll(async () => (await named(page, "search_query")).at(-1)).toEqual({
+    call: "search_query",
+    args: { text: "fi", mode: "all" },
+  });
+});
+
 test("a click outside the bar closes it", async ({ page }) => {
   await open(page);
   await page.mouse.click(20, 880);

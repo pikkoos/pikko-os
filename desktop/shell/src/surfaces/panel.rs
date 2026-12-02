@@ -42,10 +42,8 @@ pub fn is_panel(surface: Surface) -> bool {
     PANELS.contains(&surface)
 }
 
-/// Whether `surface`'s view is freed [`FREE_AFTER`] after it closes (and
-/// the host closes it on Esc itself). The command bar's is freed by the
-/// time from its first open instead, and its page handles Esc (the
-/// Actions menu closes first).
+/// Whether `surface`'s view is freed [`FREE_AFTER`] after it closes. The
+/// command bar's is freed by the time from its first open instead.
 pub fn frees_after_close(surface: Surface) -> bool {
     surface != Surface::CommandBar
 }
