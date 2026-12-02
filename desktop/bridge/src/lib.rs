@@ -17,10 +17,14 @@ mod decode;
 mod event;
 mod surface;
 
-pub use call::{Call, Envelope, NativeSlot, PowerAction, Rect, ShellTarget, WindowAction};
+pub use call::{
+    AccessSetting, Call, Envelope, GreeterPowerAction, NativeSlot, PowerAction, Rect, ShellTarget,
+    WindowAction,
+};
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
 pub use event::{
-    AgentCard, BatteryView, DEFAULT_APPROVE_LABEL, DockApp, Event, IndicatorKind, IndicatorView,
-    LockAuthState, LockCard, NetworkKind, Reply, SleptCardView, SleptKind, TextScale, WhereTs, WifiView,
+    AccessView, AgentCard, BatteryView, DEFAULT_APPROVE_LABEL, DockApp, Event, GreeterAuth,
+    GreeterState, IndicatorKind, IndicatorView, LockAuthState, LockCard, NetworkKind, Reply,
+    SleptCardView, SleptKind, TextScale, UserTile, WhereTs, WifiView,
 };
 pub use surface::{Namespace, Surface, allowed};

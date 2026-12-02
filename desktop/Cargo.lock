@@ -1139,6 +1139,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-greeter"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "futures-util",
+ "gtk4",
+ "gtk4-layer-shell",
+ "pikko-auth",
+ "pikko-bridge",
+ "pikko-login",
+ "pikko-shell-core",
+ "pikko-signin-core",
+ "pikko-web-host",
+ "secrecy",
+ "serde_json",
+ "webkit6",
+ "zbus",
+]
+
+[[package]]
 name = "pikko-ipc"
 version = "0.3.0"
 dependencies = [

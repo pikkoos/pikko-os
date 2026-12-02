@@ -1,0 +1,34 @@
+[package]
+name = "pikko-greeter"
+description = "Pikko's sign-in screen: the greetd flow, the people, power and accessibility switches."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+# Test rig only, never packaged: org.pikkoos.GreeterTest1 and the
+# PIKKO_GREETER_{RUN_DIR,STATE_DIR,ORCA} variables.
+test-hooks = ["pikko-web-host/test-hooks"]
+
+[dependencies]
+pikko-auth = { path = "../auth" }
+pikko-bridge = { path = "../bridge" }
+pikko-login = { path = "../login" }
+pikko-shell-core = { path = "../shell-core" }
+pikko-signin-core = { path = "../signin-core" }
+pikko-web-host = { path = "../web-host" }
+async-channel = "2"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+gtk4.workspace = true
+gtk4-layer-shell.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+webkit6.workspace = true
+zbus.workspace = true
+
+[[bin]]
+name = "pikko-greeter"
+path = "src/main.rs"

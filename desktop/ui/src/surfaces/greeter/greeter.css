@@ -1,0 +1,104 @@
+/* The greeter's plain test page: ink, the people or the password step, and a
+   corner with status, accessibility and power. The designed screen is Task 15. */
+.greeter {
+  position: fixed;
+  inset: 0;
+  background: var(--ink);
+  color: var(--mist);
+  font: 16px/1.4 var(--font-ui);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  user-select: none;
+}
+:root[data-contrast="high"] .greeter {
+  background: #000;
+  color: #fff;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.notice {
+  margin: 8vh 0 0;
+  min-height: 24px;
+  color: var(--peach);
+}
+.people {
+  list-style: none;
+  margin: 6vh 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  justify-content: center;
+}
+.person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+}
+.avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--sky);
+}
+.person img {
+  border-radius: 50%;
+}
+.badge {
+  font: 12px/16px var(--font-mono);
+  color: var(--sky);
+}
+.password {
+  margin-top: 6vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.password h2 {
+  margin: 0 0 16px;
+  font: 400 28px/32px var(--font-heading);
+}
+.pw-slot {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+}
+.say {
+  min-height: 24px;
+  margin: 8px 0;
+  color: var(--peach);
+}
+.row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.forgot {
+  max-width: 480px;
+  margin: 16px 0 0;
+}
+.corner {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  font: 12px/16px var(--font-mono);
+}

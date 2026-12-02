@@ -134,6 +134,53 @@ pub enum Call {
     LockAsk {
         text: String,
     },
+
+    /// The greeter page picks a person's tile. `uid` must be one the host
+    /// listed; anything else is refused. No name or text is sent.
+    GreeterSelect {
+        uid: u32,
+    },
+    /// Back from the password step to the list of people (cancels the
+    /// half-open sign-in).
+    GreeterBack,
+    /// Sleep, restart or shut down from the sign-in screen. logind decides;
+    /// a refusal comes back as a notice in the greeter's state.
+    GreeterPower {
+        action: GreeterPowerAction,
+    },
+    /// One of the greeter's own accessibility switches. Applies to the
+    /// greeter only; the person's own settings apply after sign-in.
+    GreeterAccess {
+        setting: AccessSetting,
+        on: bool,
+    },
+    /// Show or hide the "Forgot password?" steps.
+    GreeterForgot {
+        open: bool,
+    },
+    /// Put the keyboard back in the native password field (after a click on
+    /// the page). Names no field and carries no text.
+    GreeterFocusPassword,
+}
+
+/// What [`Call::GreeterPower`] may ask for: a closed list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum GreeterPowerAction {
+    Sleep,
+    Restart,
+    ShutDown,
+}
+
+/// The greeter's accessibility switches: a closed list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum AccessSetting {
+    ScreenReader,
+    BiggerText,
+    HighContrast,
 }
 
 /// The native fields a page may ask the host to place over it: a closed list.
@@ -205,6 +252,12 @@ impl Call {
             Call::AppsList | Call::AppsLaunch { .. } => Namespace::Apps,
             Call::WindowsAct { .. } => Namespace::Windows,
             Call::LockFocusPassword | Call::LockAsk { .. } => Namespace::Lock,
+            Call::GreeterSelect { .. }
+            | Call::GreeterBack
+            | Call::GreeterPower { .. }
+            | Call::GreeterAccess { .. }
+            | Call::GreeterForgot { .. }
+            | Call::GreeterFocusPassword => Namespace::Greeter,
         }
     }
 }

@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
-    IndicatorKind, IndicatorView, LockAuthState, LockCard, MAX_MESSAGE_BYTES, Namespace, NativeSlot, NetworkKind,
-    PowerAction, Rect, Reply, ShellTarget, SleptCardView, SleptKind, Surface, TextScale, WifiView, WindowAction, allowed,
-    decode,
+    AccessSetting, AccessView, AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL,
+    DockApp, Envelope, Event, GreeterPowerAction, GreeterState, IndicatorKind, IndicatorView,
+    LockAuthState, LockCard, MAX_MESSAGE_BYTES, Namespace, NativeSlot, NetworkKind, PowerAction,
+    Rect, Reply, ShellTarget, SleptCardView, SleptKind, Surface, TextScale, UserTile, WifiView,
+    WindowAction, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -523,6 +524,41 @@ fn every_call_decodes_and_names_its_namespace() {
             Namespace::Lock,
         ),
         (
+            serde_json::json!({"call":"greeter_select","args":{"uid":1001}}),
+            Call::GreeterSelect { uid: 1001 },
+            Namespace::Greeter,
+        ),
+        (
+            serde_json::json!({"call":"greeter_back"}),
+            Call::GreeterBack,
+            Namespace::Greeter,
+        ),
+        (
+            serde_json::json!({"call":"greeter_power","args":{"action":"shut_down"}}),
+            Call::GreeterPower {
+                action: GreeterPowerAction::ShutDown,
+            },
+            Namespace::Greeter,
+        ),
+        (
+            serde_json::json!({"call":"greeter_access","args":{"setting":"screen_reader","on":true}}),
+            Call::GreeterAccess {
+                setting: AccessSetting::ScreenReader,
+                on: true,
+            },
+            Namespace::Greeter,
+        ),
+        (
+            serde_json::json!({"call":"greeter_forgot","args":{"open":true}}),
+            Call::GreeterForgot { open: true },
+            Namespace::Greeter,
+        ),
+        (
+            serde_json::json!({"call":"greeter_focus_password"}),
+            Call::GreeterFocusPassword,
+            Namespace::Greeter,
+        ),
+        (
             serde_json::json!({"call":"agent_ask","args":{"text":"hi"}}),
             Call::AgentAsk { text: "hi".into() },
             Namespace::Agent,
@@ -601,6 +637,8 @@ fn every_call_decodes_and_names_its_namespace() {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
         let from = if ns == Namespace::Lock {
             Surface::Lock
+        } else if ns == Namespace::Greeter {
+            Surface::Greeter
         } else {
             Surface::CommandBar
         };
@@ -743,7 +781,7 @@ fn no_call_takes_a_path_or_command() {
     // Each variant is one arm of Call's union.
     let call_inline = &types[0].1;
     let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 21, "{call_inline}");
+    assert_eq!(variants.len(), 27, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -1249,7 +1287,10 @@ fn native_slots_are_a_closed_list_and_signin_surfaces_are_fenced() {
 fn lock_events_and_call_have_the_documented_shape() {
     for (state, want) in [
         (LockAuthState::Idle, serde_json::json!({"kind":"idle"})),
-        (LockAuthState::Checking, serde_json::json!({"kind":"checking"})),
+        (
+            LockAuthState::Checking,
+            serde_json::json!({"kind":"checking"}),
+        ),
         (
             LockAuthState::Wrong { attempts: 2 },
             serde_json::json!({"kind":"wrong","attempts":2}),
@@ -1277,7 +1318,10 @@ fn lock_events_and_call_have_the_documented_shape() {
         serde_json::json!({"event":"lock_caps","data":{"on":true}})
     );
     let focus = serde_json::json!({"id":1,"body":{"call":"lock_focus_password"}}).to_string();
-    assert_eq!(decode(Surface::Lock, &focus).unwrap().body, Call::LockFocusPassword);
+    assert_eq!(
+        decode(Surface::Lock, &focus).unwrap().body,
+        Call::LockFocusPassword
+    );
     for s in ALL_SURFACES {
         if s != Surface::Lock {
             assert_eq!(
@@ -1288,8 +1332,9 @@ fn lock_events_and_call_have_the_documented_shape() {
         }
     }
     // It takes no arguments.
-    let extra = serde_json::json!({"id":1,"body":{"call":"lock_focus_password","args":{"text":"x"}}})
-        .to_string();
+    let extra =
+        serde_json::json!({"id":1,"body":{"call":"lock_focus_password","args":{"text":"x"}}})
+            .to_string();
     assert_eq!(decode(Surface::Lock, &extra), Err(BridgeError::Malformed));
 }
 
@@ -1317,11 +1362,15 @@ fn lock_view_reply_and_ask_have_the_documented_shape() {
     for (card, want) in [
         (LockCard::Working, serde_json::json!({"kind":"working"})),
         (
-            LockCard::Done { message: "Playing.".into() },
+            LockCard::Done {
+                message: "Playing.".into(),
+            },
             serde_json::json!({"kind":"done","message":"Playing."}),
         ),
         (
-            LockCard::Refused { message: "No.".into() },
+            LockCard::Refused {
+                message: "No.".into(),
+            },
             serde_json::json!({"kind":"refused","message":"No."}),
         ),
     ] {
@@ -1330,16 +1379,96 @@ fn lock_view_reply_and_ask_have_the_documented_shape() {
             serde_json::json!({"event":"lock_reply","data":want})
         );
     }
-    let ask = serde_json::json!({"id":1,"body":{"call":"lock_ask","args":{"text":"pause the music"}}})
-        .to_string();
+    let ask =
+        serde_json::json!({"id":1,"body":{"call":"lock_ask","args":{"text":"pause the music"}}})
+            .to_string();
     assert_eq!(
         decode(Surface::Lock, &ask).unwrap().body,
-        Call::LockAsk { text: "pause the music".into() }
+        Call::LockAsk {
+            text: "pause the music".into()
+        }
     );
-    assert_eq!(Call::LockAsk { text: String::new() }.namespace(), Namespace::Lock);
+    assert_eq!(
+        Call::LockAsk {
+            text: String::new()
+        }
+        .namespace(),
+        Namespace::Lock
+    );
     for s in ALL_SURFACES {
         if s != Surface::Lock {
-            assert_eq!(decode(s, &ask), Err(BridgeError::NotAllowed(Namespace::Lock)), "{s:?}");
+            assert_eq!(
+                decode(s, &ask),
+                Err(BridgeError::NotAllowed(Namespace::Lock)),
+                "{s:?}"
+            );
         }
     }
+}
+
+/// The greeter's calls and event (SP3 Task 14): closed lists, no text, no
+/// secret; only the greeter page may make them; the state carries no password.
+#[test]
+fn greeter_calls_and_state_have_the_documented_shape() {
+    let body = |b: serde_json::Value| serde_json::json!({"id":1,"body":b}).to_string();
+    // Only the greeter reaches the greeter namespace.
+    for s in ALL_SURFACES {
+        let r = decode(s, &body(serde_json::json!({"call":"greeter_back"})));
+        if s == Surface::Greeter {
+            assert_eq!(r.unwrap().body, Call::GreeterBack);
+        } else {
+            assert_eq!(r, Err(BridgeError::NotAllowed(Namespace::Greeter)), "{s:?}");
+        }
+    }
+    // Bad shapes are refused: an unknown action or setting, a missing field,
+    // an extra field (a page cannot smuggle a name or text in).
+    for bad in [
+        serde_json::json!({"call":"greeter_power","args":{"action":"log_out"}}),
+        serde_json::json!({"call":"greeter_access","args":{"setting":"cmd","on":true}}),
+        serde_json::json!({"call":"greeter_access","args":{"setting":"bigger_text"}}),
+        serde_json::json!({"call":"greeter_select","args":{"uid":-1}}),
+        serde_json::json!({"call":"greeter_select","args":{"uid":1000,"name":"x"}}),
+        serde_json::json!({"call":"greeter_focus_password","args":{"text":"x"}}),
+        serde_json::json!({"call":"greeter_forgot"}),
+    ] {
+        assert_eq!(
+            decode(Surface::Greeter, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+    let state = GreeterState {
+        users: vec![UserTile {
+            uid: 1000,
+            display: "Asha".into(),
+            avatar: None,
+            signed_in: true,
+        }],
+        selected: Some(1000),
+        auth: LockAuthState::Wrong { attempts: 1 },
+        notice: None,
+        wifi: None,
+        battery: Some(BatteryView {
+            percent: 80,
+            charging: false,
+        }),
+        access: AccessView {
+            screen_reader: false,
+            bigger_text: true,
+            high_contrast: false,
+        },
+        forgot_steps: None,
+        layout: Some("us".into()),
+    };
+    assert_eq!(
+        serde_json::to_value(Event::Greeter(state)).unwrap(),
+        serde_json::json!({"event":"greeter","data":{
+            "users":[{"uid":1000,"display":"Asha","avatar":null,"signed_in":true}],
+            "selected":1000,
+            "auth":{"kind":"wrong","attempts":1},
+            "notice":null,"wifi":null,
+            "battery":{"percent":80,"charging":false},
+            "access":{"screen_reader":false,"bigger_text":true,"high_contrast":false},
+            "forgot_steps":null,"layout":"us"}})
+    );
 }

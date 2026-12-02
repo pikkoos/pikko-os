@@ -6,14 +6,16 @@
 //! SIGTERM, SIGHUP and SIGINT to it, and exits with labwc's status (128 +
 //! signal when labwc was killed). After labwc ends it also stops
 //! `pikko-session.target`, unsets the session environment and removes
-//! trusted.env, in case pikko-session-start could not.
+//! trusted.env, in case pikko-session-start could not. It also keeps
+//! `/run/pikko-greeter/started-<uid>` while the session runs and removes it
+//! when labwc exits with status 0 (the greeter's crash notice).
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use pikko_session::env::{
-    IMPORTED_NAMES, LABWC_CONFIG_DIR, SESSION_START, SESSION_TARGET, ensure_private_dir,
+    GREETER_RUN_DIR, IMPORTED_NAMES, LABWC_CONFIG_DIR, greeter_marker, SESSION_START, SESSION_TARGET, ensure_private_dir,
     gnome_xkb_layout, session_env, trusted_env_path, wl_dir,
 };
 use pikko_session::systemd::{AutostartDirs, session_manager};
@@ -54,6 +56,30 @@ fn launch_paths() -> (PathBuf, PathBuf, PathBuf) {
     paths
 }
 
+/// The folder of the greeter's crash markers. Test builds may name another.
+fn marker_dir() -> PathBuf {
+    #[cfg(feature = "test-hooks")]
+    if let Some(d) = std::env::var_os("PIKKO_GREETER_RUN_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(d);
+    }
+    PathBuf::from(GREETER_RUN_DIR)
+}
+
+/// Writes `started-<uid>` when the session starts. The folder must already
+/// exist (the greeter package makes it); without it, or when someone else
+/// holds the name, there is simply no marker. A leftover from a crash is
+/// replaced, and a link planted in its place is never followed.
+fn write_marker(path: &Path) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path);
+}
+
 /// After labwc: what pikko-session-start does on a clean stop, done again
 /// in case it was killed. Each step is harmless when already done.
 fn backstop(runtime: &Path) {
@@ -90,6 +116,10 @@ fn main() {
     // Registered before labwc starts, so no signal is lost in between.
     let mut signals = Signals::new([SIGTERM, SIGHUP, SIGINT])
         .unwrap_or_else(|e| fail(&format!("can't watch signals: {e}")));
+
+    // SAFETY: getuid has no preconditions.
+    let marker = greeter_marker(&marker_dir(), unsafe { libc::getuid() });
+    write_marker(&marker);
 
     let (labwc, config, start) = launch_paths();
     // SAFETY: getpid has no preconditions.
@@ -143,6 +173,10 @@ fn main() {
         .wait()
         .unwrap_or_else(|e| fail(&format!("lost labwc: {e}")));
     labwc_done.store(true, std::sync::atomic::Ordering::SeqCst);
+    // A clean end removes the marker; a crash leaves it for the greeter.
+    if status.success() {
+        let _ = std::fs::remove_file(&marker);
+    }
     backstop(&runtime);
     let code = match status.code() {
         Some(c) => c,

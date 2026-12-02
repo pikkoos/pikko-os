@@ -343,6 +343,54 @@ pub enum Event {
     },
     /// The answer to an ask made on the lock page.
     LockReply(LockCard),
+    /// Everything the greeter page shows: the people, who is picked, what
+    /// the password check is doing, notices, the menu-bar-style status, the
+    /// greeter's own accessibility switches and the "Forgot password?" steps.
+    /// Never any password or why one was wrong.
+    Greeter(GreeterState),
+}
+
+/// The password check on the greeter: the same states as the lock screen.
+pub type GreeterAuth = LockAuthState;
+
+/// One person on the greeter. `avatar` is a `pikko://` address the host
+/// issued (never a path); `display` is outside text, made plain and short.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct UserTile {
+    pub uid: u32,
+    pub display: String,
+    pub avatar: Option<String>,
+    pub signed_in: bool,
+}
+
+/// The greeter's own accessibility switches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct AccessView {
+    pub screen_reader: bool,
+    pub bigger_text: bool,
+    pub high_contrast: bool,
+}
+
+/// The greeter's whole state, sent whenever any of it changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct GreeterState {
+    pub users: Vec<UserTile>,
+    /// The uid whose password is being asked for, if any.
+    pub selected: Option<u32>,
+    pub auth: GreeterAuth,
+    /// One plain sentence (no one can sign in, a crash notice, a refused
+    /// power action), or none.
+    pub notice: Option<String>,
+    pub wifi: Option<WifiView>,
+    pub battery: Option<BatteryView>,
+    pub access: AccessView,
+    /// The "Forgot password?" steps when they are open.
+    pub forgot_steps: Option<Vec<String>>,
+    /// The keyboard layout name, when known.
+    pub layout: Option<String>,
 }
 
 /// What kind of "While you slept" card this is.
