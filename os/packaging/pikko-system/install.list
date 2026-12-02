@@ -3,3 +3,5 @@
 # its line here (plan Task 48).
 packaging/pikko-system/README usr/share/doc/pikko-system/README 644
 ../core/packaging/copyright usr/share/doc/pikko-system/copyright 644
+target/release/pikko-bootctl usr/bin/pikko-bootctl 755
+packaging/pikko-os/org.pikkoos.bootctl.policy usr/share/polkit-1/actions/org.pikkoos.bootctl.policy 644

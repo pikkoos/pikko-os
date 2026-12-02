@@ -1,0 +1,33 @@
+local-slot: running (sp6 task 28: t_boot build+run), 21 GB free
+[t_boot 22:03:54] unit tests and binaries
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+unit_tests: ok
+   Compiling pikko-install v0.1.0 (/src/os/install)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.91s
+   Compiling pikko-bootctl v0.1.0 (/src/os/bootctl)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.47s
+bootctl_rejects_unknown_subcommands: ok
+[t_boot 22:04:21] disk image
+[t_boot 22:04:25] grub-install (the stage's files unit)
+files OK
+grub_install_runs: ok
+esp_has_shimx64.efi: ok
+esp_has_grubx64.efi: ok
+shim_is_the_signed_one: ok
+FAIL no_fallback_path_written: /EFI/BOOT exists
+grub_install_leaves_firmware_alone: ok
+[t_boot 22:04:25] test initramfs
+[t_boot 22:04:32] menu (the stage's menu unit)
+menu OK
+menu_written: ok
+menu_is_valid_grub_script: ok
+menu_lists_pikko_windows_recovery: ok
+FAIL three_top_level_entries: 4
+root_by_uuid: ok
+btrfs_root_flags: ok
+FAIL grubenv_has_good_root: no good_root
+esp_stub: ok
+esp_windows_files_hash_equal: ok
+FAIL esp_files_only_additions_under_efi_pikko: removed: ; added elsewhere: 3
+BOOT TESTS RED (build phase): 4 failed
+exit=1

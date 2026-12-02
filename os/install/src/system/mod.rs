@@ -17,6 +17,7 @@ mod copy;
 
 pub use account::{create_account, valid_login};
 pub use configure::{Configure, FIRST_RUN_MARKER, SNAPUP_MARKER};
+pub(crate) use configure::{Mount, parse_mounts};
 pub use copy::{CopySystem, Entry, parse_listing, plan_chunks};
 
 use crate::stages::StageError;

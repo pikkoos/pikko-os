@@ -2,6 +2,7 @@
 //! plain-words reasons we refuse, and the stage engine that does it with a
 //! journal on the ESP so a stopped install can carry on.
 
+pub mod boot;
 pub mod checks;
 pub mod disk;
 pub mod journal;
@@ -12,6 +13,7 @@ pub mod secrets;
 pub mod stages;
 pub mod system;
 
+pub use boot::Bootloader;
 pub use checks::{
     CheckContext, CheckReport, ReadOnly, checks, is_read_only, probe_disk, probe_disks,
 };

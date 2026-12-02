@@ -1,0 +1,15 @@
+642 |     let r = engine(&h, &t, Bootloader::new(t.clone())).run(&mut j, &|_| {});
+    |                            ^^^^^^^^^^ use of undeclared type `Bootloader`
+    |
+help: there is an enum variant `crate::StageId::Bootloader` and 1 other; try using the variant's enum
+    |
+642 -     let r = engine(&h, &t, Bootloader::new(t.clone())).run(&mut j, &|_| {});
+642 +     let r = engine(&h, &t, crate::StageId::new(t.clone())).run(&mut j, &|_| {});
+    |
+642 -     let r = engine(&h, &t, Bootloader::new(t.clone())).run(&mut j, &|_| {});
+642 +     let r = engine(&h, &t, pikko_install::StageId::new(t.clone())).run(&mut j, &|_| {});
+    |
+
+Some errors have detailed explanations: E0282, E0425, E0432, E0433.
+For more information about an error, try `rustc --explain E0282`.
+error: could not compile `pikko-install` (test "boot") due to 14 previous errors

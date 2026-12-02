@@ -1,0 +1,67 @@
+local-slot: running (sp6 task 28: t_boot build+run #2), 21 GB free
+[t_boot 22:05:26] unit tests and binaries
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+unit_tests: ok
+   Compiling pikko-install v0.1.0 (/src/os/install)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.97s
+   Compiling pikko-bootctl v0.1.0 (/src/os/bootctl)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.28s
+bootctl_rejects_unknown_subcommands: ok
+[t_boot 22:05:45] disk image
+[t_boot 22:05:49] grub-install (the stage's files unit)
+files OK
+grub_install_runs: ok
+esp_has_shimx64.efi: ok
+esp_has_grubx64.efi: ok
+shim_is_the_signed_one: ok
+existing_fallback_loader_untouched: ok
+grub_install_leaves_firmware_alone: ok
+[t_boot 22:05:50] test initramfs
+[t_boot 22:05:56] menu (the stage's menu unit)
+menu OK
+menu_written: ok
+menu_is_valid_grub_script: ok
+menu_lists_pikko_windows_recovery: ok
+four_entries_pikko_windows_recovery_fallback: ok
+root_by_uuid: ok
+btrfs_root_flags: ok
+grubenv_has_good_root: ok
+esp_stub: ok
+esp_windows_files_hash_equal: ok
+ESP additions: ./EFI/BOOT/fbx64.efi ./EFI/BOOT/mmx64.efi ./EFI/pikko/BOOTX64.CSV ./EFI/pikko/grub.cfg ./EFI/pikko/grubx64.efi ./EFI/pikko/mmx64.efi ./EFI/pikko/shimx64.efi 
+esp_files_only_additions_under_efi_pikko_or_boot: ok
+BOOT TESTS (build phase) OK
+[t_boot 22:05:58] boot 1: firmware step as the live system
+qemu_serial_wait: qemu exited before 'PIKKO T LIVE DONE'
+[    3.542991]   with environment:
+[    3.542994]     HOME=/
+[    3.542998]     TERM=linux
+[    3.543074] Starting init: /bin/init exists but couldn't execute it (error -40)
+[    3.543086] Run /bin/sh as init process
+[    3.543089]   with arguments:
+[    3.543093]     /bin/sh
+[    3.543097]   with environment:
+[    3.543100]     HOME=/
+[    3.543104]     TERM=linux
+[    3.543159] Starting init: /bin/sh exists but couldn't execute it (error -40)
+[    3.543317] Kernel panic - not syncing: No working init found.  Try passing init= option to kernel. See Linux Documentation/admin-guide/init.rst for guidance.
+[    3.566739] CPU: 0 UID: 0 PID: 1 Comm: swapper/0 Not tainted 7.0.0-44-generic #44-Ubuntu PREEMPT(lazy) 
+[    3.568804] Hardware name: QEMU PIKKOLIVE, BIOS 2025.11-3ubuntu7.4 10/08/2026
+[    3.570547] Call Trace:
+[    3.571415]  <TASK>
+[    3.572184]  show_stack+0x49/0x60
+[    3.573150]  dump_stack_lvl+0x5f/0x90
+[    3.573923]  dump_stack+0x10/0x18
+[    3.574587]  vpanic+0x262/0x4b0
+[    3.575197]  ? rest_init+0xd1/0xf0
+[    3.575904]  panic+0x67/0x70
+[    3.576474]  kernel_init+0x148/0x160
+[    3.577337]  ? __pfx_kernel_init+0x10/0x10
+[    3.578332]  ret_from_fork+0x195/0x2a0
+[    3.579412]  ? __pfx_kernel_init+0x10/0x10
+[    3.580329]  ? __pfx_kernel_init+0x10/0x10
+[    3.581234]  ret_from_fork_asm+0x1a/0x30
+[    3.582119]  </TASK>
+[    3.583161] Kernel Offset: 0x38800000 from 0xffffffff81000000 (relocation range: 0xffffffff80000000-0xffffffffbfffffff)
+BOOT TESTS RED: boot 1 did not finish
+exit=1
