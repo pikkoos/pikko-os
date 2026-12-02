@@ -15,6 +15,8 @@
 //!   display" ([`Layout::make_main`]) and "Monitor is on the left/right"
 //!   ([`Layout::set_side`]) are remembered for that set.
 //! - [`Screens`] follows the screens plugged in and the card for the host.
+//! - Each remembered set keeps when it was last used; past [`MAX_SETS`]
+//!   the least recently used one is forgotten.
 //!
 //! Make, model and serial are outside text (a monitor's EDID): they are
 //! made plain for keys and labels and never shown as markup. A file that
@@ -23,9 +25,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use pikko_bridge::{FirstPlugView, PlugChoice, Side};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::clip::{read_capped, write_private};
 use crate::menubar::plain_text;
@@ -343,12 +346,54 @@ pub enum Plan {
     AskFirstPlug { head: String, default: Layout },
 }
 
-/// The remembered layouts, by set of screens; saved as `{set: {head:
-/// HeadConfig}}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// One remembered set: when it was last used (seconds since 1970) and how
+/// each of its heads is set up.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetEntry {
+    used: u64,
+    heads: BTreeMap<String, HeadConfig>,
+}
+
+/// A set as saved now, or as saved before sets kept when they were used.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredSet {
+    Now(SetEntry),
+    Before(BTreeMap<String, HeadConfig>),
+}
+
+/// The remembered layouts, by set of screens; saved as `{set: {"used":
+/// seconds, "heads": {head: HeadConfig}}}` (a file from before `used` is
+/// read too, each set as never used).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct Profiles {
-    sets: BTreeMap<String, BTreeMap<String, HeadConfig>>,
+    sets: BTreeMap<String, SetEntry>,
+}
+
+impl<'de> Deserialize<'de> for Profiles {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let stored = BTreeMap::<String, StoredSet>::deserialize(d)?;
+        let sets = stored
+            .into_iter()
+            .map(|(k, v)| {
+                let entry = match v {
+                    StoredSet::Now(e) => e,
+                    StoredSet::Before(heads) => SetEntry { used: 0, heads },
+                };
+                (k, entry)
+            })
+            .collect();
+        Ok(Profiles { sets })
+    }
+}
+
+/// Seconds since 1970 now (0 if the clock is before that).
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 impl Profiles {
@@ -359,15 +404,51 @@ impl Profiles {
         let Ok(mut p) = serde_json::from_slice::<Profiles>(bytes) else {
             return Profiles::default();
         };
-        p.sets.retain(|set, heads| {
-            let mut keys: Vec<&str> = heads.keys().map(String::as_str).collect();
+        p.sets.retain(|set, e| {
+            let mut keys: Vec<&str> = e.heads.keys().map(String::as_str).collect();
             keys.sort_unstable();
-            !heads.is_empty() && keys.join(";") == *set && heads.values().any(|c| c.enabled)
+            !e.heads.is_empty() && keys.join(";") == *set && e.heads.values().any(|c| c.enabled)
         });
-        while p.sets.len() > MAX_SETS {
-            p.sets.pop_last();
-        }
+        p.forget_beyond_limit(None);
         p
+    }
+
+    /// How many sets are remembered.
+    pub fn len(&self) -> usize {
+        self.sets.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sets.is_empty()
+    }
+
+    /// Past [`MAX_SETS`], the least recently used sets (never `keep`) are
+    /// forgotten.
+    fn forget_beyond_limit(&mut self, keep: Option<&str>) {
+        while self.sets.len() > MAX_SETS {
+            let oldest = self
+                .sets
+                .iter()
+                .filter(|(k, _)| Some(k.as_str()) != keep)
+                .min_by_key(|(_, e)| e.used)
+                .map(|(k, _)| k.clone());
+            match oldest {
+                Some(k) => self.sets.remove(&k),
+                None => break,
+            };
+        }
+    }
+
+    /// The set `heads` make was used (plugged in) at `now`. True when that
+    /// changed what is remembered.
+    pub fn used(&mut self, heads: &[Head], now: u64) -> bool {
+        match self.sets.get_mut(&set_key(heads)) {
+            Some(e) if e.used != now => {
+                e.used = now;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The profiles saved at `path` (none if it is missing, unreadable,
@@ -386,14 +467,14 @@ impl Profiles {
 
     /// Whether `key` is in any remembered set.
     fn knows(&self, key: &str) -> bool {
-        self.sets.values().any(|s| s.contains_key(key))
+        self.sets.values().any(|s| s.heads.contains_key(key))
     }
 
     /// The scale `key` was last given in any set, if it can be used.
     fn known_scale(&self, key: &str) -> Option<f64> {
         self.sets
             .values()
-            .filter_map(|s| s.get(key))
+            .filter_map(|s| s.heads.get(key))
             .map(|c| c.scale)
             .find(|s| usable_scale(*s))
     }
@@ -422,7 +503,7 @@ impl Profiles {
     /// (a bad scale becomes the suggested one, one main display among the
     /// screens on).
     fn remembered(&self, heads: &[Head], keys: &[(String, String)]) -> Option<Layout> {
-        let set = self.sets.get(&set_key(heads))?;
+        let set = &self.sets.get(&set_key(heads))?.heads;
         let mut l = Layout::default();
         for (name, key) in keys {
             let head = heads.iter().find(|h| &h.name == name)?;
@@ -494,9 +575,16 @@ impl Profiles {
         l
     }
 
-    /// Remembers `layout` for the set `heads` make. True when that
-    /// changed what is remembered.
+    /// Remembers `layout` for the set `heads` make, used now. True when
+    /// that changed what is remembered.
     pub fn remember(&mut self, heads: &[Head], layout: &Layout) -> bool {
+        self.remember_at(heads, layout, now_secs())
+    }
+
+    /// Remembers `layout` for the set `heads` make, used at `now` (seconds
+    /// since 1970). Past [`MAX_SETS`] the least recently used other set is
+    /// forgotten. True when that changed what is remembered.
+    pub fn remember_at(&mut self, heads: &[Head], layout: &Layout, now: u64) -> bool {
         let set = set_key(heads);
         let keys: Vec<String> = head_keys(heads).into_iter().map(|(_, k)| k).collect();
         let configs: BTreeMap<String, HeadConfig> = layout
@@ -508,16 +596,15 @@ impl Profiles {
         if configs.len() != keys.len() || !configs.values().any(|c| c.enabled) {
             return false;
         }
-        if self.sets.get(&set) == Some(&configs) {
+        let entry = SetEntry {
+            used: now,
+            heads: configs,
+        };
+        if self.sets.get(&set) == Some(&entry) {
             return false;
         }
-        self.sets.insert(set.clone(), configs);
-        while self.sets.len() > MAX_SETS {
-            let Some(other) = self.sets.keys().find(|k| **k != set).cloned() else {
-                break;
-            };
-            self.sets.remove(&other);
-        }
+        self.sets.insert(set.clone(), entry);
+        self.forget_beyond_limit(Some(&set));
         true
     }
 }

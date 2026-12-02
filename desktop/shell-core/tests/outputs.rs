@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use pikko_bridge::{PlugChoice, Side};
 use pikko_shell_core::outputs::{
-    Head, HeadConfig, Layout, Mode, Plan, Profiles, Screens, Step, head_keys, set_key,
+    Head, HeadConfig, Layout, MAX_SETS, Mode, Plan, Profiles, Screens, Step, head_keys, set_key,
     suggest_scale,
 };
 
@@ -184,7 +184,8 @@ fn remembered_set_applies_without_asking() {
 
     // The file: keyed by the set, then per head, private to the user.
     let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let set = &json["BOE|0x0AF1|;Dell Inc.|DELL U2720Q|ABC123"];
+    // (Each set also keeps when it was last used.)
+    let set = &json["BOE|0x0AF1|;Dell Inc.|DELL U2720Q|ABC123"]["heads"];
     assert_eq!(
         set["Dell Inc.|DELL U2720Q|ABC123"],
         serde_json::json!({"enabled": true, "x": 0, "y": 0, "scale": 1.5,
@@ -427,4 +428,70 @@ fn a_card_label_is_plain_and_short() {
     bare.make.clear();
     bare.model.clear();
     assert_eq!(bare.label(), "Monitor");
+}
+
+/// A second monitor, never seen with the first.
+fn other_monitor(name: &str, serial: &str) -> Head {
+    let mut h = monitor();
+    h.name = name.into();
+    h.serial = serial.into();
+    h
+}
+
+#[test]
+fn past_the_limit_the_least_recently_used_set_goes() {
+    let dir = scratch("lru");
+    let path = dir.join("pikko/displays.json");
+    let mut p = Profiles::default();
+    let set_of = |i: usize| vec![laptop(), other_monitor("DP-1", &format!("S{i}"))];
+    for i in 0..MAX_SETS {
+        let heads = set_of(i);
+        let l = match p.plan(&heads) {
+            Plan::Apply(l) => l,
+            Plan::AskFirstPlug { default, .. } => default,
+        };
+        assert!(p.remember_at(&heads, &l, 1_000 + i as u64));
+    }
+    // Set 0 is used again (plugged in): it is the newest now.
+    p.used(&set_of(0), 5_000);
+    p.save(&path).unwrap();
+    let mut p = Profiles::load(&path);
+    assert_eq!(p.len(), MAX_SETS);
+    let heads = set_of(MAX_SETS);
+    let Plan::AskFirstPlug { default, .. } = p.plan(&heads) else {
+        panic!("a new monitor is asked about");
+    };
+    assert!(p.remember_at(&heads, &default, 6_000));
+    assert_eq!(p.len(), MAX_SETS);
+    // Set 1 (the least recently used) went; set 0 stayed.
+    assert!(matches!(p.plan(&set_of(1)), Plan::AskFirstPlug { .. }));
+    assert!(matches!(p.plan(&set_of(0)), Plan::Apply(_)));
+    assert!(matches!(p.plan(&set_of(2)), Plan::Apply(_)));
+    // The file keeps when each set was last used.
+    p.save(&path).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let key = set_key(&set_of(0));
+    assert_eq!(json[&key]["used"], 5_000);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_from_before_last_used_times_still_loads() {
+    let dir = scratch("old-format");
+    let path = dir.join("pikko/displays.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        r#"{"BOE|0x0AF1|;Dell Inc.|DELL U2720Q|ABC123": {
+              "BOE|0x0AF1|": {"enabled": true, "x": 2560, "y": 0, "scale": 1.25,
+                "mode": null, "main": false, "mirror_of": null},
+              "Dell Inc.|DELL U2720Q|ABC123": {"enabled": true, "x": 0, "y": 0,
+                "scale": 1.5, "mode": null, "main": true, "mirror_of": null}}}"#,
+    )
+    .unwrap();
+    let p = Profiles::load(&path);
+    let l = layout_of(p.plan(&[laptop(), monitor()]));
+    assert_eq!(l.main(), Some("DP-1"));
+    assert_eq!(config(&l, "eDP-1").x, 2560);
+    let _ = fs::remove_dir_all(&dir);
 }
