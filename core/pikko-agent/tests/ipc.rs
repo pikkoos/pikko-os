@@ -5,7 +5,7 @@ use uuid::Uuid;
 #[test]
 fn requests_round_trip_as_one_line_of_json() {
     let reqs = [
-        Request::Ask { text: "brightness up".into(), stream: false },
+        Request::Ask { text: "brightness up".into(), stream: false, accept: vec![] },
         Request::Approve { id: Uuid::new_v4() },
         Request::Undo { change_id: None },
         Request::SetTier { action: "audio.volume".into(), tier: Tier::AsksFirst },

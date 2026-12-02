@@ -246,6 +246,7 @@ impl AgentClient {
             Request::Ask { text, .. } => Job::Send(Request::Ask {
                 text: clean_ask_text(&text),
                 stream: false,
+                accept: vec![],
             }),
             Request::Undo {
                 change_id: Some(change_id),
@@ -370,7 +371,7 @@ async fn exchange(
         Job::Ask { text, report: r } => {
             report = r;
             let stream = c.protocol().await? >= 2;
-            Request::Ask { text, stream }
+            Request::Ask { text, stream, accept: vec![] }
         }
         Job::Undo {
             change_id,

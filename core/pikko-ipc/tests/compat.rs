@@ -72,14 +72,14 @@ fn old_client_lines_still_parse() {
     let r: Request = serde_json::from_str(r#"{"type":"undo"}"#).unwrap();
     assert_eq!(r, Request::Undo { change_id: None });
     let r: Request = serde_json::from_str(r#"{"type":"ask","text":"hi"}"#).unwrap();
-    assert_eq!(r, Request::Ask { text: "hi".into(), stream: false });
+    assert_eq!(r, Request::Ask { text: "hi".into(), stream: false, accept: vec![] });
 }
 
 #[test]
 fn new_defaults_serialise_byte_identical_to_v030() {
     let id = Uuid::new_v4();
     let reqs: Vec<(Request, v030::Request)> = vec![
-        (Request::Ask { text: "x".into(), stream: false }, v030::Request::Ask { text: "x".into() }),
+        (Request::Ask { text: "x".into(), stream: false, accept: vec![] }, v030::Request::Ask { text: "x".into() }),
         (Request::Approve { id }, v030::Request::Approve { id }),
         (Request::Decline { id }, v030::Request::Decline { id }),
         (Request::Undo { change_id: None }, v030::Request::Undo),
@@ -203,6 +203,7 @@ fn status_round_trips() {
         safe_mode: Some("settings damaged".into()),
         locked: false,
         cloud_in_use: true,
+        features: vec!["suggest".into(), "file_results".into()],
     });
     let back: Response = serde_json::from_str(&json(&s)).unwrap();
     assert_eq!(back, s);
@@ -248,7 +249,7 @@ fn cloud_key_never_appears_in_debug() {
 #[test]
 fn old_daemon_ignores_new_fields_on_old_requests() {
     let id = Uuid::new_v4();
-    let a = json(&Request::Ask { text: "hi".into(), stream: true });
+    let a = json(&Request::Ask { text: "hi".into(), stream: true, accept: vec![] });
     assert_eq!(
         serde_json::from_str::<v030::Request>(&a).unwrap(),
         v030::Request::Ask { text: "hi".into() }
@@ -263,4 +264,116 @@ fn old_daemon_rejects_new_request_types() {
     for r in [Request::Status, Request::Subscribe, Request::SetCloudKey { key: SecretString::new("k") }] {
         assert!(serde_json::from_str::<v030::Request>(&json(&r)).is_err(), "{r:?}");
     }
+}
+
+// ---------------------------------------------------------------- SP5 Task 16
+
+fn suggestion() -> Response {
+    Response::Suggestion {
+        command: "du -ah ~/Downloads | sort -rh | head -n 10".into(),
+        parts: vec![SuggestionPart { bit: "du -ah".into(), means: "sizes of everything".into() }],
+        place: Some(Where::Cloud),
+    }
+}
+
+/// A 0.3.0 daemon does not know `suggest_command`, so it answers `Error`
+/// (the Terminal turns that into "Pikko's assistant needs an update.").
+#[test]
+fn old_agentd_error_for_suggest_is_a_plain_error() {
+    let line = json(&Request::SuggestCommand { text: "find big files".into() });
+    assert_eq!(line, r#"{"type":"suggest_command","text":"find big files"}"#);
+    assert!(serde_json::from_str::<v030::Request>(&line).is_err());
+    // What a 0.3.0 server writes for a line it cannot parse.
+    let old_reply = r#"{"type":"error","data":{"message":"I didn't understand that request."}}"#;
+    assert!(matches!(serde_json::from_str::<Response>(old_reply).unwrap(), Response::Error { .. }));
+}
+
+#[test]
+fn suggestion_round_trips() {
+    let s = suggestion();
+    let back: Response = serde_json::from_str(&json(&s)).unwrap();
+    assert_eq!(back, s);
+    assert!(json(&s).contains(r#""where":"cloud""#), "{}", json(&s));
+    let no_place = Response::Suggestion { command: "ls".into(), parts: vec![], place: None };
+    assert!(!json(&no_place).contains("where"));
+    assert_eq!(serde_json::from_str::<Response>(&json(&no_place)).unwrap(), no_place);
+    let r = Request::SuggestCommand { text: "x".into() };
+    assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
+}
+
+/// A 0.3.0 client only ever sees `Suggestion` after sending `suggest_command`,
+/// which it never does: no 0.3.0 request produces one, and the new request
+/// is the only way to get one. Ask bytes are unchanged (next test).
+#[test]
+fn v030_client_never_sees_suggestion_unasked() {
+    let old_requests = [r#"{"type":"ask","text":"find big files"}"#, r#"{"type":"history"}"#, r#"{"type":"tiers"}"#];
+    for line in old_requests {
+        let req: Request = serde_json::from_str(line).unwrap();
+        assert!(!matches!(req, Request::SuggestCommand { .. }), "{line}");
+    }
+    // And a 0.3.0 client cannot parse a suggestion at all, so a daemon must
+    // never push one unasked.
+    assert!(serde_json::from_str::<v030::Response>(&json(&suggestion())).is_err());
+}
+
+#[test]
+fn ask_without_accept_is_byte_identical_to_030() {
+    let new = Request::Ask { text: "find my pdfs".into(), stream: false, accept: vec![] };
+    assert_eq!(json(&new), json(&v030::Request::Ask { text: "find my pdfs".into() }));
+    let streamed = Request::Ask { text: "x".into(), stream: true, accept: vec![] };
+    assert_eq!(json(&streamed), r#"{"type":"ask","text":"x","stream":true}"#);
+}
+
+#[test]
+fn ask_with_accept_round_trips() {
+    let r = Request::Ask { text: "find my pdfs".into(), stream: true, accept: vec!["file_results".into()] };
+    assert_eq!(json(&r), r#"{"type":"ask","text":"find my pdfs","stream":true,"accept":["file_results"]}"#);
+    assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
+    // A 0.3.0 daemon ignores the unknown field.
+    assert_eq!(
+        serde_json::from_str::<v030::Request>(&json(&r)).unwrap(),
+        v030::Request::Ask { text: "find my pdfs".into() }
+    );
+}
+
+#[test]
+fn file_results_round_trips() {
+    let r = Response::FileResults {
+        message: "I found 2 files.".into(),
+        files: vec![
+            FileHit { path: "/home/a/Documents/x.pdf".into(), size: Some(10), modified: Some(1_700_000_000) },
+            FileHit { path: "/home/a/y.pdf".into(), size: None, modified: None },
+        ],
+        place: Some(Where::Device),
+    };
+    assert_eq!(serde_json::from_str::<Response>(&json(&r)).unwrap(), r);
+    assert!(json(&r).starts_with(r#"{"type":"file_results","data":{"message""#), "{}", json(&r));
+    assert!(json(&r).contains(r#""where":"device""#));
+}
+
+#[test]
+fn features_list_left_out_when_empty() {
+    let s = StatusInfo {
+        protocol: PROTOCOL_VERSION,
+        version: "0.4.0".into(),
+        device_only: false,
+        cloud_configured: false,
+        safe_mode: None,
+        locked: false,
+        cloud_in_use: false,
+        features: vec![],
+    };
+    assert!(!json(&s).contains("features"), "{}", json(&s));
+    let with = StatusInfo { features: vec!["suggest".into()], ..s.clone() };
+    assert!(json(&with).contains(r#""features":["suggest"]"#));
+    let back: StatusInfo = serde_json::from_str(&json(&s)).unwrap();
+    assert!(back.features.is_empty());
+}
+
+/// Ruling P17: these messages are additive and do not bump the version; it
+/// is set once at integration. The check is against the value this branch
+/// started from, so a stray bump shows up here.
+#[test]
+fn protocol_version_is_not_bumped_by_additive_messages() {
+    assert_eq!(PROTOCOL_VERSION, 2);
 }

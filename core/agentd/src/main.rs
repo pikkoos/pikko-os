@@ -109,6 +109,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         fake::seed_home(&home)?;
         let runner: Arc<dyn CommandRunner> = Arc::new(fake::FakeSystem);
         let fake_home = home.clone();
+        let home_for_files = home.clone();
         let mut registry = registry_for(Platform::Linux, runner.clone(), staging.clone(), Some(home));
         pikko_agent::tools::media::register(&mut registry, Arc::new(fake::FakeMedia));
         let staging_for_history = staging.clone();
@@ -118,7 +119,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             .with_runner(runner)
             .with_file_roots_fn(Arc::new(move || pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &fake_home)));
         let chooser = ModelChooser::new(
-            Arc::new(OpenAiCompatClient::local("http://127.0.0.1:1/v1".into(), "none")),
+            Arc::new(fake::FakeLocal),
             cloud_url,
             cloud_model,
             Arc::new(MemoryStore::default()),
@@ -134,7 +135,8 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         executor.load_history(load_file_snapshots(&staging_for_history));
         // The pretend lock screen: locked while this file exists.
         let lock = Arc::new(FileLock::new(base.join("fake-locked")));
-        return Ok((Service::new(executor, chooser, lock), None));
+        let service = Service { files_home: Some(home_for_files), ..Service::new(executor, chooser, lock) };
+        return Ok((service, None));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -166,6 +168,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     let service = Service {
         policy_path: Some(policy_path),
         device_only_path: Some(device_only_path),
+        files_home: std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from),
         ..Service::new(executor, chooser, system_lock())
     };
     Ok((service, Some(staging)))

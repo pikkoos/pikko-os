@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod display;
+pub mod files;
 pub mod media;
 pub mod storage;
 
@@ -78,6 +79,7 @@ pub fn registry_for(
     audio::register(&mut reg, platform, runner);
     reg.register(Box::new(storage::StorageEmptyStaging::new(staging.clone())));
     if let Some(home) = home {
+        reg.register(Box::new(files::FilesFind::new(home.clone())));
         reg.register(Box::new(storage::StorageCleanup::new(home, staging).with_platform(platform)));
     }
     reg
