@@ -74,6 +74,10 @@ fn io(e: io::Error) -> WriteError {
 pub trait Target: Read + Write + Seek {
     /// Flushes to the device itself (fsync).
     fn sync(&mut self) -> io::Result<()>;
+    /// Throws away anything the OS holds in memory for this disk, so the next read comes from
+    /// the device itself. Called on the readback handle before reading; an error stops the
+    /// write (an unverified stick is never reported as good).
+    fn drop_cache(&mut self) -> io::Result<()>;
     /// Reads and writes must be multiples of this (512 for a raw Windows drive).
     fn sector(&self) -> usize {
         1
@@ -84,6 +88,51 @@ impl Target for File {
     fn sync(&mut self) -> io::Result<()> {
         self.sync_all()
     }
+    fn drop_cache(&mut self) -> io::Result<()> {
+        drop_file_cache(self)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn drop_file_cache(f: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::FileTypeExt;
+    unsafe extern "C" {
+        fn posix_fadvise(fd: i32, offset: i64, len: i64, advice: i32) -> i32;
+        fn ioctl(fd: i32, request: u64, ...) -> i32;
+    }
+    const POSIX_FADV_DONTNEED: i32 = 4;
+    const BLKFLSBUF: u64 = 0x1261;
+    let fd = f.as_raw_fd();
+    // SAFETY: plain syscalls on a file descriptor we own; no pointers are passed.
+    let rc = unsafe { posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED) };
+    if rc != 0 {
+        return Err(io::Error::from_raw_os_error(rc));
+    }
+    if f.metadata()?.file_type().is_block_device() {
+        // Empties the block device's page cache; must work on a real disk.
+        if unsafe { ioctl(fd, BLKFLSBUF, 0usize) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// Other Unix hosts (tests only; the tool writes disks on Linux and Windows).
+#[cfg(all(unix, not(target_os = "linux")))]
+fn drop_file_cache(f: &File) -> io::Result<()> {
+    use std::os::unix::fs::FileTypeExt;
+    if f.metadata()?.file_type().is_block_device() {
+        return Err(io::Error::other(
+            "cannot drop the disk cache on this system",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn drop_file_cache(_: &File) -> io::Result<()> {
+    Ok(())
 }
 
 /// How `write_with` opens the disk; `true` asks for write access.
@@ -186,8 +235,10 @@ pub fn write_with(
     drop(out);
     let want = want.finalize();
 
-    // Read back through a fresh handle so the data comes from the stick, not our own buffers.
+    // Read back through a fresh handle with the OS cache dropped, so the data comes from the
+    // stick itself and not from pages we just wrote.
     let mut back = open(dev, false).map_err(io)?;
+    back.drop_cache().map_err(io)?;
     back.seek(SeekFrom::Start(0)).map_err(io)?;
     let mut got = Sha256::new();
     let mut left = len;

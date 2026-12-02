@@ -75,6 +75,9 @@ struct MemDisk {
     opens_for_write: Rc<Cell<u32>>,
     corrupt_at: Option<usize>,
     sector: usize,
+    /// Models the OS page cache: every write also lands here as written, and reads are served
+    /// from it until a handle calls `drop_cache`.
+    cache: Option<Rc<RefCell<Option<Vec<u8>>>>>,
 }
 
 impl MemDisk {
@@ -84,6 +87,7 @@ impl MemDisk {
             opens_for_write: Rc::new(Cell::new(0)),
             corrupt_at: None,
             sector: 1,
+            cache: None,
         }
     }
     fn opener(&self) -> impl Fn(&UsbDevice, bool) -> io::Result<Box<dyn Target>> + '_ {
@@ -107,6 +111,8 @@ struct MemHandle {
 impl Read for MemHandle {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let d = self.disk.data.borrow();
+        let cached = self.disk.cache.as_ref().and_then(|c| c.borrow().clone());
+        let d: &Vec<u8> = cached.as_ref().unwrap_or(&d);
         assert_eq!(buf.len() % self.disk.sector, 0, "read not sector aligned");
         let n = buf.len().min(d.len().saturating_sub(self.pos));
         buf[..n].copy_from_slice(&d[self.pos..self.pos + n]);
@@ -120,6 +126,11 @@ impl Write for MemHandle {
         assert_eq!(buf.len() % self.disk.sector, 0, "write not sector aligned");
         let mut d = self.disk.data.borrow_mut();
         d[self.pos..self.pos + buf.len()].copy_from_slice(buf);
+        if let Some(c) = &self.disk.cache {
+            let mut c = c.borrow_mut();
+            let v = c.get_or_insert_with(|| vec![0xEE; d.len()]);
+            v[self.pos..self.pos + buf.len()].copy_from_slice(buf);
+        }
         if let Some(at) = self.disk.corrupt_at
             && at >= self.pos
             && at < self.pos + buf.len()
@@ -149,6 +160,12 @@ impl Target for MemHandle {
     }
     fn sector(&self) -> usize {
         self.disk.sector
+    }
+    fn drop_cache(&mut self) -> io::Result<()> {
+        if let Some(c) = &self.disk.cache {
+            *c.borrow_mut() = None;
+        }
+        Ok(())
     }
 }
 
@@ -297,6 +314,18 @@ fn typed_name_must_match_exactly() {
         ),
         Ok(())
     );
+}
+
+#[test]
+fn readback_bypasses_the_cache_so_a_failing_stick_is_caught() {
+    let bytes = pattern(3 * (1 << 20) + 12_345);
+    let s = signed_set(&bytes);
+    let dev = stick("Bad Stick", 8 << 20);
+    let mut disk = MemDisk::new(8 << 20);
+    disk.corrupt_at = Some(2 * (1 << 20) + 17);
+    disk.cache = Some(Rc::new(RefCell::new(None)));
+    let r = write_with(&s.iso, &dev, &confirm("Bad Stick"), &|_| {}, &disk.opener());
+    assert_eq!(r, Err(WriteError::ReadbackMismatch));
 }
 
 #[test]

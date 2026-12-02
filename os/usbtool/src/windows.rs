@@ -246,6 +246,10 @@ impl Target for Drive {
     fn sector(&self) -> usize {
         SECTOR
     }
+    fn drop_cache(&mut self) -> io::Result<()> {
+        // Raw drive handles are opened write-through and unbuffered; nothing is cached.
+        Ok(())
+    }
 }
 
 /// Opens `\\.\PhysicalDriveN` after locking and dismounting every volume on it (when writing).
