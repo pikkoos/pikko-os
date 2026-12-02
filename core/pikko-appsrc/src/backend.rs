@@ -72,7 +72,7 @@ impl fmt::Display for SourceError {
             SourceError::Busy => write!(f, "Another install is running. Try again in a moment."),
             SourceError::SnapdReadyAppFailed => write!(
                 f,
-                "The Snap service is ready, but the app didn't install."
+                "The Snap service is installed. The app isn't yet. Please try again."
             ),
             SourceError::Other(m) => write!(f, "{m}"),
         }

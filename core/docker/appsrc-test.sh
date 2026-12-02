@@ -94,6 +94,36 @@ else
   fail packagekit_source_on_a_real_private_bus "$(tail -n 25 /tmp/pk.txt)"
 fi
 
+# snap_source_tests_in_the_image: the same tests as the native run, here with Linux's own
+# unix sockets, and Python from this image serving the recorded snapd fixtures.
+fresh
+if snap-test --test-threads=1 >/tmp/snap.txt 2>&1; then
+  ok "snap_source_tests_in_the_image ($(grep -c '\.\.\. ok' /tmp/snap.txt) tests)"
+else
+  fail snap_source_tests_in_the_image "$(tail -n 25 /tmp/snap.txt)"
+fi
+
+# snap_through_the_real_binary: the helper binary against the fake snapd on a temp socket:
+# search answers from snapd, an install polls its change, and with no socket and no network
+# Snap is reported unavailable while Flathub still answers.
+fresh
+SOCK=$W/snapd.sock
+python3 /src/core/pikko-appsrc-helper/tests/fake_snapd.py "$SOCK" /src/core/pikko-appsrc-helper/tests/fixtures "$W/snapd.log" done &
+FAKE=$!
+for _ in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.1; done
+OUT=$(PIKKO_SNAPD_SOCKET=$SOCK $H search vlc | last)
+GOT=$(echo "$OUT" | jq_py 'print(",".join(a["app"]["id"] for a in d["ok"] if a["app"]["source"]=="snap"))' 2>/dev/null)
+PIKKO_SNAPD_SOCKET=$SOCK $H install snap vlc >/dev/null; IRC=$?
+LISTED=$(PIKKO_SNAPD_SOCKET=$SOCK $H installed | last | jq_py 'print(",".join(a["app"]["id"] for a in d["ok"] if a["app"]["source"]=="snap"))' 2>/dev/null)
+kill $FAKE 2>/dev/null; wait $FAKE 2>/dev/null
+$H refresh flatpak >/dev/null
+NOSNAP=$(PIKKO_SNAPD_SOCKET=$W/none $H search fixture); NRC=$?
+SRC=$(echo "$NOSNAP" | grep '"source":"snap"' | jq_py 'print(d["source_error"]["source"]+":"+d["source_error"]["kind"])' 2>/dev/null)
+REST=$(echo "$NOSNAP" | last | jq_py 'print(d["ok"][0]["app"]["id"])' 2>/dev/null)
+if [ "$GOT" = "vlc,fancy-editor" ] && [ "$IRC" = 0 ] && [ "$LISTED" = vlc ] && [ "$NRC" = 0 ] \
+   && [ "$SRC" = "snap:unavailable" ] && [ "$REST" = "$ID" ]; then ok snap_through_the_real_binary
+else fail snap_through_the_real_binary "got=$GOT irc=$IRC listed=$LISTED nrc=$NRC src=$SRC rest=$REST"; fi
+
 # helper_peak_memory_recorded (printed, not gated)
 fresh
 /usr/bin/time -v $H search fixture >/dev/null 2>/tmp/time.txt

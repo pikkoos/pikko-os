@@ -112,6 +112,16 @@ impl PackageKitBackend {
     pub fn with_config(cfg: Config) -> Self {
         PackageKitBackend { cfg }
     }
+
+    /// What installing the package `name` would download, for the Snap source's plan
+    /// (`snapd` is not a desktop app, so `plan` itself, which needs AppStream, cannot say).
+    pub fn download_size_of(&self, name: &str) -> Result<u64, SourceError> {
+        AppRef::parse(Source::Apt, name).map_err(|_| SourceError::NotFound)?;
+        block(async {
+            let conn = connect(&self.cfg).await?;
+            simulated_download(&conn, name).await
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -565,6 +575,43 @@ async fn sizes_of(conn: &Connection, ids: &[String]) -> Result<HashMap<String, u
     Ok(out.sizes.into_iter().collect())
 }
 
+/// What installing `name` would download, by a simulated install that changes nothing.
+/// Refuses an install that would remove other packages.
+async fn simulated_download(conn: &Connection, name: &str) -> Result<u64, SourceError> {
+    let filter = F_NEWEST | F_ARCH | F_NOT_SOURCE;
+    let target = match find_package(conn, name, filter, false).await? {
+        Some(p) => p,
+        None => {
+            return Err(match find_package(conn, name, filter, true).await? {
+                Some(_) => SourceError::Other("That app is already installed.".into()),
+                None => SourceError::NotFound,
+            });
+        }
+    };
+    // A simulation changes nothing: it lists what an install would add.
+    let sim = run_tx(
+        conn,
+        "InstallPackages",
+        &(TF_SIMULATE | TF_ONLY_TRUSTED, vec![target.id.as_str()]),
+        &mut no_progress,
+    )
+    .await?;
+    if sim.packages.iter().any(|p| p.info == INFO_REMOVING) {
+        return Err(SourceError::Other(
+            "Installing that would remove other apps, so it wasn't offered.".into(),
+        ));
+    }
+    let mut ids: Vec<String> = vec![target.id.clone()];
+    for p in &sim.packages {
+        if matches!(p.info, INFO_INSTALLING | INFO_UPDATING | INFO_INSTALL) && !ids.contains(&p.id) {
+            ids.push(p.id.clone());
+        }
+    }
+    let sizes = sizes_of(conn, &ids).await?;
+    let download_size = ids.iter().map(|i| sizes.get(i).copied().unwrap_or(0)).sum();
+    Ok(download_size)
+}
+
 impl SourceBackend for PackageKitBackend {
     fn source(&self) -> Source {
         Source::Apt
@@ -654,37 +701,7 @@ impl SourceBackend for PackageKitBackend {
                 let cat = load_catalogue(&self.cfg, Some(&wanted));
                 display = cat.apps.get(&name).ok_or(SourceError::NotFound)?.name.clone();
             }
-            let filter = F_NEWEST | F_ARCH | F_NOT_SOURCE;
-            let target = match find_package(&conn, &name, filter, false).await? {
-                Some(p) => p,
-                None => {
-                    return Err(match find_package(&conn, &name, filter, true).await? {
-                        Some(_) => SourceError::Other("That app is already installed.".into()),
-                        None => SourceError::NotFound,
-                    });
-                }
-            };
-            // A simulation changes nothing: it lists what an install would add.
-            let sim = run_tx(
-                &conn,
-                "InstallPackages",
-                &(TF_SIMULATE | TF_ONLY_TRUSTED, vec![target.id.as_str()]),
-                &mut no_progress,
-            )
-            .await?;
-            if sim.packages.iter().any(|p| p.info == INFO_REMOVING) {
-                return Err(SourceError::Other(
-                    "Installing that would remove other apps, so it wasn't offered.".into(),
-                ));
-            }
-            let mut ids: Vec<String> = vec![target.id.clone()];
-            for p in &sim.packages {
-                if matches!(p.info, INFO_INSTALLING | INFO_UPDATING | INFO_INSTALL) && !ids.contains(&p.id) {
-                    ids.push(p.id.clone());
-                }
-            }
-            let sizes = sizes_of(&conn, &ids).await?;
-            let download_size = ids.iter().map(|i| sizes.get(i).copied().unwrap_or(0)).sum();
+            let download_size = simulated_download(&conn, &name).await?;
             Ok(InstallPlan {
                 app: app.clone(),
                 name: display,

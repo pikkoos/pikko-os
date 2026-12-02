@@ -28,6 +28,10 @@ RUN cd core && cargo build --release -p pikko-appsrc-helper --features test-hook
 RUN cd core && cargo test --release -p pikko-appsrc-helper --test packagekit --no-run --message-format=json \
       | python3 -c "import sys,json; [print(m['executable']) for m in map(json.loads, sys.stdin) if m.get('reason')=='compiler-artifact' and m.get('executable') and m['target']['name']=='packagekit']" \
       | tail -n 1 | xargs -I{} install -m 0755 {} /usr/local/bin/packagekit-test
+# The Snap source's tests: a fake snapd (python3) on a unix socket, recorded fixtures, no network.
+RUN cd core && cargo test --release -p pikko-appsrc-helper --test snap --no-run --message-format=json \
+      | python3 -c "import sys,json; [print(m['executable']) for m in map(json.loads, sys.stdin) if m.get('reason')=='compiler-artifact' and m.get('executable') and m['target']['name']=='snap']" \
+      | tail -n 1 | xargs -I{} install -m 0755 {} /usr/local/bin/snap-test
 COPY core/docker/appsrc-test.sh /usr/local/bin/appsrc-test.sh
 RUN chmod +x /usr/local/bin/appsrc-test.sh && useradd -m tester
 # The fixture repo is built at build time so the run needs no network.
