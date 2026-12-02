@@ -160,6 +160,13 @@ body {
 .app:hover {
   background: rgba(255, 255, 255, 0.14);
 }
+.all-apps {
+  flex: none;
+  color: var(--soft);
+}
+.all-apps:hover {
+  color: var(--mist);
+}
 .app:active {
   background: rgba(255, 255, 255, 0.2);
 }

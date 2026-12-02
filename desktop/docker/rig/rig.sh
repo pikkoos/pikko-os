@@ -54,11 +54,20 @@ rig_spawn() {
   RIG_PIDS+=("$RIG_LAST_PID")
 }
 
+# Seconds since boot (/proc/uptime): a clock that never steps. The wall clock
+# can: Docker Desktop's VM steps it forward by minutes when it catches up,
+# which would end a wait at once.
+rig_uptime() {
+  local up
+  read -r up _ </proc/uptime
+  echo "${up%.*}"
+}
+
 rig_wait() {
   local cmd="$1" timeout_s="$2" deadline
-  deadline=$(($(date +%s) + timeout_s))
+  deadline=$(($(rig_uptime) + timeout_s))
   until eval "$cmd" >/dev/null 2>&1; do
-    if [ "$(date +%s)" -ge "$deadline" ]; then
+    if [ "$(rig_uptime)" -ge "$deadline" ]; then
       return 1
     fi
     sleep 0.1

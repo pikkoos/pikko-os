@@ -66,13 +66,17 @@ impl Windows {
     /// Runs a command on its window's handle. Unknown ids (a window that
     /// closed meanwhile) are ignored; Activate needs the seat.
     pub fn command(&self, cmd: WlCommand, seat: Option<&wl_seat::WlSeat>) {
-        let id = match cmd {
+        let id = match &cmd {
             WlCommand::Activate(id)
             | WlCommand::Minimise(id)
             | WlCommand::Unminimise(id)
             | WlCommand::Maximise(id)
             | WlCommand::Unmaximise(id)
-            | WlCommand::Close(id) => id,
+            | WlCommand::Close(id) => *id,
+            WlCommand::NightLight(_)
+            | WlCommand::ClipPin(..)
+            | WlCommand::ClipCopy(_)
+            | WlCommand::CopyText(_) => return,
         };
         let Some(handle) = self.handles.get(&id) else {
             return;
@@ -87,6 +91,10 @@ impl Windows {
             WlCommand::Maximise(_) => handle.set_maximized(),
             WlCommand::Unmaximise(_) => handle.unset_maximized(),
             WlCommand::Close(_) => handle.close(),
+            WlCommand::NightLight(_)
+            | WlCommand::ClipPin(..)
+            | WlCommand::ClipCopy(_)
+            | WlCommand::CopyText(_) => {}
         }
     }
 }

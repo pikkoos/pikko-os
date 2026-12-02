@@ -1,11 +1,13 @@
 //! `org.pikkoos.Shell1` at `/org/pikkoos/Shell1` on the shell's D-Bus name:
 //! one method per keyboard shortcut (`pikko-shellctl <verb>` calls them).
-//! No method takes free-form input. Served by GIO on the main loop.
+//! No method takes free-form input: the step methods take a number of
+//! percentage points, bounded by [`Shell1::from_call`]. Served by GIO on
+//! the main loop.
 
 use std::rc::{Rc, Weak};
 
 use gtk4::{gio, glib};
-use pikko_shell_core::shellctl::{INTERFACE, PATH, Verb, XML};
+use pikko_shell_core::shellctl::{INTERFACE, PATH, Shell1, XML};
 
 use crate::host::Host;
 
@@ -19,7 +21,7 @@ pub fn register(
         .expect("the interface is in XML");
     let host: Weak<Host> = Rc::downgrade(host);
     conn.register_object(PATH, &iface)
-        .method_call(move |_, _, _, _, method, _, invocation| {
+        .method_call(move |_, _, _, _, method, params, invocation| {
             let Some(host) = host.upgrade() else {
                 invocation.return_dbus_error(
                     "org.freedesktop.DBus.Error.Failed",
@@ -27,10 +29,39 @@ pub fn register(
                 );
                 return;
             };
-            match Verb::from_method(method) {
+            let step = params.try_child_value(0).and_then(|v| v.get::<i32>());
+            match Shell1::from_call(method, step) {
                 // A second tap while the dock holds the keyboard gives it back.
-                Some(Verb::FocusAskBar) => {
+                Some(Shell1::FocusAskBar) => {
                     host.toggle_ask_bar();
+                    invocation.return_value(None);
+                }
+                // On the screen the compositor picks (the one in use).
+                Some(Shell1::ToggleControlCentre) => {
+                    host.toggle_control_centre(None);
+                    invocation.return_value(None);
+                }
+                // Super+N: on the screen the compositor picks.
+                Some(Shell1::ToggleNotifications) => {
+                    host.toggle_notifications(None);
+                    invocation.return_value(None);
+                }
+                // The volume and brightness keys: changed, and the OSD shows.
+                Some(Shell1::VolumeStep(step)) => {
+                    host.volume_step(step);
+                    invocation.return_value(None);
+                }
+                Some(Shell1::BrightnessStep(step)) => {
+                    host.brightness_step(step);
+                    invocation.return_value(None);
+                }
+                Some(Shell1::MuteToggle) => {
+                    host.mute_toggle();
+                    invocation.return_value(None);
+                }
+                // Super+Space: on the screen in use.
+                Some(Shell1::ToggleCommandBar) => {
+                    host.toggle_command_bar();
                     invocation.return_value(None);
                 }
                 None => invocation.return_dbus_error(

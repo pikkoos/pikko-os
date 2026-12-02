@@ -1,8 +1,9 @@
 //! The shell's Wayland worker: a second Wayland connection of its own (GTK
 //! keeps the first), on its own thread, for the wlroots protocols GTK does
-//! not speak. Today it binds `zwlr_foreign_toplevel_manager_v1` (app windows,
-//! [`toplevel`]); output management, gamma, data control and screencopy
-//! join it later.
+//! not speak. It binds `zwlr_foreign_toplevel_manager_v1` (app windows,
+//! [`toplevel`]), `zwlr_gamma_control_manager_v1` (Night light,
+//! [`gamma`]) and data control (the clipboard history, [`clip`]); output
+//! management and screencopy join it later.
 //!
 //! It connects to the display it is given, which must be the compositor's
 //! real (trusted) socket: the shell's own `WAYLAND_DISPLAY`, which the
@@ -18,6 +19,8 @@
 //! session, and restarting the shell with a new one is the session's job
 //! (`pikko-shell.service` is part of the graphical session).
 
+pub mod clip;
+pub mod gamma;
 pub mod toplevel;
 
 use std::collections::HashMap;
@@ -26,18 +29,26 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
+use pikko_shell_core::clip::{ClipId, Item as ClipItem};
 use rustix::event::{PollFd, PollFlags, poll};
 use wayland_client::backend::{ObjectId, WaylandError};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_output, wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 
+pub use pikko_shell_core::test_state::GammaInfo;
 pub use pikko_shell_core::toplevel::{Toplevel, ToplevelEvent, ToplevelId};
 
 /// What the worker reports to the main loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WlEvent {
     Toplevel(ToplevelEvent),
+    /// Night light's gamma controls, one per output (after each change).
+    Gamma(Vec<GammaInfo>),
+    /// The clipboard history, newest first, after each change (and once
+    /// when the worker starts watching the selection; never without data
+    /// control). The contents are shared with the worker, not copied.
+    Clip(Vec<ClipItem>),
     /// The worker has ended (the compositor went away or the connection
     /// failed). No `Closed` follows for the windows it reported: forget
     /// them all. Commands sent from now on go nowhere.
@@ -48,7 +59,7 @@ pub enum WlEvent {
 /// (`u32`, a per-session counter); an id that is gone is ignored.
 // Only the test hooks send commands until the dock does (Task 13).
 #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WlCommand {
     Activate(ToplevelId),
     Minimise(ToplevelId),
@@ -56,6 +67,14 @@ pub enum WlCommand {
     Maximise(ToplevelId),
     Unmaximise(ToplevelId),
     Close(ToplevelId),
+    /// Night light on every output at `Some(kelvin)`, or off.
+    NightLight(Option<u32>),
+    /// Pins or unpins a clipboard item (by the history's id).
+    ClipPin(ClipId, bool),
+    /// Puts a clipboard item back on the clipboard.
+    ClipCopy(ClipId),
+    /// Puts this text on the clipboard (a snippet).
+    CopyText(String),
 }
 
 /// Sends commands to the worker thread. Cheap to clone.
@@ -83,9 +102,13 @@ pub struct Worker;
 
 impl Worker {
     /// Starts the worker on its own thread, connected to `display` (a
-    /// socket name in `$XDG_RUNTIME_DIR`, or an absolute path). Failures are
+    /// socket name in `$XDG_RUNTIME_DIR`, or an absolute path). Pinned
+    /// clipboard text is kept at `pins` (`None`: memory only). Failures are
     /// logged; the receiver then just closes.
-    pub fn spawn(display: &str) -> (WorkerHandle, async_channel::Receiver<WlEvent>) {
+    pub fn spawn(
+        display: &str,
+        pins: Option<PathBuf>,
+    ) -> (WorkerHandle, async_channel::Receiver<WlEvent>) {
         let (events_tx, events_rx) = async_channel::unbounded();
         let (commands_tx, commands_rx) = mpsc::channel();
         let pair = UnixStream::pair().and_then(|(a, b)| {
@@ -108,7 +131,7 @@ impl Worker {
         let started = std::thread::Builder::new()
             .name("pikko-wl".into())
             .spawn(move || {
-                if let Err(e) = run(&display, events_tx.clone(), commands_rx, wake_rx) {
+                if let Err(e) = run(&display, pins, events_tx.clone(), commands_rx, wake_rx) {
                     eprintln!("pikko-shell: Wayland worker stopped: {e}");
                 }
                 let _ = events_tx.send_blocking(WlEvent::Disconnected);
@@ -155,6 +178,8 @@ pub(crate) struct State {
     outputs: HashMap<u32, wl_output::WlOutput>,
     output_names: HashMap<ObjectId, String>,
     pub(crate) toplevels: toplevel::Windows,
+    pub(crate) gamma: gamma::Gamma,
+    pub(crate) clip: clip::Clipboard,
 }
 
 impl State {
@@ -168,8 +193,14 @@ impl State {
         self.output_names.get(&output.id()).cloned()
     }
 
-    fn command(&self, cmd: WlCommand) {
-        self.toplevels.command(cmd, self.seat.as_ref());
+    fn command(&mut self, cmd: WlCommand) {
+        match cmd {
+            WlCommand::NightLight(temperature) => gamma::set(self, temperature),
+            WlCommand::ClipPin(id, on) => clip::pin(self, id, on),
+            WlCommand::ClipCopy(id) => clip::copy_item(self, id),
+            WlCommand::CopyText(text) => clip::copy_text(self, text),
+            _ => self.toplevels.command(cmd, self.seat.as_ref()),
+        }
     }
 }
 
@@ -179,6 +210,7 @@ fn wl_err(what: &str, e: impl std::fmt::Display) -> io::Error {
 
 fn run(
     display: &str,
+    pins: Option<PathBuf>,
     events: async_channel::Sender<WlEvent>,
     commands: mpsc::Receiver<WlCommand>,
     mut wake: UnixStream,
@@ -198,6 +230,8 @@ fn run(
         outputs: HashMap::new(),
         output_names: HashMap::new(),
         toplevels: toplevel::Windows::default(),
+        gamma: gamma::Gamma::default(),
+        clip: clip::Clipboard::new(pins),
     };
     state.seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=1, ()).ok();
     let outputs: Vec<(u32, u32)> = globals.contents().with_list(|list| {
@@ -214,6 +248,8 @@ fn run(
         .roundtrip(&mut state)
         .map_err(|e| wl_err("the compositor did not answer", e))?;
     toplevel::bind(&mut state, &globals, &qh);
+    gamma::bind(&mut state, &globals, &qh);
+    clip::bind(&mut state, &globals, &qh);
 
     loop {
         queue
@@ -231,16 +267,20 @@ fn run(
         let Some(guard) = conn.prepare_read() else {
             continue;
         };
-        let (wayland_ready, wake_ready) = {
+        let (wayland_ready, wake_ready, clip_ready) = {
             let wayland_flags = if want_write {
                 PollFlags::IN | PollFlags::OUT
             } else {
                 PollFlags::IN
             };
-            let mut fds = [
+            let mut fds = vec![
                 PollFd::from_borrowed_fd(guard.connection_fd(), wayland_flags),
                 PollFd::new(&wake, PollFlags::IN),
             ];
+            // Clipboard reads that finished on their own threads.
+            if let Some(fd) = state.clip.wake_fd() {
+                fds.push(PollFd::from_borrowed_fd(fd, PollFlags::IN));
+            }
             match poll(&mut fds, None) {
                 Ok(_) => {}
                 Err(rustix::io::Errno::INTR) => continue,
@@ -250,6 +290,7 @@ fn run(
             (
                 wl.intersects(PollFlags::IN | PollFlags::ERR | PollFlags::HUP),
                 !fds[1].revents().is_empty(),
+                fds.get(2).is_some_and(|f| !f.revents().is_empty()),
             )
         };
         // Writable only: drop the guard; the next turn flushes again.
@@ -268,6 +309,9 @@ fn run(
         }
         while let Ok(cmd) = commands.try_recv() {
             state.command(cmd);
+        }
+        if clip_ready {
+            clip::reads_done(&mut state, &conn);
         }
     }
 }
@@ -321,12 +365,16 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
                 version,
             } if interface == wl_output::WlOutput::interface().name => {
                 bind_output(state, registry, qh, name, version);
+                if let Some(output) = state.outputs.get(&name).cloned() {
+                    gamma::output_added(state, &output);
+                }
             }
             wl_registry::Event::GlobalRemove { name } => {
                 // The name stays known: an output_leave for a window on it
                 // may still arrive after the output is gone.
                 if let Some(output) = state.outputs.remove(&name) {
                     state.toplevels.output_gone(&output.id());
+                    gamma::output_gone(state, &output.id());
                     if output.version() >= 3 {
                         output.release();
                     }

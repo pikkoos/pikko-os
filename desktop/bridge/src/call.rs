@@ -1,8 +1,10 @@
 //! What a web surface may ask the host to do.
 //!
 //! Rules for every call added here (and in later tasks):
-//! - no field names a command, program, path or URL; files and apps are
-//!   referred to only by tokens or desktop ids the host issued;
+//! - no field names a command, program, path or URL; files, apps and
+//!   Wi-Fi networks are referred to only by tokens or desktop ids the host
+//!   issued (a token is scoped to the surface it was issued to and valid
+//!   for that surface's latest list only);
 //! - no field carries a secret (passwords and keys are typed into native
 //!   fields that never touch web code);
 //! - the variant name starts with its namespace, and `namespace()` maps it;
@@ -64,6 +66,16 @@ pub enum Call {
     /// puts it in the dock's ask bar until Esc or a click elsewhere). A page
     /// can only give the keyboard up, never take it.
     SurfaceReleaseKeyboard,
+    /// The page opened (or closed) a menu of its own, such as the command
+    /// bar's Actions menu or snippet editor. While one is open the host lets
+    /// Esc reach the page to close it; if the page doesn't say it closed
+    /// soon after, or Esc comes again within a second, the host closes the
+    /// surface itself (a page can never keep the keyboard). Only the
+    /// command bar's menus are followed: from any other surface the host
+    /// answers with an error.
+    SurfaceMenu {
+        open: bool,
+    },
 
     /// Ask the assistant. agentd decides whether it runs, asks first or refuses.
     AgentAsk {
@@ -117,6 +129,150 @@ pub enum Call {
         id: u32,
         action: WindowAction,
     },
+    /// The app windows open now, as an `Event::Windows` (also the reply):
+    /// the command bar's Windows mode. Titles stay in the shell.
+    WindowsList,
+
+    /// The Wi-Fi networks in range, as an `Event::Wifi` (also the reply).
+    /// Each network comes with a token the host issued for this surface;
+    /// a new list makes the old tokens invalid.
+    NetWifiList,
+    /// Turns Wi-Fi on or off (NetworkManager's `WirelessEnabled`).
+    NetWifiSetEnabled {
+        on: bool,
+    },
+    /// Joins the network the token names (one from this surface's latest
+    /// list). The call never carries a password: when the network needs
+    /// one, NetworkManager asks the shell, whose native prompt (above the
+    /// web view, outside web code) hands it straight back.
+    NetWifiConnect {
+        ap_token: String,
+    },
+
+    /// Bluetooth on or off (BlueZ's `Adapter1.Powered`). The control
+    /// centre's own switches and sliders are the user acting directly:
+    /// none of them goes to agentd.
+    BtSetPowered {
+        on: bool,
+    },
+    /// The volume of the sound output in use, 0 to 100 (more is taken as 100).
+    SoundSetVolume {
+        percent: u8,
+    },
+    /// Makes `node` the sound output in use. Only an id from the host's
+    /// latest list of outputs (the `control` event) is accepted.
+    SoundSetOutput {
+        node: u32,
+    },
+    /// The screen's brightness, 0 to 100 (more is taken as 100).
+    DisplaySetBrightness {
+        percent: u8,
+    },
+    /// Night light on or off (a warmer screen, at the temperature set in
+    /// Pikko's settings).
+    DisplayNightLight {
+        on: bool,
+    },
+    /// Focus on or off (notifications held).
+    FocusSet {
+        on: bool,
+    },
+
+    /// Dismisses one notification (a banner's close button, or one in the
+    /// history panel), by the id the host gave it.
+    NotifyDismiss {
+        id: u32,
+    },
+    /// Picks one of a notification's actions: a button's `action` as the
+    /// host listed it, or `default` for a click on the notification itself.
+    /// The host sends it back to the app only if that notification has it.
+    NotifyAction {
+        id: u32,
+        action: String,
+    },
+    /// The history panel's "Clear all".
+    NotifyClearAll,
+
+    /// The command bar's search field: what was typed and the mode it is
+    /// in. The host answers with `Event::Results` (also the reply); typed
+    /// text never leaves the shell (only AI chat mode talks to agentd).
+    SearchQuery {
+        text: String,
+        mode: SearchMode,
+    },
+    /// Opens the result `token` names (one from the latest results): an
+    /// app starts, a file opens in its default app, a setting opens the
+    /// control centre, a command runs, an answer is copied.
+    SearchOpen {
+        token: String,
+    },
+    /// One of the Actions menu's entries for the result `token` names.
+    SearchAction {
+        token: String,
+        action: ResultAction,
+    },
+
+    /// The clipboard history (newest first, pinned ones on top), as an
+    /// `Event::Clip` (also the reply). Its contents stay in the shell:
+    /// never sent to agentd, logged or put on the network.
+    ClipList,
+    /// Pins (or unpins) one item of the latest list, by the id the host
+    /// gave it. Pinned text is kept across sessions; nothing else is.
+    ClipPin {
+        id: u32,
+        on: bool,
+    },
+    /// Puts one item of the latest list back on the clipboard. The call
+    /// names the item only; its contents never come from the page.
+    ClipCopy {
+        id: u32,
+    },
+
+    /// The user's snippets, as an `Event::Snippets` (also the reply).
+    SnippetList,
+    /// Saves a snippet the user typed: a new one (`id` null or left out)
+    /// or one of the latest list. The reply is its id.
+    SnippetSave {
+        id: Option<u32>,
+        short: String,
+        text: String,
+    },
+    SnippetDelete {
+        id: u32,
+    },
+    /// "Paste": the snippet goes to the clipboard (typing into apps needs
+    /// the input-method design, which comes later).
+    SnippetCopy {
+        id: u32,
+    },
+}
+
+/// The command bar's modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum SearchMode {
+    /// Apps, files, settings, commands and the calculator.
+    All,
+    Clipboard,
+    Snippets,
+    Windows,
+    AiChat,
+}
+
+/// What [`Call::SearchAction`] does to a result. `OpenWith` names an app
+/// from the list the host gave with that result, never any other.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum ResultAction {
+    Open,
+    OpenWith {
+        desktop_id: String,
+    },
+    /// The file's path, as text, to the clipboard.
+    CopyPath,
+    PinToDock,
 }
 
 /// What [`Call::WindowsAct`] may do to a window.
@@ -164,7 +320,8 @@ impl Call {
             | Call::SurfaceSetInputRects { .. }
             | Call::SurfaceRequestHeight { .. }
             | Call::SurfaceClose
-            | Call::SurfaceReleaseKeyboard => Namespace::Surface,
+            | Call::SurfaceReleaseKeyboard
+            | Call::SurfaceMenu { .. } => Namespace::Surface,
             Call::AgentAsk { .. }
             | Call::AgentApprove { .. }
             | Call::AgentDecline { .. }
@@ -176,7 +333,27 @@ impl Call {
             Call::ShellOpen { .. } => Namespace::Shell,
             Call::PowerRequest { .. } => Namespace::Power,
             Call::AppsList | Call::AppsLaunch { .. } => Namespace::Apps,
-            Call::WindowsAct { .. } => Namespace::Windows,
+            Call::WindowsAct { .. } | Call::WindowsList => Namespace::Windows,
+            Call::NetWifiList | Call::NetWifiSetEnabled { .. } | Call::NetWifiConnect { .. } => {
+                Namespace::Net
+            }
+            Call::BtSetPowered { .. } => Namespace::Bt,
+            Call::SoundSetVolume { .. } | Call::SoundSetOutput { .. } => Namespace::Sound,
+            Call::DisplaySetBrightness { .. } | Call::DisplayNightLight { .. } => {
+                Namespace::Display
+            }
+            Call::FocusSet { .. } => Namespace::Focus,
+            Call::NotifyDismiss { .. } | Call::NotifyAction { .. } | Call::NotifyClearAll => {
+                Namespace::Notify
+            }
+            Call::SearchQuery { .. } | Call::SearchOpen { .. } | Call::SearchAction { .. } => {
+                Namespace::Search
+            }
+            Call::ClipList | Call::ClipPin { .. } | Call::ClipCopy { .. } => Namespace::Clip,
+            Call::SnippetList
+            | Call::SnippetSave { .. }
+            | Call::SnippetDelete { .. }
+            | Call::SnippetCopy { .. } => Namespace::Snippets,
         }
     }
 }

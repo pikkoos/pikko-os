@@ -118,7 +118,7 @@ pub fn dock_apps(
 
 /// A window's name when no installed app matches: its app id's last
 /// dotted part ("org.example.TestApp" → "TestApp").
-fn fallback_name(app_id: &str) -> String {
+pub(crate) fn fallback_name(app_id: &str) -> String {
     let last = app_id.rsplit('.').next().unwrap_or_default();
     let name = plain_text(last, MAX_APP_NAME);
     if name.is_empty() {
@@ -303,6 +303,14 @@ pub struct DockAgent {
     too_old: bool,
 }
 
+/// [`DockAgent::chat`]'s answer: the chat's card, and the card the dock
+/// queues (an approval), if any.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatAnswer {
+    pub reply: AgentCard,
+    pub queue: Option<AgentCard>,
+}
+
 /// The words when an approval that was never on the dock is answered.
 pub const NOT_OFFERED: &str = "That question isn't on the dock.";
 
@@ -385,6 +393,19 @@ impl DockAgent {
             return Err(ALREADY_UNDONE);
         }
         Ok(self.latest_change == Some(change_id))
+    }
+
+    /// The answer to an ask from the command bar's AI chat: the card for
+    /// the chat, and the card to queue on the dock when it asks first
+    /// (approvals are answered on the dock only). It goes through the
+    /// queue, like agentd's own cards, never in front of or in place of the
+    /// dock's own card, and never touches the dock's asks' sequence: an ask
+    /// running on the dock still shows its answer, and an older one never
+    /// does. What it says is noted (the latest change; the approval offered).
+    pub fn chat(&mut self, r: Result<Response, AgentDown>) -> ChatAnswer {
+        let reply = self.settle(r);
+        let queue = matches!(reply, AgentCard::NeedsApproval { .. }).then(|| reply.clone());
+        ChatAnswer { reply, queue }
     }
 
     /// What agentd's event stream means for the dock: a card of agentd's

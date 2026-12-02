@@ -20,6 +20,9 @@
 #   still frees the keyboard and the screen (a real click, through a
 #   virtual pointer, reaches the window below). Only the dock answers
 #   approvals, and only ones it was shown.
+# - An approval asked for in the command bar's AI chat waits in the dock's
+#   queue: it never replaces the dock's own card, and the dock's next
+#   answer never replaces it (Task 22 review I1); it is answerable there.
 # Read through the AT-SPI tree, as a screen reader would.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
@@ -356,4 +359,70 @@ rig_wait '[ "$(front_active)" = "['"'"'Below'"'"']" ]' 10 && ok=1
 kill -CONT $WEB_PIDS
 [ "$ok" = 1 ] ||
   rig_assert_eq "$(front_active)" "['Below']" "with the page stuck, Esc frees the screen: a click reaches the window below"
+kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"
+
+# ------------------------------------- AI chat's approvals wait on the dock
+# Presses the pikko-shell button named exactly NAME through AT-SPI (as a
+# screen reader would; a keyboard-style press, no pointer).
+atspi_press() { # NAME
+  python3 - "$1" <<'PY'
+import sys
+
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+
+want = sys.argv[1]
+
+
+def find(acc, inside):
+    name = acc.get_name() or ""
+    inside = inside or (acc.get_role_name() == "application" and "pikko" in name.lower())
+    if inside and acc.get_role_name() in ("button", "push button") and name == want:
+        return acc
+    for i in range(acc.get_child_count()):
+        c = acc.get_child_at_index(i)
+        if c is not None:
+            hit = find(c, inside)
+            if hit is not None:
+                return hit
+    return None
+
+
+hit = find(Atspi.get_desktop(0), False)
+if hit is None:
+    sys.exit(f"no button {want!r}")
+hit.get_action_iface().do_action(0)
+PY
+}
+chat_in_front() { has '^landmark:You asked in AI chat'; }
+# The dock shows its own approval; the chat's approval comes behind it.
+reply="$(shell_call_as dock '{"id":20,"body":{"call":"agent_ask","args":{"text":"free up space"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the dock's ask"
+expect '^push button:Free up\|^button:Free up' 20 "the dock's own approval"
+chat="$(shell_call_as command_bar '{"id":21,"body":{"call":"agent_ask","args":{"text":"free up space"}}}')"
+rig_assert_eq "$(json_get "$chat" 'j["ok"]["kind"]')" "needs_approval" "AI chat's ask asks first"
+sleep 1
+if chat_in_front; then
+  rig_assert_eq "in front" "waiting" "the chat's approval never replaces the dock's card"
+fi
+# The dock's next answer takes the front, not the chat approval's place.
+reply="$(shell_call_as dock '{"id":22,"body":{"call":"agent_ask","args":{"text":"free up space"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the dock's next ask"
+sleep 1.5 # the new card's buttons take presses a moment after it shows
+if chat_in_front; then
+  rig_assert_eq "in front" "waiting" "the dock's next answer comes first"
+fi
+# Not now on the dock's card: the chat's approval comes up, saying where
+# it was asked, still answerable on the dock.
+atspi_press "Not now" || rig_assert_eq "not pressed" "pressed" "Not now on the dock's card"
+rig_wait chat_in_front 10 || {
+  shell_names >&2 || true
+  rig_assert_eq "missing" "You asked in AI chat" "the chat's approval was waiting, and now shows"
+}
+expect '^push button:Free up\|^button:Free up' 5 "with agentd's approve button"
+chat_id="$(json_get "$chat" 'j["ok"]["id"]')"
+reply="$(shell_call_as dock "{\"id\":23,\"body\":{\"call\":\"agent_decline\",\"args\":{\"id\":\"$chat_id\"}}}")"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the dock answers the chat's approval"
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"

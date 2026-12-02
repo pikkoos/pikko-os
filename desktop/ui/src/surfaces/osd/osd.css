@@ -1,0 +1,67 @@
+/* The OSD: one pill, centred in its small surface above the dock. A solid
+   ink tint over windows (no blur); the level in IBM Plex Mono. */
+
+body {
+  color: var(--mist);
+  font: 400 13px var(--font-ui);
+}
+
+#root {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.osd {
+  width: 280px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(11, 21, 32, var(--tint-opacity));
+  box-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.75);
+}
+.high-contrast .osd {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+
+.osd-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.osd-label {
+  font: 600 13px var(--font-ui);
+}
+.osd-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+.osd-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--mist);
+  transition: width 120ms ease-out;
+}
+.reduce-motion .osd-fill {
+  transition: none;
+}
+.osd[data-kind="muted"] .osd-fill {
+  background: rgba(234, 240, 245, 0.4);
+}
+.osd-value {
+  flex: none;
+  min-width: 40px;
+  text-align: right;
+  font: 500 13px var(--font-mono);
+}

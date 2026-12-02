@@ -44,6 +44,7 @@ fn main() -> glib::ExitCode {
                 if let Err(e) = dbus_shell::register(&shell, &conn) {
                     eprintln!("pikko-shell: org.pikkoos.Shell1 not registered: {e}");
                 }
+                shell.start_notifications(&conn);
             }
             None => eprintln!("pikko-shell: no D-Bus connection for org.pikkoos.Shell1"),
         }
@@ -67,8 +68,10 @@ fn main() -> glib::ExitCode {
         );
         #[cfg(not(feature = "test-hooks"))]
         let (wallpapers, menubars, docks) = (true, true, true);
+        services::nm_agent::start();
         shell.start_assistant();
         shell.start_menu_bar_state();
+        shell.start_control_state();
         shell.watch_outputs(wallpapers, menubars, docks);
         shell.start_wayland_worker();
         // The shell runs with no window open until something is opened.

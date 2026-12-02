@@ -58,6 +58,16 @@ fn plain_text_drops_line_separators_and_invisible_marks() {
 }
 
 #[test]
+fn plain_text_drops_zero_width_and_soft_hyphen_characters() {
+    // Zero width space, word joiner, the byte order mark (zero width
+    // no-break space) and the soft hyphen hide or split text: dropped.
+    let s = "a\u{200b}b\u{2060}c\u{feff}d\u{00ad}e";
+    assert_eq!(plain_text(s, 64), "abcde");
+    // The zero width joiner stays: emoji sequences need it.
+    assert_eq!(plain_text("👩\u{200d}💻", 8), "👩\u{200d}💻");
+}
+
+#[test]
 fn plain_text_truncates_with_an_ellipsis() {
     assert_eq!(plain_text("abcdef", 6), "abcdef");
     assert_eq!(plain_text("abcdefg", 6), "abcde…");

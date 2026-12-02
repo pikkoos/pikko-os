@@ -1,4 +1,4 @@
-use pikko_shell_core::test_state::{ShellTestState, SurfaceInfo};
+use pikko_shell_core::test_state::{GammaInfo, ShellTestState, SurfaceInfo};
 use pikko_shell_core::toplevel::Toplevel;
 use serde_json::{Value, json};
 
@@ -25,12 +25,20 @@ fn state_json_has_the_documented_fields() {
         bridge_errors: 1,
         banners: 0,
         held: 0,
+        notifications: 3,
         toplevels: vec![Toplevel {
             id: 1,
             app_id: "org.pikkoos.TestApp".into(),
             title: "Tax \u{202e}gpj.exe".into(),
             activated: true,
             ..Toplevel::default()
+        }],
+        gamma: vec![GammaInfo {
+            output: "HEADLESS-1".into(),
+            bound: true,
+            size: 256,
+            applied: true,
+            failed: false,
         }],
     };
     let v = serde_json::to_value(&state).unwrap();
@@ -40,8 +48,10 @@ fn state_json_has_the_documented_fields() {
             "ask_placeholder",
             "banners",
             "bridge_errors",
+            "gamma",
             "held",
             "indicator",
+            "notifications",
             "refused_loads",
             "surfaces",
             "toplevels",
@@ -53,6 +63,10 @@ fn state_json_has_the_documented_fields() {
         json!({"kind": "test_page", "output": "HEADLESS-1", "visible": true, "has_view": true})
     );
     assert_eq!(v["toplevels"][0]["title"], "Tax \u{202e}gpj.exe");
+    assert_eq!(
+        v["gamma"][0],
+        json!({"output": "HEADLESS-1", "bound": true, "size": 256, "applied": true, "failed": false})
+    );
     let back: ShellTestState = serde_json::from_value(v).unwrap();
     assert_eq!(back, state);
 }
@@ -65,7 +79,7 @@ fn default_state_is_empty() {
         json!({
             "surfaces": [], "indicator": "", "ask_placeholder": "", "web_process_pids": [],
             "refused_loads": [], "bridge_errors": 0, "banners": 0, "held": 0,
-            "toplevels": []
+            "notifications": 0, "toplevels": [], "gamma": []
         })
     );
 }

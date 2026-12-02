@@ -22,5 +22,21 @@
       <summary>Wallpaper per screen</summary>
       <description>Screen name (HDMI-A-1, ...) to wallpaper name, for screens that differ from the default.</description>
     </key>
+    <key name="focus" type="b">
+      <default>false</default>
+      <summary>Focus</summary>
+      <description>Notifications are held while Focus is on.</description>
+    </key>
+    <key name="night-light" type="b">
+      <default>false</default>
+      <summary>Night light</summary>
+      <description>Every screen is made warmer, at the night light temperature.</description>
+    </key>
+    <key name="night-light-temperature" type="u">
+      <range min="1700" max="6500"/>
+      <default>4500</default>
+      <summary>Night light temperature</summary>
+      <description>How warm Night light makes the screens, in kelvin (lower is warmer).</description>
+    </key>
   </schema>
 </schemalist>
