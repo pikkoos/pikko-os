@@ -1,0 +1,725 @@
+//! Output profiles (design 9.2.12, part 1): remembered display layouts,
+//! like kanshi's but in the shell.
+//!
+//! - A monitor is known by `make|model|serial` ([`Head::key`]); a set of
+//!   monitors by its heads' keys, sorted and joined with `;` ([`set_key`]).
+//! - [`Profiles`] keeps one layout per set in `~/.config/pikko/displays.json`
+//!   ([`DISPLAYS_FILE`], private to the user): per head `enabled`, `x`, `y`,
+//!   `scale`, `mode` (`null`: the compositor's), `main` and `mirror_of`.
+//! - [`Profiles::plan`]: a remembered set applies as it was. Anything else
+//!   extends to the right of the main display (the internal screen when
+//!   there is one), each screen at its scale ([`suggest_scale`] from its
+//!   physical size, or the one it had in another set); a monitor never
+//!   seen before is asked about with the first-plug card.
+//! - The card's answers ([`Layout::choose`]), "Make monitor the main
+//!   display" ([`Layout::make_main`]) and "Monitor is on the left/right"
+//!   ([`Layout::set_side`]) are remembered for that set.
+//! - [`Screens`] follows the screens plugged in and the card for the host.
+//!
+//! Make, model and serial are outside text (a monitor's EDID): they are
+//! made plain for keys and labels and never shown as markup. A file that
+//! can't be read as profiles is ignored, not fatal: the screens are planned
+//! as if never seen, and the next change writes it again.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use pikko_bridge::{FirstPlugView, PlugChoice, Side};
+use serde::{Deserialize, Serialize};
+
+use crate::clip::{read_capped, write_private};
+use crate::menubar::plain_text;
+
+/// The profiles file, under `$XDG_CONFIG_HOME` (`~/.config`).
+pub const DISPLAYS_FILE: &str = "pikko/displays.json";
+/// The largest profiles file read.
+pub const MAX_FILE: usize = 256 * 1024;
+/// How many sets of screens are remembered.
+pub const MAX_SETS: usize = 64;
+/// The scales a remembered layout may have; anything else is replaced by
+/// the suggested one.
+pub const MIN_SCALE: f64 = 0.5;
+pub const MAX_SCALE: f64 = 4.0;
+/// How far from the origin a remembered screen may be placed.
+pub const MAX_POSITION: i32 = 32_768;
+/// The longest make, model or serial kept in a key, and the longest label.
+pub const MAX_FIELD: usize = 64;
+pub const MAX_LABEL: usize = 40;
+
+/// The words for a call about a screen that isn't plugged in now.
+pub const NOT_CONNECTED: &str = "That screen isn't connected any more.";
+/// The words for a change that can't be made to the screens as they are.
+pub const CANT_ARRANGE: &str = "Pikko can't arrange that screen that way.";
+
+/// One of a head's modes: its size in pixels and refresh rate (mHz).
+/// `preferred` and `current` are what the compositor says now; only the
+/// size and rate are remembered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mode {
+    pub width: u32,
+    pub height: u32,
+    pub refresh_mhz: u32,
+    #[serde(skip)]
+    pub preferred: bool,
+    #[serde(skip)]
+    pub current: bool,
+}
+
+/// A monitor connected now (enabled or not), as wlr-output-management
+/// reports it. `name` is the connector (`eDP-1`, `HEADLESS-2`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Head {
+    pub name: String,
+    pub make: String,
+    pub model: String,
+    pub serial: String,
+    pub phys_mm: (u32, u32),
+    pub modes: Vec<Mode>,
+    pub internal: bool,
+}
+
+impl Head {
+    /// `make|model|serial`, each made plain and short, with `|` and `;`
+    /// replaced so a field can't forge another key.
+    pub fn key(&self) -> String {
+        [&self.make, &self.model, &self.serial]
+            .map(|f| key_field(f))
+            .join("|")
+    }
+
+    /// The name the card shows: the model, else the make, else "Monitor".
+    pub fn label(&self) -> String {
+        [&self.model, &self.make]
+            .iter()
+            .map(|f| plain_text(f, MAX_LABEL))
+            .find(|f| !f.is_empty())
+            .unwrap_or_else(|| "Monitor".to_owned())
+    }
+
+    /// Its size in pixels now: the current mode, else the preferred one,
+    /// else the first listed.
+    pub fn size(&self) -> Option<(u32, u32)> {
+        self.modes
+            .iter()
+            .find(|m| m.current)
+            .or_else(|| self.modes.iter().find(|m| m.preferred))
+            .or_else(|| self.modes.first())
+            .map(|m| (m.width, m.height))
+    }
+
+    /// The scale suggested for it.
+    fn suggested_scale(&self) -> f64 {
+        let width = self.size().map_or(0, |s| s.0);
+        suggest_scale(width, self.phys_mm.0)
+    }
+}
+
+fn key_field(f: &str) -> String {
+    plain_text(f, MAX_FIELD).replace(['|', ';'], "_")
+}
+
+/// Whether a connector is a built-in panel (a laptop's screen).
+pub fn is_internal(connector: &str) -> bool {
+    ["eDP", "LVDS", "DSI"]
+        .iter()
+        .any(|p| connector.starts_with(p))
+}
+
+/// The scale for a screen `px_w` pixels and `mm_w` millimetres wide: its
+/// dots per inch over 110, to the nearest quarter, from 1 to 3. 1 when the
+/// width isn't known.
+pub fn suggest_scale(px_w: u32, mm_w: u32) -> f64 {
+    if px_w == 0 || mm_w == 0 {
+        return 1.0;
+    }
+    let dpi = f64::from(px_w) / (f64::from(mm_w) / 25.4);
+    let quarter = (dpi / 110.0 * 4.0).round() / 4.0;
+    quarter.clamp(1.0, 3.0)
+}
+
+/// Each head's connector name and key, by connector name. Identical
+/// monitors without serial numbers share a key: the second and later (in
+/// connector order) get `#2`, `#3`… so each still has one of its own.
+pub fn head_keys(heads: &[Head]) -> Vec<(String, String)> {
+    let mut sorted: Vec<&Head> = heads.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut seen: BTreeMap<String, u32> = BTreeMap::new();
+    sorted
+        .into_iter()
+        .map(|h| {
+            let key = h.key();
+            let n = seen.entry(key.clone()).or_insert(0);
+            *n += 1;
+            let key = if *n == 1 { key } else { format!("{key}#{n}") };
+            (h.name.clone(), key)
+        })
+        .collect()
+}
+
+/// The key of a set of heads: their keys, sorted, joined with `;`.
+pub fn set_key(heads: &[Head]) -> String {
+    let mut keys: Vec<String> = head_keys(heads).into_iter().map(|(_, k)| k).collect();
+    keys.sort();
+    keys.join(";")
+}
+
+/// How one head is set up in a layout (what is remembered for it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeadConfig {
+    pub enabled: bool,
+    pub x: i32,
+    pub y: i32,
+    pub scale: f64,
+    /// `None`: the mode the compositor picks.
+    #[serde(default)]
+    pub mode: Option<Mode>,
+    #[serde(default)]
+    pub main: bool,
+    /// The key of the head it shows (mirroring), if any.
+    #[serde(default)]
+    pub mirror_of: Option<String>,
+}
+
+/// One head in a layout: its connector, its key, how it is set up, and
+/// its size in pixels (for placing the others beside it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub name: String,
+    pub key: String,
+    pub config: HeadConfig,
+    pub px: (u32, u32),
+}
+
+impl Placed {
+    /// Its width in the layout (logical pixels).
+    fn logical_width(&self) -> i32 {
+        let w = (f64::from(self.px.0) / self.config.scale).ceil();
+        w.clamp(1.0, f64::from(MAX_POSITION)) as i32
+    }
+}
+
+/// Every head connected now and how it is to be set up.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layout {
+    pub heads: Vec<Placed>,
+}
+
+impl Layout {
+    pub fn get(&self, name: &str) -> Option<&Placed> {
+        self.heads.iter().find(|p| p.name == name)
+    }
+
+    /// The main display's connector (the dock's screen).
+    pub fn main(&self) -> Option<&str> {
+        self.heads
+            .iter()
+            .find(|p| p.config.main && p.config.enabled)
+            .map(|p| p.name.as_str())
+    }
+
+    fn enabled(&self, name: &str) -> bool {
+        self.get(name).is_some_and(|p| p.config.enabled)
+    }
+
+    /// The same layout with `name` as the main display. `None` unless it
+    /// is connected, on and not mirroring.
+    pub fn make_main(&self, name: &str) -> Option<Layout> {
+        let p = self.get(name)?;
+        if !p.config.enabled || p.config.mirror_of.is_some() {
+            return None;
+        }
+        let mut l = self.clone();
+        for p in &mut l.heads {
+            p.config.main = p.name == name;
+        }
+        Some(l)
+    }
+
+    /// The screens that are on, left to right.
+    fn row(&self) -> Vec<String> {
+        let mut on: Vec<&Placed> = self.heads.iter().filter(|p| p.config.enabled).collect();
+        on.sort_by(|a, b| (a.config.x, &a.name).cmp(&(b.config.x, &b.name)));
+        on.into_iter().map(|p| p.name.clone()).collect()
+    }
+
+    /// Places `row` side by side from x = 0, top edges at 0.
+    fn pack(&mut self, row: &[String]) {
+        let mut x = 0;
+        for name in row {
+            if let Some(p) = self.heads.iter_mut().find(|p| &p.name == name) {
+                p.config.x = x;
+                p.config.y = 0;
+                x = x.saturating_add(p.logical_width()).min(MAX_POSITION);
+            }
+        }
+    }
+
+    /// Which side of the other screens `name` is on: left when it is the
+    /// leftmost of two or more screens, else right.
+    pub fn side(&self, name: &str) -> Option<Side> {
+        if !self.enabled(name) {
+            return None;
+        }
+        let row = self.row();
+        Some(if row.len() > 1 && row[0] == name {
+            Side::Left
+        } else {
+            Side::Right
+        })
+    }
+
+    /// The same layout with `name` to the left (first) or the right (last)
+    /// of the other screens that are on. `None` unless it is on.
+    pub fn set_side(&self, name: &str, side: Side) -> Option<Layout> {
+        if !self.enabled(name) {
+            return None;
+        }
+        let mut row: Vec<String> = self.row().into_iter().filter(|n| n != name).collect();
+        match side {
+            Side::Left => row.insert(0, name.to_owned()),
+            Side::Right => row.push(name.to_owned()),
+        }
+        let mut l = self.clone();
+        l.pack(&row);
+        Some(l)
+    }
+
+    /// The first-plug card's answer for `name`. Extend: on, beside the
+    /// others (at the right when it was off). Mirror: the same, showing the
+    /// main display (shown by wl-mirror, Task 26). Only the monitor: it is
+    /// the one screen on, and main. `None` when it isn't connected, or
+    /// would mirror itself.
+    pub fn choose(&self, name: &str, choice: PlugChoice) -> Option<Layout> {
+        self.get(name)?;
+        let mut l = self.clone();
+        match choice {
+            PlugChoice::Extend | PlugChoice::Mirror => {
+                let mirror_of = match choice {
+                    PlugChoice::Mirror => {
+                        let main = self.main().filter(|m| *m != name)?;
+                        Some(self.get(main)?.key.clone())
+                    }
+                    _ => None,
+                };
+                if !self.enabled(name) {
+                    let mut row = self.row();
+                    row.push(name.to_owned());
+                    let p = l.heads.iter_mut().find(|p| p.name == name)?;
+                    p.config.enabled = true;
+                    l.pack(&row);
+                }
+                let p = l.heads.iter_mut().find(|p| p.name == name)?;
+                p.config.mirror_of = mirror_of;
+                if l.main().is_none() {
+                    l = l.make_main(name)?;
+                }
+            }
+            PlugChoice::OnlyMonitor => {
+                for p in &mut l.heads {
+                    let me = p.name == name;
+                    p.config.enabled = me;
+                    p.config.main = me;
+                    p.config.mirror_of = None;
+                    if me {
+                        p.config.x = 0;
+                        p.config.y = 0;
+                    }
+                }
+            }
+        }
+        Some(l)
+    }
+}
+
+/// What to do with the heads connected now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Plan {
+    /// A remembered set (or one with no new monitor): set it up so.
+    Apply(Layout),
+    /// `head` was never seen: set up `default` (extended to the right of
+    /// the main display) and ask with the first-plug card.
+    AskFirstPlug { head: String, default: Layout },
+}
+
+/// The remembered layouts, by set of screens; saved as `{set: {head:
+/// HeadConfig}}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Profiles {
+    sets: BTreeMap<String, BTreeMap<String, HeadConfig>>,
+}
+
+impl Profiles {
+    /// The profiles in `bytes`; anything that isn't profiles is ignored
+    /// (none), and a remembered set no screen could be used with is
+    /// dropped.
+    pub fn parse(bytes: &[u8]) -> Profiles {
+        let Ok(mut p) = serde_json::from_slice::<Profiles>(bytes) else {
+            return Profiles::default();
+        };
+        p.sets.retain(|set, heads| {
+            let mut keys: Vec<&str> = heads.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            !heads.is_empty() && keys.join(";") == *set && heads.values().any(|c| c.enabled)
+        });
+        while p.sets.len() > MAX_SETS {
+            p.sets.pop_last();
+        }
+        p
+    }
+
+    /// The profiles saved at `path` (none if it is missing, unreadable,
+    /// too big or not profiles).
+    pub fn load(path: &Path) -> Profiles {
+        read_capped(path, MAX_FILE, false)
+            .map(|b| Profiles::parse(&b))
+            .unwrap_or_default()
+    }
+
+    /// Writes them to `path`, readable by the user alone.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        write_private(path, &json, false)
+    }
+
+    /// Whether `key` is in any remembered set.
+    fn knows(&self, key: &str) -> bool {
+        self.sets.values().any(|s| s.contains_key(key))
+    }
+
+    /// The scale `key` was last given in any set, if it can be used.
+    fn known_scale(&self, key: &str) -> Option<f64> {
+        self.sets
+            .values()
+            .filter_map(|s| s.get(key))
+            .map(|c| c.scale)
+            .find(|s| usable_scale(*s))
+    }
+
+    /// What to do with `heads` (see [`Plan`]).
+    pub fn plan(&self, heads: &[Head]) -> Plan {
+        let keys = head_keys(heads);
+        if let Some(l) = self.remembered(heads, &keys) {
+            return Plan::Apply(l);
+        }
+        let Some(main) = self.default_main(heads, &keys) else {
+            return Plan::Apply(Layout::default());
+        };
+        let default = self.extend_right(heads, &keys, &main);
+        let unseen = keys
+            .iter()
+            .find(|(name, key)| *name != main && !self.knows(key))
+            .map(|(name, _)| name.clone());
+        match unseen {
+            Some(head) => Plan::AskFirstPlug { head, default },
+            None => Plan::Apply(default),
+        }
+    }
+
+    /// The remembered layout of exactly these heads, made safe to apply
+    /// (a bad scale becomes the suggested one, one main display among the
+    /// screens on).
+    fn remembered(&self, heads: &[Head], keys: &[(String, String)]) -> Option<Layout> {
+        let set = self.sets.get(&set_key(heads))?;
+        let mut l = Layout::default();
+        for (name, key) in keys {
+            let head = heads.iter().find(|h| &h.name == name)?;
+            let mut config = set.get(key)?.clone();
+            if !usable_scale(config.scale) {
+                config.scale = head.suggested_scale();
+            }
+            config.x = config.x.clamp(-MAX_POSITION, MAX_POSITION);
+            config.y = config.y.clamp(-MAX_POSITION, MAX_POSITION);
+            config.main &= config.enabled;
+            if config
+                .mirror_of
+                .as_ref()
+                .is_some_and(|m| m == key || !set.contains_key(m))
+            {
+                config.mirror_of = None;
+            }
+            l.heads.push(placed(head, key, config));
+        }
+        let first_on = l.heads.iter().position(|p| p.config.enabled)?;
+        let main = l
+            .heads
+            .iter()
+            .position(|p| p.config.main)
+            .unwrap_or(first_on);
+        for (i, p) in l.heads.iter_mut().enumerate() {
+            p.config.main = i == main;
+        }
+        Some(l)
+    }
+
+    /// The main display for a set never seen: the internal screen, else a
+    /// screen seen before, else the first by connector name.
+    fn default_main(&self, heads: &[Head], keys: &[(String, String)]) -> Option<String> {
+        let internal = keys
+            .iter()
+            .find(|(name, _)| heads.iter().any(|h| &h.name == name && h.internal));
+        let known = keys.iter().find(|(_, key)| self.knows(key));
+        internal
+            .or(known)
+            .or(keys.first())
+            .map(|(name, _)| name.clone())
+    }
+
+    /// Every head on, the main display at 0,0 and the others to its right
+    /// in connector order.
+    fn extend_right(&self, heads: &[Head], keys: &[(String, String)], main: &str) -> Layout {
+        let mut l = Layout::default();
+        for (name, key) in keys {
+            let Some(head) = heads.iter().find(|h| &h.name == name) else {
+                continue;
+            };
+            let config = HeadConfig {
+                enabled: true,
+                x: 0,
+                y: 0,
+                scale: self
+                    .known_scale(key)
+                    .unwrap_or_else(|| head.suggested_scale()),
+                mode: None,
+                main: name == main,
+                mirror_of: None,
+            };
+            l.heads.push(placed(head, key, config));
+        }
+        let mut row: Vec<String> = vec![main.to_owned()];
+        row.extend(keys.iter().map(|(n, _)| n.clone()).filter(|n| n != main));
+        l.pack(&row);
+        l
+    }
+
+    /// Remembers `layout` for the set `heads` make. True when that
+    /// changed what is remembered.
+    pub fn remember(&mut self, heads: &[Head], layout: &Layout) -> bool {
+        let set = set_key(heads);
+        let keys: Vec<String> = head_keys(heads).into_iter().map(|(_, k)| k).collect();
+        let configs: BTreeMap<String, HeadConfig> = layout
+            .heads
+            .iter()
+            .filter(|p| keys.contains(&p.key))
+            .map(|p| (p.key.clone(), p.config.clone()))
+            .collect();
+        if configs.len() != keys.len() || !configs.values().any(|c| c.enabled) {
+            return false;
+        }
+        if self.sets.get(&set) == Some(&configs) {
+            return false;
+        }
+        self.sets.insert(set.clone(), configs);
+        while self.sets.len() > MAX_SETS {
+            let Some(other) = self.sets.keys().find(|k| **k != set).cloned() else {
+                break;
+            };
+            self.sets.remove(&other);
+        }
+        true
+    }
+}
+
+fn usable_scale(s: f64) -> bool {
+    s.is_finite() && (MIN_SCALE..=MAX_SCALE).contains(&s)
+}
+
+fn placed(head: &Head, key: &str, config: HeadConfig) -> Placed {
+    let px = config
+        .mode
+        .map(|m| (m.width, m.height))
+        .or_else(|| head.size())
+        .unwrap_or((1920, 1080));
+    Placed {
+        name: head.name.clone(),
+        key: key.to_owned(),
+        config,
+        px,
+    }
+}
+
+/// What the host does after the heads changed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Step {
+    /// Set the screens up so.
+    pub apply: Option<Layout>,
+    /// Show the first-plug card for this head.
+    pub ask: Option<String>,
+    /// Close the card that shows (its monitor went, or another is asked
+    /// about).
+    pub close_card: bool,
+}
+
+/// The screens connected now, their layout, and the card, for the host.
+#[derive(Debug)]
+pub struct Screens {
+    path: PathBuf,
+    profiles: Profiles,
+    heads: Vec<Head>,
+    set: Option<String>,
+    layout: Option<Layout>,
+    asking: Option<String>,
+    unsaved: bool,
+}
+
+impl Screens {
+    /// The screens, with the profiles saved at `path`.
+    pub fn load(path: impl Into<PathBuf>) -> Screens {
+        let path = path.into();
+        Screens {
+            profiles: Profiles::load(&path),
+            path,
+            heads: Vec::new(),
+            set: None,
+            layout: None,
+            asking: None,
+            unsaved: false,
+        }
+    }
+
+    /// The heads connected now (after each change the compositor reports).
+    /// A new set is planned; the same set again (a mode or position
+    /// changed) needs nothing.
+    pub fn heads_changed(&mut self, heads: Vec<Head>) -> Step {
+        let key = set_key(&heads);
+        if self.set.as_deref() == Some(key.as_str()) {
+            self.heads = heads;
+            self.refresh_sizes();
+            return Step::default();
+        }
+        self.set = Some(key);
+        self.heads = heads;
+        let was_asking = self.asking.take();
+        if self.heads.is_empty() {
+            self.layout = None;
+            return Step {
+                close_card: was_asking.is_some(),
+                ..Step::default()
+            };
+        }
+        let (layout, ask) = match self.profiles.plan(&self.heads) {
+            Plan::Apply(l) => {
+                self.remember(&l);
+                (l, None)
+            }
+            Plan::AskFirstPlug { head, default } => (default, Some(head)),
+        };
+        self.layout = Some(layout.clone());
+        let same = was_asking.is_some() && was_asking == ask;
+        self.asking = ask.clone();
+        Step {
+            apply: Some(layout),
+            ask: if same { None } else { ask },
+            close_card: was_asking.is_some() && !same,
+        }
+    }
+
+    /// The sizes the layout places screens by follow the heads' modes.
+    fn refresh_sizes(&mut self) {
+        let Some(l) = self.layout.as_mut() else {
+            return;
+        };
+        for p in &mut l.heads {
+            if p.config.mode.is_none()
+                && let Some(size) = self
+                    .heads
+                    .iter()
+                    .find(|h| h.name == p.name)
+                    .and_then(Head::size)
+            {
+                p.px = size;
+            }
+        }
+    }
+
+    fn remember(&mut self, l: &Layout) {
+        if self.profiles.remember(&self.heads, l) && self.profiles.save(&self.path).is_err() {
+            self.unsaved = true;
+        }
+    }
+
+    /// True once (then false) when the profiles file couldn't be written.
+    pub fn take_unsaved(&mut self) -> bool {
+        std::mem::take(&mut self.unsaved)
+    }
+
+    /// The main display's connector.
+    pub fn main(&self) -> Option<&str> {
+        self.layout.as_ref().and_then(Layout::main)
+    }
+
+    pub fn layout(&self) -> Option<&Layout> {
+        self.layout.as_ref()
+    }
+
+    /// The head the first-plug card asks about, until it is answered or
+    /// dismissed.
+    pub fn asking(&self) -> Option<&str> {
+        self.asking.as_deref()
+    }
+
+    /// What a card about `head` shows, while it is connected and on.
+    pub fn view(&self, head: &str) -> Option<FirstPlugView> {
+        let h = self.heads.iter().find(|h| h.name == head)?;
+        let l = self.layout.as_ref()?;
+        Some(FirstPlugView {
+            head: head.to_owned(),
+            label: h.label(),
+            side: l.side(head)?,
+            main: l.main() == Some(head),
+        })
+    }
+
+    /// The card asked about now.
+    pub fn card(&self) -> Option<FirstPlugView> {
+        self.view(self.asking.as_deref()?)
+    }
+
+    /// Applies `change` to the layout of the screens connected now and
+    /// remembers the result.
+    fn change(
+        &mut self,
+        head: &str,
+        change: impl FnOnce(&Layout) -> Option<Layout>,
+    ) -> Result<Layout, &'static str> {
+        if !self.heads.iter().any(|h| h.name == head) {
+            return Err(NOT_CONNECTED);
+        }
+        let l = self.layout.as_ref().ok_or(NOT_CONNECTED)?;
+        let l = change(l).ok_or(CANT_ARRANGE)?;
+        self.remember(&l);
+        self.layout = Some(l.clone());
+        Ok(l)
+    }
+
+    /// The first-plug card's answer for `head`; the card is answered.
+    pub fn choose(&mut self, head: &str, choice: PlugChoice) -> Result<Layout, &'static str> {
+        let l = self.change(head, |l| l.choose(head, choice))?;
+        if self.asking.as_deref() == Some(head) {
+            self.asking = None;
+        }
+        Ok(l)
+    }
+
+    /// "Make monitor the main display".
+    pub fn make_main(&mut self, head: &str) -> Result<Layout, &'static str> {
+        self.change(head, |l| l.make_main(head))
+    }
+
+    /// "Monitor is on the left/right".
+    pub fn set_side(&mut self, head: &str, side: Side) -> Result<Layout, &'static str> {
+        self.change(head, |l| l.set_side(head, side))
+    }
+
+    /// The card closed without an answer (Esc): the default it showed
+    /// stays, and is remembered so it isn't asked again.
+    pub fn dismiss(&mut self) {
+        if self.asking.take().is_some()
+            && let Some(l) = self.layout.clone()
+        {
+            self.remember(&l);
+        }
+    }
+}

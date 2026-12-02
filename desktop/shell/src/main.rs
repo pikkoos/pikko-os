@@ -1,7 +1,7 @@
 //! pikko-shell: the one host process that owns every Pikko shell surface.
 //! Surfaces are created only when opened: at start, a wallpaper and a menu
-//! bar on every screen and the dock on the main one (the rest arrive in
-//! later tasks).
+//! bar on every screen and the dock on the main display (the screens are
+//! set up as remembered in `~/.config/pikko/displays.json`).
 
 mod assistant;
 mod dbus_shell;
@@ -59,15 +59,17 @@ fn main() -> glib::ExitCode {
         }
         // Test hooks only: PIKKO_TEST_NO_WALLPAPER=1 leaves the screens bare,
         // PIKKO_TEST_NO_MENUBAR=1 leaves them without a menu bar,
-        // PIKKO_TEST_NO_DOCK=1 without the dock.
+        // PIKKO_TEST_NO_DOCK=1 without the dock, PIKKO_TEST_NO_DISPLAYS=1
+        // leaves their layout alone (no profiles, no first-plug card).
         #[cfg(feature = "test-hooks")]
-        let (wallpapers, menubars, docks) = (
+        let (wallpapers, menubars, docks, displays) = (
             std::env::var("PIKKO_TEST_NO_WALLPAPER").as_deref() != Ok("1"),
             std::env::var("PIKKO_TEST_NO_MENUBAR").as_deref() != Ok("1"),
             std::env::var("PIKKO_TEST_NO_DOCK").as_deref() != Ok("1"),
+            std::env::var("PIKKO_TEST_NO_DISPLAYS").as_deref() != Ok("1"),
         );
         #[cfg(not(feature = "test-hooks"))]
-        let (wallpapers, menubars, docks) = (true, true, true);
+        let (wallpapers, menubars, docks, displays) = (true, true, true, true);
         services::nm_agent::start();
         // The lock holds notifications as soon as it starts, and logind's
         // Lock signal (and a LockedHint left true) locks.
@@ -81,6 +83,7 @@ fn main() -> glib::ExitCode {
         shell.start_assistant();
         shell.start_menu_bar_state();
         shell.start_control_state();
+        shell.arrange_screens(displays);
         shell.watch_outputs(wallpapers, menubars, docks);
         shell.start_wayland_worker();
         // The shell runs with no window open until something is opened.

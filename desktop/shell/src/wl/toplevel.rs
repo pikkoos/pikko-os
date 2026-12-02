@@ -76,7 +76,8 @@ impl Windows {
             WlCommand::NightLight(_)
             | WlCommand::ClipPin(..)
             | WlCommand::ClipCopy(_)
-            | WlCommand::CopyText(_) => return,
+            | WlCommand::CopyText(_)
+            | WlCommand::ApplyLayout(_) => return,
         };
         let Some(handle) = self.handles.get(&id) else {
             return;
@@ -94,7 +95,8 @@ impl Windows {
             WlCommand::NightLight(_)
             | WlCommand::ClipPin(..)
             | WlCommand::ClipCopy(_)
-            | WlCommand::CopyText(_) => {}
+            | WlCommand::CopyText(_)
+            | WlCommand::ApplyLayout(_) => {}
         }
     }
 }

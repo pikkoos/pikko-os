@@ -14,8 +14,8 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use pikko_bridge::{
-    AgentCard, Call, Event, IndicatorKind, OpenWithApp, OsdKind, PowerAction, ResultAction,
-    SearchMode, ShellTarget, SnippetView, Surface, WindowAction, WindowView,
+    AgentCard, Call, Event, IndicatorKind, OpenWithApp, OsdKind, PlugChoice, PowerAction,
+    ResultAction, SearchMode, ShellTarget, SnippetView, Surface, WindowAction, WindowView,
 };
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
@@ -27,6 +27,7 @@ use pikko_shell_core::launcher::{self, Act, Candidate, Command, ResultTokens, So
 use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, plain_text};
 use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::osd::{OSD_SHOWN, osd_event, stepped, volume_kind};
+use pikko_shell_core::outputs::{DISPLAYS_FILE, Head, Layout, Screens};
 use pikko_shell_core::recent::{self, SearchBudget};
 use pikko_shell_core::screenshot;
 use pikko_shell_core::snippets::{self, SnippetError};
@@ -48,7 +49,7 @@ use crate::services::{apps, bluez, brightness, lock, logind, nm, sound, status, 
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::surfaces::panel::{self, PanelHost};
-use crate::surfaces::{banners, cmdbar, osd};
+use crate::surfaces::{banners, cmdbar, dialog, osd};
 use crate::wl::{GammaInfo, Toplevel, WlCommand, WlEvent, Worker, WorkerHandle, capture};
 use layer::LayerSpec;
 use view::{Handler, ShellViews};
@@ -75,6 +76,12 @@ pub struct Host {
     /// Screens whose connector name hasn't arrived yet (their menu bar
     /// opens when it does).
     unnamed: RefCell<Vec<gdk::Monitor>>,
+    /// The screens' remembered layouts and the first-plug card (`None`:
+    /// the shell doesn't arrange screens; test builds may turn it off).
+    screens: RefCell<Option<Screens>>,
+    /// The monitor the first-plug card is about, from the moment it is
+    /// asked about until the card closes.
+    card_head: RefCell<Option<String>>,
     /// What every menu bar shows, and the AI indicator.
     menubar: RefCell<MenuBarState>,
     indicator: Cell<IndicatorKind>,
@@ -204,6 +211,8 @@ impl Host {
             menubars_on: Cell::new(false),
             docks_on: Cell::new(false),
             unnamed: RefCell::new(Vec::new()),
+            screens: RefCell::new(None),
+            card_head: RefCell::new(None),
             menubar: RefCell::new(MenuBarState::default()),
             indicator: Cell::new(IndicatorKind::Off),
             assistant: RefCell::new(None),
@@ -515,12 +524,36 @@ impl Host {
         self.results.borrow_mut().clear(surface);
     }
 
-    /// The first screen listed: the dock's, the banners' and the OSD's.
-    fn main_monitor() -> Option<gdk::Monitor> {
-        gdk::Display::default()?
+    /// The main display: the dock's, the banners' and the OSD's (and the
+    /// desktop icons', Task 27).
+    fn main_monitor(&self) -> Option<gdk::Monitor> {
+        let current: Vec<gdk::Monitor> = gdk::Display::default()?
             .monitors()
-            .item(0)
-            .and_downcast::<gdk::Monitor>()
+            .iter::<gdk::Monitor>()
+            .filter_map(Result::ok)
+            .collect();
+        self.main_of(&current)
+    }
+
+    /// The main display among `current`: the one the screens' layout says
+    /// (see [`Host::arrange_screens`]), else the first one listed.
+    fn main_of(&self, current: &[gdk::Monitor]) -> Option<gdk::Monitor> {
+        let main = self.main_name();
+        main.and_then(|name| {
+            current
+                .iter()
+                .find(|m| m.connector().is_some_and(|c| c.as_str() == name))
+        })
+        .or_else(|| current.first())
+        .cloned()
+    }
+
+    /// The main display's connector, when the shell arranges the screens.
+    fn main_name(&self) -> Option<String> {
+        self.screens
+            .borrow()
+            .as_ref()
+            .and_then(|s| s.main().map(str::to_owned))
     }
 
     /// The notification store changed: the banners surface opens while a
@@ -529,7 +562,7 @@ impl Host {
     fn notifications_changed(self: &Rc<Self>) {
         let showing = self.notifications.has_banners();
         if showing && !self.has_open(Surface::Banners) {
-            if let Some(monitor) = Self::main_monitor() {
+            if let Some(monitor) = self.main_monitor() {
                 self.open_web(
                     Surface::Banners,
                     &banners::spec(&monitor),
@@ -572,7 +605,7 @@ impl Host {
             }
             return;
         }
-        let Some(monitor) = Self::main_monitor() else {
+        let Some(monitor) = self.main_monitor() else {
             return;
         };
         self.osd_ready.set(false);
@@ -852,13 +885,23 @@ impl Host {
             self.sync_dock(&current);
         }
         self.sync_main_screen_surfaces(&current);
+        self.sync_card(&current);
     }
 
-    /// The banners and the OSD live on the main screen (the first one
-    /// listed): when theirs is gone or no longer first, they close, and
-    /// banners still showing open again on the screen that is now first.
+    /// Lays the surfaces out again on the screens there are now (the main
+    /// display changed).
+    fn resync_outputs(self: &Rc<Self>) {
+        if let Some(display) = gdk::Display::default() {
+            self.sync_outputs(&display.monitors());
+        }
+    }
+
+    /// The banners and the OSD live on the main display: when theirs is
+    /// gone or no longer main, they close, and banners still showing open
+    /// again on the main display.
     fn sync_main_screen_surfaces(self: &Rc<Self>, current: &[gdk::Monitor]) {
-        let main = current.first();
+        let main = self.main_of(current);
+        let main = main.as_ref();
         let stale: Vec<gtk4::Window> = self
             .open
             .borrow()
@@ -876,10 +919,11 @@ impl Host {
         self.notifications_changed();
     }
 
-    /// One dock, on the main screen (the first one listed). When its screen
-    /// goes, it opens again on the one that is now first.
+    /// One dock, on the main display. When its screen goes or another one
+    /// becomes main, it opens again on the main display.
     fn sync_dock(self: &Rc<Self>, current: &[gdk::Monitor]) {
-        let main = current.first();
+        let main = self.main_of(current);
+        let main = main.as_ref();
         let docks: Vec<gtk4::Window> = self
             .open
             .borrow()
@@ -941,6 +985,174 @@ impl Host {
                     host.release_dock_keyboard();
                 }
             });
+        }
+    }
+
+    /// The shell arranges the screens (wlr-output-management): remembered
+    /// layouts from `~/.config/pikko/displays.json`, the first-plug card,
+    /// and the main display the dock follows. Without it, the main display
+    /// is the first screen listed. Call before the Wayland worker starts.
+    pub fn arrange_screens(&self, on: bool) {
+        *self.screens.borrow_mut() =
+            on.then(|| Screens::load(glib::user_config_dir().join(DISPLAYS_FILE)));
+    }
+
+    /// The compositor reported the screens connected now: a new set is set
+    /// up as remembered (or extended, with the first-plug card for a new
+    /// monitor), and the surfaces follow the main display.
+    fn heads_changed(self: &Rc<Self>, heads: Vec<Head>) {
+        let before = self.main_name();
+        let step = {
+            let mut screens = self.screens.borrow_mut();
+            let Some(screens) = screens.as_mut() else {
+                return;
+            };
+            screens.heads_changed(heads)
+        };
+        self.log_unsaved();
+        if let Some(layout) = step.apply {
+            self.window_command(WlCommand::ApplyLayout(layout));
+        }
+        if step.close_card || step.ask.is_some() {
+            // Closed by the host: not an answer, nothing is remembered.
+            self.card_head.take();
+            self.close_all(Surface::Dialog);
+        }
+        if let Some(head) = step.ask {
+            *self.card_head.borrow_mut() = Some(head);
+        }
+        if self.main_name() != before {
+            self.resync_outputs();
+        } else if let Some(display) = gdk::Display::default() {
+            let current: Vec<gdk::Monitor> = display
+                .monitors()
+                .iter::<gdk::Monitor>()
+                .filter_map(Result::ok)
+                .collect();
+            self.sync_card(&current);
+        }
+    }
+
+    /// The first-plug card shows on its monitor once GTK knows that
+    /// screen, and closes when the screen goes.
+    fn sync_card(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let Some(head) = self.card_head.borrow().clone() else {
+            return;
+        };
+        let monitor = current
+            .iter()
+            .find(|m| m.connector().is_some_and(|c| c.as_str() == head));
+        let open = self.has_open(Surface::Dialog);
+        match monitor {
+            Some(m) if !open => self.open_card(m),
+            // Its screen went: not an answer, nothing is remembered.
+            None if open => {
+                self.card_head.take();
+                self.close_all(Surface::Dialog);
+            }
+            _ => {}
+        }
+    }
+
+    fn open_card(self: &Rc<Self>, monitor: &gdk::Monitor) {
+        let window = self.open_web(Surface::Dialog, &dialog::spec(monitor), dialog::SIZE, "");
+        // Esc always closes it (keeping the default), seen here first.
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        keys.connect_key_pressed(|c, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(w) = c.widget().and_downcast::<gtk4::Window>()
+            {
+                w.close();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
+        let host = Rc::downgrade(self);
+        window.connect_close_request(move |_| {
+            if let Some(host) = host.upgrade() {
+                host.card_closed();
+            }
+            glib::Propagation::Proceed
+        });
+        window.connect_map(|w| {
+            if let Some(child) = w.child() {
+                child.grab_focus();
+            }
+        });
+    }
+
+    /// The card closed: unanswered, its default stays and is remembered.
+    fn card_closed(&self) {
+        let Some(head) = self.card_head.take() else {
+            return;
+        };
+        if let Some(screens) = self.screens.borrow_mut().as_mut()
+            && screens.asking() == Some(head.as_str())
+        {
+            screens.dismiss();
+        }
+        self.log_unsaved();
+    }
+
+    /// Sends the card what it shows now (its page is ready, or a change
+    /// was made).
+    fn card_changed(&self) {
+        let Some(head) = self.card_head.borrow().clone() else {
+            return;
+        };
+        let view = self.screens.borrow().as_ref().and_then(|s| s.view(&head));
+        if let Some(view) = view {
+            self.emit_to(Surface::Dialog, &Event::FirstPlug(view));
+        }
+    }
+
+    /// One of the card's changes to the screens: remembered, applied, and
+    /// the surfaces follow the main display.
+    fn arrange(
+        self: &Rc<Self>,
+        change: impl FnOnce(&mut Screens) -> Result<Layout, &'static str>,
+    ) -> Result<Value, String> {
+        let before = self.main_name();
+        let layout = {
+            let mut screens = self.screens.borrow_mut();
+            let screens = screens.as_mut().ok_or(NOT_ARRANGING)?;
+            change(screens).map_err(str::to_owned)?
+        };
+        self.log_unsaved();
+        self.window_command(WlCommand::ApplyLayout(layout));
+        if self.main_name() != before {
+            self.resync_outputs();
+        }
+        self.card_changed();
+        Ok(json!(true))
+    }
+
+    /// The first-plug card's answer. Extend keeps the card open for the
+    /// main display and left/right; the others close it.
+    fn displays_choose(self: &Rc<Self>, head: &str, choice: PlugChoice) -> Result<Value, String> {
+        let reply = self.arrange(|s| s.choose(head, choice))?;
+        if choice != PlugChoice::Extend {
+            // After the reply has gone back to the page.
+            let host = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                if let Some(host) = host.upgrade() {
+                    host.close_all(Surface::Dialog);
+                }
+            });
+        }
+        Ok(reply)
+    }
+
+    fn log_unsaved(&self) {
+        if self
+            .screens
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(Screens::take_unsaved)
+        {
+            eprintln!("pikko-shell: the screen layouts couldn't be saved");
         }
     }
 
@@ -1476,7 +1688,7 @@ impl Host {
 
     /// The menu bar the keyboard goes to: the main screen's.
     fn main_menubar(&self) -> Option<(gtk4::Window, Option<WebView>)> {
-        let main = Self::main_monitor();
+        let main = self.main_monitor();
         let open = self.open.borrow();
         let bars = || open.iter().filter(|o| o.surface == Surface::MenuBar);
         bars()
@@ -1561,7 +1773,8 @@ impl Host {
     /// and the file are made off the main loop; the picture goes nowhere
     /// else.
     pub fn screenshot(self: &Rc<Self>) {
-        let output = Self::main_monitor()
+        let output = self
+            .main_monitor()
             .and_then(|m| m.connector())
             .map(|c| c.to_string());
         let pictures = glib::user_special_dir(glib::UserDirectory::Pictures)
@@ -2158,6 +2371,7 @@ impl Host {
                         *host.clip_items.borrow_mut() = Some(items);
                         host.cmdbar_list_changed(SearchMode::Clipboard);
                     }
+                    WlEvent::Heads(heads) => host.heads_changed(heads),
                     WlEvent::Disconnected => break,
                 }
             }
@@ -2261,6 +2475,8 @@ pub fn handler(
 }
 
 const NOT_OPEN: &str = "This surface isn't open.";
+/// The screens' calls in a shell that doesn't arrange them (test builds).
+const NOT_ARRANGING: &str = "Pikko isn't arranging the screens here.";
 /// A search that a newer one overtook (its results are never shown).
 const SUPERSEDED: &str = "A newer search took its place.";
 /// How many recent files are read for a search, and how many apps a file
@@ -2345,6 +2561,7 @@ async fn handle(
                     host.emit_to(Surface::Banners, &host.notifications.banners());
                 }
                 (Some(host), Some(_), Surface::Osd) => host.osd_page_ready(),
+                (Some(host), Some(_), Surface::Dialog) => host.card_changed(),
                 _ => {}
             }
             Ok(json!(true))
@@ -2613,6 +2830,20 @@ async fn handle(
         Call::SnippetCopy { id } => {
             let host = host.ok_or(NOT_OPEN)?;
             host.snippet_copy(id)
+        }
+        // The first-plug card: by the connector name it was given, checked
+        // against the screens plugged in now.
+        Call::DisplaysChoose { head, choice } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.displays_choose(&head, choice)
+        }
+        Call::DisplaysMakeMain { head } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.arrange(|s| s.make_main(&head))
+        }
+        Call::DisplaysSide { head, side } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.arrange(|s| s.set_side(&head, side))
         }
     }
 }

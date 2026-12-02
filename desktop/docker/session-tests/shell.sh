@@ -17,7 +17,8 @@
 #                              with `desktop/docker/ui-run.sh npm run build`.
 # shell_start                  start it (no wallpaper unless PIKKO_TEST_NO_WALLPAPER=0, no
 #                              menu bar unless PIKKO_TEST_NO_MENUBAR=0, no dock unless
-#                              PIKKO_TEST_NO_DOCK=0) (rig_down stops it);
+#                              PIKKO_TEST_NO_DOCK=0, the screens' layout left alone
+#                              unless PIKKO_TEST_NO_DISPLAYS=0) (rig_down stops it);
 #                              SHELL_PID is set
 # shell_test METHOD [ARG…]     call a ShellTest1 method; prints its string reply
 # shell_state                  State() JSON
@@ -68,14 +69,16 @@ shell_bus_up() {
 }
 
 shell_start() {
-  # Wallpapers, menu bars and the dock are off unless a test asks
-  # (PIKKO_TEST_NO_WALLPAPER=0, PIKKO_TEST_NO_MENUBAR=0, PIKKO_TEST_NO_DOCK=0):
-  # other tests count surfaces. Test hooks only.
+  # Wallpapers, menu bars, the dock and the screens' layout (profiles and
+  # the first-plug card) are off unless a test asks (PIKKO_TEST_NO_WALLPAPER=0,
+  # PIKKO_TEST_NO_MENUBAR=0, PIKKO_TEST_NO_DOCK=0, PIKKO_TEST_NO_DISPLAYS=0):
+  # other tests count surfaces and plug screens in. Test hooks only.
   # The lock helper just built (test hooks; shipped: /usr/libexec/pikko).
   PIKKO_TEST_LOCK_HELPER="${PIKKO_TEST_LOCK_HELPER-$PWD/desktop/target/debug/pikko-lock-stopgap}" \
     PIKKO_TEST_NO_WALLPAPER="${PIKKO_TEST_NO_WALLPAPER-1}" \
     PIKKO_TEST_NO_MENUBAR="${PIKKO_TEST_NO_MENUBAR-1}" \
     PIKKO_TEST_NO_DOCK="${PIKKO_TEST_NO_DOCK-1}" \
+    PIKKO_TEST_NO_DISPLAYS="${PIKKO_TEST_NO_DISPLAYS-1}" \
     rig_spawn "$SHELL_BIN" >"$RIG_OUT/shell.log" 2>&1
   # shellcheck disable=SC2034 # for tests (rig_mem "$SHELL_PID")
   SHELL_PID="$RIG_LAST_PID"

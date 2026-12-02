@@ -168,10 +168,16 @@ rig_up() {
 }
 
 # Every output 1440x900, left to right in name order (HEADLESS-1 at 0,0).
+# A change made meanwhile by someone else (the shell applying a remembered
+# layout) cancels wlr-randr's; it is tried again.
 rig_output_place() {
-  local name x=0
+  local name x=0 try
   for name in $(rig_output_names | sort -V); do
-    wlr-randr --output "$name" --custom-mode 1440x900 --pos "$x,0"
+    for try in 1 2 3 4 5; do
+      wlr-randr --output "$name" --custom-mode 1440x900 --pos "$x,0" && break
+      [ "$try" = 5 ] && return 1
+      sleep 0.2
+    done
     x=$((x + 1440))
   done
 }

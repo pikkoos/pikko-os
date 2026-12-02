@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
     AgentCard, AppGroup, BatteryView, BridgeError, Call, ClipKind, ClipView, DEFAULT_APPROVE_LABEL,
-    DockApp, Envelope, Event, IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace,
-    NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, PowerAction, Rect,
-    Reply, ResultAction, ResultGroup, ResultItem, ResultKind, SearchMode, ShellTarget, SnippetView,
-    SoundOutput, Surface, TextScale, TierGroup, TierKind, WifiNet, WifiView, WindowAction,
-    WindowView, allowed, decode,
+    DockApp, Envelope, Event, FirstPlugView, IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES,
+    Namespace, NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, PlugChoice,
+    PowerAction, Rect, Reply, ResultAction, ResultGroup, ResultItem, ResultKind, SearchMode,
+    ShellTarget, Side, SnippetView, SoundOutput, Surface, TextScale, TierGroup, TierKind, WifiNet,
+    WifiView, WindowAction, WindowView, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -1135,6 +1135,79 @@ fn shell_targets_and_power_actions_are_closed_sets() {
     );
 }
 
+/// The first-plug card (a dialog) arranges the screens; nothing else may.
+/// A head is named by its connector, which the host checks against the
+/// screens plugged in now.
+#[test]
+fn only_the_dialog_arranges_displays() {
+    let choose = serde_json::json!({"id": 1, "body": {"call": "displays_choose",
+        "args": {"head": "HEADLESS-2", "choice": "extend"}}})
+    .to_string();
+    for s in ALL_SURFACES {
+        let got = decode(s, &choose);
+        if s == Surface::Dialog {
+            assert_eq!(
+                got.map(|e| e.body),
+                Ok(Call::DisplaysChoose {
+                    head: "HEADLESS-2".into(),
+                    choice: PlugChoice::Extend,
+                })
+            );
+        } else {
+            assert_eq!(
+                got,
+                Err(BridgeError::NotAllowed(Namespace::Displays)),
+                "{s:?}"
+            );
+        }
+    }
+    let wire = |ts: String| {
+        let mut v: Vec<String> = ts
+            .split(" | ")
+            .map(|s| s.trim_matches('"').to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        wire(PlugChoice::inline(&Config::new())),
+        ["extend", "mirror", "only_monitor"]
+    );
+    assert_eq!(wire(Side::inline(&Config::new())), ["left", "right"]);
+    for bad in [
+        serde_json::json!({"call": "displays_choose", "args": {"head": "DP-1", "choice": "clone"}}),
+        serde_json::json!({"call": "displays_side", "args": {"head": "DP-1", "side": "up"}}),
+        serde_json::json!({"call": "displays_side", "args": {"head": "DP-1"}}),
+        serde_json::json!({"call": "displays_make_main", "args": {"head": "DP-1", "x": 0}}),
+        serde_json::json!({"call": "displays_make_main", "args": {"head": 2}}),
+    ] {
+        let raw = serde_json::json!({"id": 1, "body": bad}).to_string();
+        assert_eq!(
+            decode(Surface::Dialog, &raw),
+            Err(BridgeError::Malformed),
+            "{raw}"
+        );
+    }
+}
+
+/// The first-plug card's monitor: its connector (what the calls name), a
+/// label (the model: outside text, made plain and short by the host), which
+/// side of the main display it is on and whether it is main.
+#[test]
+fn first_plug_event_has_the_documented_shape() {
+    let ev = Event::FirstPlug(FirstPlugView {
+        head: "DP-1".into(),
+        label: "DELL U2720Q".into(),
+        side: Side::Right,
+        main: false,
+    });
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event": "first_plug", "data": {
+            "head": "DP-1", "label": "DELL U2720Q", "side": "right", "main": false}})
+    );
+}
+
 #[test]
 fn banners_cannot_touch_net() {
     assert!(!allowed(Surface::Banners, Namespace::Net));
@@ -1446,6 +1519,29 @@ fn every_call_decodes_and_names_its_namespace() {
             Call::WindowsList,
             Namespace::Windows,
         ),
+        (
+            serde_json::json!({"call":"displays_choose","args":{"head":"HEADLESS-2","choice":"only_monitor"}}),
+            Call::DisplaysChoose {
+                head: "HEADLESS-2".into(),
+                choice: PlugChoice::OnlyMonitor,
+            },
+            Namespace::Displays,
+        ),
+        (
+            serde_json::json!({"call":"displays_make_main","args":{"head":"HEADLESS-2"}}),
+            Call::DisplaysMakeMain {
+                head: "HEADLESS-2".into(),
+            },
+            Namespace::Displays,
+        ),
+        (
+            serde_json::json!({"call":"displays_side","args":{"head":"DP-1","side":"left"}}),
+            Call::DisplaysSide {
+                head: "DP-1".into(),
+                side: Side::Left,
+            },
+            Namespace::Displays,
+        ),
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
@@ -1462,6 +1558,8 @@ fn every_call_decodes_and_names_its_namespace() {
             Surface::ControlCentre
         } else if ns == Namespace::Notify {
             Surface::NotificationHistory
+        } else if ns == Namespace::Displays {
+            Surface::Dialog
         } else {
             Surface::CommandBar
         };
@@ -1605,7 +1703,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 42, "{call_inline}");
+    assert_eq!(variants, 45, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -1630,6 +1728,9 @@ fn no_call_takes_a_path_or_command() {
         "desktop_id",
         "short",
         "on",
+        "head",
+        "choice",
+        "side",
     ] {
         assert!(
             seen_fields.iter().any(|f| f == expected),

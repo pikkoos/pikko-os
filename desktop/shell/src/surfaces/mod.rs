@@ -2,6 +2,7 @@
 
 pub mod banners;
 pub mod cmdbar;
+pub mod dialog;
 pub mod dock;
 pub mod history;
 pub mod menubar;

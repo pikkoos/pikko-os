@@ -12,6 +12,7 @@ const TITLES = {
   banners: "Notifications",
   cmdbar: "Command bar",
   control: "Control centre",
+  dialog: "Screens",
   dock: "Dock",
   history: "Notification history",
   menubar: "Menu bar",

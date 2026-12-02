@@ -245,6 +245,48 @@ pub enum Call {
     SnippetCopy {
         id: u32,
     },
+
+    /// The first-plug card's answer for the monitor `head` (its connector
+    /// name, as the card was given it): extend, mirror or use only the
+    /// monitor. The host takes only a head plugged in now, and remembers
+    /// the choice for that set of screens.
+    DisplaysChoose {
+        head: String,
+        choice: PlugChoice,
+    },
+    /// "Make monitor the main display": the dock (and the desktop icons)
+    /// move to `head`.
+    DisplaysMakeMain {
+        head: String,
+    },
+    /// "Monitor is on the left/right": `head` goes to that side of the
+    /// other screens.
+    DisplaysSide {
+        head: String,
+        side: Side,
+    },
+}
+
+/// The first-plug card's three answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum PlugChoice {
+    /// The monitor is a screen of its own, beside the main display.
+    Extend,
+    /// The monitor shows the main display.
+    Mirror,
+    /// The monitor is the only screen; the others are turned off.
+    OnlyMonitor,
+}
+
+/// Which side of the other screens a monitor is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum Side {
+    Left,
+    Right,
 }
 
 /// The command bar's modes.
@@ -354,6 +396,9 @@ impl Call {
             | Call::SnippetSave { .. }
             | Call::SnippetDelete { .. }
             | Call::SnippetCopy { .. } => Namespace::Snippets,
+            Call::DisplaysChoose { .. }
+            | Call::DisplaysMakeMain { .. }
+            | Call::DisplaysSide { .. } => Namespace::Displays,
         }
     }
 }

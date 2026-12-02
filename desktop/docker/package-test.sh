@@ -99,7 +99,8 @@ python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.a
 for b in /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
   /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-lock-stopgap; do
   for s in ShellTest1 PIKKO_TEST_NO_WALLPAPER PIKKO_TEST_NO_MENUBAR PIKKO_TEST_NO_DOCK \
-    PIKKO_TESTPAGE_PROBE PIKKO_TEST_WL_DISPLAY PIKKO_TEST_LOCK_HELPER "Pikko test page" \
+    PIKKO_TEST_NO_DISPLAYS PIKKO_TESTPAGE_PROBE PIKKO_TEST_WL_DISPLAY PIKKO_TEST_LOCK_HELPER \
+    "Pikko test page" \
     PIKKO_SESSION_NO_SYSTEMD PIKKO_SESSION_RECORD PIKKO_SESSION_LABWC; do
     n="$(strings "$b" | grep -c -- "$s" || true)"
     [ "$n" = 0 ] || fail "$b contains the test hook string $s ($n times)"

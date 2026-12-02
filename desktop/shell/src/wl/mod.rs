@@ -2,9 +2,10 @@
 //! keeps the first), on its own thread, for the wlroots protocols GTK does
 //! not speak. It binds `zwlr_foreign_toplevel_manager_v1` (app windows,
 //! [`toplevel`]), `zwlr_gamma_control_manager_v1` (Night light,
-//! [`gamma`]) and data control (the clipboard history, [`clip`]); output
-//! management joins it later. Print's screencopy ([`capture`]) opens a
-//! short connection of its own for each screenshot.
+//! [`gamma`]), data control (the clipboard history, [`clip`]) and
+//! `zwlr_output_manager_v1` (the screens and their layout, [`outputs`]).
+//! Print's screencopy ([`capture`]) opens a short connection of its own
+//! for each screenshot.
 //!
 //! It connects to the display it is given, which must be the compositor's
 //! real (trusted) socket: the shell's own `WAYLAND_DISPLAY`, which the
@@ -23,6 +24,7 @@
 pub mod capture;
 pub mod clip;
 pub mod gamma;
+pub mod outputs;
 pub mod toplevel;
 
 use std::collections::HashMap;
@@ -32,6 +34,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
 use pikko_shell_core::clip::{ClipId, Item as ClipItem};
+use pikko_shell_core::outputs::{Head, Layout};
 use rustix::event::{PollFd, PollFlags, poll};
 use wayland_client::backend::{ObjectId, WaylandError};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -51,6 +54,9 @@ pub enum WlEvent {
     /// when the worker starts watching the selection; never without data
     /// control). The contents are shared with the worker, not copied.
     Clip(Vec<ClipItem>),
+    /// The screens connected now (on or off), by connector name, after
+    /// each change the compositor reports.
+    Heads(Vec<Head>),
     /// The worker has ended (the compositor went away or the connection
     /// failed). No `Closed` follows for the windows it reported: forget
     /// them all. Commands sent from now on go nowhere.
@@ -61,7 +67,7 @@ pub enum WlEvent {
 /// (`u32`, a per-session counter); an id that is gone is ignored.
 // Only the test hooks send commands until the dock does (Task 13).
 #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum WlCommand {
     Activate(ToplevelId),
     Minimise(ToplevelId),
@@ -77,6 +83,9 @@ pub enum WlCommand {
     ClipCopy(ClipId),
     /// Puts this text on the clipboard (a snippet).
     CopyText(String),
+    /// Sets the screens up so (tested, then applied; nothing when they
+    /// already are).
+    ApplyLayout(Layout),
 }
 
 /// Sends commands to the worker thread. Cheap to clone.
@@ -179,9 +188,15 @@ pub(crate) struct State {
     /// output bound this session.
     outputs: HashMap<u32, wl_output::WlOutput>,
     output_names: HashMap<ObjectId, String>,
+    /// Each output's current mode (width, height, mHz) as wl_output last
+    /// said: the size of a custom mode, which output management doesn't
+    /// list.
+    output_modes: HashMap<ObjectId, (u32, u32, u32)>,
     pub(crate) toplevels: toplevel::Windows,
     pub(crate) gamma: gamma::Gamma,
     pub(crate) clip: clip::Clipboard,
+    /// The screens' layout (output management).
+    pub(crate) screens: outputs::Outputs,
 }
 
 impl State {
@@ -195,12 +210,21 @@ impl State {
         self.output_names.get(&output.id()).cloned()
     }
 
+    /// The current mode of the output named `name`, as wl_output said.
+    pub(crate) fn output_size(&self, name: &str) -> Option<(u32, u32, u32)> {
+        self.output_names
+            .iter()
+            .find(|(_, n)| *n == name)
+            .and_then(|(id, _)| self.output_modes.get(id).copied())
+    }
+
     fn command(&mut self, cmd: WlCommand) {
         match cmd {
             WlCommand::NightLight(temperature) => gamma::set(self, temperature),
             WlCommand::ClipPin(id, on) => clip::pin(self, id, on),
             WlCommand::ClipCopy(id) => clip::copy_item(self, id),
             WlCommand::CopyText(text) => clip::copy_text(self, text),
+            WlCommand::ApplyLayout(layout) => outputs::apply(self, layout),
             _ => self.toplevels.command(cmd, self.seat.as_ref()),
         }
     }
@@ -231,9 +255,11 @@ fn run(
         seat: None,
         outputs: HashMap::new(),
         output_names: HashMap::new(),
+        output_modes: HashMap::new(),
         toplevels: toplevel::Windows::default(),
         gamma: gamma::Gamma::default(),
         clip: clip::Clipboard::new(pins),
+        screens: outputs::Outputs::default(),
     };
     state.seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=1, ()).ok();
     let outputs: Vec<(u32, u32)> = globals.contents().with_list(|list| {
@@ -252,6 +278,7 @@ fn run(
     toplevel::bind(&mut state, &globals, &qh);
     gamma::bind(&mut state, &globals, &qh);
     clip::bind(&mut state, &globals, &qh);
+    outputs::bind(&mut state, &globals, &qh);
 
     loop {
         queue
@@ -375,6 +402,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
                 // The name stays known: an output_leave for a window on it
                 // may still arrive after the output is gone.
                 if let Some(output) = state.outputs.remove(&name) {
+                    state.output_modes.remove(&output.id());
                     state.toplevels.output_gone(&output.id());
                     gamma::output_gone(state, &output.id());
                     if output.version() >= 3 {
@@ -396,12 +424,29 @@ impl Dispatch<wl_output::WlOutput, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Name { name } = event {
-            state.output_names.insert(output.id(), name.clone());
-            // Windows that entered it before its name was known.
-            for ev in state.toplevels.output_named(&output.id(), &name) {
-                state.emit(WlEvent::Toplevel(ev));
+        match event {
+            wl_output::Event::Name { name } => {
+                state.output_names.insert(output.id(), name.clone());
+                // Windows that entered it before its name was known.
+                for ev in state.toplevels.output_named(&output.id(), &name) {
+                    state.emit(WlEvent::Toplevel(ev));
+                }
             }
+            wl_output::Event::Mode {
+                flags,
+                width,
+                height,
+                refresh,
+            } if flags
+                .into_result()
+                .is_ok_and(|f| f.contains(wl_output::Mode::Current)) =>
+            {
+                let size = |v: i32| u32::try_from(v).unwrap_or(0);
+                state
+                    .output_modes
+                    .insert(output.id(), (size(width), size(height), size(refresh)));
+            }
+            _ => {}
         }
     }
 }

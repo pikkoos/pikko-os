@@ -2,6 +2,8 @@
 //! Text in here is shown by the UI as text nodes only, never as markup.
 
 use pikko_ipc::Where;
+
+use crate::call::Side;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -586,4 +588,20 @@ pub enum Event {
     Windows {
         windows: Vec<WindowView>,
     },
+    /// The first-plug card's monitor (sent when the card's page is ready,
+    /// and again after each change it makes).
+    FirstPlug(FirstPlugView),
+}
+
+/// The monitor a first-plug card asks about. `head` is its connector name
+/// (what the card's calls name); `label` is its model, outside text made
+/// plain and short by the host. `side`: where it is beside the other
+/// screens; `main`: it is the main display (the dock's).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct FirstPlugView {
+    pub head: String,
+    pub label: String,
+    pub side: Side,
+    pub main: bool,
 }

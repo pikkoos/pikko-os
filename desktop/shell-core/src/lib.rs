@@ -18,6 +18,7 @@ pub mod mem;
 pub mod menubar;
 pub mod notify;
 pub mod osd;
+pub mod outputs;
 pub mod recent;
 pub mod screenshot;
 pub mod shellctl;
