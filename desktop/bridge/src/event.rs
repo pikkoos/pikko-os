@@ -377,7 +377,7 @@ pub enum ResultKind {
     Files,
     /// The control centre's settings (opening one opens the panel).
     Settings,
-    /// Lock, Sleep (later: Log out, Restart, Shut down, Empty Bin).
+    /// Lock, Sleep, Empty Bin (later: Log out, Restart, Shut down).
     Commands,
     /// The calculator's answer (opening it copies it).
     Calculator,
@@ -614,6 +614,48 @@ pub enum Event {
         choices: Vec<String>,
         screens: Vec<WallpaperScreen>,
     },
+    /// What the Bin window shows: what is in the Bin (newest first) and
+    /// "Moved by Pikko", the changes to files agentd can still undo
+    /// (newest first, at most 7 days old). Sent when the window's page is
+    /// ready and after anything changes the Bin.
+    Bin {
+        items: Vec<BinItem>,
+        moved: Vec<MovedItem>,
+    },
+}
+
+/// One item in the Bin. `token` names it for `bin_restore` (the latest
+/// list only); `name` and `place` (the folder it came from, from `~`
+/// inside home) are outside text, made plain and short by the host;
+/// `deleted` says when it was binned; `goes_in_days` is how long until it
+/// is deleted for good, only for items binned since Pikko first started
+/// (`None`: kept until the Bin is emptied).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct BinItem {
+    pub token: String,
+    pub name: String,
+    pub place: String,
+    pub deleted: String,
+    pub goes_in_days: Option<u32>,
+}
+
+/// One change "Moved by Pikko": agentd's change id (what Put back sends
+/// with `agent_undo`), its summary (agentd's words, made plain and short)
+/// and when ("Today", "3 days ago").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct MovedItem {
+    pub change_id: Uuid,
+    pub summary: String,
+    pub when: String,
+}
+
+/// The reply to `bin_empty_request`: how many items the question is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct BinEmptyAsk {
+    pub count: u32,
 }
 
 /// One screen in the wallpaper picker. `output` is its connector (what

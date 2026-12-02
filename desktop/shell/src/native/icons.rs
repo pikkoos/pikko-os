@@ -102,6 +102,7 @@ struct Inner {
     keyboard_timer: RefCell<Option<glib::SourceId>>,
     confirm: RefCell<Option<gtk4::Window>>,
     open_picker: Rc<dyn Fn()>,
+    open_bin: Rc<dyn Fn()>,
     detached: Cell<bool>,
 }
 
@@ -115,8 +116,13 @@ thread_local! {
 
 impl DesktopIcons {
     /// Puts the icons on `surface` (the main display's wallpaper).
-    /// `open_picker` opens the wallpaper picker (the Wallpaper icon).
-    pub fn attach(surface: &WallpaperSurface, open_picker: Rc<dyn Fn()>) -> DesktopIcons {
+    /// `open_picker` opens the wallpaper picker (the Wallpaper icon),
+    /// `open_bin` the Bin window (the Bin icon).
+    pub fn attach(
+        surface: &WallpaperSurface,
+        open_picker: Rc<dyn Fn()>,
+        open_bin: Rc<dyn Fn()>,
+    ) -> DesktopIcons {
         ensure_css();
         let fixed = gtk4::Fixed::new();
         fixed.add_css_class("pikko-desktop-icons");
@@ -133,6 +139,7 @@ impl DesktopIcons {
             keyboard_timer: RefCell::new(None),
             confirm: RefCell::new(None),
             open_picker,
+            open_bin,
             detached: Cell::new(false),
         });
         surface.set_icons(Some(inner.fixed.upcast_ref()));
@@ -626,13 +633,7 @@ impl Inner {
         };
         match kind {
             Kind::Wallpaper => (self.open_picker)(),
-            Kind::Bin => {
-                glib::MainContext::default().spawn_local(async {
-                    if let Err(e) = apps::open_trash().await {
-                        eprintln!("pikko-shell: the Bin didn't open: {e:?}");
-                    }
-                });
-            }
+            Kind::Bin => (self.open_bin)(),
             _ => {
                 let Some(path) = file.and_then(|f| f.path()) else {
                     return;

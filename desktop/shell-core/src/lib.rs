@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod appmatch;
 pub mod autostart;
+pub mod bin;
 pub mod calc;
 pub mod clip;
 pub mod cmdbar;

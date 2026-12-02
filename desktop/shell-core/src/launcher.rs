@@ -246,20 +246,22 @@ impl Setting {
 }
 
 /// System commands. Task 29 adds Log out, Restart and Shut down (which ask
-/// first); Task 28 adds Empty Bin.
+/// first). Empty Bin opens the Bin window, which asks first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Command {
     Lock,
     Sleep,
+    EmptyBin,
 }
 
 impl Command {
-    pub const ALL: [Command; 2] = [Command::Lock, Command::Sleep];
+    pub const ALL: [Command; 3] = [Command::Lock, Command::Sleep, Command::EmptyBin];
 
     pub fn name(self) -> &'static str {
         match self {
             Command::Lock => "Lock",
             Command::Sleep => "Sleep",
+            Command::EmptyBin => "Empty Bin",
         }
     }
 
@@ -267,6 +269,7 @@ impl Command {
         match self {
             Command::Lock => "Lock the screen",
             Command::Sleep => "Put the computer to sleep",
+            Command::EmptyBin => "Delete what is in the Bin forever (asks first)",
         }
     }
 
@@ -274,6 +277,7 @@ impl Command {
         match self {
             Command::Lock => &["lock screen", "away"],
             Command::Sleep => &["suspend"],
+            Command::EmptyBin => &["trash", "empty trash", "delete forever"],
         }
     }
 
