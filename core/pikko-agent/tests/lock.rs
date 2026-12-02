@@ -287,7 +287,11 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::ClearSafeMode
         | Request::EmptyStaging
         | Request::SetDeviceOnly { .. }
-        | Request::SetCloudKey { .. } => false,
+        | Request::SetCloudKey { .. }
+        | Request::GetPrefs
+        | Request::SetPref { .. }
+        | Request::Spend
+        | Request::GroupWindows { .. } => false,
     }
 }
 
@@ -307,6 +311,10 @@ fn every_request() -> Vec<Request> {
         Request::Status,
         Request::Subscribe,
         Request::SetCloudKey { key: SecretString::new("sk-or-v1-abcdef") },
+        Request::GetPrefs,
+        Request::SetPref { pref: pikko_ipc::AiPref::WindowSort(false) },
+        Request::Spend,
+        Request::GroupWindows { windows: vec![] },
     ]
 }
 

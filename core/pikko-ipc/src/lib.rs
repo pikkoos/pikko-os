@@ -101,6 +101,83 @@ pub enum Request {
     Subscribe,
     /// Store the cloud key (goes straight to the secret store).
     SetCloudKey { key: SecretString },
+    /// The assistant's saved choices.
+    GetPrefs,
+    /// Change one saved choice.
+    SetPref { pref: AiPref },
+    /// This month's cloud spend and the recent cloud calls.
+    Spend,
+    /// Ask the on-device model to sort open windows into named groups.
+    GroupWindows { windows: Vec<WindowBrief> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Brief,
+    Chatty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Formality {
+    Friendly,
+    Formal,
+}
+
+/// One assistant choice to change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiPref {
+    CloudModel(String),
+    SpendCapUsd(f64),
+    Tone(Tone),
+    Formality(Formality),
+    AssistantName(String),
+    WindowSort(bool),
+    ShowMeHow(bool),
+    CloudFolderAdd(String),
+    CloudFolderRemove(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrefsView {
+    pub cloud_model: String,
+    pub spend_cap_usd: f64,
+    pub tone: Tone,
+    pub formality: Formality,
+    pub assistant_name: String,
+    pub window_sort: bool,
+    pub show_me_how: bool,
+    pub cloud_folders: Vec<String>,
+}
+
+/// One cloud call, as shown in the log. Never holds the prompt or the reply.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudLogItem {
+    pub at_unix: u64,
+    pub model: String,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpendView {
+    pub month_usd: f64,
+    pub cap_usd: f64,
+    pub recent: Vec<CloudLogItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowBrief {
+    pub id: u64,
+    pub app: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowGroup {
+    pub name: String,
+    pub ids: Vec<u64>,
 }
 
 /// What kind of thing a recorded change touched.
@@ -142,6 +219,9 @@ pub struct StatusInfo {
     /// reconnects) mid-request shows the cloud from the start.
     #[serde(default, skip_serializing_if = "is_false")]
     pub cloud_in_use: bool,
+    /// Extra things this daemon can do, so a newer client can tell. Left out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -180,6 +260,9 @@ pub enum Response {
         place: Option<Where>,
     },
     Status(StatusInfo),
+    Prefs(PrefsView),
+    Spend(SpendView),
+    WindowGroups(Vec<WindowGroup>),
     /// Event: the cloud is (or has stopped being) in use.
     CloudUse { active: bool },
     /// Event: the "This device only" switch changed.

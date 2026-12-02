@@ -168,7 +168,10 @@ fn show(resp: Response) -> u8 {
         | Response::Status(_)
         | Response::CloudUse { .. }
         | Response::DeviceOnly { .. }
-        | Response::Changed { .. } => {
+        | Response::Changed { .. }
+        | Response::Prefs(_)
+        | Response::Spend(_)
+        | Response::WindowGroups(_) => {
             eprintln!("I got an answer I wasn't expecting.");
             1
         }

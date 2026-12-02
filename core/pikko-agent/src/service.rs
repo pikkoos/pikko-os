@@ -160,6 +160,7 @@ impl Service {
             safe_mode: self.executor.is_safe_mode().then(|| SAFE_MODE_REASON.to_string()),
             locked: self.lock.locked(),
             cloud_in_use: self.events.cloud_in_use(),
+            features: Vec::new(),
         }
     }
 
@@ -279,6 +280,10 @@ impl Service {
             // the connection open for events.
             Request::Status | Request::Subscribe => Response::Status(self.status().await),
             Request::SetCloudKey { key } => self.set_cloud_key(key).await,
+            // The settings requests are wired up in a later task.
+            Request::GetPrefs | Request::SetPref { .. } | Request::Spend | Request::GroupWindows { .. } => {
+                Response::Error { message: "That isn't available yet.".into() }
+            }
         }
     }
 

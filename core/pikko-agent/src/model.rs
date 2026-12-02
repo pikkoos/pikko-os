@@ -132,7 +132,8 @@ pub trait ChatClient: Send + Sync {
 
 /// Tracks cloud spend for the current calendar month (UTC).
 pub struct SpendTracker {
-    pub cap_usd_per_month: f64,
+    /// The monthly cap; it can be changed while running.
+    cap: Mutex<f64>,
     state: Mutex<(i64, f64)>, // (month number, spent)
     file: Option<PathBuf>,
     corrupt: bool,
@@ -157,7 +158,7 @@ fn month_number(t: SystemTime) -> i64 {
 
 impl SpendTracker {
     pub fn new(cap_usd_per_month: f64) -> Self {
-        SpendTracker { cap_usd_per_month, state: Mutex::new((0, 0.0)), file: None, corrupt: false, reserved: Mutex::new(0.0) }
+        SpendTracker { cap: Mutex::new(cap_usd_per_month), state: Mutex::new((0, 0.0)), file: None, corrupt: false, reserved: Mutex::new(0.0) }
     }
 
     pub fn unlimited() -> Self {
@@ -174,7 +175,7 @@ impl SpendTracker {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => ((0, 0.0), false),
             Err(_) => ((0, 0.0), true),
         };
-        SpendTracker { cap_usd_per_month, state: Mutex::new(saved), file: Some(file), corrupt, reserved: Mutex::new(0.0) }
+        SpendTracker { cap: Mutex::new(cap_usd_per_month), state: Mutex::new(saved), file: Some(file), corrupt, reserved: Mutex::new(0.0) }
     }
 
     /// True when the saved spending record couldn't be read. The cloud stays
@@ -223,7 +224,20 @@ impl SpendTracker {
         }
         let st = self.state.lock().unwrap();
         let spent = if st.0 == month_number(now) { st.1 } else { 0.0 };
-        (self.cap_usd_per_month - spent).max(0.0)
+        (*self.cap.lock().unwrap() - spent).max(0.0)
+    }
+
+    /// Changes the monthly cap. It applies to the next reservation.
+    pub fn set_cap(&self, usd: f64) {
+        *self.cap.lock().unwrap() = usd;
+    }
+
+    /// This month's spend and the cap: `(spent, cap)`.
+    pub fn snapshot(&self) -> (f64, f64) {
+        let cap = *self.cap.lock().unwrap();
+        let st = self.state.lock().unwrap();
+        let spent = if st.0 == month_number(SystemTime::now()) { st.1 } else { 0.0 };
+        (spent, cap)
     }
 }
 
