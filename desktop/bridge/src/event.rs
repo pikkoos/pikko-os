@@ -591,6 +591,19 @@ pub enum Event {
     /// The first-plug card's monitor (sent when the card's page is ready,
     /// and again after each change it makes).
     FirstPlug(FirstPlugView),
+    /// The menu bar's "Present" item: `available` while two screens or
+    /// more extend the desktop (or while presenting); `on` while
+    /// presenting (the item turns it off: "Stop presenting").
+    Present {
+        available: bool,
+        on: bool,
+    },
+    /// The unplug toast's words ("3 windows moved to the laptop screen"),
+    /// made by the host; a monitor's model in them is outside text, made
+    /// plain and short. The toast has Dismiss only.
+    Toast {
+        text: String,
+    },
 }
 
 /// The monitor a first-plug card asks about. `head` is its connector name

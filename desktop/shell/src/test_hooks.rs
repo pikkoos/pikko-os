@@ -243,7 +243,9 @@ fn glass_slice(params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
 
 /// Runs an envelope through the same decode + permission + handler path as
 /// that surface's web view and returns the Reply as JSON. The surface name
-/// is the bridge's (`test_page`, `dock`…); an unknown one is a D-Bus error.
+/// is the bridge's (`test_page`, `dock`…), optionally `@<output>` for the
+/// one on that screen (`menu_bar@HEADLESS-2`); an unknown one is a D-Bus
+/// error.
 fn call_as(host: &Rc<Host>, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
     let Some((surface, envelope)) = params.get::<(String, String)>() else {
         invocation.return_dbus_error(
@@ -252,15 +254,19 @@ fn call_as(host: &Rc<Host>, params: &glib::Variant, invocation: gio::DBusMethodI
         );
         return;
     };
-    let Ok(surface) = serde_json::from_value::<Surface>(serde_json::Value::String(surface.clone()))
-    else {
+    // `menu_bar@HEADLESS-2`: that surface on that screen.
+    let (name, output) = match surface.split_once('@') {
+        Some((name, output)) => (name.to_owned(), Some(output.to_owned())),
+        None => (surface.clone(), None),
+    };
+    let Ok(surface) = serde_json::from_value::<Surface>(serde_json::Value::String(name)) else {
         invocation.return_dbus_error(
             "org.pikkoos.ShellTest1.Error.UnknownSurface",
             &format!("no surface named {surface:?}"),
         );
         return;
     };
-    let handler = host.handler_for(surface);
+    let handler = host.handler_for(surface, output.as_deref());
     glib::MainContext::default().spawn_local(async move {
         let reply = view::dispatch(surface, &envelope, &handler).await;
         let json = serde_json::to_string(&reply).unwrap_or_default();

@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use pikko_bridge::{OpenWithApp, ResultAction, ResultKind, Surface};
 use pikko_shell_core::launcher::{
     Act, Candidate, Command, Listed, MAX_PER_GROUP, MatchKind, NOT_OFFERED, ResultTokens,
-    STALE_RESULTS, Setting, Sources, Target, all_groups, file_view, load_uses, match_kind, rank,
-    rank_files, record_use,
+    STALE_RESULTS, Setting, Sources, Target, all_groups, file_view, load_uses, match_kind,
+    present_commands, rank, rank_files, record_use,
 };
 use pikko_shell_core::recent::{SearchBudget, name_search, name_search_stats, recent_files};
 
@@ -487,4 +487,31 @@ fn open_rejects_unknown_token() {
     );
     assert_eq!(third.len(), 1);
     assert_eq!(third[0].items.len(), 8);
+}
+
+#[test]
+fn present_on_each_other_screen_and_stop_presenting() {
+    let screens = vec![
+        ("DP-1".to_owned(), "DELL U2720Q".to_owned()),
+        ("HDMI-A-1".to_owned(), "Projector".to_owned()),
+    ];
+    let found = present_commands("present", &screens, false);
+    let titles: Vec<&str> = found.iter().map(|l| l.title.as_str()).collect();
+    assert_eq!(titles, ["Present on DELL U2720Q", "Present on Projector"]);
+    assert_eq!(found[0].target, Target::Present(Some("DP-1".into())));
+    assert!(found.iter().all(|l| !l.pinnable && l.open_with.is_empty()));
+    // By the screen's name too, and by what people call it.
+    let found = present_commands("projector", &screens, false);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].target, Target::Present(Some("HDMI-A-1".into())));
+    assert_eq!(present_commands("slides", &screens, false).len(), 2);
+    // While presenting: only "Stop presenting".
+    let found = present_commands("present", &screens, true);
+    let titles: Vec<&str> = found.iter().map(|l| l.title.as_str()).collect();
+    assert_eq!(titles, ["Stop presenting"]);
+    assert_eq!(found[0].target, Target::Present(None));
+    // Nothing typed, nothing that matches, or one screen only: nothing.
+    assert!(present_commands("", &screens, false).is_empty());
+    assert!(present_commands("zebra", &screens, false).is_empty());
+    assert!(present_commands("present", &[], false).is_empty());
 }

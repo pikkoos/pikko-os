@@ -86,6 +86,7 @@ fn main() -> glib::ExitCode {
         shell.arrange_screens(displays);
         shell.watch_outputs(wallpapers, menubars, docks);
         shell.start_wayland_worker();
+        shell.start_lid_watch();
         // The shell runs with no window open until something is opened.
         std::mem::forget(app.hold());
         let _ = h.set(shell);

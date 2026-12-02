@@ -295,6 +295,9 @@ pub enum Target {
     Command(Command),
     /// The calculator's answer (opening it copies it).
     Answer(String),
+    /// "Present on {monitor}" (the screen's connector name), or "Stop
+    /// presenting" (`None`).
+    Present(Option<String>),
 }
 
 /// A result before it has a token.
@@ -415,6 +418,70 @@ pub fn all_groups(s: &Sources<'_>) -> Vec<(ResultKind, Vec<Listed>)> {
     }
     groups.retain(|(_, items)| !items.is_empty());
     groups
+}
+
+/// What people call presenting, for "Present on {monitor}".
+const PRESENT_KEYWORDS: [&str; 3] = ["presentation", "slides", "second screen"];
+
+/// The Commands group's "Present on {monitor}" for each of `screens`
+/// (connector, label: every screen but the main display, two or more
+/// screens connected), or "Stop presenting" while `presenting`; those that
+/// match `query` (nothing before something is typed).
+pub fn present_commands(
+    query: &str,
+    screens: &[(String, String)],
+    presenting: bool,
+) -> Vec<Listed> {
+    let query = query.trim();
+    if query.is_empty() || screens.is_empty() {
+        return Vec::new();
+    }
+    let keywords: Vec<String> = PRESENT_KEYWORDS.iter().map(|k| (*k).to_owned()).collect();
+    let offered: Vec<(Candidate, Listed)> = if presenting {
+        vec![(
+            Candidate {
+                id: "present:stop".to_owned(),
+                name: "Stop presenting".to_owned(),
+                keywords,
+            },
+            Listed {
+                title: "Stop presenting".to_owned(),
+                detail: "Show notifications again".to_owned(),
+                target: Target::Present(None),
+                open_with: Vec::new(),
+                pinnable: false,
+            },
+        )]
+    } else {
+        screens
+            .iter()
+            .enumerate()
+            .map(|(i, (head, label))| {
+                let title = format!("Present on {}", plain_text(label, MAX_TITLE));
+                (
+                    Candidate {
+                        id: format!("present:{i}"),
+                        name: title.clone(),
+                        keywords: keywords.clone(),
+                    },
+                    Listed {
+                        title,
+                        detail: "Extend to that screen and hold notifications".to_owned(),
+                        target: Target::Present(Some(head.clone())),
+                        open_with: Vec::new(),
+                        pinnable: false,
+                    },
+                )
+            })
+            .collect()
+    };
+    let candidates: Vec<Candidate> = offered.iter().map(|(c, _)| c.clone()).collect();
+    rank(query, &candidates, &HashMap::new())
+        .into_iter()
+        .filter_map(|r| offered.iter().find(|(c, _)| c.id == r.id))
+        .take(MAX_PER_GROUP)
+        .map(|(_, l)| l.clone())
+        .collect()
 }
 
 /// The files to show for `query`: recent files whose name matches (as

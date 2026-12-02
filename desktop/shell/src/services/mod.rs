@@ -13,3 +13,4 @@ pub mod notifications;
 pub mod sound;
 pub mod status;
 pub mod systemd;
+pub mod upower;

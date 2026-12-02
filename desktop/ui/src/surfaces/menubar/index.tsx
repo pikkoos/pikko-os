@@ -1,8 +1,11 @@
 // The menu bar, one per screen: the Pikko menu, the app in front, "Ask to
 // change", then the AI indicator, Wi-Fi, battery, clock and the control
-// centre. The host sends its state (`menu_bar`, `indicator`, `a11y` events)
-// once this page says it is ready; names of apps, windows and networks are
-// outside text and go into the page as text nodes only.
+// centre. The host sends its state (`menu_bar`, `indicator`, `a11y`,
+// `present` events) once this page says it is ready; names of apps,
+// windows and networks are outside text and go into the page as text nodes
+// only. While two screens extend the desktop the Pikko menu has "Present"
+// (this screen, or the other one from the main display's bar), which turns
+// into "Stop presenting".
 //
 // The surface is 32 px tall. While the menu or the About card is open it
 // asks the host for room below the bar and takes clicks only on the bar and
@@ -76,6 +79,7 @@ function MenuBar() {
   const [indicator, setIndicator] = useState<IndicatorView>(INDICATOR_OFF);
   const [popup, setPopup] = useState<Popup | null>(null);
   const [glassVersion, setGlassVersion] = useState(0);
+  const [present, setPresent] = useState({ available: false, on: false });
   const markRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const grown = useRef(false);
@@ -90,6 +94,7 @@ function MenuBar() {
       on("menu_bar", setBar),
       on("indicator", (d) => setIndicator(d.state)),
       on("glass", (d) => setGlassVersion(d.version)),
+      on("present", setPresent),
       on("keyboard_focus", () => {
         engagedRef.current = true;
         setEngaged(true);
@@ -271,6 +276,13 @@ function MenuBar() {
     if ("err" in r) notice(r.err);
   };
 
+  const presentSet = async (on: boolean) => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "present_set", args: { on } }));
+    if ("err" in r) notice(r.err);
+  };
+
   const logOut = async () => {
     setPopup(null);
     release();
@@ -393,6 +405,13 @@ function MenuBar() {
               onClose={closeMenu}
               items={[
                 { label: "About", onSelect: () => void about() },
+                ...(present.available
+                  ? [
+                      present.on
+                        ? { label: "Stop presenting", onSelect: () => void presentSet(false) }
+                        : { label: "Present", onSelect: () => void presentSet(true) },
+                    ]
+                  : []),
                 { label: "Lock", onSelect: () => void lock() },
                 { label: "Log out", onSelect: () => void logOut() },
               ]}

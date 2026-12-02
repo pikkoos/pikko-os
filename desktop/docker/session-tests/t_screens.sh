@@ -10,7 +10,8 @@
 #   display). The choice is written to ~/.config/pikko/displays.json (0600).
 # - DisplaysMakeMain HEADLESS-2 moves the dock to HEADLESS-2;
 #   DisplaysSide HEADLESS-2 left puts it left of HEADLESS-1 (the compositor
-#   says so), and the card's monitor must be one plugged in now.
+#   says so). The card's monitor must be one plugged in now, and the one
+#   the open card is about.
 # - Unplugging HEADLESS-2 brings the dock back to HEADLESS-1; plugging it
 #   in again asks nothing and the dock goes back to it (remembered).
 # - A corrupt displays.json is ignored: the shell starts and asks again.
@@ -97,6 +98,11 @@ expect_on menu_bar "['HEADLESS-1', 'HEADLESS-2']" "a menu bar on every screen"
 # A screen that isn't plugged in can't be chosen.
 reply="$(call '{"call":"displays_choose","args":{"head":"HEADLESS-4","choice":"extend"}}')"
 rig_assert_eq "$(err "$reply")" "That screen isn't connected any more." "an unknown head is refused"
+# Nor one the card isn't about, from the card or from anything else.
+reply="$(call '{"call":"displays_make_main","args":{"head":"HEADLESS-1"}}')"
+rig_assert_eq "$(err "$reply")" "That card is about another screen." "only the card's own monitor"
+reply="$(shell_call_as dialog@HEADLESS-1 '{"id":1,"body":{"call":"displays_side","args":{"head":"HEADLESS-2","side":"left"}}}')"
+rig_assert_eq "$(err "$reply")" "That card is closed." "no card on HEADLESS-1: nothing to answer from"
 
 # ------------------------------------------------ Extend
 reply="$(call '{"call":"displays_choose","args":{"head":"HEADLESS-2","choice":"extend"}}')"

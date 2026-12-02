@@ -9,9 +9,11 @@ use std::path::PathBuf;
 
 use pikko_bridge::{PlugChoice, Side};
 use pikko_shell_core::outputs::{
-    Head, HeadConfig, Layout, MAX_SETS, Mode, Plan, Profiles, Screens, Step, head_keys, set_key,
-    suggest_scale,
+    Head, HeadConfig, Layout, MAX_SETS, Mode, Plan, Profiles, Screens, Step, WL_MIRROR,
+    WindowMoves, head_keys, mirror_args, moved_toast, moved_windows, set_key, suggest_scale,
+    with_lid,
 };
+use pikko_shell_core::toplevel::Toplevel;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("pikko-outputs-{name}-{}", std::process::id()));
@@ -430,12 +432,293 @@ fn a_card_label_is_plain_and_short() {
     assert_eq!(bare.label(), "Monitor");
 }
 
+// ------------------------------------------------------------ Task 26
+
+fn window(id: u32, outputs: &[&str]) -> Toplevel {
+    Toplevel {
+        id,
+        app_id: "org.example.App".into(),
+        title: format!("Window {id}"),
+        outputs: outputs.iter().map(|o| (*o).to_owned()).collect(),
+        ..Toplevel::default()
+    }
+}
+
 /// A second monitor, never seen with the first.
 fn other_monitor(name: &str, serial: &str) -> Head {
     let mut h = monitor();
     h.name = name.into();
     h.serial = serial.into();
     h
+}
+
+#[test]
+fn moved_windows_counts_only_sole_output() {
+    let windows = [
+        window(1, &["DP-1"]),
+        window(2, &["DP-1"]),
+        // Across both screens: it stays on the laptop's.
+        window(3, &["eDP-1", "DP-1"]),
+        window(4, &["eDP-1"]),
+        // Not on any screen yet (just opened, minimised): not counted.
+        window(5, &[]),
+    ];
+    assert_eq!(moved_windows(&windows, "DP-1"), 2);
+    assert_eq!(moved_windows(&windows, "eDP-1"), 1);
+    assert_eq!(moved_windows(&windows, "HDMI-A-1"), 0);
+    assert_eq!(moved_windows(&[], "DP-1"), 0);
+}
+
+#[test]
+fn toast_copy_singular_and_plural() {
+    assert_eq!(
+        moved_toast(1, &laptop()),
+        "1 window moved to the laptop screen"
+    );
+    assert_eq!(
+        moved_toast(3, &laptop()),
+        "3 windows moved to the laptop screen"
+    );
+    // Another monitor: by its model, made plain and short.
+    assert_eq!(
+        moved_toast(2, &monitor()),
+        "2 windows moved to the DELL U2720Q"
+    );
+    let mut odd = monitor();
+    odd.model = "<b>Big\u{202E}one</b>".into();
+    let copy = moved_toast(1, &odd);
+    assert_eq!(copy, "1 window moved to the <b>Bigone</b>");
+}
+
+#[test]
+fn windows_that_left_a_screen_just_before_it_went_still_count() {
+    let mut moves = WindowMoves::default();
+    let t0 = std::time::Instant::now();
+    // The compositor moved window 1 off DP-1 (its only screen) before the
+    // screens' report said DP-1 was gone; window 2 was across both.
+    moves.changed(&window(1, &["DP-1"]), &window(1, &[]), t0);
+    moves.changed(&window(1, &[]), &window(1, &["eDP-1"]), t0);
+    moves.changed(&window(2, &["eDP-1", "DP-1"]), &window(2, &["eDP-1"]), t0);
+    let now = [
+        window(1, &["eDP-1"]),
+        window(2, &["eDP-1"]),
+        window(3, &["DP-1"]),
+    ];
+    let before = moves.before_loss(&now, "DP-1", t0);
+    assert_eq!(moved_windows(&before, "DP-1"), 2, "{before:?}");
+    // Long after, a window the user moved by hand isn't counted.
+    let later = t0 + std::time::Duration::from_secs(60);
+    assert_eq!(
+        moved_windows(&moves.before_loss(&now, "DP-1", later), "DP-1"),
+        1
+    );
+}
+
+#[test]
+fn lid_closed_with_external_disables_internal() {
+    let p = Profiles::default();
+    let Plan::AskFirstPlug { default, .. } = p.plan(&[laptop(), monitor()]) else {
+        panic!("asked");
+    };
+    let closed = with_lid(&default, true);
+    assert!(
+        !config(&closed, "eDP-1").enabled,
+        "the laptop's screen is off"
+    );
+    let mon = config(&closed, "DP-1");
+    assert!(mon.enabled && mon.main, "the monitor carries on as main");
+    assert_eq!((mon.x, mon.y), (0, 0));
+    // Opened again: as it was.
+    assert_eq!(with_lid(&default, false), default);
+    // Mirroring the laptop: the monitor stops mirroring a screen that's off.
+    let mirror = default.choose("DP-1", PlugChoice::Mirror).unwrap();
+    let closed = with_lid(&mirror, true);
+    assert_eq!(config(&closed, "DP-1").mirror_of, None);
+    assert!(closed.mirrors().is_empty());
+    // No other screen on: closing the lid changes nothing here (the
+    // computer sleeps as logind says).
+    let alone = layout_of(p.plan(&[laptop()]));
+    assert_eq!(with_lid(&alone, true), alone);
+    let only = default.choose("DP-1", PlugChoice::OnlyMonitor).unwrap();
+    assert_eq!(with_lid(&only, true), only);
+}
+
+#[test]
+fn the_lid_is_followed_by_the_screens() {
+    let dir = scratch("lid");
+    let mut s = Screens::load(dir.join("pikko/displays.json"));
+    let _ = s.heads_changed(vec![laptop()]);
+    assert_eq!(s.set_lid(true), None, "alone: nothing to change");
+    let step = s.heads_changed(vec![laptop(), monitor()]);
+    // Plugged in with the lid closed: the laptop's screen stays off.
+    assert!(!config(step.apply.as_ref().unwrap(), "eDP-1").enabled);
+    assert_eq!(s.main(), Some("DP-1"));
+    let opened = s.set_lid(false).unwrap();
+    assert!(config(&opened, "eDP-1").enabled);
+    assert_eq!(s.main(), Some("eDP-1"));
+    assert_eq!(s.set_lid(false), None, "no change");
+    let closed = s.set_lid(true).unwrap();
+    assert!(!config(&closed, "eDP-1").enabled);
+    // What is remembered is the layout with the lid open.
+    s.dismiss();
+    let remembered = Profiles::load(&dir.join("pikko/displays.json"));
+    assert!(config(&layout_of(remembered.plan(&[laptop(), monitor()])), "eDP-1").enabled);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mirror_args_reject_unknown_output() {
+    let heads = [laptop(), monitor()];
+    assert_eq!(
+        mirror_args(&heads, "DP-1", "eDP-1"),
+        Some(vec![
+            WL_MIRROR.to_owned(),
+            "--fullscreen-output".to_owned(),
+            "DP-1".to_owned(),
+            "eDP-1".to_owned(),
+        ])
+    );
+    assert_eq!(WL_MIRROR, "/usr/bin/wl-mirror");
+    // Both names must be screens plugged in now, and two different ones.
+    assert_eq!(mirror_args(&heads, "HDMI-A-1", "eDP-1"), None);
+    assert_eq!(mirror_args(&heads, "DP-1", "HDMI-A-1"), None);
+    assert_eq!(mirror_args(&heads, "DP-1", "DP-1"), None);
+    assert_eq!(mirror_args(&heads, "", "eDP-1"), None);
+    // A name that would read as an option is never passed.
+    let mut odd = monitor();
+    odd.name = "--help".into();
+    assert_eq!(mirror_args(&[laptop(), odd], "--help", "eDP-1"), None);
+}
+
+#[test]
+fn a_mirrored_monitor_shows_the_main_display() {
+    let p = Profiles::default();
+    let Plan::AskFirstPlug { default, .. } = p.plan(&[laptop(), monitor()]) else {
+        panic!("asked");
+    };
+    assert!(default.mirrors().is_empty(), "extended: nothing mirrored");
+    let mirror = default.choose("DP-1", PlugChoice::Mirror).unwrap();
+    assert_eq!(
+        mirror.mirrors(),
+        vec![("DP-1".to_owned(), "eDP-1".to_owned())]
+    );
+    assert!(!mirror.extended(), "one screen shown twice isn't extended");
+    assert!(default.extended());
+    // A mirror whose screen is off shows nothing.
+    let only = mirror.choose("DP-1", PlugChoice::OnlyMonitor).unwrap();
+    assert!(only.mirrors().is_empty());
+}
+
+#[test]
+fn present_extends_the_monitor_and_is_never_the_main_display() {
+    let p = Profiles::default();
+    let Plan::AskFirstPlug { default, .. } = p.plan(&[laptop(), monitor()]) else {
+        panic!("asked");
+    };
+    let mirror = default.choose("DP-1", PlugChoice::Mirror).unwrap();
+    let presenting = mirror.present_on("DP-1").unwrap();
+    assert_eq!(config(&presenting, "DP-1").mirror_of, None);
+    assert!(presenting.extended());
+    assert_eq!(presenting.main(), Some("eDP-1"));
+    assert!(
+        default.present_on("eDP-1").is_none(),
+        "not on the main display"
+    );
+    assert!(default.present_on("HDMI-A-1").is_none());
+    // Where the menu bar's item presents: the screen it was chosen on,
+    // unless that is the main display; then the first other screen.
+    assert_eq!(
+        default.present_target(Some("DP-1")).as_deref(),
+        Some("DP-1")
+    );
+    assert_eq!(
+        default.present_target(Some("eDP-1")).as_deref(),
+        Some("DP-1")
+    );
+    assert_eq!(default.present_target(None).as_deref(), Some("DP-1"));
+    let alone = layout_of(p.plan(&[laptop()]));
+    assert_eq!(alone.present_target(None), None);
+}
+
+#[test]
+fn presenting_ends_when_its_screen_goes() {
+    let dir = scratch("present");
+    let mut s = Screens::load(dir.join("pikko/displays.json"));
+    let _ = s.heads_changed(vec![laptop(), monitor()]);
+    s.dismiss();
+    assert!(s.mirror_commands().is_empty(), "extended: no wl-mirror");
+    let _ = s.choose("DP-1", PlugChoice::Mirror).unwrap();
+    assert_eq!(
+        s.mirror_commands(),
+        vec![vec![
+            WL_MIRROR.to_owned(),
+            "--fullscreen-output".to_owned(),
+            "DP-1".to_owned(),
+            "eDP-1".to_owned()
+        ]]
+    );
+    // Not before the compositor says the monitor is on.
+    let mut off = monitor();
+    off.modes[0].current = false;
+    let _ = s.heads_changed(vec![laptop(), off]);
+    assert!(s.mirror_commands().is_empty());
+    let _ = s.heads_changed(vec![laptop(), monitor()]);
+    assert_eq!(s.presenting(), None);
+    assert!(s.present_on("eDP-1").is_err());
+    assert!(s.present_on("DP-1").is_ok());
+    assert_eq!(s.presenting(), Some("DP-1"));
+    assert_eq!(
+        s.present_choices(),
+        vec![("DP-1".to_owned(), "DELL U2720Q".to_owned())]
+    );
+    s.stop_presenting();
+    assert_eq!(s.presenting(), None);
+    assert!(s.present_on("DP-1").is_ok());
+    let step = s.heads_changed(vec![laptop()]);
+    assert_eq!(step.gone, vec!["DP-1".to_owned()]);
+    assert_eq!(s.presenting(), None, "its screen went");
+    assert!(s.present_choices().is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn two_unseen_monitors_are_asked_about_in_turn() {
+    let dir = scratch("two-unseen");
+    let mut s = Screens::load(dir.join("pikko/displays.json"));
+    let _ = s.heads_changed(vec![laptop()]);
+    let second = other_monitor("HDMI-A-1", "XYZ");
+    let step = s.heads_changed(vec![laptop(), monitor(), second.clone()]);
+    assert_eq!(step.ask.as_deref(), Some("DP-1"));
+    // Nothing more is asked until the card closes.
+    assert_eq!(s.next_card(), None);
+    let _ = s.choose("DP-1", PlugChoice::Extend).unwrap();
+    assert_eq!(s.next_card().as_deref(), Some("HDMI-A-1"));
+    assert_eq!(s.asking(), Some("HDMI-A-1"));
+    assert_eq!(s.card().unwrap().head, "HDMI-A-1");
+    s.dismiss();
+    assert_eq!(s.next_card(), None, "both asked");
+
+    // Two more arrive; the first is answered "only the monitor": the
+    // second is off then, so it isn't asked.
+    let _ = s.heads_changed(vec![laptop()]);
+    let a = other_monitor("DP-2", "AAA");
+    let b = other_monitor("DP-3", "BBB");
+    let step = s.heads_changed(vec![laptop(), a, b]);
+    assert_eq!(step.ask.as_deref(), Some("DP-2"));
+    let _ = s.choose("DP-2", PlugChoice::OnlyMonitor).unwrap();
+    assert_eq!(s.next_card(), None);
+
+    // Unplugged before its turn: not asked.
+    let _ = s.heads_changed(vec![laptop()]);
+    let c = other_monitor("DP-4", "CCC");
+    let d = other_monitor("DP-5", "DDD");
+    let step = s.heads_changed(vec![laptop(), c.clone(), d]);
+    assert_eq!(step.ask.as_deref(), Some("DP-4"));
+    let step = s.heads_changed(vec![laptop(), c]);
+    assert_eq!(step.ask, None, "still asking about DP-4");
+    s.dismiss();
+    assert_eq!(s.next_card(), None);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

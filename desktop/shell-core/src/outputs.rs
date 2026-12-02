@@ -14,7 +14,22 @@
 //! - The card's answers ([`Layout::choose`]), "Make monitor the main
 //!   display" ([`Layout::make_main`]) and "Monitor is on the left/right"
 //!   ([`Layout::set_side`]) are remembered for that set.
-//! - [`Screens`] follows the screens plugged in and the card for the host.
+//! - [`Screens`] follows the screens plugged in and the card for the host
+//!   (several new monitors at once are asked about in turn).
+//!
+//! Part 2 (Task 26):
+//! - Mirror: a head with `mirror_of` shows that screen through `wl-mirror`
+//!   ([`mirror_args`]: a fixed argv, both names checked against the heads
+//!   plugged in now), only while mirroring ([`Layout::mirrors`]).
+//! - Present ([`Layout::present_on`]): the monitor extends (never mirrors)
+//!   and the host holds notifications while presenting.
+//! - The lid ([`with_lid`]): closed while another screen is on, the
+//!   laptop's own screen is turned off; opened, the layout is as it was.
+//!   Only the lid-open layout is remembered.
+//! - Unplugging: [`moved_windows`] counts the windows that were on that
+//!   screen alone ([`WindowMoves`] keeps those the compositor moved a
+//!   moment before it said the screen went), and [`moved_toast`] says
+//!   where they went.
 //! - Each remembered set keeps when it was last used; past [`MAX_SETS`]
 //!   the least recently used one is forgotten.
 //!
@@ -25,13 +40,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pikko_bridge::{FirstPlugView, PlugChoice, Side};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::clip::{read_capped, write_private};
 use crate::menubar::plain_text;
+use crate::toplevel::{Toplevel, ToplevelId};
 
 /// The profiles file, under `$XDG_CONFIG_HOME` (`~/.config`).
 pub const DISPLAYS_FILE: &str = "pikko/displays.json";
@@ -53,6 +69,16 @@ pub const MAX_LABEL: usize = 40;
 pub const NOT_CONNECTED: &str = "That screen isn't connected any more.";
 /// The words for a change that can't be made to the screens as they are.
 pub const CANT_ARRANGE: &str = "Pikko can't arrange that screen that way.";
+
+/// The mirroring program: the only one the screens start, with a fixed argv
+/// ([`mirror_args`]).
+pub const WL_MIRROR: &str = "/usr/bin/wl-mirror";
+/// How long after a window left a screen it still counts as that screen's
+/// when the screen goes (the compositor may move windows off a screen a
+/// moment before it reports the screen gone).
+pub const MOVE_GRACE: Duration = Duration::from_secs(5);
+/// The most windows [`WindowMoves`] keeps.
+const MAX_MOVES: usize = 256;
 
 /// One of a head's modes: its size in pixels and refresh rate (mHz).
 /// `preferred` and `current` are what the compositor says now; only the
@@ -109,6 +135,11 @@ impl Head {
             .or_else(|| self.modes.iter().find(|m| m.preferred))
             .or_else(|| self.modes.first())
             .map(|m| (m.width, m.height))
+    }
+
+    /// Whether it is on now (the compositor reports a mode in use).
+    pub fn is_on(&self) -> bool {
+        self.modes.iter().any(|m| m.current)
     }
 
     /// The scale suggested for it.
@@ -334,6 +365,190 @@ impl Layout {
         }
         Some(l)
     }
+
+    /// The screens that show another (mirroring), as `(target, source)`
+    /// connector pairs: a head that is on with `mirror_of` naming another
+    /// head that is on.
+    pub fn mirrors(&self) -> Vec<(String, String)> {
+        self.heads
+            .iter()
+            .filter(|p| p.config.enabled)
+            .filter_map(|p| {
+                let key = p.config.mirror_of.as_ref()?;
+                let source = self
+                    .heads
+                    .iter()
+                    .find(|s| &s.key == key && s.config.enabled && s.name != p.name)?;
+                Some((p.name.clone(), source.name.clone()))
+            })
+            .collect()
+    }
+
+    /// Two or more screens on, each showing its own part of the desktop.
+    pub fn extended(&self) -> bool {
+        let mirrored: Vec<String> = self.mirrors().into_iter().map(|(t, _)| t).collect();
+        self.heads
+            .iter()
+            .filter(|p| p.config.enabled && !mirrored.contains(&p.name))
+            .count()
+            >= 2
+    }
+
+    /// Presenting on `name`: it extends the desktop (turned on beside the
+    /// others, or no longer mirroring). `None` for the main display or a
+    /// screen that isn't connected.
+    pub fn present_on(&self, name: &str) -> Option<Layout> {
+        if self.main() == Some(name) {
+            return None;
+        }
+        self.choose(name, PlugChoice::Extend)
+    }
+
+    /// Where the menu bar's "Present" presents: the screen it was chosen
+    /// on (`from`), unless that is the main display; then the first other
+    /// screen on, left to right (else any other screen connected).
+    pub fn present_target(&self, from: Option<&str>) -> Option<String> {
+        let main = self.main()?;
+        if let Some(from) = from
+            && from != main
+            && self.get(from).is_some()
+        {
+            return Some(from.to_owned());
+        }
+        self.row().into_iter().find(|n| n != main).or_else(|| {
+            self.heads
+                .iter()
+                .find(|p| p.name != main)
+                .map(|p| p.name.clone())
+        })
+    }
+}
+
+/// `layout` with the lid `lid_closed`: closed while a screen other than the
+/// laptop's own is on, the laptop's screen is turned off (the others close
+/// up from x = 0, one of them main, none mirroring it). Open, or with no
+/// other screen on, `layout` as it is.
+pub fn with_lid(layout: &Layout, lid_closed: bool) -> Layout {
+    let external_on = layout
+        .heads
+        .iter()
+        .any(|p| p.config.enabled && !is_internal(&p.name));
+    if !lid_closed || !external_on {
+        return layout.clone();
+    }
+    let internal: Vec<String> = layout
+        .heads
+        .iter()
+        .filter(|p| is_internal(&p.name))
+        .map(|p| p.key.clone())
+        .collect();
+    let mut l = layout.clone();
+    for p in &mut l.heads {
+        if is_internal(&p.name) {
+            p.config.enabled = false;
+            p.config.main = false;
+        } else if p
+            .config
+            .mirror_of
+            .as_ref()
+            .is_some_and(|k| internal.contains(k))
+        {
+            p.config.mirror_of = None;
+        }
+    }
+    let row = l.row();
+    if l.main().is_none()
+        && let Some(first) = row.first()
+        && let Some(main) = l.make_main(first)
+    {
+        l = main;
+    }
+    l.pack(&row);
+    l
+}
+
+/// wl-mirror's argv to show `source` on `target`: `[WL_MIRROR,
+/// "--fullscreen-output", target, source]`. `None` unless both are heads
+/// plugged in now, and two different ones (a name that would read as an
+/// option is never passed).
+pub fn mirror_args(heads: &[Head], target: &str, source: &str) -> Option<Vec<String>> {
+    let known = |n: &str| !n.is_empty() && !n.starts_with('-') && heads.iter().any(|h| h.name == n);
+    if target == source || !known(target) || !known(source) {
+        return None;
+    }
+    Some(vec![
+        WL_MIRROR.to_owned(),
+        "--fullscreen-output".to_owned(),
+        target.to_owned(),
+        source.to_owned(),
+    ])
+}
+
+/// How many of `windows` were on the screen `removed` and on no other (the
+/// windows the compositor moves when it goes).
+pub fn moved_windows(windows: &[Toplevel], removed: &str) -> usize {
+    windows
+        .iter()
+        .filter(|w| !w.outputs.is_empty() && w.outputs.iter().all(|o| o == removed))
+        .count()
+}
+
+/// The unplug toast: "1 window moved to the laptop screen", "3 windows
+/// moved to the DELL U2720Q" (`to`'s model, made plain and short).
+pub fn moved_toast(n: usize, to: &Head) -> String {
+    let place = if to.internal {
+        "laptop screen".to_owned()
+    } else {
+        to.label()
+    };
+    let windows = if n == 1 { "window" } else { "windows" };
+    format!("{n} {windows} moved to the {place}")
+}
+
+/// The windows that left their only screen a moment ago, so that a screen
+/// the compositor reports gone after it moved its windows away still
+/// counts them ([`WindowMoves::before_loss`]).
+#[derive(Debug, Default)]
+pub struct WindowMoves {
+    left: Vec<(String, ToplevelId, Instant)>,
+}
+
+impl WindowMoves {
+    /// A window changed from `before` to `after` at `now`.
+    pub fn changed(&mut self, before: &Toplevel, after: &Toplevel, now: Instant) {
+        self.left
+            .retain(|(_, _, t)| now.saturating_duration_since(*t) < MOVE_GRACE);
+        if let [only] = before.outputs.as_slice()
+            && !after.outputs.contains(only)
+        {
+            if self.left.len() >= MAX_MOVES {
+                self.left.remove(0);
+            }
+            self.left.push((only.clone(), after.id, now));
+        }
+    }
+
+    /// `windows` as they were before the screen `removed` went: those that
+    /// left it (their only screen) within [`MOVE_GRACE`] of `now` are back
+    /// on it alone.
+    pub fn before_loss(&self, windows: &[Toplevel], removed: &str, now: Instant) -> Vec<Toplevel> {
+        windows
+            .iter()
+            .map(|w| {
+                let left = self.left.iter().any(|(o, id, t)| {
+                    o == removed && *id == w.id && now.saturating_duration_since(*t) < MOVE_GRACE
+                });
+                if left {
+                    Toplevel {
+                        outputs: vec![removed.to_owned()],
+                        ..w.clone()
+                    }
+                } else {
+                    w.clone()
+                }
+            })
+            .collect()
+    }
 }
 
 /// What to do with the heads connected now.
@@ -489,14 +704,31 @@ impl Profiles {
             return Plan::Apply(Layout::default());
         };
         let default = self.extend_right(heads, &keys, &main);
-        let unseen = keys
-            .iter()
-            .find(|(name, key)| *name != main && !self.knows(key))
-            .map(|(name, _)| name.clone());
-        match unseen {
+        match self.unseen_of(&keys, &main).into_iter().next() {
             Some(head) => Plan::AskFirstPlug { head, default },
             None => Plan::Apply(default),
         }
+    }
+
+    /// The monitors among `heads` never seen before (by connector name, in
+    /// connector order), each to be asked about in turn; none when the set
+    /// is remembered.
+    pub fn unseen(&self, heads: &[Head]) -> Vec<String> {
+        let keys = head_keys(heads);
+        if self.remembered(heads, &keys).is_some() {
+            return Vec::new();
+        }
+        match self.default_main(heads, &keys) {
+            Some(main) => self.unseen_of(&keys, &main),
+            None => Vec::new(),
+        }
+    }
+
+    fn unseen_of(&self, keys: &[(String, String)], main: &str) -> Vec<String> {
+        keys.iter()
+            .filter(|(name, key)| name != main && !self.knows(key))
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// The remembered layout of exactly these heads, made safe to apply
@@ -637,17 +869,29 @@ pub struct Step {
     /// Close the card that shows (its monitor went, or another is asked
     /// about).
     pub close_card: bool,
+    /// The heads that were connected and are gone (unplugged), by
+    /// connector name.
+    pub gone: Vec<String>,
 }
 
-/// The screens connected now, their layout, and the card, for the host.
+/// The screens connected now, their layout, the card, the lid and
+/// presenting, for the host.
 #[derive(Debug)]
 pub struct Screens {
     path: PathBuf,
     profiles: Profiles,
     heads: Vec<Head>,
     set: Option<String>,
+    /// The layout as remembered (the lid open).
     layout: Option<Layout>,
+    /// What the screens are set up as: `layout` with the lid applied.
+    applied: Option<Layout>,
     asking: Option<String>,
+    /// New monitors waiting for their card, in turn.
+    queue: Vec<String>,
+    lid_closed: bool,
+    /// The screen presented on, while presenting.
+    presenting: Option<String>,
     unsaved: bool,
 }
 
@@ -661,7 +905,11 @@ impl Screens {
             heads: Vec::new(),
             set: None,
             layout: None,
+            applied: None,
             asking: None,
+            queue: Vec::new(),
+            lid_closed: false,
+            presenting: None,
             unsaved: false,
         }
     }
@@ -676,16 +924,26 @@ impl Screens {
             self.refresh_sizes();
             return Step::default();
         }
+        let gone: Vec<String> = self
+            .heads
+            .iter()
+            .filter(|old| !heads.iter().any(|h| h.name == old.name))
+            .map(|h| h.name.clone())
+            .collect();
         self.set = Some(key);
         self.heads = heads;
         let was_asking = self.asking.take();
+        let waiting = std::mem::take(&mut self.queue);
         if self.heads.is_empty() {
-            self.layout = None;
+            self.set_layout(None);
+            self.presenting = None;
             return Step {
                 close_card: was_asking.is_some(),
+                gone,
                 ..Step::default()
             };
         }
+        let unseen = self.profiles.unseen(&self.heads);
         let (layout, ask) = match self.profiles.plan(&self.heads) {
             Plan::Apply(l) => {
                 self.remember(&l);
@@ -693,30 +951,47 @@ impl Screens {
             }
             Plan::AskFirstPlug { head, default } => (default, Some(head)),
         };
-        self.layout = Some(layout.clone());
+        // Monitors still waiting for their turn, then the other new ones.
+        let connected = |n: &String| self.heads.iter().any(|h| &h.name == n);
+        let mut queue: Vec<String> = waiting.into_iter().filter(connected).collect();
+        for n in unseen {
+            if !queue.contains(&n) {
+                queue.push(n);
+            }
+        }
+        queue.retain(|n| Some(n) != ask.as_ref());
+        self.queue = queue;
+        self.set_layout(Some(layout));
+        self.end_stale_presenting();
         let same = was_asking.is_some() && was_asking == ask;
         self.asking = ask.clone();
         Step {
-            apply: Some(layout),
+            apply: self.applied.clone(),
             ask: if same { None } else { ask },
             close_card: was_asking.is_some() && !same,
+            gone,
         }
+    }
+
+    /// Sets the remembered layout and what is applied from it.
+    fn set_layout(&mut self, layout: Option<Layout>) {
+        self.applied = layout.as_ref().map(|l| with_lid(l, self.lid_closed));
+        self.layout = layout;
     }
 
     /// The sizes the layout places screens by follow the heads' modes.
     fn refresh_sizes(&mut self) {
-        let Some(l) = self.layout.as_mut() else {
-            return;
-        };
-        for p in &mut l.heads {
-            if p.config.mode.is_none()
-                && let Some(size) = self
-                    .heads
-                    .iter()
-                    .find(|h| h.name == p.name)
-                    .and_then(Head::size)
-            {
-                p.px = size;
+        let heads = &self.heads;
+        for l in [self.layout.as_mut(), self.applied.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            for p in &mut l.heads {
+                if p.config.mode.is_none()
+                    && let Some(size) = heads.iter().find(|h| h.name == p.name).and_then(Head::size)
+                {
+                    p.px = size;
+                }
             }
         }
     }
@@ -732,13 +1007,54 @@ impl Screens {
         std::mem::take(&mut self.unsaved)
     }
 
-    /// The main display's connector.
+    /// The main display's connector (as the screens are set up: with the
+    /// lid closed, a monitor).
     pub fn main(&self) -> Option<&str> {
-        self.layout.as_ref().and_then(Layout::main)
+        self.applied.as_ref().and_then(Layout::main)
     }
 
+    /// The main display's head.
+    pub fn main_head(&self) -> Option<&Head> {
+        let main = self.main()?;
+        self.heads.iter().find(|h| h.name == main)
+    }
+
+    /// The screens as they are set up (the lid applied).
     pub fn layout(&self) -> Option<&Layout> {
-        self.layout.as_ref()
+        self.applied.as_ref()
+    }
+
+    /// The heads connected now.
+    pub fn heads(&self) -> &[Head] {
+        &self.heads
+    }
+
+    /// wl-mirror's argv for each screen that mirrors another now (see
+    /// [`mirror_args`]), once the compositor reports both screens on.
+    pub fn mirror_commands(&self) -> Vec<Vec<String>> {
+        let on: Vec<Head> = self.heads.iter().filter(|h| h.is_on()).cloned().collect();
+        self.applied
+            .as_ref()
+            .map(Layout::mirrors)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(target, source)| mirror_args(&on, &target, &source))
+            .collect()
+    }
+
+    /// The lid closed (`true`) or opened. The layout to apply when that
+    /// changes how the screens are set up.
+    pub fn set_lid(&mut self, closed: bool) -> Option<Layout> {
+        if self.lid_closed == closed {
+            return None;
+        }
+        self.lid_closed = closed;
+        let before = self.applied.clone();
+        let layout = self.layout.clone();
+        self.set_layout(layout);
+        (self.applied != before)
+            .then(|| self.applied.clone())
+            .flatten()
     }
 
     /// The head the first-plug card asks about, until it is answered or
@@ -747,10 +1063,28 @@ impl Screens {
         self.asking.as_deref()
     }
 
+    /// The card closed: the next new monitor waiting for its turn (still
+    /// connected and on) is asked about now. `None` while a card is still
+    /// asking, or when none is waiting.
+    pub fn next_card(&mut self) -> Option<String> {
+        if self.asking.is_some() {
+            return None;
+        }
+        while !self.queue.is_empty() {
+            let head = self.queue.remove(0);
+            let on = self.layout.as_ref().is_some_and(|l| l.enabled(&head));
+            if on && self.heads.iter().any(|h| h.name == head) {
+                self.asking = Some(head.clone());
+                return Some(head);
+            }
+        }
+        None
+    }
+
     /// What a card about `head` shows, while it is connected and on.
     pub fn view(&self, head: &str) -> Option<FirstPlugView> {
         let h = self.heads.iter().find(|h| h.name == head)?;
-        let l = self.layout.as_ref()?;
+        let l = self.applied.as_ref()?;
         Some(FirstPlugView {
             head: head.to_owned(),
             label: h.label(),
@@ -765,7 +1099,7 @@ impl Screens {
     }
 
     /// Applies `change` to the layout of the screens connected now and
-    /// remembers the result.
+    /// remembers the result; what to apply (the lid applied) comes back.
     fn change(
         &mut self,
         head: &str,
@@ -777,8 +1111,9 @@ impl Screens {
         let l = self.layout.as_ref().ok_or(NOT_CONNECTED)?;
         let l = change(l).ok_or(CANT_ARRANGE)?;
         self.remember(&l);
-        self.layout = Some(l.clone());
-        Ok(l)
+        self.set_layout(Some(l));
+        self.end_stale_presenting();
+        self.applied.clone().ok_or(CANT_ARRANGE)
     }
 
     /// The first-plug card's answer for `head`; the card is answered.
@@ -807,6 +1142,64 @@ impl Screens {
             && let Some(l) = self.layout.clone()
         {
             self.remember(&l);
+        }
+    }
+
+    /// "Present on {monitor}": `head` extends the desktop (remembered like
+    /// the card's Extend) and is presented on until [`Screens::stop_presenting`]
+    /// or until it goes.
+    pub fn present_on(&mut self, head: &str) -> Result<Layout, &'static str> {
+        let l = self.change(head, |l| l.present_on(head))?;
+        self.presenting = Some(head.to_owned());
+        Ok(l)
+    }
+
+    pub fn stop_presenting(&mut self) {
+        self.presenting = None;
+    }
+
+    /// The screen presented on, while presenting.
+    pub fn presenting(&self) -> Option<&str> {
+        self.presenting.as_deref()
+    }
+
+    /// Where the menu bar's "Present" presents (see
+    /// [`Layout::present_target`]).
+    pub fn present_target(&self, from: Option<&str>) -> Option<String> {
+        self.applied.as_ref()?.present_target(from)
+    }
+
+    /// Whether the menu bar offers "Present": two screens or more extend
+    /// the desktop (or presenting already, to turn it off).
+    pub fn can_present(&self) -> bool {
+        self.presenting.is_some() || self.applied.as_ref().is_some_and(Layout::extended)
+    }
+
+    /// The screens "Present on {monitor}" may name, as (connector, label):
+    /// every connected screen but the main display.
+    pub fn present_choices(&self) -> Vec<(String, String)> {
+        let Some(main) = self.main() else {
+            return Vec::new();
+        };
+        self.heads
+            .iter()
+            .filter(|h| h.name != main)
+            .map(|h| (h.name.clone(), h.label()))
+            .collect()
+    }
+
+    /// Presenting ends when its screen is gone, off, mirroring or main.
+    fn end_stale_presenting(&mut self) {
+        let Some(head) = self.presenting.as_deref() else {
+            return;
+        };
+        let fine = self.layout.as_ref().is_some_and(|l| {
+            l.get(head).is_some_and(|p| {
+                p.config.enabled && p.config.mirror_of.is_none() && l.main() != Some(head)
+            })
+        }) && self.heads.iter().any(|h| h.name == head);
+        if !fine {
+            self.presenting = None;
         }
     }
 }

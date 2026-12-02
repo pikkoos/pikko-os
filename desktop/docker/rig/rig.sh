@@ -17,6 +17,7 @@
 # rig_wait CMD TIMEOUT_S                       poll CMD every 0.1 s until it succeeds
 # rig_output_add [NAME] / rig_output_remove [NAME]
 #                                              plug / unplug HEADLESS-1..4 (default HEADLESS-2)
+# rig_window_to NAME                           move the focused window to HEADLESS-1..4
 # rig_mem PID…                                 summed PSS in kB (vanished PIDs count 0)
 # rig_atspi_dump                               AT-SPI tree as JSON on stdout
 # rig_mock_start TEMPLATE…                     python3-dbusmock templates on a private system bus
@@ -282,6 +283,13 @@ rig_output_remove() {
   n="$(rig_output_index "$name")" || return 2
   rig_key "super+alt+shift+F$n"
   rig_wait "! rig_output_names | grep -qx $name" 10
+}
+
+# Moves the focused window to NAME with W-C-F<n> (labwc's MoveToOutput).
+rig_window_to() {
+  local n
+  n="$(rig_output_index "$1")" || return 2
+  rig_key "super+ctrl+F$n"
 }
 
 rig_mem() {

@@ -1,6 +1,8 @@
 // The dialog surface's first-plug card (Task 25, design 9.2.12): the
 // question, its three answers for the monitor it was given, then left or
-// right and the main display. Esc closes it without an answer.
+// right and the main display. Esc closes it without an answer. And the
+// unplug toast (Task 26, `?kind=toast`): its words, Dismiss only, never
+// the keyboard.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import type { Call } from "../src/gen/Call";
@@ -133,5 +135,65 @@ test("axe: first-plug card, both steps", async ({ page }) => {
   expect(await serious(page)).toEqual([]);
   await page.getByRole("button", { name: "Extend" }).click();
   await expect(page.getByRole("radiogroup")).toBeVisible();
+  expect(await serious(page)).toEqual([]);
+});
+
+// ------------------------------------------------------------ the toast
+
+const TOAST = "?kind=toast";
+function toast(text: string) {
+  return { event: "toast", data: { text } } as const;
+}
+
+test("the toast says where the windows went, and Dismiss closes it", async ({ page }) => {
+  await mount(page, "dialog", [toast("3 windows moved to the laptop screen")], { query: TOAST });
+  const status = page.getByRole("status", { name: "3 windows moved to the laptop screen" });
+  await expect(status).toBeVisible();
+  // Dismiss only: no Undo yet.
+  await expect(status.getByRole("button")).toHaveText(["Dismiss"]);
+  // It never takes focus (the host gives it no keyboard either).
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  // Clicks land on the toast only.
+  await expect
+    .poll(async () => {
+      const rects = await made(page, "surface_set_input_rects");
+      const last = rects.at(-1);
+      return last?.call === "surface_set_input_rects" ? last.args.rects.length : -1;
+    })
+    .toBe(1);
+  const box = await status.boundingBox();
+  const last = (await made(page, "surface_set_input_rects")).at(-1);
+  expect(last?.call === "surface_set_input_rects" && last.args.rects[0]).toEqual({
+    x: Math.floor(box!.x),
+    y: Math.floor(box!.y),
+    width: Math.ceil(box!.width),
+    height: Math.ceil(box!.height),
+  });
+  await clearCalls(page);
+  await status.getByRole("button", { name: "Dismiss" }).dblclick();
+  expect(await calls(page)).toEqual([{ call: "surface_close" }]);
+});
+
+test("the toast's words are text, and a first-plug event doesn't turn it into a card", async ({ page }) => {
+  const odd = '1 window moved to the <b>x</b><img src="http://10.0.2.2/x">';
+  await mount(page, "dialog", [toast(odd), plug()], { query: TOAST });
+  await expect(page.getByText(odd)).toBeVisible();
+  expect(await page.locator(".toast img, .toast b").count()).toBe(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Nor does a card page show a toast.
+  await mount(page, "dialog", [plug(), toast("2 windows moved to the laptop screen")]);
+  await expect(page.getByRole("heading", { name: QUESTION })).toBeVisible();
+  await expect(page.getByRole("status")).toHaveCount(0);
+});
+
+test("golden toast", async ({ page }) => {
+  await mount(page, "dialog", [toast("3 windows moved to the laptop screen")], { query: TOAST });
+  await expect(page.getByRole("status")).toBeVisible();
+  await expect(page).toHaveScreenshot("toast.png");
+});
+
+test("axe: the toast", async ({ page }) => {
+  await mount(page, "dialog", [toast("1 window moved to the DELL U2720Q")], { query: TOAST });
+  await expect(page.getByRole("status")).toBeVisible();
   expect(await serious(page)).toEqual([]);
 });

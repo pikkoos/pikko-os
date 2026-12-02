@@ -126,3 +126,37 @@ body {
   margin: 0;
   color: var(--peach);
 }
+
+/* The unplug toast: one line and Dismiss, at the bottom of the surface
+   (the host puts the surface above the dock). */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 10px 10px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(11, 21, 32, var(--tint-opacity));
+  box-shadow: 0 16px 36px -14px rgba(0, 0, 0, 0.8);
+}
+.high-contrast .toast {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+.toast-text {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toast .btn {
+  min-height: 40px;
+  padding: 8px 16px;
+}

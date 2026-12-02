@@ -453,3 +453,43 @@ test("wi-fi with an unknown signal shows a neutral icon", async ({ page }) => {
   await emit(page, BAR);
   await expect(page.getByRole("button", { name: "Wi-Fi: Home" }).locator(".icon-wifi")).toHaveAttribute("data-signal", "74");
 });
+
+// Present (Task 26): offered while two screens extend the desktop; the
+// same item turns it off.
+const present = (available: boolean, on: boolean): Event => ({ event: "present", data: { available, on } });
+
+test("Present shows only while two screens extend the desktop, and turns into Stop presenting", async ({ page }) => {
+  await open(page, present(false, false));
+  await mark(page).click();
+  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["About", "Lock", "Log out"]);
+  await page.keyboard.press("Escape");
+
+  await emit(page, present(true, false));
+  await mark(page).click();
+  const menu = page.getByRole("menu", { name: "Pikko menu" });
+  await expect(menu.getByRole("menuitem")).toHaveText(["About", "Present", "Lock", "Log out"]);
+  await clearCalls(page);
+  await menu.getByRole("menuitem", { name: "Present" }).click();
+  await expect(page.getByRole("menu")).toBeHidden();
+  expect((await calls(page)).filter((c) => c.call === "present_set")).toEqual([
+    { call: "present_set", args: { on: true } },
+  ]);
+
+  await emit(page, present(true, true));
+  await mark(page).click();
+  await expect(menu.getByRole("menuitem")).toHaveText(["About", "Stop presenting", "Lock", "Log out"]);
+  await clearCalls(page);
+  await menu.getByRole("menuitem", { name: "Stop presenting" }).click();
+  expect((await calls(page)).filter((c) => c.call === "present_set")).toEqual([
+    { call: "present_set", args: { on: false } },
+  ]);
+});
+
+test("a Present the host refuses is said in words", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device"), present(true, false)], {
+    replies: { present_set: { err: "Plug in another screen to present on it." } },
+  });
+  await mark(page).click();
+  await page.getByRole("menuitem", { name: "Present" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Plug in another screen to present on it.");
+});

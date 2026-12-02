@@ -265,6 +265,14 @@ pub enum Call {
         head: String,
         side: Side,
     },
+
+    /// The menu bar's "Present" item (while two screens extend the
+    /// desktop): on, the screen the bar is on (else the first other one)
+    /// extends and notifications are held; off, they show again. The host
+    /// knows which bar asked; the call names no screen.
+    PresentSet {
+        on: bool,
+    },
 }
 
 /// The first-plug card's three answers.
@@ -399,6 +407,7 @@ impl Call {
             Call::DisplaysChoose { .. }
             | Call::DisplaysMakeMain { .. }
             | Call::DisplaysSide { .. } => Namespace::Displays,
+            Call::PresentSet { .. } => Namespace::Present,
         }
     }
 }

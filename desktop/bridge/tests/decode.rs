@@ -29,7 +29,7 @@ const ALL_SURFACES: [Surface; 11] = [
     Surface::TestPage,
 ];
 
-const ALL_NAMESPACES: [Namespace; 18] = [
+const ALL_NAMESPACES: [Namespace; 19] = [
     Namespace::Surface,
     Namespace::Shell,
     Namespace::Agent,
@@ -48,6 +48,7 @@ const ALL_NAMESPACES: [Namespace; 18] = [
     Namespace::Bin,
     Namespace::Displays,
     Namespace::Wallpaper,
+    Namespace::Present,
 ];
 
 fn ask(text: &str) -> String {
@@ -1208,6 +1209,69 @@ fn first_plug_event_has_the_documented_shape() {
     );
 }
 
+/// Presenting (Task 26) is the menu bar's item: on and off, nothing else.
+/// The command bar's "Present on {monitor}" goes through its own result
+/// tokens, and only the first-plug card arranges the screens.
+#[test]
+fn only_the_menu_bar_turns_presenting_on_and_off() {
+    let on = serde_json::json!({"id": 1, "body": {"call": "present_set", "args": {"on": true}}})
+        .to_string();
+    for s in ALL_SURFACES {
+        let got = decode(s, &on);
+        if s == Surface::MenuBar {
+            assert_eq!(got.map(|e| e.body), Ok(Call::PresentSet { on: true }));
+        } else {
+            assert_eq!(
+                got,
+                Err(BridgeError::NotAllowed(Namespace::Present)),
+                "{s:?}"
+            );
+        }
+    }
+    let choose = serde_json::json!({"id": 1, "body": {"call": "displays_choose",
+        "args": {"head": "HEADLESS-2", "choice": "extend"}}})
+    .to_string();
+    assert_eq!(
+        decode(Surface::MenuBar, &choose),
+        Err(BridgeError::NotAllowed(Namespace::Displays))
+    );
+    for bad in [
+        serde_json::json!({"call": "present_set"}),
+        serde_json::json!({"call": "present_set", "args": {}}),
+        serde_json::json!({"call": "present_set", "args": {"on": 1}}),
+        serde_json::json!({"call": "present_set", "args": {"on": true, "head": "DP-1"}}),
+    ] {
+        let raw = serde_json::json!({"id": 1, "body": bad}).to_string();
+        assert_eq!(
+            decode(Surface::MenuBar, &raw),
+            Err(BridgeError::Malformed),
+            "{raw}"
+        );
+    }
+}
+
+/// The menu bar's Present item: shown while two screens extend the
+/// desktop (`available`), saying whether presenting is on; and the unplug
+/// toast's words, which the host makes (outside text made plain).
+#[test]
+fn present_and_toast_events_have_the_documented_shape() {
+    assert_eq!(
+        serde_json::to_value(Event::Present {
+            available: true,
+            on: false
+        })
+        .unwrap(),
+        serde_json::json!({"event": "present", "data": {"available": true, "on": false}})
+    );
+    assert_eq!(
+        serde_json::to_value(Event::Toast {
+            text: "2 windows moved to the laptop screen".into()
+        })
+        .unwrap(),
+        serde_json::json!({"event": "toast", "data": {"text": "2 windows moved to the laptop screen"}})
+    );
+}
+
 #[test]
 fn banners_cannot_touch_net() {
     assert!(!allowed(Surface::Banners, Namespace::Net));
@@ -1224,7 +1288,10 @@ fn banners_cannot_touch_net() {
 fn permission_table_matches_spec_7_4() {
     use Namespace as N;
     let table: [(Surface, &[Namespace]); 11] = [
-        (Surface::MenuBar, &[N::Surface, N::Shell, N::Power]),
+        (
+            Surface::MenuBar,
+            &[N::Surface, N::Shell, N::Power, N::Present],
+        ),
         (
             Surface::Dock,
             &[N::Surface, N::Shell, N::Agent, N::Apps, N::Windows],
@@ -1542,6 +1609,11 @@ fn every_call_decodes_and_names_its_namespace() {
             },
             Namespace::Displays,
         ),
+        (
+            serde_json::json!({"call":"present_set","args":{"on":true}}),
+            Call::PresentSet { on: true },
+            Namespace::Present,
+        ),
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
@@ -1560,6 +1632,8 @@ fn every_call_decodes_and_names_its_namespace() {
             Surface::NotificationHistory
         } else if ns == Namespace::Displays {
             Surface::Dialog
+        } else if ns == Namespace::Present {
+            Surface::MenuBar
         } else {
             Surface::CommandBar
         };
@@ -1703,7 +1777,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 45, "{call_inline}");
+    assert_eq!(variants, 46, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
