@@ -4,7 +4,8 @@
 #   firefox_comes_from_mozilla_not_snap, install_lists_match_built_files,
 #   packages_have_no_maintainer_scripts_and_installing_changes_nothing,
 #   no_ai_model_in_the_image, idle_services_are_lean
-set -uo pipefail
+# No pipefail: checks pipe into "grep -q", which may close the pipe early (SIGPIPE).
+set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OS="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=os/docker/image-tests/lib.sh
@@ -27,7 +28,8 @@ packages_exist_in_resolute() {
   for n in $names; do
     if ! apt-cache policy "$n" 2>/dev/null | grep -q 'Candidate: [^(]'; then
       # A virtual package with one provider is fine for Depends.
-      apt-cache showpkg "$n" 2>/dev/null | sed -n '/^Reverse Provides:/,$p' | grep -q ' ' || missing="$missing $n"
+      # The lines after "Reverse Provides:" name the providers; none means not installable.
+      apt-cache showpkg "$n" 2>/dev/null | sed -n '/^Reverse Provides:/,$p' | tail -n +2 | grep -q '[^[:space:]]' || missing="$missing $n"
     fi
   done
   if [ -n "$missing" ]; then bad $t "not in resolute (main/universe):$missing"; else ok $t "$(echo "$names" | wc -l) names"; fi

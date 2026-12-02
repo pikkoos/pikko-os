@@ -6,7 +6,8 @@
 # synthetic root removes docs, man, info and non-English locales (keeping copyright
 # files) and writes the dpkg path-exclude; --trim-report measures each step on the
 # floor rootfs (read-only) and prints it beside Task 3's number.
-set -uo pipefail
+# No pipefail: checks pipe into "grep -q", which may close the pipe early (SIGPIPE).
+set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OS="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=os/docker/image-tests/lib.sh

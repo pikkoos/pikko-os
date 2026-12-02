@@ -2,7 +2,8 @@
 # QEMU helpers for the run role. Source this file; it defines functions only.
 #   qemu_disk_new PATH SIZE
 #   qemu_start --name N [--iso P] [--disk P]... [--uefi|--bios] [--secureboot] [--mem MB]
-#              [--usb-disk P] [--kernel P] [--initrd P] [--append S]
+#              [--usb-disk P] [--scsi-disk P] [--nvme-disk P] [--smbios S]
+#              [--kernel P] [--initrd P] [--append S]
 #   qemu_serial_wait PATTERN TIMEOUT_S     qemu_serial_send TEXT
 #   qemu_screenshot PNG                    qemu_hard_kill
 #   qemu_usb_remove ID                     qemu_stop
@@ -40,13 +41,16 @@ _qmp() { # JSON
 
 qemu_start() {
   local name="" iso="" uefi=0 bios=0 sb=0 mem=2048 kernel="" initrd="" append=""
-  local disks=() usbs=()
+  local disks=() usbs=() scsis=() nvmes=() smbios=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --name) name="$2"; shift 2 ;;
       --iso) iso="$2"; shift 2 ;;
       --disk) disks+=("$2"); shift 2 ;;
       --usb-disk) usbs+=("$2"); shift 2 ;;
+      --scsi-disk) scsis+=("$2"); shift 2 ;;
+      --nvme-disk) nvmes+=("$2"); shift 2 ;;
+      --smbios) smbios+=("$2"); shift 2 ;;
       --uefi) uefi=1; shift ;;
       --bios) bios=1; shift ;;
       --secureboot) sb=1; uefi=1; shift ;;
@@ -95,6 +99,18 @@ qemu_start() {
     args+=(-drive "if=none,id=hd$n,format=raw,file=$d" -device "virtio-blk-pci,drive=hd$n")
     n=$((n + 1))
   done
+  n=0
+  if [ "${#scsis[@]}" -gt 0 ]; then args+=(-device "virtio-scsi-pci,id=scsi0"); fi
+  for d in ${scsis[@]+"${scsis[@]}"}; do
+    args+=(-drive "if=none,id=sd$n,format=raw,file=$d" -device "scsi-hd,drive=sd$n,bus=scsi0.0")
+    n=$((n + 1))
+  done
+  n=0
+  for d in ${nvmes[@]+"${nvmes[@]}"}; do
+    args+=(-drive "if=none,id=nv$n,format=raw,file=$d" -device "nvme,drive=nv$n,serial=pikkonvme$n")
+    n=$((n + 1))
+  done
+  for d in ${smbios[@]+"${smbios[@]}"}; do args+=(-smbios "$d"); done
   n=0
   if [ "${#usbs[@]}" -gt 0 ]; then args+=(-device "qemu-xhci,id=xhci"); fi
   for d in ${usbs[@]+"${usbs[@]}"}; do

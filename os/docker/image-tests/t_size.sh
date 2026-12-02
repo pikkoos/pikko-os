@@ -4,7 +4,8 @@
 # The floor build (real archive set of packages.list + floor-extra.list, real SP6
 # debs, stubs for SP1-5) must be under 1,900,000,000 bytes, leaving 100 MB for
 # Pikko's own SP1-5 debs; any build must be under 2,000,000,000 (GitHub asset).
-set -uo pipefail
+# No pipefail: checks pipe into "grep -q", which may close the pipe early (SIGPIPE).
+set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=os/docker/image-tests/lib.sh
 . "$HERE/lib.sh"
@@ -35,7 +36,10 @@ iso_has_task3_layout() {
     echo "$l" | grep -qx "'$f'" || { bad $t "missing $f"; return; }
   done
   xorriso -indev "$iso" -report_el_torito plain 2>/dev/null | grep -q 'El Torito boot img' || { bad $t "no El Torito boot images"; return; }
-  xorriso -indev "$iso" -report_system_area plain 2>/dev/null | grep -qi 'GPT.*EFI\|EFI.*GPT\|appended' || true
+  # UEFI finds a USB stick through the GPT's EFI system partition (Task 3 ISO_LAYOUT).
+  # xorriso prints the type GUID in on-disk byte order: C12A7328-F81F-11D2-BA4B-00A0C93EC93B.
+  xorriso -indev "$iso" -report_system_area plain 2>/dev/null | grep -Eqi '^GPT type GUID +: +[0-9]+ +28732ac11ff8d211ba4b00a0c93ec93b' ||
+    { bad $t "no EFI system partition in the GPT"; return; }
   osirrox -indev "$iso" -extract /.disk/info "$IMG_WORK/disk-info" >/dev/null 2>&1
   grep -q '^Pikko OS' "$IMG_WORK/disk-info" || { bad $t ".disk/info does not name Pikko OS"; return; }
   osirrox -indev "$iso" -extract /boot/grub/grub.cfg "$IMG_WORK/grub.cfg" >/dev/null 2>&1
@@ -43,6 +47,26 @@ iso_has_task3_layout() {
   ok $t
 }
 
+# Casper must look for its medium only where the stick is, never on the computer's own
+# disks (a read-only mount of a dirty ext4 or btrfs still writes), and the live system
+# must not take swap or a hibernation image from them.
+boot_lines_pin_the_live_medium() {
+  local t=boot_lines_pin_the_live_medium iso vol n bad_lines
+  iso="$(iso_path)"
+  [ -s "$iso" ] || { bad $t "no ISO"; return; }
+  vol="$(xorriso -indev "$iso" -pvd_info 2>/dev/null | sed -n "s/^Volume Id *: *//p" | tr -d "'" | head -n 1)"
+  [ -n "$vol" ] || { bad $t "no volume id"; return; }
+  osirrox -indev "$iso" -extract /boot/grub/grub.cfg "$IMG_WORK/grub.cfg" >/dev/null 2>&1
+  n="$(grep -c '^[[:space:]]*linux ' "$IMG_WORK/grub.cfg")"
+  [ "$n" -ge 1 ] || { bad $t "no boot lines"; return; }
+  bad_lines="$(grep '^[[:space:]]*linux ' "$IMG_WORK/grub.cfg" | grep -v -- " live-media=/dev/disk/by-label/$vol " ;
+    grep '^[[:space:]]*linux ' "$IMG_WORK/grub.cfg" | grep -v -- ' systemd.swap=0 ' ;
+    grep '^[[:space:]]*linux ' "$IMG_WORK/grub.cfg" | grep -v -- ' noresume ')"
+  [ -z "$bad_lines" ] || { bad $t "boot lines without live-media=/dev/disk/by-label/$vol, systemd.swap=0 and noresume: $bad_lines"; return; }
+  ok $t "$n boot lines, volume $vol"
+}
+
 iso_fits_github_asset_limit
 iso_has_task3_layout
+boot_lines_pin_the_live_medium
 img_done t_size
