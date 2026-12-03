@@ -287,3 +287,91 @@ fn screen_access_status_defaults_to_off() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "Screen access is off.\n");
 }
+
+// ---- do and stop ----
+
+/// Like `canned`, but also hands back every request line the fake daemon saw.
+fn recording(reply: Response) -> (PathBuf, tempfile::TempDir, std::sync::mpsc::Receiver<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rec.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let line = serde_json::to_string(&reply).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut r = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut req = String::new();
+            let _ = r.read_line(&mut req);
+            let _ = tx.send(req.trim().to_string());
+            let mut w = stream;
+            let _ = writeln!(w, "{line}");
+        }
+    });
+    (path, dir, rx)
+}
+
+fn goal_approval(id: uuid::Uuid) -> Response {
+    Response::NeedsApproval {
+        id,
+        summary: "Let me do this on your screen?".into(),
+        details: vec!["Goal: open the calculator".into(), "I will look at your screen.".into()],
+        not_run: vec![],
+        approve_label: None,
+        place: Some(Where::Cloud),
+    }
+}
+
+#[test]
+fn do_prints_goal_details_and_the_approve_command_and_exits_3() {
+    let id = uuid::Uuid::new_v4();
+    let (sock, _d, rx) = recording(goal_approval(id));
+    let (code, out) = pikko(&sock, &["do", "open the calculator"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("Goal: open the calculator"), "{out}");
+    assert!(out.contains(&format!("Run: pikko approve {id}")), "{out}");
+    let req: serde_json::Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+    assert_eq!(req["type"], "do");
+    assert_eq!(req["goal"], "open the calculator");
+    assert!(req.get("allow_while_shared").is_none(), "{req}");
+}
+
+#[test]
+fn do_even_while_sharing_sets_the_flag() {
+    let (sock, _d, rx) = recording(goal_approval(uuid::Uuid::new_v4()));
+    let (code, _) = pikko(&sock, &["do", "--even-while-sharing", "open", "the", "calculator"]);
+    assert_eq!(code, 3);
+    let req: serde_json::Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+    assert_eq!(req["goal"], "open the calculator");
+    assert_eq!(req["allow_while_shared"], true);
+}
+
+#[test]
+fn stop_with_no_session_says_nothing_to_stop() {
+    let (sock, _d, rx) =
+        recording(Response::Done { message: "There is nothing to stop.".into(), place: None, change_id: None });
+    let (code, out) = pikko(&sock, &["stop"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "There is nothing to stop.\n");
+    assert_eq!(rx.recv().unwrap(), r#"{"type":"stop"}"#);
+}
+
+#[test]
+fn unknown_flag_is_refused() {
+    let (sock, _d, rx) = recording(goal_approval(uuid::Uuid::new_v4()));
+    let (code, _) = pikko(&sock, &["do", "--sudo-mode", "open the calculator"]);
+    assert_ne!(code, 0);
+    assert_ne!(code, 3);
+    assert!(rx.try_recv().is_err(), "nothing may be sent for an unknown flag");
+}
+
+#[test]
+fn decline_with_an_id_sends_decline() {
+    let id = uuid::Uuid::new_v4();
+    let (sock, _d, rx) =
+        recording(Response::Done { message: "Okay, I won't.".into(), place: None, change_id: None });
+    let (code, out) = pikko(&sock, &["decline", &id.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    let req: serde_json::Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+    assert_eq!(req["type"], "decline");
+    assert_eq!(req["id"], id.to_string());
+}

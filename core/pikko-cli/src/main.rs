@@ -62,6 +62,16 @@ enum Cmd {
         #[arg(long)]
         window: Option<String>,
     },
+    /// Ask Pikko to do something on the screen, for example: pikko do "open the calculator"
+    Do {
+        /// Allow this even while the screen is shared or a call is on.
+        #[arg(long)]
+        even_while_sharing: bool,
+        #[arg(required = true, num_args = 1..)]
+        goal: Vec<String>,
+    },
+    /// Stop what Pikko is doing on the screen.
+    Stop,
     /// Show what is waiting for your answer.
     Pending {
         /// Print only the ids, one per line.
@@ -336,6 +346,12 @@ fn main() -> ExitCode {
             is_look = true;
             Request::Look { window }
         }
+        Cmd::Do { even_while_sharing, goal } => {
+            // The approval is shown the same way as for `look`: exit 3.
+            is_look = true;
+            Request::Do { goal: goal.join(" "), allow_while_shared: even_while_sharing }
+        }
+        Cmd::Stop => Request::Stop,
         Cmd::Pending { ids } => {
             ids_only = ids;
             Request::Pending
