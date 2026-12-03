@@ -1,4 +1,4 @@
-// pikko-choices: Try / Install beside / Replace / Advanced, in plain words. The slider is limited
+// pikko-choices: Try / Install beside / Replace, in plain words (Advanced is deferred: it needs Calamares's partition and mount modules, which cannot be limited to one choice). The slider is limited
 // to the free space already on the disk (Pikko never shrinks Windows, so there is nothing to
 // grow). Not enough room shows the not_enough_space screen with the steps and offers Replace.
 // Replace stays disabled until the drive's name is typed exactly. The choice is handed to
@@ -134,12 +134,6 @@ Item {
                         background: Rectangle { color: replaceBtn.enabled ? P.coral : P.surface; radius: 8; border.color: P.line }
                     },
                     Words { visible: root.replaceArmed; color: P.warn; text: root.w.replace_chosen.replace("{name}", root.disk.name) }
-                ]
-            }
-            Card {
-                contentColumn: [
-                    Pick { text: root.w.advanced_title; key: "advanced"; enabled: root.installOk; current: root.selected; onPicked: (k) => root.selected = k },
-                    Words { text: root.w.advanced_body }
                 ]
             }
         }

@@ -253,30 +253,23 @@ class Job(unittest.TestCase):
         self.choice.unlink()
         self.assertIsNotNone(job.run(self.fake()))
 
-    def test_advanced_skips_our_disk_stages_and_passes_the_mount_target(self):
+    def test_advanced_is_deferred_and_the_job_refuses_it(self):
+        # Advanced needs Calamares's partition and mount modules in the sequence, which cannot be
+        # limited to one choice; until that is built it is not offered and never runs.
         self.write_choice(mode="advanced")
-        mnt = self.tmp.name
-        self.gs["rootMountPoint"] = mnt
-        job.mount_points = lambda path=None: {os.path.realpath(mnt)}
-        self.assertIsNone(job.run(self.fake()))
-        got = [c[0] for c in self.calls]
-        self.assertEqual([a[2] for a in got], ["Checks", "MountTarget", "CopySystem", "Configure", "Bootloader", "Finish"])
-        mt = [a for a in got if a[2] == "MountTarget"][0]
-        self.assertEqual(mt[3:], ["--target", mnt])
-        self.assertTrue(all(len(a) == 3 for a in got if a[2] != "MountTarget"))
+        self.gs["rootMountPoint"] = self.tmp.name
+        r = job.run(self.fake())
+        self.assertEqual(r[0], SCREENS["generic_failure"]["title"])
+        self.assertEqual(self.calls, [])
+        self.assertNotIn("advanced", job.MODES)
 
-    def test_advanced_refuses_a_target_that_is_not_a_mount_point(self):
-        self.write_choice(mode="advanced")
-        for bad in (None, "relative/dir", "/", "/etc/../etc", self.tmp.name):
-            self.calls.clear()
-            if bad is None:
-                self.gs.pop("rootMountPoint", None)
-            else:
-                self.gs["rootMountPoint"] = bad
-            job.mount_points = lambda path=None: {"/mnt/real-mount"}
-            r = job.run(self.fake())
-            self.assertIsNotNone(r, bad)
-            self.assertEqual(self.calls, [], bad)
+    def test_advanced_is_not_offered_on_the_choices_screen(self):
+        qml = (CAL / "modules/pikko-choices/pikko-choices.qml").read_text(encoding="utf-8")
+        words = (CAL / "copy/words.toml").read_text(encoding="utf-8")
+        screens = (CAL / "copy/screens.toml").read_text(encoding="utf-8")
+        for text in (qml.split("\n", 6)[6], words, screens):
+            self.assertNotIn("dvanced", text)
+        self.assertNotIn("partition tool", words)
 
     def test_failure_stops_and_speaks_plainly(self):
         self.write_choice(mode="replace", typed_name="Disk 1", disk_id="d1", linux_mb=0)

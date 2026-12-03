@@ -22,8 +22,6 @@ replace_name_label = "The drive's name"
 replace_name_hint = "Type the name shown above"
 replace_button = "Replace everything on the drive"
 replace_chosen = "Replace is chosen. Everything on {name} will be erased."
-advanced_title = "Advanced"
-advanced_body = "Choose the drives and sizes yourself with the partition tool. If the install stops before copying begins, you start again from the beginning."
 unavailable = "Not available on this computer"
 selected = "Selected"
 

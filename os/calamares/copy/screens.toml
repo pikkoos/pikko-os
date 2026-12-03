@@ -51,7 +51,7 @@ action = "Replace the whole drive instead"
 
 [no_uefi_windows]
 title = "Windows starts in an older way here"
-body = "Windows on this computer starts in an older way, so Pikko OS can't be installed beside it. You can still replace the whole drive, or set things up yourself with Advanced."
+body = "Windows on this computer starts in an older way, so Pikko OS can't be installed beside it. You can still replace the whole drive."
 action = "Replace the whole drive instead"
 
 [bios_boot]

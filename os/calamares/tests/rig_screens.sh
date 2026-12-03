@@ -146,7 +146,7 @@ rig_wait 'names | grep -q "^radio button|Try Pikko OS"' 40
 rig_shot C2-choices; dump_to C2-choices-dump
 names >"$OUT/C2-names.txt"
 [ "$(radio_state 'Try Pikko OS' "$OUT/C2-names.txt")" = enabled ] && ok "C2 Try stays available" || bad C2 "Try is $(radio_state 'Try Pikko OS' "$OUT/C2-names.txt")"
-for m in 'Install beside Windows' 'Replace everything on the drive' 'Advanced'; do
+for m in 'Install beside Windows' 'Replace everything on the drive'; do
   [ "$(radio_state "$m" "$OUT/C2-names.txt")" = disabled ] && ok "C2 '$m' is disabled" || bad C2 "'$m' is $(radio_state "$m" "$OUT/C2-names.txt") on a BIOS boot"
 done
 end_session C2
