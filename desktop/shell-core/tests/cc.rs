@@ -4,8 +4,10 @@
 
 use std::time::Instant;
 
+use pikko_bridge::Event;
 use pikko_shell_core::cc::{
-    BarPress, BarState, CcError, CcState, caller_ok, resolve_app, share_probe,
+    BarPress, BarState, CcError, CcState, HEADLINE, bar_event, caller_ok, keyboard_exclusive,
+    resolve_app, share_probe,
 };
 
 #[test]
@@ -77,13 +79,93 @@ fn events_are_taken_once() {
 #[test]
 fn the_event_queue_is_bounded_and_keeps_the_newest() {
     let mut s = CcState::default();
-    for _ in 0..1000 {
-        s.on_bar_press(BarPress::Pause);
+    for i in 0..1000 {
+        s.on_bar_press(if i % 2 == 0 {
+            BarPress::Pause
+        } else {
+            BarPress::Resume
+        });
     }
     s.on_bar_press(BarPress::Stop);
     let ev = s.take_events();
     assert!(ev.len() <= 64);
     assert_eq!(ev.last().map(String::as_str), Some("stop"));
+}
+
+/// A double-click on Pause is one `pause` for the helper; the same press
+/// again after the helper took it is a new one.
+#[test]
+fn a_press_repeated_before_the_helper_takes_it_queues_once() {
+    let mut s = CcState::default();
+    s.on_bar_press(BarPress::Pause);
+    s.on_bar_press(BarPress::Pause);
+    assert_eq!(s.take_events(), ["pause"]);
+    s.on_bar_press(BarPress::Pause);
+    assert_eq!(s.take_events(), ["pause"]);
+    s.on_bar_press(BarPress::Stop);
+    s.on_bar_press(BarPress::Stop);
+    s.on_bar_press(BarPress::Resume);
+    s.on_bar_press(BarPress::Stop);
+    assert_eq!(s.take_events(), ["stop", "resume", "stop"]);
+}
+
+#[test]
+fn the_bar_event_names_the_state_the_headline_and_the_step() {
+    let mut s = CcState::default();
+    let now = Instant::now();
+    let v = s.apply_bar("working", "Opening Files", now).unwrap();
+    assert_eq!(
+        bar_event(&v),
+        Some(Event::CcBar {
+            kind: "working".into(),
+            text: HEADLINE.into(),
+            step: "Opening Files".into(),
+        })
+    );
+    assert_eq!(HEADLINE, "Pikko is using your computer");
+    let v = s.apply_bar("paused", "Paused at step 3", now).unwrap();
+    assert_eq!(
+        bar_event(&v),
+        Some(Event::CcBar {
+            kind: "paused".into(),
+            text: HEADLINE.into(),
+            step: "Paused at step 3".into(),
+        })
+    );
+    // needs_you shows the helper's own text, and has no step.
+    let v = s
+        .apply_bar("needs_you", "Pikko needs you to sign in", now)
+        .unwrap();
+    assert_eq!(
+        bar_event(&v),
+        Some(Event::CcBar {
+            kind: "needs_you".into(),
+            text: "Pikko needs you to sign in".into(),
+            step: String::new(),
+        })
+    );
+    // No bar, no event.
+    for st in ["looking", "hidden"] {
+        let v = s.apply_bar(st, "x", now).unwrap();
+        assert_eq!(bar_event(&v), None, "{st}");
+    }
+}
+
+/// Only a paused session takes the keyboard (Esc stops it).
+#[test]
+fn only_paused_takes_the_keyboard() {
+    let mut s = CcState::default();
+    let now = Instant::now();
+    for (st, want) in [
+        ("hidden", false),
+        ("looking", false),
+        ("working", false),
+        ("paused", true),
+        ("needs_you", false),
+    ] {
+        let v = s.apply_bar(st, "", now).unwrap();
+        assert_eq!(keyboard_exclusive(&v), want, "{st}");
+    }
 }
 
 const CAMERA: &str = r#"[

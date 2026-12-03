@@ -559,6 +559,16 @@ pub enum Event {
         kind: OsdKind,
         percent: u8,
     },
+    /// The computer-control bar: what to show. `kind` is `working`,
+    /// `paused` or `needs_you` (the bar is freed on `hidden`, which is
+    /// never sent). `text` is the line that names the state ("Pikko is
+    /// using your computer", or what Pikko needs you for), `step` what it
+    /// is doing now. Both are plain, short text from outside.
+    CcBar {
+        kind: String,
+        text: String,
+        step: String,
+    },
     /// The command bar's results, replacing any shown before (their tokens
     /// stop working). `query_id` grows with each search; 0 means the bar
     /// was closed: the field empties (and the menu closes) so it opens

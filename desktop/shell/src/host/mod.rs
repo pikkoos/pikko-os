@@ -19,7 +19,7 @@ use pikko_bridge::{
 };
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
-use pikko_shell_core::cc::CcState;
+use pikko_shell_core::cc::{BarPress, CcState};
 use pikko_shell_core::clip as clipboard;
 use pikko_shell_core::cmdbar::{ESC_GRACE, EscKeys, Escape, OneSearch, Turn, window_views};
 use pikko_shell_core::control::{ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, tier_summary};
@@ -865,6 +865,7 @@ impl Host {
             self.sync_dock(&current);
         }
         self.sync_main_screen_surfaces(&current);
+        self.cc_sync_bars(&current);
     }
 
     /// The banners and the OSD live on the main screen (the first one
@@ -2018,6 +2019,7 @@ impl Host {
             });
         }
         secret_prompt::refresh_protected();
+        self.cc_refresh_protected();
         protect::with(|r| r.snapshot(now))
     }
 
@@ -2210,6 +2212,7 @@ async fn handle(
                     host.emit_to(Surface::Banners, &host.notifications.banners());
                 }
                 (Some(host), Some(_), Surface::Osd) => host.osd_page_ready(),
+                (Some(host), Some(_), Surface::ComputerControlBar) => host.cc_bar_ready(),
                 _ => {}
             }
             Ok(json!(true))
@@ -2478,7 +2481,16 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.snippet_copy(id)
         }
+        Call::CcPause => cc_pressed(host, BarPress::Pause),
+        Call::CcResume => cc_pressed(host, BarPress::Resume),
+        Call::CcStop => cc_pressed(host, BarPress::Stop),
     }
+}
+
+/// A button on the computer-control bar.
+fn cc_pressed(host: Option<Rc<Host>>, what: BarPress) -> Result<Value, String> {
+    host.ok_or(NOT_OPEN)?.cc_press(what);
+    Ok(json!(true))
 }
 
 /// The tallest a surface may grow: its screen, less the menu bar for a

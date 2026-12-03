@@ -359,7 +359,7 @@ test("wi-fi with an unknown signal shows a neutral icon", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Wi-Fi: Home" }).locator(".icon-wifi")).toHaveAttribute("data-signal", "74");
 });
 
-test("the looking dot shows while Pikko looks at the screen and not after", async ({ page }) => {
+test("menubar_shows_the_looking_dot_only_when_looking", async ({ page }) => {
   await open(page);
   await expect(page.locator('[data-part="looking"]')).toHaveCount(0);
   const bar = (looking: boolean): Event => ({

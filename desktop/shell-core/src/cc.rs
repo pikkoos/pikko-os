@@ -10,6 +10,8 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use pikko_bridge::Event;
+
 pub const BUS_NAME: &str = "org.pikkoos.Shell";
 pub const PATH: &str = "/org/pikkoos/Shell/ComputerControl1";
 pub const INTERFACE: &str = "org.pikkoos.Shell.ComputerControl1";
@@ -176,13 +178,45 @@ impl CcState {
         self.events.drain(..).collect()
     }
 
-    /// A button was pressed on the bar.
+    /// A button was pressed on the bar. A press the helper hasn't taken yet
+    /// is not queued twice (a double-click is one press).
     pub fn on_bar_press(&mut self, what: BarPress) {
+        if self.events.back().is_some_and(|last| last == what.word()) {
+            return;
+        }
         if self.events.len() >= EVENTS_MAX {
             self.events.pop_front();
         }
         self.events.push_back(what.word().to_owned());
     }
+}
+
+/// What the bar says about itself in `working` and `paused`.
+pub const HEADLINE: &str = "Pikko is using your computer";
+
+/// The `cc_bar` event for the bar's page, or `None` when no bar shows
+/// (`hidden`, `looking`: the page is freed). In `needs_you` the helper's
+/// own text is the line and there is no step.
+pub fn bar_event(view: &BarView) -> Option<Event> {
+    if !view.bar {
+        return None;
+    }
+    let (text, step) = if view.state == BarState::NeedsYou {
+        (view.text.clone(), String::new())
+    } else {
+        (HEADLINE.to_owned(), view.text.clone())
+    };
+    Some(Event::CcBar {
+        kind: view.state.name().to_owned(),
+        text,
+        step,
+    })
+}
+
+/// While paused the bar holds the keyboard exclusively (Esc stops the
+/// session); otherwise it takes none.
+pub fn keyboard_exclusive(view: &BarView) -> bool {
+    view.state == BarState::Paused
 }
 
 /// Text from outside, made plain and short.

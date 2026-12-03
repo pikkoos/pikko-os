@@ -254,6 +254,14 @@ pub enum Call {
     SnippetCopy {
         id: u32,
     },
+
+    /// The computer-control bar's Pause button: queues one `pause` for the
+    /// helper (a second press before the helper takes it adds nothing).
+    CcPause,
+    /// The bar's Resume button (also on `needs_you`).
+    CcResume,
+    /// The bar's Stop button, or Esc while paused.
+    CcStop,
 }
 
 /// The command bar's modes.
@@ -364,6 +372,7 @@ impl Call {
             | Call::SnippetSave { .. }
             | Call::SnippetDelete { .. }
             | Call::SnippetCopy { .. } => Namespace::Snippets,
+            Call::CcPause | Call::CcResume | Call::CcStop => Namespace::Cc,
         }
     }
 }

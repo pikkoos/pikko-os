@@ -6,14 +6,18 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gtk4::glib;
 use gtk4::prelude::*;
-use pikko_shell_core::cc::{BarPress, CcError};
+use gtk4::{gdk, glib};
+use gtk4_layer_shell::{KeyboardMode, LayerShell};
+use pikko_bridge::Surface;
+use pikko_shell_core::cc::{BarPress, CcError, bar_event, keyboard_exclusive};
 use pikko_shell_core::notify::HoldReason;
 
 use super::Host;
+use super::layer;
 use crate::native::secret_prompt;
 use crate::services::computer_control::{POLKIT_APP_IDS, shared_now};
+use crate::surfaces::ccbar;
 
 /// How often a session or look checks for a share.
 const SHARE_EVERY: Duration = Duration::from_secs(2);
@@ -47,9 +51,131 @@ impl Host {
         }
         self.notifications
             .set_hold(HoldReason::ComputerControl, view.hold);
-        // Task 21 shows the bar itself from `view`.
+        self.cc_show_bars();
         self.cc_poll(view.looking || view.bar);
         Ok(())
+    }
+
+    /// The bar follows the state: one per screen while a session shows
+    /// one, none (and no view) otherwise.
+    fn cc_show_bars(self: &Rc<Self>) {
+        let monitors: Vec<gdk::Monitor> = gdk::Display::default()
+            .map(|d| {
+                d.monitors()
+                    .iter::<gdk::Monitor>()
+                    .filter_map(Result::ok)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.cc_sync_bars(&monitors);
+    }
+
+    /// Opens a bar on every screen in `current` that has none (a screen
+    /// whose name isn't known yet gets one when it is), closes the bars
+    /// whose screen went, and closes them all when no bar shows. Then every
+    /// bar gets the text and the keyboard mode of the state.
+    pub(super) fn cc_sync_bars(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let view = self.cc.borrow().view().clone();
+        self.unnamed.borrow_mut().retain(|m| current.contains(m));
+        if !view.bar {
+            self.close_all(Surface::ComputerControlBar);
+            return;
+        }
+        let gone: Vec<gtk4::Window> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| o.surface == Surface::ComputerControlBar)
+            .filter(|o| !layer::layer_monitor(&o.window).is_some_and(|m| current.contains(&m)))
+            .map(|o| o.window.clone())
+            .collect();
+        for w in gone {
+            w.close();
+        }
+        for monitor in current {
+            let has_bar = self.open.borrow().iter().any(|o| {
+                o.surface == Surface::ComputerControlBar
+                    && layer::layer_monitor(&o.window).as_ref() == Some(monitor)
+            });
+            if has_bar {
+                continue;
+            }
+            let Some(connector) = monitor.connector() else {
+                self.cc_wait_for_name(monitor);
+                continue;
+            };
+            let window = self.open_web(
+                Surface::ComputerControlBar,
+                &ccbar::spec(monitor),
+                ccbar::SIZE,
+                "",
+            );
+            ccbar::protect_window(&window, &connector);
+        }
+        if let Some(ev) = bar_event(&view) {
+            self.emit_to(Surface::ComputerControlBar, &ev);
+        }
+        // Paused: the keyboard is the bar's alone (Esc stops the session).
+        let mode = if keyboard_exclusive(&view) {
+            KeyboardMode::Exclusive
+        } else {
+            KeyboardMode::None
+        };
+        for o in self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| o.surface == Surface::ComputerControlBar)
+        {
+            o.window.set_keyboard_mode(mode);
+            if mode == KeyboardMode::Exclusive
+                && let Some(v) = &o.view
+            {
+                v.grab_focus();
+            }
+        }
+    }
+
+    /// A screen that was just plugged in has no connector name yet: its bar
+    /// opens when the name is known (the menu bar waits the same way).
+    fn cc_wait_for_name(self: &Rc<Self>, monitor: &gdk::Monitor) {
+        if self.unnamed.borrow().contains(monitor) {
+            return;
+        }
+        self.unnamed.borrow_mut().push(monitor.clone());
+        let host = Rc::downgrade(self);
+        monitor.connect_connector_notify(move |m| {
+            let Some(host) = host.upgrade() else { return };
+            if host.unnamed.borrow().contains(m) && m.connector().is_some() {
+                host.unnamed.borrow_mut().retain(|x| x != m);
+                if let Some(display) = gdk::Display::default() {
+                    host.sync_outputs(&display.monitors());
+                }
+            }
+        });
+    }
+
+    /// A bar's page is ready: it gets what the bar says now.
+    pub(super) fn cc_bar_ready(&self) {
+        let ev = bar_event(self.cc.borrow().view());
+        if let Some(ev) = ev {
+            self.emit_to(Surface::ComputerControlBar, &ev);
+        }
+    }
+
+    /// Where the bars are, for the guard: read from the windows, so a bar
+    /// that moved is where it is.
+    pub(super) fn cc_refresh_protected(&self) {
+        for o in self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| o.surface == Surface::ComputerControlBar)
+        {
+            if let Some(c) = layer::layer_monitor(&o.window).and_then(|m| m.connector()) {
+                ccbar::refresh_protected(&o.window, &c);
+            }
+        }
     }
 
     /// The events since the last call.
@@ -57,10 +183,13 @@ impl Host {
         self.cc.borrow_mut().take_events()
     }
 
-    /// A button on the bar was pressed (the bar is Task 21's).
-    #[allow(dead_code)]
+    /// A button on the bar was pressed. Nothing queues when no bar shows
+    /// (a press from a bar that is already closing).
     pub fn cc_press(&self, what: BarPress) {
-        self.cc.borrow_mut().on_bar_press(what);
+        let mut cc = self.cc.borrow_mut();
+        if cc.view().bar {
+            cc.on_bar_press(what);
+        }
     }
 
     /// The bar's state, as the test hooks name it.

@@ -19,6 +19,10 @@ pub enum Surface {
     BinWindow,
     Dialog,
     WallpaperPicker,
+    /// The "Pikko is using your computer" bar (computer control), one per
+    /// screen. Its folder and test-hook name are `ccbar`.
+    #[serde(rename = "ccbar")]
+    ComputerControlBar,
     TestPage,
 }
 
@@ -45,6 +49,8 @@ pub enum Namespace {
     Bin,
     Displays,
     Wallpaper,
+    /// Pause, resume or stop a computer-control session (the bar's buttons).
+    Cc,
 }
 
 /// Whether surface `s` may make calls in namespace `ns`. Anything not
@@ -76,6 +82,7 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
         Surface::BinWindow => matches!(ns, N::Surface | N::Bin | N::Agent),
         Surface::Dialog => matches!(ns, N::Surface | N::Power | N::Displays),
         Surface::WallpaperPicker => matches!(ns, N::Surface | N::Wallpaper),
+        Surface::ComputerControlBar => matches!(ns, N::Surface | N::Cc),
         Surface::TestPage => matches!(ns, N::Surface),
     }
 }
