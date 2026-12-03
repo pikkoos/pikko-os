@@ -44,6 +44,8 @@ start_session() {
   rm -rf "${RUNDIR:?}"/* 2>/dev/null
   mkdir -p "$STUBDIR"
   python3 "$CAL/modules/pikko-preflight/prep.py" --out "$RUNDIR" --check-json "/tmp/fixture-$fix.json" || { bad "$name" "prep failed"; return 1; }
+  # as the launcher does: a Resume pre-fills the users view
+  [ ! -f "$RUNDIR/users-presets.conf" ] || cat "$RUNDIR/users-presets.conf" >>"$CFG/modules/users.conf"
   LOG="$OUT/calamares-$name.log"
   rig_up
   export QT_QPA_PLATFORM=wayland QT_ACCESSIBILITY=1 QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
@@ -160,6 +162,16 @@ grep -q 'An earlier install was interrupted' "$OUT/D-names.txt" && ok "D resume 
 grep -q 'Checking your computer (Done)' "$OUT/D-names.txt" && ok "D finished stages are ticked" || bad D "stages not ticked"
 grep -q 'Copying Pikko OS' "$OUT/D-names.txt" && ok "D stages in plain words" || bad D "no stage words"
 end_session D
+
+echo "== D2: the users view is pre-filled on Resume (names only, password asked again)"
+fixture resume2 120000 '[]' '{"done":["Checks"],"answers":{"login":"resumer","full_name":"Resume Person"}}'
+start_session D2 resume2 users
+rig_wait '[ "$("${ATSPI[@]}" entries | wc -l)" -ge 4 ]' 30 || bad D2 "users entries not found"
+ENTS="$("${ATSPI[@]}" entrytext 0; "${ATSPI[@]}" entrytext 1)"
+echo "$ENTS" | grep -qx 'Resume Person' && echo "$ENTS" | grep -qx 'resumer' && ok "D2 full name and login are pre-filled from the journal" || bad D2 "not pre-filled: $ENTS"
+PWF="$("${ATSPI[@]}" entries | grep -c 'password text' || true)"
+[ "$PWF" -ge 2 ] && ok "D2 the password is asked again (x$PWF fields, empty)" || bad D2 "password fields: $PWF"
+end_session D2
 
 # ---------------------------------------------------------------------------- E: the whole sequence
 echo "== E: welcome to finish (exec_sequence, secrets on stdin, native fields)"

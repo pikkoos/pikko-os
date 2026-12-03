@@ -109,6 +109,21 @@ def build(check, screens, words):
     }
 
 
+def users_presets(resume):
+    """YAML fragment for Calamares's users.conf `presets`, so the users view opens pre-filled
+    from the journal's answers on Resume (R11). Names only: the password is never stored and is
+    asked again. None when there is nothing to fill. Values are JSON strings (valid YAML)."""
+    a = (resume or {}).get("answers") or {}
+    rows = [(k, a.get(src)) for k, src in (("fullName", "full_name"), ("loginName", "login"))]
+    rows = [(k, v) for k, v in rows if isinstance(v, str) and v.strip()]
+    if not rows:
+        return None
+    lines = ["", "presets:"]
+    for k, v in rows:
+        lines += [f"  {k}:", f"    value: {json.dumps(v)}", "    editable: true"]
+    return "\n".join(lines) + "\n"
+
+
 def run_check(exe=INSTALL):
     try:
         out = subprocess.run([exe, "check", "--json"], capture_output=True, timeout=120, check=False)
@@ -135,8 +150,12 @@ def main(argv):
         check = run_check()
     data = build(check, screens, words)
     out.mkdir(parents=True, exist_ok=True)
+    (out / "users-presets.conf").unlink(missing_ok=True)
     (out / "prep.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
     (out / "prep.js").write_text(".pragma library\nvar data = " + json.dumps(data) + ";\n", encoding="utf-8")
+    frag = users_presets(data["resume"])
+    if frag:  # the launcher appends this to the users view's config
+        (out / "users-presets.conf").write_text(frag, encoding="utf-8")
     return 0
 
 

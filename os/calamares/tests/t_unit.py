@@ -21,6 +21,15 @@ sys.dont_write_bytecode = True
 FIXTURE_PW = "correct-horse-fixture-Q7!"  # throwaway
 
 
+def tomllib_free_yaml(frag):
+    """Reads back the two preset values (JSON-quoted strings) from the YAML fragment."""
+    out = {}
+    for key in ("fullName", "loginName"):
+        m = re.search(key + r":\n\s+value: (\".*\")\n", frag)
+        out[key] = json.loads(m.group(1)) if m else None
+    return out
+
+
 def load(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     m = importlib.util.module_from_spec(spec)
@@ -359,6 +368,33 @@ class Prep(unittest.TestCase):
 
     def test_a_missing_pikko_install_is_a_blocked_check_not_a_crash(self):
         self.assertIsNone(prep.run_check("/nonexistent/pikko-install"))
+
+    def test_resume_prefills_the_users_view_through_calamares_presets(self):
+        ans = {"full_name": 'Resume "Person"', "login": "resumer", "hostname": "x", "picture": None}
+        with tempfile.TemporaryDirectory() as d:
+            chk = pathlib.Path(d) / "check.json"
+            chk.write_text(json.dumps({"refusals": [], "disk": disk(120000),
+                                       "resume": {"done": ["Checks"], "answers": ans}}))
+            self.assertEqual(prep.main(["--out", d + "/o", "--check-json", str(chk)]), 0)
+            frag = (pathlib.Path(d) / "o/users-presets.conf").read_text()
+            self.assertNotIn("password", frag.lower())
+            import re as _re
+            doc = tomllib_free_yaml(frag)
+            self.assertEqual(doc["fullName"], ans["full_name"])
+            self.assertEqual(doc["loginName"], "resumer")
+            self.assertIn("editable: true", frag)
+
+    def test_no_resume_means_no_presets_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            chk = pathlib.Path(d) / "check.json"
+            chk.write_text(json.dumps({"refusals": [], "disk": disk(120000)}))
+            prep.main(["--out", d + "/o", "--check-json", str(chk)])
+            self.assertFalse((pathlib.Path(d) / "o/users-presets.conf").exists())
+
+    def test_launcher_appends_the_presets_to_the_users_config(self):
+        text = (CAL / "pikko-installer").read_text()
+        self.assertIn("users-presets.conf", text)
+        self.assertIn('>> "$RUN/cfg/modules/users.conf"', text)
 
     def test_main_writes_prep_files(self):
         with tempfile.TemporaryDirectory() as d:
