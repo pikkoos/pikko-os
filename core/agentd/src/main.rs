@@ -56,6 +56,11 @@ struct Args {
     #[cfg(feature = "test-hooks")]
     #[arg(long, requires = "fake_system", value_name = "TEXT")]
     fake_vision_text: Option<String>,
+    /// With --fake-system: `do` takes its actions from this JSON file, an array
+    /// of `{"tool": ..., "args": {...}}`, one per model call (debug test builds only).
+    #[cfg(all(feature = "test-hooks", debug_assertions))]
+    #[arg(long, requires = "fake_system", value_name = "FILE")]
+    fake_vision_script: Option<PathBuf>,
     /// The pretend model takes this long to answer (test builds only).
     #[cfg(feature = "test-hooks")]
     #[arg(long, requires = "fake_system", value_name = "MS")]
@@ -121,15 +126,31 @@ fn with_computer(service: Service, args: &Args) -> std::io::Result<Service> {
     #[allow(unused_mut)]
     let mut vision: Arc<dyn VisionSource> = Arc::new(ChooserVision(service.chooser.vision_handle()));
     #[cfg(feature = "test-hooks")]
-    if args.fake_vision_dump.is_some() || args.fake_vision_text.is_some() || args.fake_vision_delay_ms.is_some() {
-        vision = Arc::new(fake::FakeVisionSource {
-            handle: service.chooser.vision_handle(),
-            model: Arc::new(fake::FakeVision {
+    {
+        #[cfg(debug_assertions)]
+        let script = args.fake_vision_script.clone();
+        #[cfg(not(debug_assertions))]
+        let script: Option<PathBuf> = None;
+        if args.fake_vision_dump.is_some()
+            || args.fake_vision_text.is_some()
+            || args.fake_vision_delay_ms.is_some()
+            || script.is_some()
+        {
+            let looks = fake::FakeVision {
                 dump: args.fake_vision_dump.clone(),
                 text: args.fake_vision_text.clone().unwrap_or_else(|| "(pretend screen description)".into()),
                 delay: Duration::from_millis(args.fake_vision_delay_ms.unwrap_or(0)),
-            }),
-        });
+            };
+            let model: Arc<dyn pikko_agent::computer::VisionModel> = match script {
+                #[cfg(debug_assertions)]
+                Some(file) => match fake::ScriptedVision::load(&file, looks) {
+                    Ok(m) => Arc::new(m),
+                    Err(words) => return Err(std::io::Error::other(words)),
+                },
+                _ => Arc::new(looks),
+            };
+            vision = Arc::new(fake::FakeVisionSource { handle: service.chooser.vision_handle(), model });
+        }
     }
     let computer = ComputerService::new(
         Arc::new(GsettingsAccess::system()),

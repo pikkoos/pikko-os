@@ -122,6 +122,12 @@ pub trait InputHelper: Send + Sync {
     async fn bar(&self, state: BarState) -> Result<(), HelperError>;
     /// Stop, pause and resume requests since the last call.
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError>;
+    /// True while the screen is shared with someone else (or a camera is in
+    /// use). Asked once before a session is offered; a helper that cannot tell
+    /// says no, and its own reads still refuse while it is shared.
+    async fn shared(&self) -> Result<bool, HelperError> {
+        Ok(false)
+    }
     /// Opens the System Settings pane for `which`. Call this only when the
     /// person asked for it: nothing may open Settings or prompt on its own.
     async fn open_settings(&self, which: Permission) -> Result<(), HelperError> {
@@ -146,6 +152,7 @@ struct State {
     performed: Vec<ComputerAction>,
     bars: Vec<BarState>,
     captures: usize,
+    shared: bool,
 }
 
 /// Scripted helper: nothing real is touched.
@@ -203,6 +210,10 @@ impl FakeHelper {
     }
     pub fn set_focused(&self, e: Option<Element>) {
         self.st().focused = e;
+    }
+    /// Makes `shared` answer yes or no.
+    pub fn set_shared(&self, shared: bool) {
+        self.st().shared = shared;
     }
     pub fn set_user_active(&self, active: bool) {
         self.st().active = active;
@@ -288,5 +299,9 @@ impl InputHelper for FakeHelper {
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
         self.check()?;
         Ok(self.st().events.pop_front().unwrap_or_default())
+    }
+    async fn shared(&self) -> Result<bool, HelperError> {
+        self.check()?;
+        Ok(self.st().shared)
     }
 }

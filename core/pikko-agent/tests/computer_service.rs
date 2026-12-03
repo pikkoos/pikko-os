@@ -65,7 +65,9 @@ impl LockWatch for Locked {
 
 struct Source {
     model: Arc<FakeVisionModel>,
-    budget: Arc<dyn Budget>,
+    /// Replaces `model` when set (a model that never answers, say).
+    custom: Mutex<Option<Arc<dyn VisionModel>>>,
+    budget: Mutex<Arc<dyn Budget>>,
     device_only: AtomicBool,
     unset: AtomicBool,
 }
@@ -82,7 +84,11 @@ impl VisionSource for Source {
                     .into(),
             ));
         }
-        Ok(VisionRoute { model: self.model.clone(), budget: self.budget.clone(), used: Used::Cloud })
+        let model: Arc<dyn VisionModel> = match &*self.custom.lock().unwrap() {
+            Some(m) => m.clone(),
+            None => self.model.clone(),
+        };
+        Ok(VisionRoute { model, budget: self.budget.lock().unwrap().clone(), used: Used::Cloud })
     }
 }
 
@@ -120,7 +126,8 @@ fn rig_with(idle: Duration) -> Rig {
     let model = Arc::new(FakeVisionModel::new());
     let source = Arc::new(Source {
         model: model.clone(),
-        budget: Arc::new(NoBudget),
+        custom: Mutex::new(None),
+        budget: Mutex::new(Arc::new(NoBudget)),
         device_only: AtomicBool::new(false),
         unset: AtomicBool::new(false),
     });
@@ -624,4 +631,330 @@ fn gsettings_access_uses_fixed_argv_and_fails_closed() {
     for out in [Ok("false\n".to_string()), Ok("maybe".to_string()), Err(())] {
         assert!(!GsettingsAccess::new(Arc::new(Recording(Mutex::new(vec![]), out))).allowed());
     }
+}
+
+// ------------------------------------------------------------ do: sessions
+
+use pikko_agent::computer::service::{BUSY_WORDS, SHARED_WORDS, estimate_text};
+use pikko_agent::computer::session::start_preview;
+use pikko_agent::ipc::{SessionPhase, SessionView};
+
+const CLICK: &str = "computer__pointer__click";
+const DONE: &str = "computer__session__done";
+const LOOK: &str = "computer__screen__look";
+
+/// A model that never answers, so a test can act while a call is in flight.
+struct Hanging(AtomicUsize);
+#[async_trait]
+impl VisionModel for Hanging {
+    async fn next_action(&self, _: &str, _: &[u8], _: &str, _: &[String]) -> Result<(String, Value), ModelError> {
+        self.0.fetch_add(1, SeqCst);
+        std::future::pending().await
+    }
+}
+
+/// A spending check with a price and, optionally, no room.
+struct Priced {
+    per_step: f64,
+    room: bool,
+}
+impl Budget for Priced {
+    fn before_model_call(&self) -> bool {
+        self.room
+    }
+    fn step_estimate(&self, _image_bytes: usize) -> Option<f64> {
+        Some(self.per_step)
+    }
+}
+
+async fn until(what: &str, mut f: impl FnMut() -> bool) {
+    for _ in 0..400 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("timed out waiting for: {what}");
+}
+
+fn views(rx: &mut tokio::sync::broadcast::Receiver<Response>) -> Vec<SessionView> {
+    let mut out = Vec::new();
+    while let Ok(r) = rx.try_recv() {
+        if let Response::Session(v) = r {
+            out.push(v);
+        }
+    }
+    out
+}
+
+async fn started(r: &Rig, goal: &str) -> Response {
+    let ask = r.computer.start(goal.into(), false).await;
+    r.computer.approve(approval_id(&ask)).await.expect("ours")
+}
+
+async fn session_over(r: &Rig) {
+    until("the session to end", || !r.computer.session_active()).await;
+}
+
+fn send_button() -> Element {
+    el("send", "AXButton", "Send", rect(150.0, 10.0, 40.0, 20.0))
+}
+
+/// A risky click is scripted; returns once its question is waiting.
+async fn risky(r: &Rig) -> (Uuid, PendingQuestionView) {
+    let send = send_button();
+    r.helper.push_step(vec![send.clone()], cap());
+    r.helper.advance();
+    r.helper.set_element_at(Some(send));
+    r.model.push(CLICK, json!({ "element": "send" }));
+    r.model.push(DONE, json!({ "summary": "Sent." }));
+    let ask = r.computer.start("Send the draft".into(), false).await;
+    let start_id = approval_id(&ask);
+    r.computer.approve(start_id).await.expect("ours");
+    until("the click question", || !r.computer.pending().is_empty()).await;
+    (start_id, r.computer.pending().remove(0))
+}
+type PendingQuestionView = pikko_agent::ipc::PendingQuestion;
+
+#[test]
+fn estimate_text_formats_rupees() {
+    assert_eq!(estimate_text(4.0, 8.0, "\u{20b9}"), "about \u{20b9}4\u{2013}8 for this task");
+    assert_eq!(estimate_text(0.37, 0.69, "$"), "about $0.37\u{2013}0.69 for this task");
+}
+
+#[tokio::test]
+async fn start_asks_with_goal_steps_cloud_sentence_and_estimate() {
+    let r = rig();
+    *r.source.budget.lock().unwrap() = Arc::new(Priced { per_step: 0.5, room: true });
+    let ask = r.computer.start("Turn on Bluetooth".into(), false).await;
+    match &ask {
+        Response::NeedsApproval { summary, details, approve_label, place, .. } => {
+            assert_eq!(summary, "Use your computer to: Turn on Bluetooth");
+            assert_eq!(details[0], start_preview("Turn on Bluetooth"));
+            assert!(details[0].contains("step by step"), "{}", details[0]);
+            assert_eq!(details[1], CLOUD_LOOK_SENTENCE);
+            assert_eq!(details[2], "about \u{20b9}4\u{2013}8 for this task");
+            assert_eq!(details.len(), 3);
+            assert_eq!(approve_label.as_deref(), Some("Start"));
+            assert_eq!(*place, Some(Where::Cloud));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(r.model.calls().is_empty(), "nothing is looked at before the yes");
+    assert!(r.helper.bar_states().is_empty(), "no bar before the yes");
+    assert!(!r.computer.session_active());
+}
+
+#[tokio::test]
+async fn start_refuses_like_look_does() {
+    let r = rig();
+    r.access.set(false).unwrap();
+    assert_eq!(refused(r.computer.start("x".into(), false).await), Permission::PikkoScreenAccess.how_to_turn_on());
+    r.access.set(true).unwrap();
+    r.locked.0.store(true, SeqCst);
+    assert_eq!(refused(r.computer.start("x".into(), false).await), LOCKED_REFUSAL);
+    r.locked.0.store(false, SeqCst);
+    r.source.device_only.store(true, SeqCst);
+    assert_eq!(refused(r.computer.start("x".into(), false).await), DEVICE_ONLY_WORDS);
+    r.source.device_only.store(false, SeqCst);
+    r.source.unset.store(true, SeqCst);
+    assert!(refused(r.computer.start("x".into(), false).await).contains("pikko models set cloud_vision_model <id>"));
+    assert!(r.computer.pending().is_empty());
+}
+
+#[tokio::test]
+async fn approve_starts_and_events_follow_phases() {
+    let r = rig();
+    let mut rx = r.events.subscribe();
+    r.model.push(DONE, json!({ "summary": "Bluetooth is on." }));
+    match started(&r, "Turn on Bluetooth").await {
+        Response::Session(v) => {
+            assert_eq!(v.phase, SessionPhase::Starting);
+            assert_eq!(v.place, Some(Where::Cloud));
+        }
+        other => panic!("{other:?}"),
+    }
+    session_over(&r).await;
+    let seen = views(&mut rx);
+    let phases: Vec<SessionPhase> = seen.iter().map(|v| v.phase).collect();
+    assert_eq!(phases.first(), Some(&SessionPhase::Running), "{seen:?}");
+    assert_eq!(phases.last(), Some(&SessionPhase::Done), "{seen:?}");
+    assert_eq!(seen.last().unwrap().text, "Bluetooth is on.");
+    assert_eq!(r.helper.bar_states().last(), Some(&BarState::Hidden));
+    let log = r.computer.last_session_log();
+    assert!(log.iter().any(|s| s.text.starts_with("Finished")), "{log:?}");
+}
+
+#[tokio::test]
+async fn stop_during_a_model_call_ends_the_session_and_hides_the_bar() {
+    let r = rig();
+    let hanging = Arc::new(Hanging(AtomicUsize::new(0)));
+    *r.source.custom.lock().unwrap() = Some(hanging.clone());
+    let mut rx = r.events.subscribe();
+    started(&r, "Wait forever").await;
+    until("the model call", || hanging.0.load(SeqCst) == 1).await;
+    match r.computer.stop().await {
+        Response::Done { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    assert!(!r.computer.session_active());
+    assert_eq!(r.helper.bar_states().last(), Some(&BarState::Hidden));
+    assert!(r.helper.performed().is_empty());
+    assert_eq!(views(&mut rx).last().map(|v| v.phase), Some(SessionPhase::Stopped));
+    // Nothing is running now.
+    assert!(matches!(r.computer.stop().await, Response::Done { .. }));
+}
+
+#[tokio::test]
+async fn stop_from_the_bar_acts_while_a_model_call_is_in_flight() {
+    let r = rig();
+    let hanging = Arc::new(Hanging(AtomicUsize::new(0)));
+    *r.source.custom.lock().unwrap() = Some(hanging.clone());
+    started(&r, "Wait forever").await;
+    until("the model call", || hanging.0.load(SeqCst) == 1).await;
+    r.helper.push_events(vec![HelperEvent::Stop]);
+    session_over(&r).await;
+    assert_eq!(r.helper.bar_states().last(), Some(&BarState::Hidden));
+}
+
+#[tokio::test]
+async fn second_do_is_refused_in_words() {
+    let r = rig();
+    let hanging = Arc::new(Hanging(AtomicUsize::new(0)));
+    *r.source.custom.lock().unwrap() = Some(hanging.clone());
+    started(&r, "First").await;
+    until("the model call", || hanging.0.load(SeqCst) == 1).await;
+    let m = refused(r.computer.start("Second".into(), false).await);
+    assert_eq!(m, "I'm already using your computer for another job.");
+    assert_eq!(m, BUSY_WORDS);
+    r.computer.stop().await;
+    // Free again once it ended.
+    assert!(matches!(r.computer.start("Second".into(), false).await, Response::NeedsApproval { .. }));
+}
+
+#[tokio::test]
+async fn shared_screen_refuses_unless_allowed() {
+    let r = rig();
+    r.helper.set_shared(true);
+    let m = refused(r.computer.start("x".into(), false).await);
+    assert_eq!(m, "Your screen is being shared with someone else, so I stopped.");
+    assert_eq!(m, SHARED_WORDS);
+    assert!(matches!(r.computer.start("x".into(), true).await, Response::NeedsApproval { .. }));
+}
+
+#[tokio::test]
+async fn risky_click_becomes_a_pending_question_with_a_fresh_uuid_and_decline_skips_it() {
+    let r = rig();
+    let (start_id, q) = risky(&r).await;
+    assert_ne!(q.id, start_id);
+    assert_eq!(q.approve_label.as_deref(), Some("Click"));
+    assert!(q.summary.contains("Send"), "{}", q.summary);
+    assert!(r.helper.performed().is_empty());
+    match r.computer.decline(q.id).expect("ours") {
+        Response::Done { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    session_over(&r).await;
+    assert!(r.helper.performed().is_empty(), "declined: the click was skipped");
+    assert_eq!(r.model.calls().len(), 2, "the model was asked again after the skip");
+    let log = r.computer.last_session_log();
+    assert!(log.iter().any(|s| s.text.contains("You said no")), "{log:?}");
+}
+
+#[tokio::test]
+async fn risky_question_is_listed_by_pending_and_published_on_the_event_hub() {
+    let r = rig();
+    let mut rx = r.events.subscribe();
+    let (_, q) = risky(&r).await;
+    let mut published = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        if let Response::NeedsApproval { id, summary, approve_label, .. } = e {
+            published.push((id, summary, approve_label));
+        }
+    }
+    assert!(
+        published.iter().any(|(id, s, l)| *id == q.id && *s == q.summary && l.as_deref() == Some("Click")),
+        "{published:?}"
+    );
+    assert_eq!(r.computer.pending().len(), 1);
+    r.computer.stop().await;
+}
+
+#[tokio::test]
+async fn approve_from_a_new_connection_after_do_returned_resumes_the_session() {
+    let r = rig();
+    let (_, q) = risky(&r).await;
+    // `do` returned long ago; another connection answers by id.
+    match r.computer.approve(q.id).await.expect("ours") {
+        Response::Done { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    session_over(&r).await;
+    assert_eq!(
+        r.helper.performed(),
+        vec![ComputerAction::Click { target: Target::Element(ElementId("send".into())), button: Button::Left, count: 1 }]
+    );
+    assert!(r.computer.pending().is_empty());
+    // Answered once only.
+    assert!(r.computer.approve(q.id).await.is_none());
+}
+
+#[tokio::test]
+async fn pending_question_is_removed_when_the_session_stops() {
+    let r = rig();
+    let (_, q) = risky(&r).await;
+    r.computer.stop().await;
+    assert!(r.computer.pending().is_empty());
+    assert!(r.computer.approve(q.id).await.is_none());
+    assert!(r.helper.performed().is_empty());
+}
+
+#[tokio::test]
+async fn session_limits_40_steps_and_10_minutes_are_enforced_through_deps() {
+    let limits = Limits::default();
+    assert_eq!(limits.max_steps, 40);
+    assert_eq!(limits.max_time.as_secs(), 600);
+
+    // 40 steps.
+    let r = rig();
+    let mut rx = r.events.subscribe();
+    for _ in 0..45 {
+        r.model.push(LOOK, json!({}));
+    }
+    started(&r, "Never finish").await;
+    session_over(&r).await;
+    assert_eq!(r.model.calls().len(), 40);
+    let last = views(&mut rx).pop().unwrap();
+    assert_eq!(last.phase, SessionPhase::LimitReached);
+    assert!(last.text.contains("40 steps"), "{}", last.text);
+
+    // 10 minutes (the service's clock goes to the session).
+    let r = rig();
+    let mut rx = r.events.subscribe();
+    for _ in 0..5 {
+        r.model.push(LOOK, json!({}));
+    }
+    let clock = r.clock.clone();
+    r.model.on_call(move |_| clock.advance(Duration::from_secs(601)));
+    started(&r, "Never finish").await;
+    session_over(&r).await;
+    assert_eq!(r.model.calls().len(), 1);
+    let last = views(&mut rx).pop().unwrap();
+    assert_eq!(last.phase, SessionPhase::LimitReached);
+    assert!(last.text.contains("10 minutes"), "{}", last.text);
+}
+
+#[tokio::test]
+async fn cloud_cap_reached_ends_with_the_spending_words() {
+    let r = rig();
+    *r.source.budget.lock().unwrap() = Arc::new(Priced { per_step: 0.5, room: false });
+    let mut rx = r.events.subscribe();
+    r.model.push(DONE, json!({ "summary": "unreachable" }));
+    started(&r, "Anything").await;
+    session_over(&r).await;
+    assert!(r.model.calls().is_empty(), "no picture was sent once the cap was reached");
+    let last = views(&mut rx).pop().unwrap();
+    assert_eq!(last.phase, SessionPhase::LimitReached);
+    assert!(last.text.starts_with("I stopped because you've reached your spending limit for cloud AI."), "{}", last.text);
+    assert_eq!(r.helper.bar_states().last(), Some(&BarState::Hidden));
 }

@@ -224,6 +224,9 @@ impl InputHelper for PikkoHelper {
         self.latch.bar_sent(&state);
         self.guard.bar(state).await
     }
+    async fn shared(&self) -> Result<bool, HelperError> {
+        Ok(self.guard.guard().await?.shared)
+    }
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
         // The shell's own events (its buttons) and the latch's Pause, in order.
         let shell = self.guard.events().await;

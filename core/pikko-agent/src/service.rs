@@ -308,7 +308,14 @@ impl Service {
                 None => Response::Refused { message: NO_SCREEN.into(), place: None },
             },
             Request::Pending => Response::Pending(self.computer.as_ref().map(|c| c.pending()).unwrap_or_default()),
-            Request::Do { .. } | Request::Stop => Response::Refused { message: NO_SESSIONS.into(), place: None },
+            Request::Do { goal, allow_while_shared } => match &self.computer {
+                Some(c) => c.start(goal, allow_while_shared).await,
+                None => Response::Refused { message: NO_SESSIONS.into(), place: None },
+            },
+            Request::Stop => match &self.computer {
+                Some(c) => c.stop().await,
+                None => Response::Refused { message: NO_SESSIONS.into(), place: None },
+            },
         }
     }
 

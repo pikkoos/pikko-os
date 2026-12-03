@@ -98,11 +98,57 @@ impl pikko_agent::computer::VisionModel for FakeVision {
     }
 }
 
+/// The pretend model for `do`: the actions of a script file, one per model
+/// call, from a JSON array of `{ "tool": ..., "args": {...} }`. Looks are
+/// answered by the plain pretend model.
+#[cfg(feature = "test-hooks")]
+pub struct ScriptedVision {
+    pub script: pikko_agent::computer::FakeVisionModel,
+    pub looks: FakeVision,
+}
+
+#[cfg(feature = "test-hooks")]
+impl ScriptedVision {
+    /// Reads the script. Errors are words for the person running the test.
+    pub fn load(file: &Path, looks: FakeVision) -> Result<Self, String> {
+        let text = fs::read_to_string(file).map_err(|e| format!("--fake-vision-script: {e}"))?;
+        let steps: Vec<Value> = serde_json::from_str(&text).map_err(|e| format!("--fake-vision-script: {e}"))?;
+        let script = pikko_agent::computer::FakeVisionModel::new();
+        for step in steps {
+            let tool = step
+                .get("tool")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "--fake-vision-script: every step needs a \"tool\"".to_string())?;
+            let args = step.get("args").cloned().filter(|a| !a.is_null()).unwrap_or_else(|| serde_json::json!({}));
+            script.push(tool, args);
+        }
+        Ok(Self { script, looks })
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[async_trait]
+impl pikko_agent::computer::VisionModel for ScriptedVision {
+    async fn next_action(
+        &self,
+        goal: &str,
+        screenshot_png: &[u8],
+        outline: &str,
+        history: &[String],
+    ) -> Result<(String, Value), ModelError> {
+        self.script.next_action(goal, screenshot_png, outline, history).await
+    }
+
+    async fn describe(&self, screenshot_png: &[u8], outline: &str) -> Result<String, ModelError> {
+        self.looks.describe(screenshot_png, outline).await
+    }
+}
+
 /// The pretend model as the cloud model; the "This device only" switch is the real one.
 #[cfg(feature = "test-hooks")]
 pub struct FakeVisionSource {
     pub handle: pikko_agent::model::VisionHandle,
-    pub model: std::sync::Arc<FakeVision>,
+    pub model: std::sync::Arc<dyn pikko_agent::computer::VisionModel>,
 }
 
 #[cfg(feature = "test-hooks")]

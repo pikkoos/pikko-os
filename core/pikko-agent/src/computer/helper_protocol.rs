@@ -41,6 +41,8 @@ pub enum Request {
     /// Opens the System Settings pane for one permission. Sent only when the
     /// person asks for it; the helper never does this on its own.
     OpenSettings { which: Permission },
+    /// "Is the screen being shared with someone else?"
+    Shared,
 }
 
 /// Every request and answer line carries a number. The answer echoes its
@@ -167,6 +169,7 @@ pub enum Response {
     Element(Option<Element>),
     Active(bool),
     Events(Vec<HelperEvent>),
+    Shared(bool),
     Done,
     Error(HelperError),
 }
@@ -200,6 +203,7 @@ pub async fn handle(helper: &dyn InputHelper, req: Request) -> Response {
         Request::Bar { state } => helper.bar(state).await.map(|()| Response::Done),
         Request::Events => helper.events().await.map(Response::Events),
         Request::OpenSettings { which } => helper.open_settings(which).await.map(|()| Response::Done),
+        Request::Shared => helper.shared().await.map(Response::Shared),
     };
     answer.unwrap_or_else(Response::Error)
 }

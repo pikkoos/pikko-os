@@ -168,6 +168,10 @@ impl Budget for SpendBudget {
         self.hold_step(self.image_bytes.load(Ordering::Relaxed)).is_some()
     }
 
+    fn step_estimate(&self, image_bytes: usize) -> Option<f64> {
+        Some(estimate_step_cost(image_bytes, self.fallback_price))
+    }
+
     /// Holds the step's cost, worked out from the real picture length, until
     /// the hold is dropped; dropping it (a cancelled call) gives it back.
     fn hold_step(&self, image_bytes: usize) -> Option<StepHold> {

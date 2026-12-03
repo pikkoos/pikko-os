@@ -5,22 +5,25 @@
 //! answer until it has been redacted and sent, and is then dropped.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use tokio::sync::{Notify, mpsc, watch};
 use uuid::Uuid;
 
 use super::consent::{PendingStore, QUESTION_TTL, ScreenAccess};
-use super::helper::{BarState, HelperError, InputHelper, Permission};
+use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
 use super::redact::redact;
 use super::remote::{ChildLauncher, RemoteHelper, trusted_launcher};
 use super::rules::NeverShow;
-use super::session::{CANT_HIDE, Clock, outline};
+use super::session::{CANT_HIDE, Clock, Session, SessionDeps, SessionState, StepLog, outline, start_preview};
+use super::{ComputerAction, Element, Point, Rect};
 use crate::events::EventHub;
-use crate::ipc::{PendingQuestion, Response, Where};
+use crate::ipc::{PendingQuestion, Response, SessionPhase, SessionView, Where};
 use crate::lock::{LOCKED_REFUSAL, LockWatch};
-use crate::model::{VisionHandle, VisionRoute, VisionSetupError};
+use crate::model::{Used, VisionHandle, VisionRoute, VisionSetupError};
 
 /// The sentence every look asks with (R11).
 pub const CLOUD_LOOK_SENTENCE: &str = "This uses a cloud model. It will see your screen (with passwords hidden).";
@@ -28,6 +31,32 @@ pub const CLOUD_LOOK_SENTENCE: &str = "This uses a cloud model. It will see your
 pub const DEVICE_ONLY_WORDS: &str = "This computer is set to keep everything on the device, and the on-device model arrives in an update. Turn off \"This device only\" to let me use a cloud model for this.";
 const NO_TRUSTED_DISPLAY: &str = "I can't reach the screen yet because the desktop isn't ready. Try again in a moment.";
 const SPENT_WORDS: &str = "You've reached your monthly limit for cloud AI.";
+/// What a second `do` is told while one is running.
+pub const BUSY_WORDS: &str = "I'm already using your computer for another job.";
+/// What `do` is told while the screen is shared, unless the person allowed it.
+pub const SHARED_WORDS: &str = "Your screen is being shared with someone else, so I stopped.";
+const NOTHING_RUNNING: &str = "I'm not using your computer right now.";
+const STOPPED_WORDS: &str = "Stopped. I won't do anything more.";
+const SWITCHED_OFF: &str = "You turned off screen access, so I stopped.";
+/// How long a finished session's step log is kept in memory.
+pub const LOG_KEEP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// The driver reads the bar's Pause and Stop this often, even mid model call.
+const POLL: Duration = Duration::from_millis(25);
+/// A picture's length for the cost estimate (a full screen, as the spending check assumes).
+const ESTIMATE_IMAGE_BYTES: usize = 500_000;
+/// Steps a small and a large job take, for the estimate (R17).
+const ESTIMATE_STEPS: (f64, f64) = (8.0, 15.0);
+/// The symbol when the spending cap carries none (R17).
+const DEFAULT_SYMBOL: &str = "\u{20b9}";
+
+/// "about ₹4–8 for this task" (R17).
+pub fn estimate_text(low: f64, high: f64, symbol: &str) -> String {
+    fn amount(v: f64) -> String {
+        if v >= 1.0 { format!("{v:.0}") } else { format!("{v:.2}") }
+    }
+    format!("about {symbol}{}\u{2013}{} for this task", amount(low), amount(high))
+}
+
 /// The helper is dropped this long after its last use (R13).
 pub const DEFAULT_IDLE_CLOSE: Duration = Duration::from_secs(30);
 
@@ -78,6 +107,22 @@ impl HelperFactory for RemoteHelperFactory {
 
 enum Question {
     Look { window: Option<String>, route: VisionRoute },
+    /// The start of a `do`; a yes spawns the session.
+    Start { goal: String, route: VisionRoute, estimate: Option<String> },
+    /// A risky click inside the running session `sid`; the driver waits on `answers`.
+    Click { sid: u64, answers: mpsc::UnboundedSender<Answer> },
+}
+
+enum Answer {
+    Yes,
+    No,
+}
+
+/// The one running session, as `stop` and the busy check see it.
+struct Active {
+    sid: u64,
+    stop: Arc<Notify>,
+    finished: watch::Receiver<bool>,
 }
 
 #[derive(Default)]
@@ -101,6 +146,11 @@ pub struct ComputerService {
     slot: Mutex<Slot>,
     /// One look at a time.
     busy: tokio::sync::Mutex<()>,
+    /// At most one session at a time.
+    active: Mutex<Option<Active>>,
+    next_session: AtomicU64,
+    /// The step log of the last session, kept in memory for `LOG_KEEP`.
+    log: Mutex<Option<(Instant, Vec<StepLog>)>>,
 }
 
 impl ComputerService {
@@ -127,6 +177,9 @@ impl ComputerService {
             questions: PendingStore::new(QUESTION_TTL),
             slot: Mutex::new(Slot::default()),
             busy: tokio::sync::Mutex::new(()),
+            active: Mutex::new(None),
+            next_session: AtomicU64::new(1),
+            log: Mutex::new(None),
         })
     }
 
@@ -180,6 +233,238 @@ impl ComputerService {
         Self::needs_approval(&question)
     }
 
+    /// `do`: the refusals in order, then the question that starts the session.
+    pub async fn start(&self, goal: String, allow_while_shared: bool) -> Response {
+        if let Some(refusal) = self.gate() {
+            return refusal;
+        }
+        if self.session_active() {
+            return Self::refused(BUSY_WORDS);
+        }
+        if self.vision.device_only() {
+            return Self::refused(DEVICE_ONLY_WORDS);
+        }
+        let route = match self.vision.cloud_route().await {
+            Ok(r) => r,
+            Err(e) => return Self::refused(e.to_string()),
+        };
+        if !allow_while_shared {
+            let helper = match self.helper() {
+                Ok(h) => h,
+                Err(words) => return Self::refused(words),
+            };
+            let shared = helper.shared().await;
+            drop(helper);
+            self.slot.lock().unwrap_or_else(|e| e.into_inner()).uses += 1;
+            self.schedule_idle_close();
+            match shared {
+                Ok(false) => {}
+                Ok(true) => return Self::refused(SHARED_WORDS),
+                Err(e) => return helper_failure(e),
+            }
+        }
+        let estimate = route
+            .budget
+            .step_estimate(ESTIMATE_IMAGE_BYTES)
+            .map(|c| estimate_text(c * ESTIMATE_STEPS.0, c * ESTIMATE_STEPS.1, DEFAULT_SYMBOL));
+        let mut details = vec![start_preview(&goal)];
+        if route.used == Used::Cloud {
+            details.push(CLOUD_LOOK_SENTENCE.into());
+        }
+        details.extend(estimate.clone());
+        let question = PendingQuestion {
+            id: Uuid::new_v4(),
+            summary: format!("Use your computer to: {}", goal.trim()),
+            details,
+            approve_label: Some("Start".into()),
+            place: Some(Where::Cloud),
+        };
+        self.questions.add(question.clone(), Question::Start { goal, route, estimate }, self.clock.now());
+        self.events.publish(Self::needs_approval(&question));
+        Self::needs_approval(&question)
+    }
+
+    /// True while a session is running or waiting for an answer.
+    pub fn session_active(&self) -> bool {
+        self.active.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    /// A yes to the start question: the session's driver task starts.
+    async fn begin(&self, goal: String, route: VisionRoute, estimate: Option<String>) -> Response {
+        let Some(me) = self.me.upgrade() else {
+            return Self::refused("I can't start that right now.");
+        };
+        let helper = match self.helper() {
+            Ok(h) => h,
+            Err(words) => return Self::refused(words),
+        };
+        let stop = Arc::new(Notify::new());
+        let (done_tx, done_rx) = watch::channel(false);
+        let sid = {
+            let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            if active.is_some() {
+                return Self::refused(BUSY_WORDS);
+            }
+            let sid = self.next_session.fetch_add(1, Ordering::SeqCst);
+            *active = Some(Active { sid, stop: stop.clone(), finished: done_rx });
+            sid
+        };
+        let started = SessionView {
+            phase: SessionPhase::Starting,
+            text: "Starting.".into(),
+            step: 0,
+            place: Some(Where::Cloud),
+            estimate: estimate.clone(),
+        };
+        tokio::spawn(async move {
+            me.drive(sid, goal, route, helper, estimate, stop).await;
+            let _ = done_tx.send(true);
+        });
+        Response::Session(started)
+    }
+
+    /// `stop`: ends the running session and hides the bar before it answers.
+    pub async fn stop(&self) -> Response {
+        let found = {
+            let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            active.as_ref().map(|a| (a.stop.clone(), a.finished.clone()))
+        };
+        let Some((stop, mut finished)) = found else {
+            return Response::Done { message: NOTHING_RUNNING.into(), place: None, change_id: None };
+        };
+        stop.notify_one();
+        let _ = tokio::time::timeout(Duration::from_secs(10), finished.wait_for(|done| *done)).await;
+        Response::Done { message: STOPPED_WORDS.into(), place: None, change_id: None }
+    }
+
+    /// The step log of the last session, while it is still within `LOG_KEEP`.
+    pub fn last_session_log(&self) -> Vec<StepLog> {
+        let now = self.clock.now();
+        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        if log.as_ref().is_some_and(|(at, _)| now.saturating_duration_since(*at) >= LOG_KEEP) {
+            *log = None;
+        }
+        log.as_ref().map(|(_, steps)| steps.clone()).unwrap_or_default()
+    }
+
+    /// The session's driver: steps until it is over, asks risky questions
+    /// through the pending store, and reads the bar's Pause and Stop every
+    /// 25 ms even while a model call is in flight.
+    async fn drive(
+        self: Arc<Self>,
+        sid: u64,
+        goal: String,
+        route: VisionRoute,
+        helper: Arc<dyn InputHelper>,
+        estimate: Option<String>,
+        stop: Arc<Notify>,
+    ) {
+        let tee = Arc::new(Tee { inner: helper.clone(), held: Mutex::new(Vec::new()) });
+        let mut deps = SessionDeps::from_route(tee.clone(), route);
+        deps.never_show = self.never_show.clone();
+        deps.clock = self.clock.clone();
+        // The cloud indicator is on for as long as the session can send a picture.
+        let _cloud = self.events.cloud_use();
+        let mut session = Session::new(&goal);
+        session.approve(1);
+        let mut last: Option<SessionView> = None;
+        self.publish_view(&mut last, &session, &estimate);
+        let mut final_note: Option<&str> = None;
+        let mut stopped = false;
+        while !stopped && !session.is_over() {
+            if !self.access.allowed() {
+                session.stop();
+                final_note = Some(SWITCHED_OFF);
+                break;
+            }
+            if let SessionState::WaitingApproval { id, preview } = session.state().clone() {
+                let (tx, mut rx) = mpsc::unbounded_channel();
+                let question = PendingQuestion {
+                    id: Uuid::new_v4(),
+                    summary: preview,
+                    details: Vec::new(),
+                    approve_label: Some("Click".into()),
+                    place: Some(Where::Cloud),
+                };
+                self.questions.add(question.clone(), Question::Click { sid, answers: tx }, self.clock.now());
+                self.events.publish(Self::needs_approval(&question));
+                self.publish_view(&mut last, &session, &estimate);
+                loop {
+                    tokio::select! {
+                        answer = rx.recv() => {
+                            // A question that expired is a no.
+                            match answer {
+                                Some(Answer::Yes) => session.approve(id),
+                                _ => session.decline(id),
+                            }
+                            break;
+                        }
+                        _ = stop.notified() => { stopped = true; break; }
+                        _ = tokio::time::sleep(POLL) => {
+                            if tee.poll_stop().await { stopped = true; break; }
+                        }
+                    }
+                }
+                self.questions.remove_where(|q| matches!(q, Question::Click { sid: s, .. } if *s == sid));
+            } else {
+                let running = session.state() == &SessionState::Running;
+                {
+                    let step = session.step(&deps);
+                    tokio::pin!(step);
+                    loop {
+                        tokio::select! {
+                            _ = &mut step => break,
+                            _ = stop.notified() => { stopped = true; break; }
+                            _ = tokio::time::sleep(POLL) => {
+                                if tee.poll_stop().await { stopped = true; break; }
+                            }
+                        }
+                    }
+                }
+                if !running && !stopped {
+                    // Paused or handed over: wait for the bar's Resume without spinning.
+                    tokio::time::sleep(POLL).await;
+                }
+            }
+            self.publish_view(&mut last, &session, &estimate);
+        }
+        if stopped {
+            session.stop();
+        }
+        // The bar goes away on every path.
+        let _ = helper.bar(BarState::Hidden).await;
+        let mut view = view_of(&session, &estimate);
+        if let Some(note) = final_note {
+            view.text = note.into();
+        }
+        if last.as_ref() != Some(&view) {
+            self.events.publish(Response::Session(view));
+        }
+        self.questions.remove_where(|q| matches!(q, Question::Click { sid: s, .. } if *s == sid));
+        *self.log.lock().unwrap_or_else(|e| e.into_inner()) = Some((self.clock.now(), session.steps().to_vec()));
+        drop(deps);
+        drop(tee);
+        drop(helper);
+        {
+            let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            if active.as_ref().is_some_and(|a| a.sid == sid) {
+                *active = None;
+            }
+        }
+        // The helper is dropped after its idle time, like after a look.
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).uses += 1;
+        self.schedule_idle_close();
+    }
+
+    /// Publishes the session's view when it differs from the last one.
+    fn publish_view(&self, last: &mut Option<SessionView>, session: &Session, estimate: &Option<String>) {
+        let view = view_of(session, estimate);
+        if last.as_ref() != Some(&view) {
+            *last = Some(view.clone());
+            self.events.publish(Response::Session(view));
+        }
+    }
+
     fn needs_approval(q: &PendingQuestion) -> Response {
         Response::NeedsApproval {
             id: q.id,
@@ -195,6 +480,11 @@ impl ComputerService {
     /// one of ours (unknown, answered already, or expired).
     pub async fn approve(&self, id: Uuid) -> Option<Response> {
         let (_, what) = self.questions.take(id, self.clock.now())?;
+        // A risky click inside the running session: the driver carries on.
+        if let Question::Click { answers, .. } = &what {
+            let _ = answers.send(Answer::Yes);
+            return Some(Response::Done { message: "Okay, I'll go ahead.".into(), place: None, change_id: None });
+        }
         // The switch, the lock and "This device only" are read again: they may have changed while it waited.
         if let Some(refusal) = self.gate() {
             return Some(refusal);
@@ -205,11 +495,17 @@ impl ComputerService {
         }
         Some(match what {
             Question::Look { window, route } => self.do_look(window, route).await,
+            Question::Start { goal, route, estimate } => self.begin(goal, route, estimate).await,
+            Question::Click { .. } => unreachable!("answered above"),
         })
     }
 
     pub fn decline(&self, id: Uuid) -> Option<Response> {
-        self.questions.take(id, self.clock.now())?;
+        let (_, what) = self.questions.take(id, self.clock.now())?;
+        if let Question::Click { answers, .. } = &what {
+            let _ = answers.send(Answer::No);
+            return Some(Response::Done { message: "Okay, I'll skip that.".into(), place: None, change_id: None });
+        }
         Some(Response::Done { message: "Okay, I won't do that.".into(), place: None, change_id: None })
     }
 
@@ -285,5 +581,81 @@ fn helper_failure(e: HelperError) -> Response {
     match e {
         HelperError::PermissionMissing { which } => ComputerService::refused(which.how_to_turn_on()),
         other => Response::Error { message: other.to_string() },
+    }
+}
+
+/// A session's state in words for clients.
+fn view_of(session: &Session, estimate: &Option<String>) -> SessionView {
+    let (phase, text) = match session.state() {
+        SessionState::Running => (SessionPhase::Running, session.report()),
+        // A question is open: the bar and the pending list ask; the phase stays Running.
+        SessionState::WaitingApproval { .. } => (SessionPhase::Running, session.report()),
+        SessionState::Paused { .. } => (SessionPhase::Paused, session.report()),
+        SessionState::HandedOver { reason } => (SessionPhase::HandedOver, format!("This needs you: {reason}")),
+        SessionState::Done { .. } => (SessionPhase::Done, session.report()),
+        SessionState::GaveUp { .. } => (SessionPhase::GaveUp, session.report()),
+        SessionState::Stopped => (SessionPhase::Stopped, session.report()),
+        SessionState::LimitReached { .. } => (SessionPhase::LimitReached, session.report()),
+    };
+    SessionView { phase, text, step: session.step_count(), place: Some(Where::Cloud), estimate: estimate.clone() }
+}
+
+/// Wraps the helper so the driver can read the bar's Pause and Stop between
+/// model calls without the session losing the Pause and Resume it reads itself.
+struct Tee {
+    inner: Arc<dyn InputHelper>,
+    held: Mutex<Vec<HelperEvent>>,
+}
+
+impl Tee {
+    /// Reads the helper's events now. True if one was Stop; the rest are held
+    /// for the session's next read.
+    async fn poll_stop(&self) -> bool {
+        let Ok(events) = self.inner.events().await else { return false };
+        let mut stop = false;
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        for e in events {
+            if e == HelperEvent::Stop {
+                stop = true;
+            }
+            held.push(e);
+        }
+        stop
+    }
+}
+
+#[async_trait]
+impl InputHelper for Tee {
+    async fn screens(&self) -> Result<Vec<Rect>, HelperError> {
+        self.inner.screens().await
+    }
+    async fn capture(&self, window: Option<&str>) -> Result<Capture, HelperError> {
+        self.inner.capture(window).await
+    }
+    async fn elements(&self) -> Result<Vec<Element>, HelperError> {
+        self.inner.elements().await
+    }
+    async fn element_at(&self, p: Point) -> Result<Option<Element>, HelperError> {
+        self.inner.element_at(p).await
+    }
+    async fn focused(&self) -> Result<Option<Element>, HelperError> {
+        self.inner.focused().await
+    }
+    async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
+        self.inner.perform(a).await
+    }
+    async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
+        self.inner.user_active_since(t).await
+    }
+    async fn bar(&self, state: BarState) -> Result<(), HelperError> {
+        self.inner.bar(state).await
+    }
+    async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
+        let mut out = std::mem::take(&mut *self.held.lock().unwrap_or_else(|e| e.into_inner()));
+        out.extend(self.inner.events().await?);
+        Ok(out)
+    }
+    async fn shared(&self) -> Result<bool, HelperError> {
+        self.inner.shared().await
     }
 }

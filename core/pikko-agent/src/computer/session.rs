@@ -64,6 +64,13 @@ pub trait Budget: Send + Sync {
         let _ = image_bytes;
         self.before_model_call().then(StepHold::none)
     }
+
+    /// A cautious cost for one step with a picture of this length, if known.
+    /// The start question uses it for the "about ... for this task" line.
+    fn step_estimate(&self, image_bytes: usize) -> Option<f64> {
+        let _ = image_bytes;
+        None
+    }
 }
 
 /// A held-back step cost; dropping it gives the cost back.
@@ -236,6 +243,23 @@ impl Session {
         self.since = None;
     }
 
+    /// Says no to the question with this id: the action is skipped and the
+    /// session carries on. Any other id does nothing.
+    pub fn decline(&mut self, id: u64) {
+        if !matches!(&self.state, SessionState::WaitingApproval { id: waiting, .. } if *waiting == id) {
+            return;
+        }
+        self.pending = None;
+        self.log("You said no, so I skipped it.".into());
+        self.state = SessionState::Running;
+        self.since = None;
+    }
+
+    /// How many times the model has been asked what to do.
+    pub fn step_count(&self) -> u32 {
+        self.decisions
+    }
+
     /// Ends the session. Nothing more is done on screen after this.
     pub fn stop(&mut self) {
         if !self.is_over() {
@@ -259,7 +283,7 @@ impl Session {
         }
     }
 
-    fn is_over(&self) -> bool {
+    pub fn is_over(&self) -> bool {
         matches!(
             self.state,
             SessionState::Done { .. }
@@ -690,7 +714,7 @@ fn judge_spot(at: Point, el: Option<&Element>, screens: &[Rect], never_show: &Ne
 }
 
 /// The start question: the goal as a sentence, then what will happen.
-fn start_preview(goal: &str) -> String {
+pub fn start_preview(goal: &str) -> String {
     let goal = goal.trim();
     if goal.is_empty() {
         EMPTY_GOAL_NOTE.to_string()

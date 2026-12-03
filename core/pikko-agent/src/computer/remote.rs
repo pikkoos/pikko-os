@@ -335,6 +335,13 @@ impl InputHelper for RemoteHelper {
     async fn open_settings(&self, which: Permission) -> Result<(), HelperError> {
         self.ask(&Request::OpenSettings { which }, done).await
     }
+    async fn shared(&self) -> Result<bool, HelperError> {
+        self.ask(&Request::Shared, |r| match r {
+            Response::Shared(s) => Some(s),
+            _ => None,
+        })
+        .await
+    }
 }
 
 fn done(r: Response) -> Option<()> {
