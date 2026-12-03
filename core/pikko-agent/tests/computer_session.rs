@@ -1231,3 +1231,41 @@ async fn events_are_drained_before_acting() {
     assert!(r.helper.performed().is_empty());
     assert!(s.steps().is_empty(), "nothing was asked or done");
 }
+
+#[tokio::test]
+async fn typing_cut_short_by_the_pause_latch_pauses_instead_of_giving_up() {
+    let r = rig();
+    let name = el("name", "AXTextField", "Full name", rect(20.0, 20.0, 100.0, 20.0), "com.apple.Safari", "Shop");
+    r.helper.push_step(vec![name.clone()], cap());
+    r.helper.set_focused(Some(name));
+    r.model.push("computer__keyboard__type", json!({ "text": "a long note" }));
+    // The helper's latch cut the type short; its Pause is queued with it.
+    r.helper.fail_next_perform(HelperError::Failed("Stopped.".into()));
+    let mut s = approved("Write a note");
+    let st = s.step(&r.deps).await;
+    assert!(matches!(st, SessionState::Paused { .. }), "{st:?}");
+
+    // A Stop that came with it still wins.
+    let r = rig();
+    let name = el("name", "AXTextField", "Full name", rect(20.0, 20.0, 100.0, 20.0), "com.apple.Safari", "Shop");
+    r.helper.push_step(vec![name.clone()], cap());
+    r.helper.set_focused(Some(name));
+    r.model.push("computer__keyboard__type", json!({ "text": "a long note" }));
+    r.helper.fail_next_perform(HelperError::Failed("Stopped.".into()));
+    r.helper.push_events(vec![]);
+    r.helper.push_events(vec![HelperEvent::Stop]);
+    let mut s = approved("Write a note");
+    assert_eq!(s.step(&r.deps).await, SessionState::Stopped);
+}
+
+#[tokio::test]
+async fn any_other_failed_perform_still_ends_the_step_with_the_error() {
+    let r = rig();
+    let name = el("name", "AXTextField", "Full name", rect(20.0, 20.0, 100.0, 20.0), "com.apple.Safari", "Shop");
+    r.helper.push_step(vec![name.clone()], cap());
+    r.helper.set_focused(Some(name));
+    r.model.push("computer__keyboard__type", json!({ "text": "x" }));
+    r.helper.fail_next_perform(HelperError::Failed("The field went away.".into()));
+    let mut s = approved("Write a note");
+    assert!(matches!(s.step(&r.deps).await, SessionState::GaveUp { .. }));
+}

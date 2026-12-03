@@ -85,6 +85,10 @@ pub enum HelperError {
     Failed(String),
 }
 
+/// The helper's answer to an action that the person's own keyboard or mouse
+/// cut short (the pause latch tripped); the session pauses instead of giving up.
+pub const INPUT_CUT_SHORT: &str = "Stopped.";
+
 /// What the status bar shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", content = "text", rename_all = "snake_case")]
@@ -149,6 +153,7 @@ struct State {
     active: bool,
     events: VecDeque<Vec<HelperEvent>>,
     fail: Option<HelperError>,
+    perform_fail: Option<HelperError>,
     performed: Vec<ComputerAction>,
     bars: Vec<BarState>,
     captures: usize,
@@ -226,6 +231,10 @@ impl FakeHelper {
     pub fn fail_with_permission(&self, which: Permission) {
         self.st().fail = Some(HelperError::PermissionMissing { which });
     }
+    /// Makes the next `perform` fail with `e` (and only that one).
+    pub fn fail_next_perform(&self, e: HelperError) {
+        self.st().perform_fail = Some(e);
+    }
     pub fn clear_failure(&self) {
         self.st().fail = None;
     }
@@ -280,6 +289,9 @@ impl InputHelper for FakeHelper {
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
         self.check()?;
+        if let Some(e) = self.st().perform_fail.take() {
+            return Err(e);
+        }
         self.st().performed.push(a.clone());
         Ok(())
     }

@@ -495,7 +495,7 @@ pub fn app_name_ok(name: &str) -> bool {
 }
 
 /// The answer to an action that Stop prevented or cut short (M1).
-pub const STOPPED: &str = "Stopped.";
+pub const STOPPED: &str = pikko_agent::computer::helper::INPUT_CUT_SHORT;
 
 /// Posts `groups` in order through `post`, checking `stop` before each one.
 /// Each group leaves no key or button down, so stopping between groups is

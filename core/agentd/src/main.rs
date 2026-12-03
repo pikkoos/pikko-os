@@ -65,6 +65,11 @@ struct Args {
     #[cfg(feature = "test-hooks")]
     #[arg(long, requires = "fake_system", value_name = "MS")]
     fake_vision_delay_ms: Option<u64>,
+    /// With --fake-vision-script: each action the script plays takes this long
+    /// to arrive, a slow model (debug test builds only).
+    #[cfg(all(feature = "test-hooks", debug_assertions))]
+    #[arg(long, requires = "fake_vision_script", value_name = "MS")]
+    fake_vision_step_delay_ms: Option<u64>,
 }
 
 /// Settings that could redirect where requests go are honoured in debug builds only.
@@ -144,7 +149,7 @@ fn with_computer(service: Service, args: &Args) -> std::io::Result<Service> {
             let model: Arc<dyn pikko_agent::computer::VisionModel> = match script {
                 #[cfg(debug_assertions)]
                 Some(file) => match fake::ScriptedVision::load(&file, looks) {
-                    Ok(m) => Arc::new(m),
+                    Ok(m) => Arc::new(m.with_step_delay(Duration::from_millis(args.fake_vision_step_delay_ms.unwrap_or(0)))),
                     Err(words) => return Err(std::io::Error::other(words)),
                 },
                 _ => Arc::new(looks),

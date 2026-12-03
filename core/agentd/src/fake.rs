@@ -126,6 +126,8 @@ impl pikko_agent::computer::VisionModel for FakeVision {
 pub struct ScriptedVision {
     steps: std::sync::Mutex<std::collections::VecDeque<(String, Value)>>,
     pub looks: FakeVision,
+    /// Each model call for an action takes this long to answer (a slow model).
+    step_delay: Duration,
 }
 
 #[cfg(feature = "test-hooks")]
@@ -146,7 +148,13 @@ impl ScriptedVision {
                 queue.push_back((tool.to_string(), args.clone()));
             }
         }
-        Ok(Self { steps: std::sync::Mutex::new(queue), looks })
+        Ok(Self { steps: std::sync::Mutex::new(queue), looks, step_delay: Duration::ZERO })
+    }
+
+    /// Makes every model call for an action take `delay` before it answers.
+    pub fn with_step_delay(mut self, delay: Duration) -> Self {
+        self.step_delay = delay;
+        self
     }
 }
 
@@ -191,6 +199,9 @@ impl pikko_agent::computer::VisionModel for ScriptedVision {
     ) -> Result<(String, Value), ModelError> {
         self.looks.dump_picture(screenshot_png);
         self.looks.dump_outline(outline);
+        if !self.step_delay.is_zero() {
+            tokio::time::sleep(self.step_delay).await;
+        }
         let next = self.steps.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
         let (tool, mut args) = next.ok_or(ModelError::BadReply)?;
         match resolve_names(&mut args, outline) {
@@ -282,6 +293,19 @@ mod scripted_tests {
             assert_eq!(next(&v).await.0, "computer__screen__look");
         }
         assert!(v.next_action("g", b"", OUTLINE, &[]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_step_delay_holds_each_model_call() {
+        let v = vision(r#"[{"tool":"computer__screen__look","repeat":2}]"#).with_step_delay(Duration::from_millis(60));
+        let t0 = std::time::Instant::now();
+        next(&v).await;
+        next(&v).await;
+        assert!(t0.elapsed() >= Duration::from_millis(120), "{:?}", t0.elapsed());
+        let quick = vision(r#"[{"tool":"computer__screen__look"}]"#);
+        let t0 = std::time::Instant::now();
+        next(&quick).await;
+        assert!(t0.elapsed() < Duration::from_millis(60));
     }
 
     #[tokio::test]

@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::action::{Button, ComputerAction, Dir, Element, Point, Rect, Target, parse_action};
-use super::helper::{BarState, HelperError, HelperEvent, InputHelper};
+use super::helper::{BarState, HelperError, HelperEvent, INPUT_CUT_SHORT, InputHelper};
 use super::redact::{is_notification_owner, redact};
 use super::rules::{NeverShow, Verdict, judge};
 use crate::model::ModelError;
@@ -571,7 +571,13 @@ impl Session {
         if self.state != SessionState::Running {
             return Ok(());
         }
-        h.perform(&action).await?;
+        match h.perform(&action).await {
+            Ok(()) => {}
+            // The person's own key or mouse cut a long type or drag short: that
+            // is a pause (a Stop that came with it still wins), not a failure.
+            Err(HelperError::Failed(why)) if why == INPUT_CUT_SHORT => return self.pause_for_activity(deps).await,
+            Err(e) => return Err(e),
+        }
         // For typing, the log names the field it went into (never the text).
         let about = match &action {
             ComputerAction::Type { .. } => focused.first().cloned().flatten(),
