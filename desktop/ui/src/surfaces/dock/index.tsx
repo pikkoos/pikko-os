@@ -238,10 +238,6 @@ function Dock() {
         first?.focus();
       }),
       on("keyboard_released", () => letGo()),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
-      }),
     ];
     call({ call: "surface_ready" }).catch(() => undefined);
     return () => offs.forEach((off) => off());

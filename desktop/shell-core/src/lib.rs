@@ -1,8 +1,10 @@
 //! Pure, GTK-free logic for the Pikko shell and session. Everything here
 //! builds and tests on any host (macOS included).
 
+pub mod a11y;
 pub mod agent;
 pub mod appmatch;
+pub mod appstart;
 pub mod autostart;
 pub mod bin;
 pub mod calc;

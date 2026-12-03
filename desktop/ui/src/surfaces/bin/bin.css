@@ -11,7 +11,7 @@ body {
 }
 body {
   color: var(--mist);
-  font: 400 13px var(--font-ui);
+  font: 400 0.8125rem var(--font-ui);
 }
 #root {
   height: 100%;
@@ -34,7 +34,7 @@ body {
 }
 .top h1 {
   margin: 0;
-  font: 600 20px var(--font-heading);
+  font: 600 1.25rem var(--font-heading);
 }
 
 .btn {
@@ -44,7 +44,7 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.04);
   color: var(--mist);
-  font: 500 13px var(--font-ui);
+  font: 500 0.8125rem var(--font-ui);
   flex: none;
 }
 .btn:hover {
@@ -69,7 +69,7 @@ body {
   opacity: 0.45;
   transition: opacity 0.2s;
 }
-.reduce-motion .btn.arming {
+[data-reduce-motion] .btn.arming {
   transition: none;
 }
 
@@ -80,7 +80,7 @@ body {
 }
 .group h2 {
   margin: 0 2px;
-  font: 500 11px var(--font-mono);
+  font: 500 0.6875rem var(--font-mono);
   letter-spacing: 0.02em;
   text-transform: none;
   color: #c9d6e0;
@@ -114,17 +114,17 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 500 14px var(--font-ui);
+  font: 500 0.875rem var(--font-ui);
 }
 .detail {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 400 12px var(--font-ui);
+  font: 400 0.75rem var(--font-ui);
   color: #b9c6d1;
 }
 .goes {
-  font: 400 11px var(--font-mono);
+  font: 400 0.6875rem var(--font-mono);
 }
 
 .empty {
@@ -162,15 +162,15 @@ body {
 }
 .ask-text {
   margin: 0;
-  font: 500 15px/1.45 var(--font-ui);
+  font: 500 0.9375rem/1.45 var(--font-ui);
 }
 .actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
-.high-contrast .ask,
-.high-contrast .rows {
+[data-hc] .ask,
+[data-hc] .rows {
   background: var(--ink);
   border-color: var(--mist);
 }

@@ -36,6 +36,7 @@ const XML: &str = r#"<node>
       <arg name="id" type="u" direction="in"/>
     </method>
     <method name="DomInputTypes"><arg name="json" type="s" direction="out"/></method>
+    <method name="A11yProbe"><arg name="json" type="s" direction="out"/></method>
     <method name="Notification">
       <arg name="action" type="s" direction="in"/>
       <arg name="id" type="u" direction="in"/>
@@ -80,6 +81,7 @@ pub fn register(
             "CallAs" => call_as(&host, &params, invocation),
             "Window" => window(&host, &params, invocation),
             "DomInputTypes" => dom_input_types(&host, invocation),
+            "A11yProbe" => a11y_probe(&host, invocation),
             "Notification" => notification(&host, &params, invocation),
             "DropOnBin" => drop_on_bin(&host, &params, invocation),
             "IconKey" => icon_key(&host, &params, invocation),
@@ -295,6 +297,48 @@ fn dom_input_types(host: &Host, invocation: gio::DBusMethodInvocation) {
             "errors": errors,
         })
         .to_string();
+        invocation.return_value(Some(&(json,).to_variant()));
+    });
+}
+
+/// `A11yProbe()` (Task 31): `{"xft_dpi": n, "icon_label_px": n|null,
+/// "views": [...]}`: GTK's font DPI, the first desktop icon's label height,
+/// and for every open web view its `surface`, whether its window is
+/// `visible`, its `zoom` level and `width` (logical px), and, read from the
+/// page (in a world of its own), its `inner_width` (CSS px), root
+/// `font_px` and whether `data-hc` (`hc`) and `data-reduce-motion` (`rm`)
+/// are set. A page that can't be read has nulls there.
+fn a11y_probe(host: &Host, invocation: gio::DBusMethodInvocation) {
+    const SCRIPT: &str = "JSON.stringify({w: window.innerWidth, \
+        f: parseFloat(getComputedStyle(document.documentElement).fontSize), \
+        hc: document.documentElement.hasAttribute('data-hc'), \
+        rm: document.documentElement.hasAttribute('data-reduce-motion')})";
+    let views = host.surface_views();
+    let dpi = gtk4::Settings::default().map_or(-1, |s| s.gtk_xft_dpi());
+    let label = host.icons().and_then(|i| i.first_label_height());
+    glib::MainContext::default().spawn_local(async move {
+        let mut out = Vec::new();
+        for (surface, window, v) in views {
+            let page: serde_json::Value = match v
+                .evaluate_javascript_future(SCRIPT, Some("pikko-test-hooks"), None)
+                .await
+            {
+                Ok(value) => serde_json::from_str(value.to_str().as_str()).unwrap_or_default(),
+                Err(_) => serde_json::Value::Null,
+            };
+            out.push(serde_json::json!({
+                "surface": surface,
+                "visible": window.is_visible(),
+                "zoom": v.zoom_level(),
+                "width": v.width(),
+                "inner_width": page.get("w"),
+                "font_px": page.get("f"),
+                "hc": page.get("hc"),
+                "rm": page.get("rm"),
+            }));
+        }
+        let json =
+            serde_json::json!({ "xft_dpi": dpi, "icon_label_px": label, "views": out }).to_string();
         invocation.return_value(Some(&(json,).to_variant()));
     });
 }

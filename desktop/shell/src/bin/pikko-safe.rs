@@ -57,6 +57,8 @@ use pikko_shell_core::safe::{
     SAFE_BUS_NAME, SystemdCall, TRY_AGAIN_CALLS, armed, terminal_failure, valid_session_id,
 };
 
+#[path = "../app_unit.rs"]
+mod app_unit;
 #[path = "../terminal.rs"]
 mod terminal;
 
@@ -511,7 +513,7 @@ fn add_css() {
         "window.pikko-safe-window { background: transparent; }\n\
          .pikko-safe { background: rgba(11, 21, 32, 0.96); color: #EAF0F5; \
            border-radius: 16px; padding: 24px; min-width: 420px; font-family: Inter; }\n\
-         .pikko-safe .words { font-family: Sora; font-size: 18px; font-weight: 600; }\n\
+         .pikko-safe .words { font-family: Sora; font-size: 13.5pt; font-weight: 600; }\n\
          .pikko-safe .status, .pikko-safe .question { color: #FFE2BE; }\n\
          .pikko-safe button { border-radius: 10px; padding: 6px 16px; }\n\
          .pikko-safe button.suggested-action { background: #FF8A66; color: #0B1520; }\n\

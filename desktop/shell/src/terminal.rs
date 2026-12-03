@@ -22,11 +22,11 @@
 //!   in an emergency; pikko-safe doesn't (a terminal in its unit would die
 //!   with the card) and says why instead.
 
+use crate::app_unit::{program_path, start_service};
 use gio::prelude::*;
 use pikko_shell_core::shellctl::{
     apps_display, exec_argv, first_terminal, terminal_env, terminal_unit_name, utf8_env,
 };
-use zbus::Variant;
 
 /// How a terminal was started.
 #[derive(Debug)]
@@ -78,7 +78,7 @@ pub async fn open_terminal(direct_fallback: bool) -> Result<Started, String> {
         let program =
             program_path(&argv[0], &env).ok_or_else(|| format!("{} is not installed", argv[0]))?;
         let unit = terminal_unit_name(id, gio::glib::random_int());
-        match start_unit(&unit, id, &program, &argv, &env).await {
+        match start_service(&unit, id, &program, &argv, &env, None).await {
             Ok(()) => return Ok(Started::Unit),
             Err(e) if direct_fallback => eprintln!("no unit for {id} ({e}); starting it directly"),
             Err(e) => {
@@ -107,55 +107,6 @@ fn dbus_activatable(info: &gio::AppInfo) -> bool {
         && kf
             .boolean("Desktop Entry", "DBusActivatable")
             .unwrap_or(false)
-}
-
-/// The program's absolute path: as written when it has a `/`, else the
-/// first match in the allowlisted `PATH`.
-fn program_path(program: &str, env: &[(String, String)]) -> Option<String> {
-    if program.contains('/') {
-        return std::path::Path::new(program)
-            .is_absolute()
-            .then(|| program.to_owned());
-    }
-    let path = env
-        .iter()
-        .find(|(k, _)| k == "PATH")
-        .map(|(_, v)| v.as_str())?;
-    path.split(':')
-        .filter(|d| d.starts_with('/'))
-        .map(|d| std::path::Path::new(d).join(program))
-        .find(|p| p.is_file())
-        .and_then(|p| p.to_str().map(str::to_owned))
-}
-
-/// The transient service: the terminal's words as `ExecStart`, exactly the
-/// allowlisted environment.
-async fn start_unit(
-    unit: &str,
-    id: &str,
-    program: &str,
-    argv: &[String],
-    env: &[(String, String)],
-) -> zbus::Result<()> {
-    let conn = zbus::Connection::session().await?;
-    let exec: Vec<(String, Vec<String>, bool)> = vec![(program.to_owned(), argv.to_vec(), false)];
-    let environment: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    let props: Vec<(&str, Variant)> = vec![
-        ("Description", Variant::from(format!("Pikko app: {id}"))),
-        ("ExecStart", Variant::from(exec)),
-        ("Environment", Variant::from(environment)),
-        ("CollectMode", Variant::from("inactive-or-failed")),
-    ];
-    let aux: Vec<(&str, Vec<(&str, Variant)>)> = Vec::new();
-    conn.call_method(
-        Some("org.freedesktop.systemd1"),
-        "/org/freedesktop/systemd1",
-        Some("org.freedesktop.systemd1.Manager"),
-        "StartTransientUnit",
-        &(unit, "fail", props, aux),
-    )
-    .await?;
-    Ok(())
 }
 
 /// GIO's own launch with only the allowlisted environment.

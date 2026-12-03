@@ -5,7 +5,8 @@
 //! `toggle-notifications`, the volume keys → `volume-up`, `volume-down`,
 //! `mute-toggle`, the brightness keys → `brightness-up`, `brightness-down`,
 //! which step by 5%, `Super+Space` → `toggle-command-bar`, `Super+M` →
-//! `focus-menu-bar`, `Super+D` → `focus-dock`, `Super+E` → `open-home`,
+//! `focus-menu-bar`, `Super+D` → `focus-dock`, `Super+Shift+D` →
+//! `focus-desktop`, `Super+E` → `open-home`,
 //! `Print` → `screenshot`, `Super+L` → `lock`; `close-top-surface` is not
 //! bound: Esc is each surface's own). labwc's root menu runs `log-out`: the
 //! shell's Log out ("Log out now?", then apps asked to close), never
@@ -35,6 +36,8 @@ use pikko_shell_core::safe::{
 };
 use pikko_shell_core::shellctl::{BUS_NAME, INTERFACE, OPEN_TERMINAL, PATH, Verb};
 
+#[path = "../app_unit.rs"]
+mod app_unit;
 #[path = "../terminal.rs"]
 mod terminal;
 

@@ -74,6 +74,9 @@ function Bin() {
   const sent = useRef(new Set<string>());
   const askSent = useRef(false);
   const keepRef = useRef<HTMLButtonElement>(null);
+  const emptyRef = useRef<HTMLButtonElement>(null);
+  /** The question was showing (its closing gives Empty Bin the focus back). */
+  const wasAsking = useRef(false);
   const askingRef = useRef(false);
 
   /** The question closes; asked (not only shown), the host is told it is
@@ -108,10 +111,6 @@ function Bin() {
         setItems(d.items);
         setMoved(d.moved);
       }),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
-      }),
     ];
     call({ call: "surface_ready" }).catch(() => undefined);
     if (new URLSearchParams(window.location.search).get("ask") === "empty") askEmpty();
@@ -131,7 +130,13 @@ function Bin() {
   // The question: Keep them has the keyboard; Delete forever arms a moment later.
   useLayoutEffect(() => {
     setArmed(false);
-    if (asking === null) return;
+    if (asking === null) {
+      // The question closed: the focus is back where it was asked from.
+      if (wasAsking.current) emptyRef.current?.focus();
+      wasAsking.current = false;
+      return;
+    }
+    wasAsking.current = true;
     keepRef.current?.focus();
     const t = window.setTimeout(() => setArmed(true), ARM_MS);
     return () => window.clearTimeout(t);
@@ -191,7 +196,7 @@ function Bin() {
       <main class="bin" aria-labelledby="bin-title" inert={asking !== null}>
         <header class="top">
           <h1 id="bin-title">Bin</h1>
-          <button type="button" class="btn" disabled={items.length === 0} onClick={askEmpty}>
+          <button type="button" class="btn" ref={emptyRef} disabled={items.length === 0} onClick={askEmpty}>
             Empty Bin
           </button>
         </header>

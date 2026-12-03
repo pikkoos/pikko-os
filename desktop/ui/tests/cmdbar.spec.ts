@@ -61,7 +61,7 @@ async function serious(page: Page) {
     .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
 }
 
-const field = (page: Page) => page.getByRole("combobox", { name: "Search" });
+const field = (page: Page) => page.getByRole("textbox", { name: "Search", exact: true });
 const selected = (page: Page) => page.locator('[role="option"][aria-selected="true"]');
 
 /** The bar as the host opens it: empty, then the results for what is typed. */

@@ -1,6 +1,7 @@
 //! System services the shell reads or asks, over D-Bus (zbus), and the
 //! installed apps (GIO).
 
+pub mod a11y;
 pub mod apps;
 pub mod bluez;
 pub mod brightness;

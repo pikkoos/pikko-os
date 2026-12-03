@@ -50,10 +50,6 @@ function Picker() {
           setOpens((n) => n + 1);
         }
       }),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
-      }),
     ];
     call({ call: "surface_ready" }).catch(() => undefined);
     const escape = (e: KeyboardEvent) => {
@@ -112,7 +108,7 @@ function Picker() {
           if (e.target === e.currentTarget) close();
         }}
       />
-      <div class="panel" role="dialog" aria-labelledby="wallpaper-title" tabIndex={-1} ref={panelRef}>
+      <div class="panel" role="dialog" aria-labelledby="wallpaper-title" ref={panelRef}>
         <h1 class="panel-title" id="wallpaper-title">
           Wallpaper
         </h1>

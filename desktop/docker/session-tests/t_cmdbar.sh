@@ -4,7 +4,7 @@
 #   toggle-command-bar`; the rig's copy names the binary just built) opens
 #   the command bar on the overlay layer of the screen in use; typing
 #   "Test" lists TestApp (read through AT-SPI, as a screen reader would);
-#   Enter launches it from its .desktop entry in its own scope: a new
+#   Enter launches it from its .desktop entry as its own service: a new
 #   toplevel appears and has the keyboard, and the bar closes (hidden, its
 #   view kept).
 # - Super+Space and Esc close it; Super+Space opens it again.
@@ -66,9 +66,8 @@ EOF
 # apps' socket that isn't the shell's own).
 rig_mock_systemd
 ln -s "$RIG_RUNTIME/wayland-0" "$RIG_RUNTIME/wayland-1"
-gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
-  -m org.freedesktop.DBus.Mock.AddMethod org.freedesktop.systemd1.Manager \
-  StartTransientUnit 'ssa(sv)a(sa(sv))' o 'ret = "/org/freedesktop/systemd1/job/2"' >/dev/null
+# An app's own service runs from the mock, as systemd starts it.
+rig_mock_systemd_units
 gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
   -m org.freedesktop.DBus.Mock.AddProperty org.freedesktop.systemd1.Manager \
   Environment "<['HOME=$HOME', 'WAYLAND_DISPLAY=wayland-1']>" >/dev/null
@@ -128,8 +127,8 @@ expect 'TestApp' 20 "typing Test lists TestApp"
 rig_shot cmdbar-test
 rig_log "command bar screenshot: $RIG_OUT/cmdbar-test.png"
 rig_key Return
-rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestApp-[0-9a-f]\{8\}.scope\" \"fail\"" "$RIG_SYSTEMD_CALLS"' 10 ||
-  { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no scope" "app-pikko-org.pikkoos.TestApp-*.scope" "Enter starts TestApp in its own scope"; }
+rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestApp-[0-9a-f]\{8\}.service\" \"fail\"" "$RIG_SYSTEMD_CALLS"' 10 ||
+  { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no unit" "app-pikko-org.pikkoos.TestApp-*.service" "Enter starts TestApp as its own service"; }
 apps() { shell_json '[(t["app_id"], t["activated"]) for t in s["toplevels"]]'; }
 rig_wait '[ "$(apps)" = "[('"'"'org.pikkoos.TestApp'"'"', True)]" ]' 20 ||
   rig_assert_eq "$(apps)" "[('org.pikkoos.TestApp', True)]" "a new TestApp window, with the keyboard"

@@ -42,10 +42,6 @@ function Dialog() {
       on("power", (d) => {
         if (IS_POWER) setPower(d);
       }),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
-      }),
     ];
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || IS_TOAST || IS_RESTART) return;

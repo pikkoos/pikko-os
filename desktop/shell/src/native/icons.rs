@@ -13,6 +13,13 @@
 //!   Enter opens, Delete asks "Move {name} to the Bin?" for a `~/Desktop`
 //!   entry. Esc gives the keyboard back; so does a click elsewhere (the
 //!   compositor moves it).
+//! - **Super+Shift+D** (Task 31, the keyboard's own way in): the keyboard
+//!   goes into the icons, the first one focused. labwc gives a surface the
+//!   keyboard outright only on the top layer, so while the icons hold it
+//!   their surface is there, over the windows (the desktop shows), and
+//!   takes every click. Esc, Super+Shift+D again, a click off the icons,
+//!   opening one, or another surface taking the keyboard (Super, Super+D,
+//!   Super+M) gives it back and puts the surface under the windows again.
 //! - **Opening** goes only through GIO's default handler for the file's
 //!   type ([`apps::open_file`]), as the dock launches; never a command.
 //! - **Labels** are plain text (`set_text`, never markup), with bidi and
@@ -45,6 +52,7 @@ use crate::host::layer::{self, Edges, LayerSpec};
 use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface};
 use crate::services::apps;
 use crate::surfaces::binwin;
+use pikko_bridge::Rect;
 
 /// The Bin question's layer-shell namespace.
 pub const CONFIRM_NAMESPACE: &str = "pikko-bin-confirm";
@@ -105,6 +113,9 @@ struct Inner {
     open_picker: Rc<dyn Fn()>,
     open_bin: Rc<dyn Fn()>,
     detached: Cell<bool>,
+    /// Super+Shift+D gave the icons the keyboard (their surface is on the
+    /// top layer) and they haven't given it back.
+    engaged: Cell<bool>,
 }
 
 /// The icons on one screen's wallpaper.
@@ -142,6 +153,7 @@ impl DesktopIcons {
             open_picker,
             open_bin,
             detached: Cell::new(false),
+            engaged: Cell::new(false),
         });
         surface.set_icons(Some(inner.fixed.upcast_ref()));
         let keys = gtk4::EventControllerKey::new();
@@ -151,6 +163,17 @@ impl DesktopIcons {
                 .map_or(glib::Propagation::Proceed, |i| i.key(key))
         });
         inner.fixed.add_controller(keys);
+        // While Super+Shift+D holds the keyboard the surface takes every
+        // click: one off the icons gives the keyboard back.
+        let off = gtk4::GestureClick::new();
+        let weak = Rc::downgrade(&inner);
+        off.connect_pressed(move |_, _, x, y| {
+            let Some(i) = weak.upgrade() else { return };
+            if i.engaged.get() && !i.icon_at(x, y) {
+                i.release_keyboard();
+            }
+        });
+        inner.fixed.add_controller(off);
         inner.watch();
         inner.relist_now();
         inner.refresh_bin();
@@ -166,6 +189,9 @@ impl DesktopIcons {
             return;
         }
         i.close_confirm();
+        if i.engaged.replace(false) {
+            i.surface.window().set_layer(Layer::Background);
+        }
         for t in [i.relist.take(), i.keyboard_timer.take()]
             .into_iter()
             .flatten()
@@ -185,6 +211,34 @@ impl DesktopIcons {
         let w = i.surface.window();
         layer::set_input_rects(w, &[]);
         w.set_keyboard_mode(KeyboardMode::None);
+    }
+
+    /// Super+Shift+D: the keyboard goes into the icons, or, while they
+    /// hold it, comes back (see the module notes).
+    pub fn toggle_keyboard(&self) {
+        let i = &self.0;
+        if i.detached.get() {
+            return;
+        }
+        if i.engaged.get() {
+            i.release_keyboard();
+        } else {
+            i.take_keyboard();
+        }
+    }
+
+    /// Gives back the keyboard Super+Shift+D gave the icons (another
+    /// surface takes it); nothing when they don't hold it that way.
+    pub fn release_keyboard(&self) {
+        if self.0.engaged.get() {
+            self.0.release_keyboard();
+        }
+    }
+
+    /// Test hooks: the first icon's label height, in logical pixels.
+    #[cfg(feature = "test-hooks")]
+    pub fn first_label_height(&self) -> Option<i32> {
+        self.0.items.borrow().first().map(|it| it.label.height())
     }
 
     /// Whether the icons are on `surface`.
@@ -598,13 +652,57 @@ impl Inner {
         glib::Propagation::Stop
     }
 
+    /// Super+Shift+D: the surface goes on the top layer, takes every
+    /// click and holds the keyboard; the first icon has the focus.
+    fn take_keyboard(self: &Rc<Self>) {
+        if self.detached.get() {
+            return;
+        }
+        if let Some(t) = self.keyboard_timer.take() {
+            t.remove();
+        }
+        self.engaged.set(true);
+        let window = self.surface.window();
+        let g = self.surface.monitor().geometry();
+        layer::set_input_rects(
+            window,
+            &[Rect {
+                x: 0,
+                y: 0,
+                width: g.width().unsigned_abs(),
+                height: g.height().unsigned_abs(),
+            }],
+        );
+        window.set_layer(Layer::Top);
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
+        if let Some(first) = self.items.borrow().first() {
+            first.widget.grab_focus();
+        }
+    }
+
+    /// Whether `(x, y)` in the icons' area is on an icon.
+    fn icon_at(&self, x: f64, y: f64) -> bool {
+        let Some(hit) = self.fixed.pick(x, y, gtk4::PickFlags::DEFAULT) else {
+            return false;
+        };
+        self.items
+            .borrow()
+            .iter()
+            .any(|it| hit == *it.widget.upcast_ref::<gtk4::Widget>() || hit.is_ancestor(&it.widget))
+    }
+
     /// Esc: the keyboard goes back where it was (the compositor takes it
     /// from a surface that no longer wants it); a click on an icon gives it
-    /// again.
+    /// again. Held through Super+Shift+D, the surface goes back under the
+    /// windows and takes clicks only on the icons again.
     fn release_keyboard(self: &Rc<Self>) {
         let window = self.surface.window();
         gtk4::prelude::RootExt::set_focus(window, None::<&gtk4::Widget>);
         window.set_keyboard_mode(KeyboardMode::None);
+        if self.engaged.replace(false) {
+            window.set_layer(Layer::Background);
+            self.relayout();
+        }
         if let Some(t) = self.keyboard_timer.take() {
             t.remove();
         }
@@ -624,6 +722,10 @@ impl Inner {
     /// Double click or Enter: a file or folder in its default app, the
     /// wallpaper picker, or the Bin.
     fn activate(self: &Rc<Self>, i: usize) {
+        // What opens takes the keyboard (and shows over the desktop).
+        if self.engaged.get() {
+            self.release_keyboard();
+        }
         let Some((kind, file)) = self
             .items
             .borrow()
@@ -946,7 +1048,8 @@ fn confirm(
 
 /// The icons' look (style guide): white labels with a shadow over the
 /// wallpaper, a sky focus ring; the question card like the password
-/// prompt's.
+/// prompt's. Text is sized in points (9 pt is 12 px at 96 dpi): GTK scales
+/// points, not pixels, with its font DPI, which is the text scale (Task 31).
 fn ensure_css() {
     if CSS_ADDED.get() {
         return;
@@ -961,7 +1064,7 @@ fn ensure_css() {
          .pikko-icon:focus { background: rgba(159, 211, 255, 0.22); }\n\
          .pikko-icon:focus-visible { outline: 2px solid #9FD3FF; outline-offset: -2px; }\n\
          .pikko-icon:drop(active) { background: rgba(255, 138, 102, 0.35); }\n\
-         .pikko-icon label { color: #FFFFFF; font-family: Inter; font-size: 12px; \
+         .pikko-icon label { color: #FFFFFF; font-family: Inter; font-size: 9pt; \
            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }\n\
          .pikko-bin-confirm { background: rgba(11, 21, 32, 0.96); color: #EAF0F5; \
            border-radius: 16px; padding: 24px; min-width: 320px; font-family: Inter; }\n\

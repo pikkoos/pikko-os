@@ -282,10 +282,6 @@ function CommandBar() {
         if (card.kind !== "working" || card.place === null) return;
         setTurns((ts) => ts.map((t) => (t.who === "pikko" && t.pending ? { ...t, place: card.place } : t)));
       }),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
-      }),
     ];
     focusField();
     call({ call: "surface_ready" }).catch(() => undefined);
@@ -623,10 +619,11 @@ function CommandBar() {
             id="q"
             ref={fieldRef}
             type="text"
-            role={chat ? undefined : "combobox"}
+            // A plain entry (Task 31): WebKitGTK shows an ARIA combobox as a
+            // combo box, which isn't one; the results it controls and the
+            // one picked (aria-activedescendant) are read the same way.
             aria-label={field.label}
             aria-autocomplete={chat ? undefined : "list"}
-            aria-expanded={chat ? undefined : rows.length > 0 ? "true" : "false"}
             aria-controls={chat ? "thread" : "results"}
             aria-activedescendant={current ? optionId(rows.indexOf(current)) : undefined}
             autocomplete="off"
@@ -832,7 +829,8 @@ function CommandBar() {
               <button
                 type="button"
                 class="actions"
-                aria-haspopup="menu"
+                // No aria-haspopup: WebKitGTK shows a button that has it as a combo
+                // box; a button that is expanded or not reads right (Task 31).
                 aria-expanded={menuOpen ? "true" : "false"}
                 aria-controls={menuOpen ? "actions-menu" : undefined}
                 onPointerDown={(e) => e.preventDefault()}

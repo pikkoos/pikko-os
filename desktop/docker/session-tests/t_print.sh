@@ -7,7 +7,7 @@
 #   compositor shows (pixels match grim's own shot).
 # - One notification, "Screenshot saved" with the file name; its Open opens
 #   the file in the default image app (a test entry writing a marker), in a
-#   scope of its own on the apps' socket.
+#   service of its own on the apps' socket.
 # - A symlink planted in place of the Screenshots folder is never followed:
 #   nothing is written where it points, and the notification says it wasn't
 #   saved.
@@ -65,9 +65,8 @@ rig_up --labwc-config "$LABWC_DIR"
 
 rig_mock_systemd
 ln -s "$RIG_RUNTIME/wayland-0" "$RIG_RUNTIME/wayland-1"
-gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
-  -m org.freedesktop.DBus.Mock.AddMethod org.freedesktop.systemd1.Manager \
-  StartTransientUnit 'ssa(sv)a(sa(sv))' o 'ret = "/org/freedesktop/systemd1/job/2"' >/dev/null
+# An app's own service runs from the mock, as systemd starts it.
+rig_mock_systemd_units
 gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
   -m org.freedesktop.DBus.Mock.AddProperty org.freedesktop.systemd1.Manager \
   Environment "<['HOME=$HOME', 'WAYLAND_DISPLAY=wayland-1']>" >/dev/null
@@ -124,8 +123,8 @@ rig_wait '[ -s "$MARKS/viewer" ]' 15 || {
 }
 rig_assert_eq "$(sed -n 1p "$MARKS/viewer")" "$FILE" "the screenshot itself"
 rig_assert_eq "$(sed -n 2p "$MARKS/viewer")" "WAYLAND_DISPLAY=wayland-1" "on the apps' socket"
-grep -q 'StartTransientUnit "app-pikko-org.pikkoos.TestViewer' "$RIG_SYSTEMD_CALLS" ||
-  rig_assert_eq "no scope" "scope" "the viewer gets a scope of its own"
+grep -q 'StartTransientUnit "app-pikko-org.pikkoos.TestViewer-[0-9a-f]\{8\}.service"' "$RIG_SYSTEMD_CALLS" ||
+  rig_assert_eq "no unit" "service" "the viewer gets a service of its own"
 rig_assert_eq "$(notes)" 0 "Open dismisses the notification"
 if grep -q 'Screenshot saved' "$RIG_OUT/shell.log"; then
   rig_assert_eq "logged" "not logged" "the notification isn't written to the log"

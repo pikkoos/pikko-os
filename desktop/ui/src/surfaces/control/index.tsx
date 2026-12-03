@@ -143,10 +143,6 @@ function ControlCentre() {
         setWifi(d);
         setWifiFailed(false);
       }),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
-      }),
     ];
     call({ call: "surface_ready" }).catch(() => undefined);
     const escape = (e: KeyboardEvent) => {

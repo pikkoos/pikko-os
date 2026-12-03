@@ -74,6 +74,11 @@ pub fn register(
                     host.focus_dock();
                     invocation.return_value(None);
                 }
+                // Super+Shift+D: the desktop icons; again gives it back.
+                Some(Shell1::FocusDesktop) => {
+                    host.focus_desktop();
+                    invocation.return_value(None);
+                }
                 // Super+E: file://$HOME in the default folder app.
                 Some(Shell1::OpenHome) => {
                     host.open_home();

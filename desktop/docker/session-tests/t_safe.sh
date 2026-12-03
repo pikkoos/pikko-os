@@ -184,11 +184,14 @@ safe_start() {
 systemd_calls() { grep -cE 'ResetFailedUnit|StartUnit|StopUnit|RestartUnit' "$RIG_SYSTEMD_CALLS" || true; }
 terminates() { grep -c 'CALL TerminateSession ' "$CALLS" || true; }
 typed() { cat "$TYPED" 2>/dev/null || true; }
-# The keyboard is back with the editor: CHAR, typed until it lands there
-# (the compositor applies the card's letting go a frame later; a letter
-# the card gets meanwhile presses nothing).
+# The keyboard is back with the editor: CHAR, typed once after the
+# compositor has had time to apply the card's letting go (a frame later).
+# Never typed again: any key the card gets gives the keyboard back, so a
+# retry would land in the editor even when Esc or Super did nothing.
 keyboard_back() { # CHAR WHAT
-  rig_wait "rig_type $1; sleep 0.3; [ \"\$(typed | tail -c 1)\" = $1 ]" 10 || rig_assert_eq "$(typed)" "…$1" "$2"
+  sleep 1
+  rig_type "$1"
+  rig_wait "[ \"\$(typed | tail -c 1)\" = $1 ]" 5 || rig_assert_eq "$(typed)" "…$1" "$2"
 }
 # Super: labwc's binding runs pikko-shellctl focus-ask-bar, which with the
 # shell down gives the card the keyboard.

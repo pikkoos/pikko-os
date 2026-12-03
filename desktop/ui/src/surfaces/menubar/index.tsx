@@ -107,10 +107,6 @@ function MenuBar() {
         if (engagedRef.current) setPopup(null);
         letGo();
       }),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
-      }),
     ];
     call({ call: "surface_ready" }).catch(() => undefined);
     return () => offs.forEach((off) => off());
@@ -358,7 +354,8 @@ function MenuBar() {
             class="mark"
             btnRef={markRef}
             aria-label="Pikko menu"
-            aria-haspopup="menu"
+            // No aria-haspopup: WebKitGTK shows a button that has it as a combo
+            // box; a button that is expanded or not reads right (Task 31).
             aria-expanded={menuOpen ? "true" : "false"}
             aria-controls={menuOpen ? MENU_ID : undefined}
             onClick={() => setPopup(menuOpen ? null : { kind: "menu", start: "first" })}

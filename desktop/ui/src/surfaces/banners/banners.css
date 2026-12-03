@@ -4,7 +4,7 @@
 
 body {
   color: var(--mist);
-  font: 400 13px var(--font-ui);
+  font: 400 0.8125rem var(--font-ui);
 }
 
 .stack {
@@ -21,7 +21,7 @@ body {
   box-shadow: 0 18px 48px -16px rgba(0, 0, 0, 0.7);
   animation: banner-in 180ms ease-out;
 }
-.reduce-motion .stack .note {
+[data-reduce-motion] .stack .note {
   animation: none;
 }
 

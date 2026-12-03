@@ -29,10 +29,6 @@ function Osd() {
   useEffect(() => {
     const offs = [
       on("osd", (d) => setOsd(d)),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
-      }),
     ];
     call({ call: "surface_set_input_rects", args: { rects: [] } }).catch(() => undefined);
     call({ call: "surface_ready" }).catch(() => undefined);

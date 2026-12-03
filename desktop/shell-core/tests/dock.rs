@@ -613,7 +613,8 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "Screenshot",
             "Lock",
             "CloseTopSurface",
-            "LogOut"
+            "LogOut",
+            "FocusDesktop"
         ]
     );
     // The two step methods take one i32 each; the rest take nothing.
@@ -669,6 +670,8 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
         // Task 29: labwc's root menu's Log out goes through the shell's
         // Log out (apps asked to close, the still-open dialog).
         (Verb::LogOut, "log-out", Shell1::LogOut),
+        // Task 31: Super+Shift+D, the keyboard's way into the desktop icons.
+        (Verb::FocusDesktop, "focus-desktop", Shell1::FocusDesktop),
     ];
     assert_eq!(Verb::ALL.len(), table.len());
     for (verb, name, call) in table {

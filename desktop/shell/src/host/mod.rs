@@ -19,6 +19,7 @@ use pikko_bridge::{
     WindowView,
 };
 use pikko_ipc::{Request, Response};
+use pikko_shell_core::a11y::{A11yPrefs, web_zoom_level, xft_dpi};
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
 use pikko_shell_core::clip as clipboard;
 use pikko_shell_core::cmdbar::{ESC_GRACE, EscKeys, Escape, OneSearch, Turn, window_views};
@@ -54,7 +55,9 @@ use crate::native::secret_prompt;
 use crate::native::wallpaper::{self, MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
 use crate::services::clock::{self, ClockNews};
 use crate::services::notifications::{self, Server as Notifications};
-use crate::services::{apps, bluez, brightness, lock, logind, nm, sound, status, systemd, upower};
+use crate::services::{
+    a11y, apps, bluez, brightness, lock, logind, nm, sound, status, systemd, upower,
+};
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::surfaces::panel::{self, PanelHost};
@@ -200,6 +203,10 @@ pub struct Host {
     /// Shut down, Restart and Log out under way, the restart toast, and
     /// "Pikko was updated".
     power: RefCell<power::PowerState>,
+    /// GNOME's accessibility settings as last read (Task 31), and what
+    /// keeps them followed.
+    a11y: Cell<A11yPrefs>,
+    a11y_watch: RefCell<Option<a11y::Watch>>,
 }
 
 /// Key presses that add up while one is being applied.
@@ -304,6 +311,8 @@ impl Host {
             apps_loading: Cell::new(false),
             bin: RefCell::new(bin::BinState::default()),
             power: RefCell::new(power::PowerState::default()),
+            a11y: Cell::new(A11yPrefs::default()),
+            a11y_watch: RefCell::new(None),
         }))
     }
 
@@ -345,12 +354,19 @@ impl Host {
     /// page has loaded (the caller loads it).
     fn web_view_in(self: &Rc<Self>, surface: Surface, window: &gtk4::Window) -> WebView {
         let view = self.views.borrow_mut().create(surface);
+        // The page scales its own text (the a11y event): WebKit's zoom by
+        // GTK's font DPI is undone.
+        view.set_zoom_level(web_zoom_level(font_dpi()));
         view::bridge_attach(
             &view,
             surface,
             handler(Rc::downgrade(self), surface, Some(window.downgrade())),
         );
         window.set_child(Some(&view));
+        // WebKit keeps a text widget of its own inside each view (for input
+        // methods), with no name: no place for a screen reader to land
+        // (Task 31). Hidden from assistive technology once it exists.
+        view.connect_map(|v| hide_inner_text(v.upcast_ref()));
         view::present_when_loaded(&view, window);
         // A page that dies can't give back a keyboard the host gave it.
         let w = window.downgrade();
@@ -2266,6 +2282,7 @@ impl Host {
             return;
         };
         self.release_menubar_keyboard();
+        self.release_desktop_keyboard();
         self.dock_engaged.set(true);
         // labwc gives an on-demand surface the keyboard only on a click
         // (and takes it away when a surface goes from exclusive back to on
@@ -2293,11 +2310,83 @@ impl Host {
             return;
         };
         self.release_menubar_keyboard();
+        self.release_desktop_keyboard();
         self.dock_engaged.set(true);
         window.set_keyboard_mode(KeyboardMode::Exclusive);
         if let Some(v) = &view {
             v.grab_focus();
             view::emit(v, &Event::KeyboardFocus);
+        }
+    }
+
+    /// Super+Shift+D (Task 31): the keyboard goes into the desktop icons
+    /// (the first one), or, while they hold it, comes back. The dock and
+    /// the menu bar give it up first.
+    pub fn focus_desktop(&self) {
+        self.release_dock_keyboard();
+        self.release_menubar_keyboard();
+        if let Some(icons) = self.icons() {
+            icons.toggle_keyboard();
+        }
+    }
+
+    /// Takes back the keyboard Super+Shift+D gave the desktop icons.
+    fn release_desktop_keyboard(&self) {
+        if let Some(icons) = self.icons() {
+            icons.release_keyboard();
+        }
+    }
+
+    /// Follows GNOME's accessibility settings (Task 31): native GTK gets
+    /// the text scale as its font DPI, every open page the a11y event, and
+    /// each page that opens later gets it when it says it is ready. Call
+    /// it before any surface opens.
+    pub fn start_a11y(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        let (prefs, watch) = a11y::watch(move |p| {
+            if let Some(h) = host.upgrade() {
+                h.a11y_changed(p);
+            }
+        });
+        *self.a11y_watch.borrow_mut() = Some(watch);
+        self.a11y.set(prefs);
+        set_font_dpi(prefs.text_scaling_factor);
+        // Whoever changes GTK's font DPI (this, or the session's own
+        // settings), WebKit's zoom by it is undone on every page once the
+        // change has reached the views.
+        if let Some(gtk) = gtk4::Settings::default() {
+            let host = Rc::downgrade(self);
+            gtk.connect_gtk_xft_dpi_notify(move |_| {
+                let host = host.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(h) = host.upgrade() {
+                        h.unzoom_pages();
+                    }
+                });
+            });
+        }
+    }
+
+    fn a11y_changed(&self, prefs: A11yPrefs) {
+        if prefs == self.a11y.get() {
+            return;
+        }
+        self.a11y.set(prefs);
+        set_font_dpi(prefs.text_scaling_factor);
+        self.unzoom_pages();
+        let ev = prefs.event();
+        for v in self.web_views() {
+            view::emit(&v, &ev);
+        }
+    }
+
+    /// Every page at 1:1: its own text scale is the only one.
+    fn unzoom_pages(&self) {
+        let level = web_zoom_level(font_dpi());
+        for v in self.web_views() {
+            if v.zoom_level() != level {
+                v.set_zoom_level(level);
+            }
         }
     }
 
@@ -2325,6 +2414,7 @@ impl Host {
             return;
         };
         self.release_dock_keyboard();
+        self.release_desktop_keyboard();
         *self.menubar_engaged.borrow_mut() = Some(window.clone());
         window.set_keyboard_mode(KeyboardMode::Exclusive);
         if let Some(v) = &view {
@@ -2946,8 +3036,18 @@ impl Host {
         serde_json::to_value(answer.reply).map_err(|e| e.to_string())
     }
 
-    /// The web views open now (the test hooks look into them).
+    /// Every open surface with a web view: its kind, window and view (the
+    /// test hooks look into them).
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn surface_views(&self) -> Vec<(Surface, gtk4::Window, WebView)> {
+        self.open
+            .borrow()
+            .iter()
+            .filter_map(|o| Some((o.surface, o.window.clone(), o.view.clone()?)))
+            .collect()
+    }
+
+    /// The web views open now.
     pub fn web_views(&self) -> Vec<WebView> {
         self.open
             .borrow()
@@ -3273,6 +3373,10 @@ async fn handle(
 ) -> Result<Value, String> {
     match call {
         Call::SurfaceReady => {
+            // The accessibility settings first, so the page draws with them.
+            if let (Some(host), Some(w)) = (&host, &window) {
+                host.emit_to_window(w, &host.a11y.get().event());
+            }
             match (&host, &window, surface) {
                 (Some(host), Some(w), Surface::MenuBar) => host.menubar_ready(w),
                 (Some(host), Some(w), Surface::Dock) => host.dock_ready(w),
@@ -3659,6 +3763,35 @@ fn max_height(w: &gtk4::Window) -> u32 {
 
 /// The surface goes back to its own keyboard mode (on demand for the
 /// dock), so a click on a window takes the keyboard again.
+/// Hides every text box inside `w` (not `w` itself) from assistive
+/// technology.
+fn hide_inner_text(w: &gtk4::Widget) {
+    let mut child = w.first_child();
+    while let Some(c) = child {
+        if c.accessible_role() == gtk4::AccessibleRole::TextBox {
+            c.update_state(&[gtk4::accessible::State::Hidden(true)]);
+        }
+        hide_inner_text(&c);
+        child = c.next_sibling();
+    }
+}
+
+/// GTK's font DPI now (`gtk-xft-dpi`; -1 while unset).
+fn font_dpi() -> i32 {
+    gtk4::Settings::default().map_or(-1, |s| s.gtk_xft_dpi())
+}
+
+/// GTK's font DPI for the text scale `scale` (native surfaces draw their
+/// text with it).
+fn set_font_dpi(scale: f64) {
+    if let Some(gtk) = gtk4::Settings::default() {
+        let dpi = xft_dpi(scale);
+        if gtk.gtk_xft_dpi() != dpi {
+            gtk.set_gtk_xft_dpi(dpi);
+        }
+    }
+}
+
 fn release_keyboard(w: &gtk4::Window) {
     if let Some(spec) = layer::layer_spec(w) {
         w.set_keyboard_mode(spec.keyboard);

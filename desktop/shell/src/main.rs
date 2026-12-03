@@ -3,6 +3,7 @@
 //! bar on every screen and the dock on the main display (the screens are
 //! set up as remembered in `~/.config/pikko/displays.json`).
 
+mod app_unit;
 mod assistant;
 mod dbus_shell;
 mod host;
@@ -70,6 +71,8 @@ fn main() -> glib::ExitCode {
         );
         #[cfg(not(feature = "test-hooks"))]
         let (wallpapers, menubars, docks, displays) = (true, true, true, true);
+        // GNOME's accessibility settings, before any surface opens.
+        shell.start_a11y();
         services::nm_agent::start();
         // The lock holds notifications as soon as it starts, and logind's
         // Lock signal (and a LockedHint left true) locks.

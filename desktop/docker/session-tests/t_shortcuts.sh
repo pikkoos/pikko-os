@@ -5,8 +5,8 @@
 #   AT-SPI node), Super+D on the dock's first app; Esc gives it back each
 #   time (no binding may trap the keyboard).
 # - Super+E opens the home folder (file://$HOME) in the default
-#   inode/directory app, a test entry that writes a marker, in a scope of
-#   its own on the apps' socket. Ctrl+Alt+T starts the test terminal
+#   inode/directory app, a test entry that writes a marker, as a service
+#   of its own on the apps' socket. Ctrl+Alt+T starts the test terminal
 #   (foot.desktop) through `pikko-shellctl open-terminal`, on the apps'
 #   socket, as a transient systemd service of its own.
 # - `pikko-shellctl close-top-surface` closes the command bar.
@@ -92,13 +92,13 @@ done
 sed -i "s#command=\"/usr/bin/pikko-shellctl #command=\"$SHELLCTL #" "$LABWC_DIR/rc.xml"
 rig_up --labwc-config "$LABWC_DIR"
 
-# logind (this is the rig's session 3) and systemd's user manager: scopes
-# for apps, and the apps' socket (a name that isn't the shell's own).
+# logind (this is the rig's session 3) and systemd's user manager: a
+# service for each app, and the apps' socket (a name that isn't the shell's own).
 rig_mock_start_file "$PWD/desktop/docker/rig/logind_mock.py" org.freedesktop.login1
 LOGIND_CALLS="$RIG_OUT/mock-logind.calls"
 rig_mock_systemd
 ln -s "$RIG_RUNTIME/wayland-0" "$RIG_RUNTIME/wayland-1"
-# Scopes are logged; the terminal's own service (Ctrl+Alt+T) runs from the
+# Each app's own service, and the terminal's (Ctrl+Alt+T), runs from the
 # mock, as systemd starts it.
 rig_mock_systemd_units
 gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
@@ -217,9 +217,9 @@ case "$(sed -n 1p "$MARKS/files")" in
   *) rig_assert_eq "$(sed -n 1p "$MARKS/files")" "file://$HOME" "the home folder" ;;
 esac
 rig_assert_eq "$(sed -n 2p "$MARKS/files")" "WAYLAND_DISPLAY=wayland-1" "on the apps' socket"
-rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestFiles" "$RIG_SYSTEMD_CALLS"' 5 ||
-  rig_assert_eq "$(grep StartTransientUnit "$RIG_SYSTEMD_CALLS" || true)" "app-pikko-org.pikkoos.TestFiles…" \
-    "the folder's app gets a scope of its own"
+rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestFiles-[0-9a-f]\{8\}.service\"" "$RIG_SYSTEMD_CALLS"' 5 ||
+  rig_assert_eq "$(grep StartTransientUnit "$RIG_SYSTEMD_CALLS" || true)" "app-pikko-org.pikkoos.TestFiles-….service" \
+    "the folder's app gets a service of its own"
 
 rig_key ctrl+alt+t
 rig_wait '[ -s "$MARKS/terminal" ]' 15 || rig_assert_eq "not started" "started" "Ctrl+Alt+T starts the terminal"

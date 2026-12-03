@@ -28,12 +28,7 @@ function History() {
   useEffect(() => {
     const offs = [
       on("history", (d) => setGroups(d)),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
-      }),
     ];
-    panelRef.current?.focus();
     call({ call: "surface_ready" }).catch(() => undefined);
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -72,7 +67,9 @@ function History() {
     const before = groups;
     setNotice("");
     setGroups([]);
-    panelRef.current?.focus();
+    // Clear all goes with what it cleared: the keyboard stays in the page
+    // (Esc still closes it), on nothing in particular.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     call({ call: "notify_clear_all" }).catch((e: unknown) => {
       setGroups(before);
       setNotice(message(e));
@@ -88,7 +85,7 @@ function History() {
           if (e.target === e.currentTarget) close();
         }}
       />
-      <div class="panel" role="dialog" aria-labelledby="history-title" tabIndex={-1} ref={panelRef}>
+      <div class="panel" role="dialog" aria-labelledby="history-title" ref={panelRef}>
         <div class="panel-head">
           <h1 class="panel-title" id="history-title">
             Notifications

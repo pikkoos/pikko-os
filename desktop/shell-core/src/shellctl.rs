@@ -31,6 +31,7 @@ pub const XML: &str = r#"<node>
     <method name="Lock"/>
     <method name="CloseTopSurface"/>
     <method name="LogOut"/>
+    <method name="FocusDesktop"/>
   </interface>
 </node>"#;
 
@@ -75,6 +76,9 @@ pub enum Shell1 {
     /// Log out through the shell's flow (apps asked to close, then the
     /// apps still open listed): labwc's root menu's Log out.
     LogOut,
+    /// Super+Shift+D: the keyboard goes into the desktop icons (the first
+    /// one), or, while they hold it, comes back.
+    FocusDesktop,
 }
 
 impl Shell1 {
@@ -95,6 +99,7 @@ impl Shell1 {
             Shell1::Lock => "Lock",
             Shell1::CloseTopSurface => "CloseTopSurface",
             Shell1::LogOut => "LogOut",
+            Shell1::FocusDesktop => "FocusDesktop",
         }
     }
 
@@ -126,6 +131,7 @@ impl Shell1 {
             ("Lock", None) => Some(Shell1::Lock),
             ("CloseTopSurface", None) => Some(Shell1::CloseTopSurface),
             ("LogOut", None) => Some(Shell1::LogOut),
+            ("FocusDesktop", None) => Some(Shell1::FocusDesktop),
             _ => None,
         }
     }
@@ -163,6 +169,8 @@ pub enum Verb {
     CloseTopSurface,
     /// labwc's root menu's Log out (never labwc's own Exit).
     LogOut,
+    /// Super+Shift+D.
+    FocusDesktop,
 }
 
 impl Verb {
@@ -183,6 +191,7 @@ impl Verb {
         Verb::Lock,
         Verb::CloseTopSurface,
         Verb::LogOut,
+        Verb::FocusDesktop,
     ];
 
     /// The verb as typed.
@@ -204,6 +213,7 @@ impl Verb {
             Verb::Lock => "lock",
             Verb::CloseTopSurface => "close-top-surface",
             Verb::LogOut => "log-out",
+            Verb::FocusDesktop => "focus-desktop",
         }
     }
 
@@ -226,6 +236,7 @@ impl Verb {
             Verb::Lock => Shell1::Lock,
             Verb::CloseTopSurface => Shell1::CloseTopSurface,
             Verb::LogOut => Shell1::LogOut,
+            Verb::FocusDesktop => Shell1::FocusDesktop,
         }
     }
 
@@ -277,8 +288,7 @@ pub fn exec_argv(words: &[String]) -> Option<Vec<String>> {
 /// its own cgroup, so the terminal's own children are never left in the
 /// unit of whatever asked for it.
 pub fn terminal_unit_name(desktop_id: &str, rand: u32) -> String {
-    let scope = crate::dock::app_scope_name(desktop_id, rand);
-    format!("{}.service", scope.trim_end_matches(".scope"))
+    crate::appstart::app_unit_name(desktop_id, rand)
 }
 
 /// The apps' socket name in `pikko/apps.env` (`WAYLAND_DISPLAY=wayland-<N>`,

@@ -209,7 +209,7 @@ fn ensure_css() {
     css.load_from_string(
         ".pikko-secret-prompt { background: rgba(11, 21, 32, 0.96); color: #EAF0F5; \
            border-radius: 16px; padding: 24px; min-width: 360px; font-family: Inter; }\n\
-         .pikko-secret-prompt .heading { font-family: Sora; font-size: 18px; font-weight: 600; }\n\
+         .pikko-secret-prompt .heading { font-family: Sora; font-size: 13.5pt; font-weight: 600; }\n\
          .pikko-secret-prompt button { border-radius: 10px; padding: 6px 16px; }\n\
          .pikko-secret-prompt button.suggested-action { background: #FF8A66; color: #0B1520; }\n\
          .pikko-secret-prompt button.suggested-action:disabled { opacity: 0.5; }\n\
