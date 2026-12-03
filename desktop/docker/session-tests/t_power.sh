@@ -24,7 +24,8 @@
 # - /run/reboot-required appearing (a test path: the rig's user can't
 #   write /run) shows the restart toast: "Restart to finish updating", Now
 #   and Remind me, no Tonight. Now asks "Restart now?" (and the toast goes
-#   away for a while); Esc cancels it.
+#   away for a while); Esc cancels it. Remind me hides it, and it shows
+#   again when the snooze ends (4 h, 6 s here: PIKKO_TEST_REMIND_AFTER_MS).
 # - The shell's binary replaced on disk (as an upgrade does): "Pikko was
 #   updated" shows once, and the shell keeps running (same PID).
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
@@ -83,6 +84,8 @@ mkdir -p "$RIG_RUNTIME/bin"
 cp "$SHELL_BIN" "$RIG_RUNTIME/bin/pikko-shell"
 SHELL_BIN="$RIG_RUNTIME/bin/pikko-shell"
 export PIKKO_TEST_REBOOT_REQUIRED="$RIG_RUNTIME/reboot-required"
+# Remind me's 4 h snooze, shortened (test hooks only).
+export PIKKO_TEST_REMIND_AFTER_MS=6000
 shell_start
 FIRST_PID="$SHELL_PID"
 
@@ -280,6 +283,18 @@ rig_wait '! has_kind restart_toast' 10 || rig_assert_eq "$(kinds)" "no restart_t
 rig_key Escape
 dialog_gone "Esc cancels the restart"
 rig_assert_eq "$(calls_of Reboot)" 1 "the toast restarts nothing by itself (only the update's Reboot)"
+# Remind me: the toast goes, and comes back once the snooze ends (Now
+# snoozed it too, so first it comes back from that).
+rig_wait 'has_kind restart_toast' 20 || rig_assert_eq "$(kinds)" "restart_toast" "the toast is back after Now's snooze"
+reply="$(shell_call_as dialog '{"id":5,"body":{"call":"power_restart_toast","args":{"choice":"remind_me"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "Remind me"
+rig_wait '! has_kind restart_toast' 5 || rig_assert_eq "$(kinds)" "no restart_toast" "Remind me hides the toast"
+sleep 3
+has_kind restart_toast && rig_assert_eq "shown" "hidden" "still snoozed 3 s later"
+rig_wait 'has_kind restart_toast' 15 || rig_assert_eq "$(kinds)" "restart_toast" "the toast shows again after the snooze"
+rig_wait 'shell_names | grep -q "Restart to finish updating"' 15 ||
+  rig_assert_eq "missing" "Restart to finish updating" "the toast's words, again"
+rig_assert_eq "$(calls_of Reboot)" 1 "Remind me restarts nothing"
 
 # ------------------------------------------------ Pikko was updated
 before="$(notes)"

@@ -8,25 +8,31 @@
 //! `focus-menu-bar`, `Super+D` → `focus-dock`, `Super+E` → `open-home`,
 //! `Print` → `screenshot`, `Super+L` → `lock`; `close-top-surface` is not
 //! bound: Esc is each surface's own). labwc's root menu runs `log-out`: the
-//! shell's Log out (apps asked to close first), never labwc's own Exit.
+//! shell's Log out ("Log out now?", then apps asked to close), never
+//! labwc's own Exit.
 //!
-//! `open-terminal` is the exception: labwc's root menu offers it as the safe
-//! desktop's fallback, and Ctrl+Alt+T runs it, so it works with the shell
-//! dead (ruling P13). It starts the first
-//! installed terminal of a fixed list by desktop id (GIO, its own scope) with
-//! `WAYLAND_DISPLAY` set to the apps' socket from `pikko/apps.env`; the real
-//! socket labwc's child inherited never reaches the terminal.
+//! Two verbs work with the shell dead, as the safe desktop's fallbacks in
+//! labwc's root menu (design 9.5.6):
+//! - `open-terminal` (also Ctrl+Alt+T; ruling P13) is never a `Shell1`
+//!   call: it starts the first installed terminal of a fixed list by
+//!   desktop id (GIO, then a scope of its own) with `WAYLAND_DISPLAY` set to
+//!   the apps' socket from `pikko/apps.env`; the real socket labwc's child
+//!   inherited never reaches the terminal (`terminal.rs`, shared with
+//!   pikko-safe).
+//! - `log-out` (ruling P31) asks the shell while the shell's bus name has
+//!   an owner; when it has none, there is nothing to ask with, so it calls
+//!   logind's `TerminateSession($XDG_SESSION_ID)` itself.
 //!
-//! Exit codes: 0 done, 1 the shell didn't answer / no terminal started,
-//! 2 not a verb (clap).
+//! Exit codes: 0 done, 1 the shell didn't answer / no terminal started /
+//! not logged out, 2 not a verb (clap).
 
 use clap::Parser;
 use clap::builder::PossibleValuesParser;
-use gio::prelude::*;
-use pikko_shell_core::shellctl::{
-    BUS_NAME, INTERFACE, OPEN_TERMINAL, PATH, Verb, apps_display, first_terminal, terminal_env,
-    utf8_env,
-};
+use pikko_shell_core::safe::{LogOutRoute, log_out_route, valid_session_id};
+use pikko_shell_core::shellctl::{BUS_NAME, INTERFACE, OPEN_TERMINAL, PATH, Verb};
+
+#[path = "../terminal.rs"]
+mod terminal;
 
 #[derive(Parser)]
 #[command(name = "pikko-shellctl", about = "Ask Pikko's shell to do one thing")]
@@ -44,46 +50,69 @@ fn fail(msg: &str) -> std::process::ExitCode {
 }
 
 fn open_terminal() -> std::process::ExitCode {
-    let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) else {
-        return fail("XDG_RUNTIME_DIR is not set");
-    };
-    let path = std::path::Path::new(&runtime).join("pikko/apps.env");
-    let Some(display) = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| apps_display(&t))
-    else {
-        return fail("can't find the apps' screen socket, so no terminal was started");
-    };
-    let apps = gio::AppInfo::all();
-    let find = |id: &str| apps.iter().find(|a| a.id().is_some_and(|i| i == id));
-    let Some((id, info)) =
-        first_terminal(|id| find(id).is_some()).and_then(|id| find(id).map(|i| (id, i)))
-    else {
-        return fail("no terminal is installed (Ptyxis, GNOME Terminal or foot)");
-    };
-    let base: Vec<(String, String)> = utf8_env(std::env::vars_os());
-    let env = match terminal_env(&base, &display) {
-        Ok(env) => env,
-        Err(why) => return fail(&format!("{why}, so no terminal was started")),
-    };
-    // The terminal gets the allowlisted environment only: whatever else
-    // labwc's child inherited is removed from the launch.
-    let ctx = gio::AppLaunchContext::new();
-    for (k, _) in std::env::vars_os() {
-        if !k
-            .to_str()
-            .is_some_and(|k| env.iter().any(|(ek, _)| ek == k))
-        {
-            ctx.unsetenv(k);
+    match terminal::open_terminal() {
+        Ok(started) => {
+            zbus::block_on(terminal::scope(&started));
+            std::process::ExitCode::SUCCESS
+        }
+        Err(why) => fail(&why),
+    }
+}
+
+/// labwc's root-menu Log out (ruling P31). The shell running: its own Log
+/// out, which asks first. No shell: nothing can ask, so logind ends this
+/// session at once (design 9.5.6: the root menu always offers Log out).
+fn log_out() -> std::process::ExitCode {
+    match zbus::block_on(log_out_now()) {
+        Ok(None) => std::process::ExitCode::SUCCESS,
+        Ok(Some(why)) => fail(why),
+        Err(e) => fail(&format!("couldn't log out: {e}")),
+    }
+}
+
+/// `Ok(Some(why))`: nothing was asked or ended, for that reason.
+async fn log_out_now() -> zbus::Result<Option<&'static str>> {
+    let conn = zbus::Connection::session().await?;
+    let owned: bool = conn
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "NameHasOwner",
+            &(BUS_NAME,),
+        )
+        .await?
+        .body()
+        .deserialize()?;
+    match log_out_route(owned) {
+        LogOutRoute::Shell => {
+            conn.call_method(
+                Some(BUS_NAME),
+                PATH,
+                Some(INTERFACE),
+                Verb::LogOut.call().method(),
+                &(),
+            )
+            .await?;
+        }
+        LogOutRoute::Logind => {
+            let raw = std::env::var("XDG_SESSION_ID").ok();
+            let Some(id) = valid_session_id(raw.as_deref()) else {
+                return Ok(Some("can't tell which session to end (XDG_SESSION_ID)"));
+            };
+            zbus::Connection::system()
+                .await?
+                .call_method(
+                    Some("org.freedesktop.login1"),
+                    "/org/freedesktop/login1",
+                    Some("org.freedesktop.login1.Manager"),
+                    "TerminateSession",
+                    &(id,),
+                )
+                .await?;
         }
     }
-    for (k, v) in &env {
-        ctx.setenv(k, v);
-    }
-    match info.launch(&[], Some(&ctx)) {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => fail(&format!("can't start {id}: {e}")),
-    }
+    Ok(None)
 }
 
 fn main() -> std::process::ExitCode {
@@ -94,6 +123,9 @@ fn main() -> std::process::ExitCode {
     let Some(verb) = Verb::from_name(&args.verb) else {
         return std::process::ExitCode::from(2);
     };
+    if verb == Verb::LogOut {
+        return log_out();
+    }
     let result = zbus::block_on(async {
         let conn = zbus::Connection::session().await?;
         let call = verb.call();

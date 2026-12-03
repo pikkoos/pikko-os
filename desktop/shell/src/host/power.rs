@@ -43,8 +43,8 @@ use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use pikko_bridge::{Call, Event, PowerAction, PowerView, ToastChoice};
 use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::power::{
-    self as rules, PowerFlow, PowerStep, REBOOT_REQUIRED, RestartToast, ask_view, busy_words,
-    exe_was_replaced, failed_words, power_view, update_and_go, updated_notification,
+    self as rules, PowerFlow, PowerStep, REBOOT_REQUIRED, REMIND_AFTER, RestartToast, ask_view,
+    busy_words, exe_was_replaced, failed_words, power_view, update_and_go, updated_notification,
 };
 use pikko_shell_core::toplevel::ToplevelId;
 use serde_json::{Value, json};
@@ -645,7 +645,10 @@ impl Host {
             ToastChoice::Now => self.power_request(PowerAction::Restart),
         };
         if answer.is_ok() {
-            self.power.borrow_mut().toast.remind_me(Instant::now());
+            self.power
+                .borrow_mut()
+                .toast
+                .snooze(Instant::now(), remind_after());
             self.restart_toast_sync();
         }
         answer
@@ -698,6 +701,19 @@ fn reboot_required_path() -> std::path::PathBuf {
         return p.into();
     }
     REBOOT_REQUIRED.into()
+}
+
+/// Remind me's snooze: [`REMIND_AFTER`] (test builds:
+/// `PIKKO_TEST_REMIND_AFTER_MS`, so the rig sees one end).
+fn remind_after() -> Duration {
+    #[cfg(feature = "test-hooks")]
+    if let Some(ms) = std::env::var("PIKKO_TEST_REMIND_AFTER_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    REMIND_AFTER
 }
 
 /// The notification when going ahead failed.

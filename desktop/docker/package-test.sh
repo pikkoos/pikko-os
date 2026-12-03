@@ -38,7 +38,7 @@ apt-get install -y -qq "$PIKKO_DEB" "$DEB" >/tmp/install.log 2>&1 || {
 for f in \
   /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
   /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-not-in-pikko \
-  /usr/libexec/pikko/pikko-lock-stopgap; do
+  /usr/libexec/pikko/pikko-lock-stopgap /usr/libexec/pikko/pikko-safe; do
   [ -x "$f" ] || fail "$f is missing or not executable"
 done
 for f in \
@@ -50,7 +50,7 @@ for f in \
   /usr/share/themes/Pikko/labwc/iconify.svg /usr/share/themes/Pikko/labwc/max.svg \
   /usr/share/themes/Pikko/labwc/max_toggled.svg \
   /usr/lib/systemd/user/pikko-session.target /usr/lib/systemd/user/pikko-shell.service \
-  /usr/lib/systemd/user/pikko-polkit-stopgap.service \
+  /usr/lib/systemd/user/pikko-safe.service /usr/lib/systemd/user/pikko-polkit-stopgap.service \
   /usr/lib/systemd/user/xdg-desktop-portal-wlr.service.d/pikko-trusted.conf \
   /usr/lib/systemd/user/localsearch-3.service.d/pikko-skip.conf \
   /usr/lib/systemd/user/tracker-miner-fs-3.service.d/pikko-skip.conf \
@@ -63,6 +63,18 @@ for f in \
 done
 grep -qx 'UnsetEnvironment=WEBKIT_INSPECTOR_SERVER WEBKIT_INSPECTOR_HTTP_SERVER' \
   /usr/lib/systemd/user/pikko-shell.service || fail "pikko-shell.service keeps WebKit's inspector variables"
+# Three shell crashes in a minute: systemd stops restarting it and starts
+# the safe desktop, a native GTK card that never links WebKit.
+U=/usr/lib/systemd/user/pikko-shell.service
+grep -qx 'StartLimitBurst=3' "$U" || fail "pikko-shell.service: StartLimitBurst=3"
+grep -qx 'StartLimitIntervalSec=60' "$U" || fail "pikko-shell.service: StartLimitIntervalSec=60"
+grep -qx 'OnFailure=pikko-safe.service' "$U" || fail "pikko-shell.service: OnFailure=pikko-safe.service"
+grep -qx 'ExecStart=/usr/libexec/pikko/pikko-safe' /usr/lib/systemd/user/pikko-safe.service ||
+  fail "pikko-safe.service runs /usr/libexec/pikko/pikko-safe"
+out="$(ldd /usr/libexec/pikko/pikko-safe 2>&1)" || fail "ldd pikko-safe: $out"
+! grep -q 'not found' <<<"$out" || fail "pikko-safe misses a library: $out"
+! grep -q 'libwebkitgtk-6.0' <<<"$out" || fail "pikko-safe links libwebkitgtk-6.0"
+grep -q 'libgtk-4' <<<"$out" || fail "pikko-safe does not link GTK 4: $out"
 grep -q 'command="/usr/bin/pikko-shellctl focus-ask-bar"' /usr/share/pikko/labwc/rc.xml ||
   fail "rc.xml does not run /usr/bin/pikko-shellctl"
 
@@ -83,7 +95,7 @@ grep -qx pinned-apps <<<"$keys" || fail "org.pikkoos.shell has no pinned-apps ke
 RUNTIME="$(mktemp -d)"
 chmod 700 "$RUNTIME"
 out="$(XDG_RUNTIME_DIR="$RUNTIME" systemd-analyze verify --user \
-  pikko-session.target pikko-shell.service pikko-polkit-stopgap.service \
+  pikko-session.target pikko-shell.service pikko-safe.service pikko-polkit-stopgap.service \
   xdg-desktop-portal-wlr.service 2>&1)" || fail "systemd-analyze verify: $out"
 [ -z "$out" ] || fail "systemd-analyze verify is not silent: $out"
 grep -qx 'EnvironmentFile=-%t/pikko/trusted.env' \
@@ -97,10 +109,11 @@ python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.a
 # No test hook in any shipped binary: the shell's ShellTest1 interface and
 # its switches, the session's systemd recorder and labwc overrides.
 for b in /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
-  /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-lock-stopgap; do
+  /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-lock-stopgap \
+  /usr/libexec/pikko/pikko-safe; do
   for s in ShellTest1 PIKKO_TEST_NO_WALLPAPER PIKKO_TEST_NO_MENUBAR PIKKO_TEST_NO_DOCK \
     PIKKO_TEST_NO_DISPLAYS PIKKO_TESTPAGE_PROBE PIKKO_TEST_WL_DISPLAY PIKKO_TEST_LOCK_HELPER \
-    "Pikko test page" \
+    "Pikko test page" PIKKO_TEST_REBOOT_REQUIRED PIKKO_TEST_REMIND_AFTER_MS \
     PIKKO_SESSION_NO_SYSTEMD PIKKO_SESSION_RECORD PIKKO_SESSION_LABWC; do
     n="$(strings "$b" | grep -c -- "$s" || true)"
     [ "$n" = 0 ] || fail "$b contains the test hook string $s ($n times)"

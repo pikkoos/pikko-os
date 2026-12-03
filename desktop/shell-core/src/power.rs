@@ -357,7 +357,13 @@ impl RestartToast {
 
     /// Remind me: hidden for [`REMIND_AFTER`].
     pub fn remind_me(&mut self, now: Instant) {
-        self.snoozed_until = Some(now + REMIND_AFTER);
+        self.snooze(now, REMIND_AFTER);
+    }
+
+    /// Hidden for `how_long` from `now` (Remind me's time; the rig's test
+    /// hook shortens it).
+    pub fn snooze(&mut self, now: Instant, how_long: Duration) {
+        self.snoozed_until = Some(now + how_long);
     }
 
     /// Whether it shows at `now` (`held`: locked or presenting).

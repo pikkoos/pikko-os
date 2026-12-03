@@ -24,9 +24,9 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -m 700 "$TMP/run-user" "$TMP/units"
 cp "$D"/units/*.service "$D"/units/*.target "$TMP/units/"
-sed -i 's#^ExecStart=/usr/bin/\(pikko-shell\|lxpolkit\)$#ExecStart=/usr/bin/true#' "$TMP"/units/*.service
+sed -i 's#^ExecStart=/usr/\(bin/pikko-shell\|bin/lxpolkit\|libexec/pikko/pikko-safe\)$#ExecStart=/usr/bin/true#' "$TMP"/units/*.service
 out="$(cd "$TMP/units" && XDG_RUNTIME_DIR="$TMP/run-user" systemd-analyze verify --user \
-  pikko-session.target pikko-shell.service pikko-polkit-stopgap.service 2>&1)" ||
+  pikko-session.target pikko-shell.service pikko-safe.service pikko-polkit-stopgap.service 2>&1)" ||
   { echo "$out"; exit 1; }
 rig_assert_eq "$out" "" "systemd-analyze verify is silent"
 
@@ -40,6 +40,7 @@ rig_assert_eq "$(key "$S" Restart)" on-failure "shell Restart"
 rig_assert_eq "$(key "$S" RestartSec)" 1 "shell RestartSec"
 rig_assert_eq "$(key "$S" StartLimitIntervalSec)" 60 "shell StartLimitIntervalSec"
 rig_assert_eq "$(key "$S" StartLimitBurst)" 3 "shell StartLimitBurst"
+rig_assert_eq "$(key "$S" OnFailure)" pikko-safe.service "shell gives way to the safe desktop"
 rig_assert_eq "$(key "$D/units/pikko-polkit-stopgap.service" ExecStart)" /usr/bin/lxpolkit "stopgap runs lxpolkit"
 rig_assert_eq "$(key "$D/units/xdg-desktop-portal-wlr.service.d/pikko-trusted.conf" EnvironmentFile)" \
   "-%t/pikko/trusted.env" "the wlr portal gets the real socket when there is one"

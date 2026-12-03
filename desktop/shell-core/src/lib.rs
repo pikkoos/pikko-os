@@ -23,6 +23,7 @@ pub mod osd;
 pub mod outputs;
 pub mod power;
 pub mod recent;
+pub mod safe;
 pub mod screenshot;
 pub mod shellctl;
 pub mod snippets;

@@ -252,6 +252,22 @@ fn the_restart_toast_shows_when_needed_and_never_while_held() {
 }
 
 #[test]
+fn a_snooze_of_any_length_hides_the_toast_until_it_ends() {
+    // Remind me is a 4-hour snooze; the rig shortens it (test hooks only).
+    let t0 = Instant::now();
+    let mut toast = RestartToast::default();
+    toast.set_required(true);
+    toast.snooze(t0, secs(5));
+    assert!(!toast.want(t0 + secs(4), false));
+    assert_eq!(toast.next_check(t0), Some(t0 + secs(5)));
+    assert!(toast.want(t0 + secs(5), false));
+    let mut four_hours = RestartToast::default();
+    four_hours.set_required(true);
+    four_hours.remind_me(t0);
+    assert_eq!(four_hours.next_check(t0), Some(t0 + REMIND_AFTER));
+}
+
+#[test]
 fn the_dialog_lists_eight_apps_and_says_how_many_more() {
     use pikko_shell_core::power::{ask_view, power_view};
     let apps: Vec<String> = (1..=11).map(|i| format!("App {i}")).collect();

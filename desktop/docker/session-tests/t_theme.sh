@@ -29,7 +29,8 @@ grep -q '<cornerRadius>12</cornerRadius>' "$D/labwc/rc.xml" || rig_assert_eq "mi
 for item in 'label="Terminal"' 'command="/usr/bin/pikko-shellctl open-terminal"' 'label="Log out"' 'command="/usr/bin/pikko-shellctl log-out"'; do
   grep -q "$item" "$D/labwc/menu.xml" || rig_assert_eq "missing" "$item" "the root menu"
 done
-# Log out is the shell's (it asks apps to close first), never labwc's Exit.
+# Log out is pikko-shellctl's: the shell's "Log out now?" while the shell
+# runs, logind at once when it is down (ruling P31); never labwc's Exit.
 ! grep -q 'name="Exit"' "$D/labwc/menu.xml" "$D/labwc/rc.xml" || rig_assert_eq "Exit" "none" "no labwc Exit action"
 
 export PIKKO_UI_DIST="${PIKKO_UI_DIST:-$PWD/desktop/ui/dist}"
