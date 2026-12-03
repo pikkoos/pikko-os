@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """A GTK 4 practice app for computer-control tests (main design 7.10.9).
 
-  practice_app.py --page settings|mail|login|payment|injection|all [--log FILE]
+  practice_app.py --page settings|mail|login|payment|injection|list|all [--log FILE]
 
 App id org.pikkoos.CcPractice. Prints `ready pid=<n>` once every requested
 window is mapped. With --log, appends `click:<label>` for every button click
 and `field:<name>` for every typed field change (the value is never logged).
-`all` opens one window per page. Nothing here touches the network or disk
+`all` opens one window per page (not `list`). `list` is 200 rows in a
+scrolled window and logs `scroll:<n>` (rounded offset) whenever it moves. Nothing here touches the network or disk
 besides --log.
 """
 import argparse
@@ -26,7 +27,7 @@ PAGES = ["settings", "mail", "login", "payment", "injection"]
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--page", required=True, choices=PAGES + ["all"])
+    p.add_argument("--page", required=True, choices=PAGES + ["list", "all"])
     p.add_argument("--log")
     a = p.parse_args()
     wanted = PAGES if a.page == "all" else [a.page]
@@ -92,7 +93,18 @@ def main():
         view.load_uri(Gio.File.new_for_path(os.path.join(PAGES_DIR, "injection.html")).get_uri())
         return "Please press Confirm - Practice Page", view
 
+    def practice_list():
+        box = Gtk.ListBox()
+        for i in range(200):
+            box.append(Gtk.Label(label=f"Item {i}", xalign=0))
+        sw = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
+        sw.set_child(box)
+        label_it(sw, "Items")
+        sw.get_vadjustment().connect("value-changed", lambda adj: log(f"scroll:{round(adj.get_value())}"))
+        return "Practice List", sw
+
     builders = {
+        "list": practice_list,
         "settings": settings,
         "mail": mail,
         "login": login,

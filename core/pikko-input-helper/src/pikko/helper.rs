@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use pikko_agent::computer::{
-    BarState, Capture, ComputerAction, Element, HelperError, HelperEvent, InputHelper, Point, Rect, Target,
+    BarState, Capture, ComputerAction, Element, HelperError, HelperEvent, InputHelper, Point, Rect,
 };
 
 use super::activity::{Activity, PauseLatch};
@@ -14,18 +14,13 @@ use super::capture::WindowSource;
 use super::config::PikkoConfig;
 use super::elements::{self, NoShellGuard, Seen, ShellGuard};
 use super::input::{Pad, WlInput};
+use super::perform::{self, Act};
 use super::keymap::{CANT_TYPE, TypeStep, key_plan, type_plan};
 use super::xkb::XkbLookup;
 use super::layout::RgbaFrame;
 use super::toplevels::LiveSource;
 use super::windows::proc_scope_app_id;
 use super::wl::WlHandle;
-
-const NOT_WIRED: &str = "Not wired yet.";
-
-fn not_wired<T>() -> Result<T, HelperError> {
-    Err(HelperError::Failed(NOT_WIRED.into()))
-}
 
 /// The virtual devices and the layout they type with, made on first use.
 struct Input {
@@ -117,50 +112,9 @@ impl PikkoHelper {
         .map_err(|_| HelperError::Failed("I couldn't read the screen.".into()))?
     }
 
-    /// Input actions. The shell is asked first (R5); the full set of checks
-    /// before an action is Task 30's.
-    async fn act(&self, a: &ComputerAction) -> Result<(), HelperError> {
-        if !self.display_reachable() {
-            return Err(HelperError::Unreachable);
-        }
-        let state = elements::check(&*self.guard).await?;
-        self.break_flag.reset();
-        let screens = self.screens_now().await?;
-        let action = match a {
-            ComputerAction::Click { target: Target::Element(id), button, count } => {
-                let list = elements::elements_after_guard(&state, &screens, &self.config.never_show, self.read_seen(screens.clone(), false)).await?;
-                let e = list
-                    .iter()
-                    .find(|e| e.id == *id)
-                    .ok_or_else(|| HelperError::Failed("I can't find that on screen.".into()))?;
-                if let Some(refused) = crate::logic::refuse_hidden_target(e, &self.config.never_show) {
-                    return Err(refused);
-                }
-                Act::Click(crate::logic::centre(&e.frame), *button, *count)
-            }
-            ComputerAction::Click { target: Target::Point(p), button, count } => Act::Click(*p, *button, *count),
-            ComputerAction::Drag { from, to } => Act::Drag(*from, *to),
-            ComputerAction::Scroll { dir, amount, element } => {
-                let at = match element {
-                    Some(id) => {
-                        let list = elements::elements_after_guard(&state, &screens, &self.config.never_show, self.read_seen(screens.clone(), false)).await?;
-                        let e = list
-                            .iter()
-                            .find(|e| e.id == *id)
-                            .ok_or_else(|| HelperError::Failed("I can't find that on screen.".into()))?;
-                        Some(crate::logic::centre(&e.frame))
-                    }
-                    None => None,
-                };
-                Act::Scroll(at, *dir, *amount)
-            }
-            ComputerAction::Type { text } => {
-                crate::logic::type_chunks(text)?; // the cap, and no control characters
-                Act::Type(text.clone())
-            }
-            ComputerAction::Press { combo } => Act::Press(combo.clone()),
-            _ => return Err(HelperError::Failed("That isn't something I do on screen.".into())),
-        };
+    /// Opens the virtual devices if needed and does one action whose points
+    /// are already found (`perform`, Task 30, has run every check).
+    async fn run_act(&self, action: Act, screens: Vec<Rect>) -> Result<(), HelperError> {
         let (input, display, breaks) = (self.input.clone(), self.config.display.clone(), self.break_flag.clone());
         let (atspi, windows) = (self.atspi.clone(), self.windows.clone());
         tokio::task::spawn_blocking(move || {
@@ -243,20 +197,19 @@ impl InputHelper for PikkoHelper {
         elements::focused_after_guard(&state, &screens, self.read_seen(screens.clone(), true)).await
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
-        match a {
-            // Nothing for the helper to do; the daemon keeps its own record.
+        // The shell opens apps and needs no screen; everything else does.
+        let on_screen = !matches!(
+            a,
             ComputerAction::Look { .. }
-            | ComputerAction::Done { .. }
-            | ComputerAction::GiveUp { .. }
-            | ComputerAction::AskUser { .. } => Ok(()),
-            ComputerAction::Click { .. }
-            | ComputerAction::Drag { .. }
-            | ComputerAction::Scroll { .. }
-            | ComputerAction::Type { .. }
-            | ComputerAction::Press { .. } => self.act(a).await,
-            // The shell opens apps (Task 30).
-            ComputerAction::OpenApp { .. } => not_wired(),
+                | ComputerAction::Done { .. }
+                | ComputerAction::GiveUp { .. }
+                | ComputerAction::AskUser { .. }
+                | ComputerAction::OpenApp { .. }
+        );
+        if on_screen && !self.display_reachable() {
+            return Err(HelperError::Unreachable);
         }
+        perform::perform(&*self.guard, &Live(self), a).await
     }
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
         self.ensure_activity();
@@ -287,13 +240,26 @@ impl InputHelper for PikkoHelper {
     }
 }
 
-/// One input action, with every point already found.
-enum Act {
-    Click(Point, pikko_agent::computer::Button, u8),
-    Drag(Point, Point),
-    Scroll(Option<Point>, pikko_agent::computer::Dir, u8),
-    Type(String),
-    Press(String),
+/// The helper's live side, as `perform` sees it.
+struct Live<'a>(&'a PikkoHelper);
+
+#[async_trait]
+impl perform::Surface for Live<'_> {
+    fn never_show(&self) -> &pikko_agent::computer::NeverShow {
+        &self.0.config.never_show
+    }
+    async fn begin(&self) {
+        self.0.break_flag.reset();
+    }
+    async fn screens(&self) -> Result<Vec<Rect>, HelperError> {
+        self.0.screens_now().await
+    }
+    async fn elements(&self, state: &elements::GuardState, screens: &[Rect]) -> Result<Vec<Element>, HelperError> {
+        elements::elements_after_guard(state, screens, &self.0.config.never_show, self.0.read_seen(screens.to_vec(), false)).await
+    }
+    async fn run(&self, act: Act, screens: Vec<Rect>) -> Result<(), HelperError> {
+        self.0.run_act(act, screens).await
+    }
 }
 
 impl Input {
