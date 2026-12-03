@@ -358,3 +358,30 @@ fn mac_prompt_has_no_platform_note() {
     assert_eq!(platform_note(), "");
     assert!(!system_prompt().contains("Ctrl key"));
 }
+
+// ---- Task 35: Pikko's own surfaces ------------------------------------------
+
+#[test]
+fn click_or_type_on_pikkos_own_surface_hands_over_in_its_own_words() {
+    let want = Verdict::HandOver { reason: "That belongs to Pikko, so I didn't touch it.".into() };
+    for owner in ["org.pikkoos.shell", "org.pikkoos.shell.banner", "org.pikkoos.shell.bar"] {
+        // The shell's protected rectangles come as must-hide (secure) elements.
+        let mut e = el("AXGroup", "approval card");
+        e.app_bundle = owner.into();
+        e.window_title = String::new();
+        e.secure = true;
+        assert_eq!(judge_click(&e), want, "click on {owner}");
+        let typed = judge(&ComputerAction::Type { text: "x".into() }, None, Some(&e), &screens(), &NeverShow::default());
+        assert_eq!(typed, want, "type while {owner} has focus");
+        let enter = judge(&ComputerAction::Press { combo: "enter".into() }, None, Some(&e), &screens(), &NeverShow::default());
+        assert_eq!(enter, want, "enter while {owner} has focus");
+    }
+    // The prompt keeps its own words.
+    let mut p = el("AXWindow", "Authentication");
+    p.app_bundle = "org.pikkoos.shell.prompt".into();
+    p.secure = true;
+    assert_eq!(
+        judge_click(&p),
+        Verdict::HandOver { reason: "This needs you: Your computer is asking you to prove it's you.".into() }
+    );
+}

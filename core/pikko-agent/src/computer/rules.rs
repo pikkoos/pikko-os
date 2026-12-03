@@ -23,6 +23,16 @@ const AUTH_WINDOW_OWNERS: &[&str] = &["securityagent", "coreautha", "usernotific
 /// Pikko's own prompts: always the user's, whatever the window is called.
 const PIKKO_PROMPT_OWNERS: &[&str] = &["org.pikkoos.shell.prompt", "org.pikkoos.polkit"];
 
+/// What a refusal says when the model aims at one of Pikko's own surfaces.
+/// The input helper refuses with the same words (`PIKKO_OWN` there).
+pub const PIKKO_OWN_WORDS: &str = "That belongs to Pikko, so I didn't touch it.";
+/// Pikko's own surfaces: approval cards, banners and the computer-control bar.
+const PIKKO_SURFACE_OWNERS: &[&str] = &["org.pikkoos.shell", "org.pikkoos.shell.banner", "org.pikkoos.shell.bar"];
+
+fn is_pikko_surface(e: &Element) -> bool {
+    PIKKO_SURFACE_OWNERS.iter().any(|o| e.app_bundle.eq_ignore_ascii_case(o))
+}
+
 /// True when `owner` is a system window that asks the user to prove who they are.
 pub fn is_system_prompt_owner(owner: &str) -> bool {
     let o = owner.to_lowercase();
@@ -155,12 +165,14 @@ fn word_regex(words: &str) -> Regex {
 fn hard_stop(e: &Element) -> Option<String> {
     let owner = e.app_bundle.to_lowercase();
     let title = e.window_title.to_lowercase();
-    let why = if e.role == "AXSecureTextField" || e.secure {
-        "This is a password box."
-    } else if PIKKO_PROMPT_OWNERS.iter().any(|o| owner == *o)
+    // The prompt is asked first: the shell lists it as a must-hide (secure)
+    // element too, and "prove it's you" is the better words for it.
+    let why = if PIKKO_PROMPT_OWNERS.iter().any(|o| owner == *o)
         || (is_system_prompt_owner(&owner) && title.contains("authenticat"))
     {
         "Your computer is asking you to prove it's you."
+    } else if e.role == "AXSecureTextField" || e.secure {
+        "This is a password box."
     } else if RULES.secret.is_match(&e.name) {
         "This asks for a secret code or card detail."
     } else if RULES.sign_in.is_match(&e.window_title) {
@@ -226,6 +238,11 @@ pub fn judge(
     let types = matches!(action, ComputerAction::Type { .. } | ComputerAction::Press { .. });
     let involved: Vec<&Element> = target.into_iter().chain(types.then_some(focused).flatten()).collect();
 
+    // Pikko's own cards, banners and bar are never clicked or typed into: the
+    // person is told, because a model reaching for them is not behaving.
+    if involved.iter().any(|e| is_pikko_surface(e)) {
+        return Verdict::HandOver { reason: PIKKO_OWN_WORDS.into() };
+    }
     if involved.iter().any(|e| never_show.hides(e)) {
         return reject("I'm not allowed to use that app or window.");
     }
