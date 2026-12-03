@@ -958,3 +958,95 @@ async fn cloud_cap_reached_ends_with_the_spending_words() {
     assert!(last.text.starts_with("I stopped because you've reached your spending limit for cloud AI."), "{}", last.text);
     assert_eq!(r.helper.bar_states().last(), Some(&BarState::Hidden));
 }
+
+/// Like the real helper connection: one call at a time, each taking a while,
+/// the line held for the whole call.
+struct SerialHelper {
+    inner: Arc<FakeHelper>,
+    line: tokio::sync::Mutex<()>,
+}
+
+impl SerialHelper {
+    async fn turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        let g = self.line.lock().await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        g
+    }
+}
+
+#[async_trait]
+impl InputHelper for SerialHelper {
+    async fn screens(&self) -> Result<Vec<Rect>, HelperError> {
+        let _g = self.turn().await;
+        self.inner.screens().await
+    }
+    async fn capture(&self, window: Option<&str>) -> Result<Capture, HelperError> {
+        let _g = self.turn().await;
+        self.inner.capture(window).await
+    }
+    async fn elements(&self) -> Result<Vec<Element>, HelperError> {
+        let _g = self.turn().await;
+        self.inner.elements().await
+    }
+    async fn element_at(&self, p: Point) -> Result<Option<Element>, HelperError> {
+        let _g = self.turn().await;
+        self.inner.element_at(p).await
+    }
+    async fn focused(&self) -> Result<Option<Element>, HelperError> {
+        let _g = self.turn().await;
+        self.inner.focused().await
+    }
+    async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
+        let _g = self.turn().await;
+        self.inner.perform(a).await
+    }
+    async fn user_active_since(&self, t: std::time::Instant) -> Result<bool, HelperError> {
+        let _g = self.turn().await;
+        self.inner.user_active_since(t).await
+    }
+    async fn bar(&self, state: BarState) -> Result<(), HelperError> {
+        let _g = self.turn().await;
+        self.inner.bar(state).await
+    }
+    async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
+        let _g = self.turn().await;
+        self.inner.events().await
+    }
+}
+
+struct SerialFactory(Arc<SerialHelper>);
+impl HelperFactory for SerialFactory {
+    fn start(&self) -> Result<Arc<dyn InputHelper>, String> {
+        Ok(self.0.clone())
+    }
+}
+
+/// The driver polls the bar's Stop every 25 ms. When every helper call takes
+/// longer than that and the connection takes one call at a time, a poll must
+/// not wait for a call the session itself has in flight (the session is not
+/// running while the poll waits, so that would never end).
+#[tokio::test]
+async fn a_session_runs_to_the_end_over_a_helper_that_takes_one_call_at_a_time() {
+    let r = rig();
+    let helper = Arc::new(SerialHelper { inner: r.helper.clone(), line: tokio::sync::Mutex::new(()) });
+    let computer = ComputerService::new(
+        r.access.clone(),
+        r.locked.clone(),
+        r.events.clone(),
+        r.source.clone(),
+        Arc::new(SerialFactory(helper)),
+        r.clock.clone(),
+        Duration::from_secs(30),
+    );
+    r.model.push(DONE, json!({ "summary": "Done over a slow line." }));
+    let ask = computer.start("Anything".into(), false).await;
+    computer.approve(approval_id(&ask)).await.expect("ours");
+    for _ in 0..300 {
+        if !computer.session_active() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!computer.session_active(), "the session never ended: the stop poll waited on the session's own call");
+    assert_eq!(computer.last_session_log().last().map(|s| s.text.clone()), Some("Finished: Done over a slow line.".into()));
+}

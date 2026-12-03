@@ -5,7 +5,7 @@
 //! answer until it has been redacted and sent, and is then dropped.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -359,7 +359,7 @@ impl ComputerService {
         estimate: Option<String>,
         stop: Arc<Notify>,
     ) {
-        let tee = Arc::new(Tee { inner: helper.clone(), held: Mutex::new(Vec::new()) });
+        let tee = Arc::new(Tee::new(helper.clone()));
         let mut deps = SessionDeps::from_route(tee.clone(), route);
         deps.never_show = self.never_show.clone();
         deps.clock = self.clock.clone();
@@ -602,15 +602,50 @@ fn view_of(session: &Session, estimate: &Option<String>) -> SessionView {
 
 /// Wraps the helper so the driver can read the bar's Pause and Stop between
 /// model calls without the session losing the Pause and Resume it reads itself.
+///
+/// The helper takes one call at a time. The driver polls while the session's
+/// step is parked, and the session is not run while a poll waits; so a poll
+/// must never wait for a call the session has in flight. `in_call` counts the
+/// session's calls: a poll that finds one skips (the session reads the same
+/// events itself, and the next tick polls again).
 struct Tee {
     inner: Arc<dyn InputHelper>,
     held: Mutex<Vec<HelperEvent>>,
+    in_call: AtomicUsize,
+}
+
+/// Marks one of the session's helper calls as in flight, until dropped.
+struct InCall<'a>(&'a AtomicUsize);
+
+impl<'a> InCall<'a> {
+    fn enter(n: &'a AtomicUsize) -> Self {
+        n.fetch_add(1, Ordering::SeqCst);
+        Self(n)
+    }
+}
+
+impl Drop for InCall<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Tee {
+    fn new(inner: Arc<dyn InputHelper>) -> Self {
+        Self { inner, held: Mutex::new(Vec::new()), in_call: AtomicUsize::new(0) }
+    }
+
+    fn call(&self) -> InCall<'_> {
+        InCall::enter(&self.in_call)
+    }
+
     /// Reads the helper's events now. True if one was Stop; the rest are held
-    /// for the session's next read.
+    /// for the session's next read. Skips (false) while the session has a call
+    /// in flight.
     async fn poll_stop(&self) -> bool {
+        if self.in_call.load(Ordering::SeqCst) > 0 {
+            return false;
+        }
         let Ok(events) = self.inner.events().await else { return false };
         let mut stop = false;
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
@@ -627,35 +662,45 @@ impl Tee {
 #[async_trait]
 impl InputHelper for Tee {
     async fn screens(&self) -> Result<Vec<Rect>, HelperError> {
+        let _call = self.call();
         self.inner.screens().await
     }
     async fn capture(&self, window: Option<&str>) -> Result<Capture, HelperError> {
+        let _call = self.call();
         self.inner.capture(window).await
     }
     async fn elements(&self) -> Result<Vec<Element>, HelperError> {
+        let _call = self.call();
         self.inner.elements().await
     }
     async fn element_at(&self, p: Point) -> Result<Option<Element>, HelperError> {
+        let _call = self.call();
         self.inner.element_at(p).await
     }
     async fn focused(&self) -> Result<Option<Element>, HelperError> {
+        let _call = self.call();
         self.inner.focused().await
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
+        let _call = self.call();
         self.inner.perform(a).await
     }
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
+        let _call = self.call();
         self.inner.user_active_since(t).await
     }
     async fn bar(&self, state: BarState) -> Result<(), HelperError> {
+        let _call = self.call();
         self.inner.bar(state).await
     }
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
+        let _call = self.call();
         let mut out = std::mem::take(&mut *self.held.lock().unwrap_or_else(|e| e.into_inner()));
         out.extend(self.inner.events().await?);
         Ok(out)
     }
     async fn shared(&self) -> Result<bool, HelperError> {
+        let _call = self.call();
         self.inner.shared().await
     }
 }
