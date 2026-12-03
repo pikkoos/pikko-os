@@ -1,0 +1,15 @@
+error[E0282]: type annotations needed
+   --> install/tests/cli.rs:133:14
+    |
+133 |     assert!(!secrets.has(SecretKind::AccountPassword));
+    |              ^^^^^^^ cannot infer type
+
+error[E0282]: type annotations needed
+   --> install/tests/cli.rs:137:16
+    |
+137 |     assert_eq!(s.get(SecretKind::LuksPassphrase), Some("lp"));
+    |                ^ cannot infer type
+
+Some errors have detailed explanations: E0282, E0432.
+For more information about an error, try `rustc --explain E0282`.
+error: could not compile `pikko-install` (test "cli") due to 5 previous errors

@@ -96,9 +96,11 @@ install_lists_match_built_files() {
   [ -z "$missing" ] || { bad $t "missing after build-debs.sh:$missing"; return; }
   [ -z "$notin" ] || { bad $t "listed but not in the deb:$notin"; return; }
   # Every binary the workspace builds goes into a package, except the build-time
-  # pikko-image-steps (in no package, Global Constraints).
+  # pikko-image-steps (in no package, Global Constraints) and the test harnesses that need
+  # a feature (fault-injection), which build-debs.sh's `cargo build --bins` never builds.
   bins="$(cd "$OS" && cargo metadata --no-deps --format-version 1 --offline 2>/dev/null |
-    jq -r '.packages[].targets[] | select(.kind | index("bin")) | .name' | sort -u)"
+    jq -r '.packages[].targets[] | select(.kind | index("bin"))
+      | select(((."required-features") // []) | length == 0) | .name' | sort -u)"
   [ -n "$bins" ] || { bad $t "cargo metadata listed no binaries"; return; }
   listed="$(cat "$OS"/packaging/*/install.list; grep -h 'target/release/' "$OS"/*/Cargo.toml)"
   for b in $bins; do

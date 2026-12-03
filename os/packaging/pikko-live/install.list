@@ -2,6 +2,8 @@
 # Every later task that adds a program, unit or data file for pikko-live appends
 # its line here (plan Task 48).
 target/release/pikko-hwcheck usr/bin/pikko-hwcheck 755
+# Task 30A: the installer's command line, called by the Calamares launcher and job.
+target/release/pikko-install usr/bin/pikko-install 755
 packaging/pikko-live/README usr/share/doc/pikko-live/README 644
 ../core/packaging/copyright usr/share/doc/pikko-live/copyright 644
 # Task 19 Part A: the live medium rules (the computer's own disks are never touched).

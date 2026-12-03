@@ -10,11 +10,13 @@ argv, env or a file:
    "answers": {locale, keyboard, timezone, hostname, login, full_name, picture, encrypt},
    "secrets": {"account_password": "..."}}
 The account password is read from the global storage the `users` VIEW filled and exists only in
-this process's memory and the child's stdin. Exit codes of `pikko-install stage`: 0 done,
-20 paused (charger: PlugIn), 21 paused (stick: PutStickBack), 22 needs secrets, other = failed.
+this process's memory and the child's stdin. Exit codes of `pikko-install stage` (plan Task 30A):
+0 done, 20 paused (charger: PlugIn), 21 paused (stick: PutStickBack), 22 needs secrets, each with
+its own screen; 2 bad request, 3 refused, 1 failed and anything else show generic_failure.
 There is deliberately no `users` job in `exec` (R11): the account is made by the Configure stage.
 `libcalamares` exists only inside a Calamares run, so it is imported inside `run()`; everything
-else here is plain Python and is tested on its own (tests/t_job.py)."""
+else here is plain Python and is tested on its own (tests/t_unit.py, and against the real
+binary in tests/t_contract.py)."""
 import json
 import os
 import subprocess
@@ -101,7 +103,8 @@ def run_stage(argv, payload):
 
 
 def failure_for(code, words):
-    key = {EXIT_PLUG_IN: "on_battery", EXIT_STICK: "stick_removed"}.get(code, "generic_failure")
+    key = {EXIT_PLUG_IN: "on_battery", EXIT_STICK: "stick_removed",
+           EXIT_SECRETS: "needs_secrets"}.get(code, "generic_failure")
     s = words[key]
     return s["title"], s["body"].replace("The battery is at {percent}%.", "The battery is low.")
 

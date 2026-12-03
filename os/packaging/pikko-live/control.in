@@ -6,6 +6,7 @@ Section: admin
 Priority: optional
 Depends: @SHLIBS@
 Description: Pikko OS live session, installer and hardware check
- Only for the Pikko OS image: the hardware check (pikko-hwcheck), and later the
- installer, its Calamares settings and the live-session files.
+ Only for the Pikko OS image: the hardware check (pikko-hwcheck), the installer's
+ command line (pikko-install), and later its Calamares settings and the
+ live-session files.
  Installing it changes nothing about the running desktop.

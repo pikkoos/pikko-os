@@ -4,6 +4,7 @@
 
 pub mod boot;
 pub mod checks;
+pub mod cli;
 pub mod disk;
 pub mod guard;
 pub mod journal;

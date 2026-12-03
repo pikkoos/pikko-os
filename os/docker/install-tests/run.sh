@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Installer disk-stage tests (plan Task 26). Build role, --privileged, loop images only:
-#   os/docker/os-run.sh --privileged os/docker/install-tests/run.sh [t_no_resize t_layout t_rollback t_configure]
+#   os/docker/os-run.sh --privileged os/docker/install-tests/run.sh [t_no_resize t_layout t_rollback t_configure t_cli]
 # Builds the test harness (feature fault-injection), runs the unit tests of the stages, then
 # each script. Prints INSTALL DISK TESTS OK only when everything passed.
 set -uo pipefail
 [ "${OS_ROLE:-}" = build ] || { echo "FAIL: run through os/docker/os-run.sh --privileged (build role)" >&2; exit 1; }
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TESTS=("$@")
-[ "${#TESTS[@]}" -gt 0 ] || TESTS=(t_no_resize t_layout t_rollback t_configure)
+[ "${#TESTS[@]}" -gt 0 ] || TESTS=(t_no_resize t_layout t_rollback t_configure t_cli)
 mkdir -p /src/os/target/install-tests
 fails=0
 cd /src/os || exit 1
 echo "[install-tests] unit tests of the disk stages"
-if cargo test -p pikko-install --test disk --test system >/tmp/it-unit.log 2>&1; then
+if cargo test -p pikko-install --test disk --test system --test cli >/tmp/it-unit.log 2>&1; then
   grep -E "test result" /tmp/it-unit.log
 else
   tail -30 /tmp/it-unit.log

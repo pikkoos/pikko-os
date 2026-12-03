@@ -24,6 +24,12 @@ pikko-os-core = { path = "../core" }
 # Never enabled in a package.
 fault-injection = []
 
+# The installer's command line, called by the Calamares launcher and job
+# (Task 30A). Shipped in pikko-live.
+[[bin]]
+name = "pikko-install"
+path = "src/bin/pikko-install.rs"
+
 [[bin]]
 name = "install-crash-harness"
 path = "src/bin/install-crash-harness.rs"

@@ -1,0 +1,84 @@
+local-slot: running (sp6 task 30A: t_cli rerun + build-debs package check), 27 GB free
+[install-tests] unit tests of the disk stages
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+[install-tests] building the harness
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+[install-tests] t_cli
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+contract_with_the_job: ok (Ran 5 tests in 0.657s)
+contract_wrote_nothing: ok
+check_exits_0: ok
+check_names_the_loop_disk: ok
+check_clean_no_room_says_not_enough_space: ok
+check_no_resume: ok
+check_never_writes: ok
+check_mounts_nothing_rw: ok
+prep_reads_check_json: ok
+check_reports_hibernated: ok
+check_never_writes_hibernated: ok
+stage_checks_refuses_hibernated: ok
+refusal_is_the_planners: ok
+refused_stage_changes_nothing: ok
+check_reports_marked_for_check: ok
+check_never_writes_marked: ok
+bios_check_reports_bios_first: ok
+bios_refuses_beside: ok
+bios_refuses_replace: ok
+bios_refuses_advanced: ok
+bios_changes_nothing: ok
+order_is_enforced: ok
+stages_checks_saveptable: ok
+journal_on_windows_esp: ok
+power_cut_during_create_partitions: ok
+resume_finds_the_journal_after_restart: ok
+check_offers_resume: ok
+resume_and_check_leave_nothing_mounted: ok
+stages_in_order_on_a_loop_disk: ok
+done_stages_are_skipped: ok
+saved_table_not_saved_again: ok
+journal_done_once_each: ok
+boot_is_ext4: ok
+root_is_btrfs: ok
+target_mounted: ok
+system_copied: ok
+stage_without_password_exits_22: ok
+job_shows_needs_secrets: ok
+then_completes: ok
+account_made_by_pikko_install: ok
+password_not_in_journal_esp_or_logs: ok
+windows_c_untouched: ok
+windows_recovery_untouched: ok
+windows_esp_files_untouched: ok
+old_entries_untouched: ok
+replace_needs_the_exact_name: ok
+another_disk_is_refused: ok
+later_stage_before_checks_is_refused: ok
+refusals_are_plain_and_change_nothing: ok
+replace_first_stages: ok
+replace_journal_in_run_until_format: ok
+replace_format_and_mount: ok
+replace_moves_the_journal_onto_its_new_esp: ok
+replace_made_its_esp: ok
+advanced_checks: ok
+advanced_has_no_save_ptable: ok
+advanced_refuses_an_unmounted_target: ok
+advanced_takes_only_a_mounted_target: ok
+advanced_remembers_the_target: ok
+== t_cli: all ok
+INSTALL DISK TESTS OK
+RUN_SH_EXIT 0
+build-debs: PIKKO_APT_KEYRING is not set: pikko.sources ships with 'Enabled: no' (development build)
+built /src/os/target/t30a-debs/pikko-convert_0.0.0~dev_amd64.deb
+built /src/os/target/t30a-debs/pikko-system_0.0.0~dev_amd64.deb
+built /src/os/target/t30a-debs/pikko-live_0.0.0~dev_amd64.deb
+built /src/os/target/t30a-debs/pikko-os_0.0.0~dev_all.deb
+built /src/os/target/t30a-debs/pikko-os-image_0.0.0~dev_all.deb
+== pikko-live contents
+-rwxr-xr-x ./usr/bin/pikko-hwcheck
+-rwxr-xr-x ./usr/bin/pikko-install
+ Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2)
+ Description: Pikko OS live session, installer and hardware check
+FAIL install_lists_match_built_files: built but in no package: pikko-snapup pikko-usb
+PKG_EXIT 0

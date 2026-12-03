@@ -1,7 +1,7 @@
 # The exact words of the installer's hard-case screens. Plain words, no jargon: the lint in
 # tests/lint-copy.py rejects technical terms in every value. The id of each refusal screen is
-# the snake_case name of a `Refusal` variant (os/install/src/refusal.rs); `stick_removed` and
-# `generic_failure` have no Refusal behind them.
+# the snake_case name of a `Refusal` variant (os/install/src/refusal.rs); `stick_removed`,
+# `needs_secrets` and `generic_failure` have no Refusal behind them.
 # Placeholders: {percent}, {need}, {have}. `action` is the label of the primary button.
 
 [on_battery]
@@ -28,6 +28,11 @@ action = "Close and keep trying Pikko OS"
 title = "The USB stick was pulled out"
 body = "Put the USB stick back in and the install carries on from where it stopped. Nothing that was already done is done twice. If the computer was switched off, start it from the stick again and choose Resume. You will type your password again, because it is never saved."
 action = "Resume"
+
+[needs_secrets]
+title = "Your password is needed again"
+body = "The install stopped because it needs the password for your account. It is never saved, so after a restart it has to be typed again. Start the installer again, choose Resume and type your password; the install carries on from where it stopped. Nothing that was already done is done twice."
+action = "Close and start the installer again"
 
 [generic_failure]
 title = "Something went wrong"

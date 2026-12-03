@@ -333,6 +333,16 @@ class Job(unittest.TestCase):
         self.assertEqual(r[0], SCREENS["on_battery"]["title"])
         self.assertNotIn("{percent}", r[1])
 
+    def test_exit_22_shows_needs_secrets(self):
+        # pikko-install exits 22 when a stage needs the password and it was not given (R11).
+        self.assertEqual(job.EXIT_SECRETS, 22)
+        self.assertIn("needs_secrets", SCREENS)
+        self.write_choice(mode="beside", linux_mb=1)
+        r = job.run(self.fake(fail_at="Configure", code=job.EXIT_SECRETS))
+        self.assertEqual(r[0], SCREENS["needs_secrets"]["title"])
+        self.assertNotEqual(r[0], SCREENS["generic_failure"]["title"])
+        self.assertNotIn(FIXTURE_PW, json.dumps(r))
+
     def test_run_stage_hands_the_payload_over_on_stdin_only(self):
         d = pathlib.Path(self.tmp.name)
         fake = d / "fake-install"
