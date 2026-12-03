@@ -69,3 +69,37 @@ fn root_menu_log_out_asks_the_shell_when_it_runs_and_logind_when_it_is_down() {
     // No shell: no confirm UI; logind ends the session (design 9.5.6).
     assert_eq!(log_out_route(false), LogOutRoute::Logind);
 }
+
+#[test]
+fn log_out_asks_a_second_time_with_cancel_first() {
+    use pikko_shell_core::safe::{CANCEL, LOG_OUT_QUESTION};
+    assert_eq!(
+        LOG_OUT_QUESTION,
+        "Log out now? Unsaved work in open apps may be lost."
+    );
+    assert_eq!(CANCEL, "Cancel");
+}
+
+#[test]
+fn super_focuses_the_card_only_when_the_shell_is_down() {
+    use pikko_shell_core::safe::{FocusRoute, SAFE_BUS_NAME, SAFE_PATH, focus_route};
+    assert_eq!(SAFE_BUS_NAME, "org.pikkoos.Safe");
+    assert_eq!(SAFE_PATH, "/org/pikkoos/Safe");
+    // The shell running: Super is the ask bar's, card or not.
+    assert_eq!(focus_route(true, true), FocusRoute::Shell);
+    assert_eq!(focus_route(true, false), FocusRoute::Shell);
+    // The shell down: Super gives the card the keyboard.
+    assert_eq!(focus_route(false, true), FocusRoute::SafeCard);
+    assert_eq!(focus_route(false, false), FocusRoute::Nothing);
+}
+
+#[test]
+fn a_terminal_that_did_not_open_is_said_in_two_plain_lines() {
+    use pikko_shell_core::safe::terminal_failure;
+    assert_eq!(
+        terminal_failure("no terminal is installed (Ptyxis, GNOME Terminal or foot)"),
+        "Pikko couldn't open a terminal.\nNo terminal is installed (Ptyxis, GNOME Terminal or foot)."
+    );
+    assert_eq!(terminal_failure(""), "Pikko couldn't open a terminal.");
+    assert!(!terminal_failure("x").contains(".:"));
+}

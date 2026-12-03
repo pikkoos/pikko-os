@@ -24,6 +24,9 @@
 # rig_mock_start_file PATH BUS_NAME            a python3-dbusmock template file on the private system bus;
 #                                              calls go to $RIG_OUT/mock-<basename without _mock>.calls
 # rig_mock_systemd                             session-bus systemd1 mock; calls go to $RIG_SYSTEMD_CALLS
+# rig_mock_systemd_units                       (after rig_mock_systemd) StartTransientUnit: logged; a
+#                                              .service unit's ExecStart then runs from the mock (never
+#                                              the caller) with exactly the unit's Environment
 # rig_assert_eq A B MSG                        exit 1 with MSG unless A = B
 # rig_real_display                             absolute path of the real (trusted) compositor
 #                                              socket in either layout: $RIG_REAL_DISPLAY when
@@ -392,4 +395,24 @@ rig_mock_systemd() {
   gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
     -m org.freedesktop.DBus.Mock.AddMethods org.freedesktop.systemd1.Manager \
     "[('StartUnit', 'ss', 'o', 'ret = \"/org/freedesktop/systemd1/job/1\"'), ('ResetFailedUnit', 's', '', '')]" >/dev/null
+}
+
+rig_mock_systemd_units() {
+  python3 - <<'PY'
+import dbus
+
+code = """
+import subprocess
+props = dict(args[2])
+if str(args[0]).endswith('.service'):
+    path, argv, _ = props['ExecStart'][0]
+    env = dict(str(e).split('=', 1) for e in props.get('Environment', []))
+    subprocess.Popen([str(a) for a in argv], executable=str(path), env=env, start_new_session=True)
+ret = '/org/freedesktop/systemd1/job/2'
+"""
+bus = dbus.SessionBus()
+mock = dbus.Interface(bus.get_object("org.freedesktop.systemd1", "/org/freedesktop/systemd1"),
+                      "org.freedesktop.DBus.Mock")
+mock.AddMethod("org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", "o", code)
+PY
 }

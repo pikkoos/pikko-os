@@ -8,7 +8,7 @@
 #   inode/directory app, a test entry that writes a marker, in a scope of
 #   its own on the apps' socket. Ctrl+Alt+T starts the test terminal
 #   (foot.desktop) through `pikko-shellctl open-terminal`, on the apps'
-#   socket.
+#   socket, as a transient systemd service of its own.
 # - `pikko-shellctl close-top-surface` closes the command bar.
 # - pikko-shellctl refuses an unknown verb (or none) with exit 2.
 # - Super+L (ruling P6): logind's LockedHint goes true on this session
@@ -98,9 +98,9 @@ rig_mock_start_file "$PWD/desktop/docker/rig/logind_mock.py" org.freedesktop.log
 LOGIND_CALLS="$RIG_OUT/mock-logind.calls"
 rig_mock_systemd
 ln -s "$RIG_RUNTIME/wayland-0" "$RIG_RUNTIME/wayland-1"
-gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
-  -m org.freedesktop.DBus.Mock.AddMethod org.freedesktop.systemd1.Manager \
-  StartTransientUnit 'ssa(sv)a(sa(sv))' o 'ret = "/org/freedesktop/systemd1/job/2"' >/dev/null
+# Scopes are logged; the terminal's own service (Ctrl+Alt+T) runs from the
+# mock, as systemd starts it.
+rig_mock_systemd_units
 gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
   -m org.freedesktop.DBus.Mock.AddProperty org.freedesktop.systemd1.Manager \
   Environment "<['HOME=$HOME', 'WAYLAND_DISPLAY=wayland-1']>" >/dev/null
@@ -224,6 +224,9 @@ rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestFiles" "$RIG_S
 rig_key ctrl+alt+t
 rig_wait '[ -s "$MARKS/terminal" ]' 15 || rig_assert_eq "not started" "started" "Ctrl+Alt+T starts the terminal"
 rig_assert_eq "$(sed -n 2p "$MARKS/terminal")" "WAYLAND_DISPLAY=wayland-1" "the terminal is on the apps' socket"
+grep -q 'StartTransientUnit "app-pikko-foot-[0-9a-f]\{8\}.service" "fail"' "$RIG_SYSTEMD_CALLS" ||
+  rig_assert_eq "$(grep StartTransientUnit "$RIG_SYSTEMD_CALLS" | tail -1)" "app-pikko-foot-….service" \
+    "the terminal runs as a systemd unit of its own"
 
 # --------------------------------------------- pikko-shellctl
 rc() { local r=0; "$@" >/dev/null 2>&1 || r=$?; echo "$r"; }

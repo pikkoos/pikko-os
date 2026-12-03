@@ -10,32 +10,38 @@
 //! - **Try again**: systemd `ResetFailedUnit("pikko-shell.service")`, then
 //!   `StartUnit("pikko-shell.service", "replace")`; then the card exits.
 //! - **Open Terminal**: the first installed terminal of the fixed list, on
-//!   the apps' socket, in a scope of its own (`terminal.rs`, shared with
+//!   the apps' socket, as a unit of its own (`terminal.rs`, shared with
 //!   `pikko-shellctl open-terminal`).
-//! - **Log out**: logind `TerminateSession($XDG_SESSION_ID)`.
+//! - **Log out** asks a second time ([`LOG_OUT_QUESTION`], Cancel focused,
+//!   the confirm armed after 600 ms); its Log out is logind
+//!   `TerminateSession($XDG_SESSION_ID)`, once.
 //!
 //! No command, no shell, no agentd, no network. A failure is said on the
 //! card, which stays.
 //!
-//! **Keyboard.** The card takes the keyboard when it shows (`Exclusive`),
-//! Try again focused; Tab and Shift+Tab move through the three buttons
-//! (wrapping); Esc does nothing (there is nothing to cancel, and the card
-//! stays). A press in its first `ARMED_AFTER` (600 ms) does nothing: the card
-//! appears by itself, maybe while someone is typing. It lets go of the
-//! keyboard (`OnDemand`: a click on it takes it back) once a terminal is
-//! open, so the terminal can be typed in, and when the pointer leaves it,
-//! so a click in an app window works there.
+//! **Keyboard.** The card never takes the keyboard by itself (keyboard
+//! interactivity `None`; labwc would give an `OnDemand` top-layer surface
+//! the keyboard as it maps): someone typing in an app when it appears goes
+//! on typing there, and its buttons still work by pointer. It takes the
+//! keyboard when it is clicked, or on **Super**: labwc runs
+//! `pikko-shellctl focus-ask-bar`, which with the shell down activates this
+//! application (`org.pikkoos.Safe`), and the card holds the keyboard
+//! (`Exclusive`) with Try again focused. Tab and Shift+Tab move through the
+//! buttons (wrapping). **Esc** always gives the keyboard back to the apps
+//! (and cancels the Log out question); so do a finished Open Terminal or
+//! Log out, and the pointer leaving the card while it holds the keyboard.
+//! A press in the card's first 600 ms does nothing.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
 use gtk4::prelude::*;
-use gtk4::{gdk, gio, glib};
+use gtk4::{gdk, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use pikko_shell_core::safe::{
-    COPY, Choice, NAMESPACE, NO_TERMINAL, NOT_LOGGED_OUT, NOT_RESTARTED, SystemdCall,
-    TRY_AGAIN_CALLS, armed, valid_session_id,
+    CANCEL, COPY, Choice, LOG_OUT_QUESTION, NAMESPACE, NOT_LOGGED_OUT, NOT_RESTARTED,
+    SAFE_BUS_NAME, SystemdCall, TRY_AGAIN_CALLS, armed, terminal_failure, valid_session_id,
 };
 
 #[path = "../terminal.rs"]
@@ -55,29 +61,46 @@ fn main() -> glib::ExitCode {
     }
     // AT-SPI names the application after the program.
     glib::set_prgname(Some(NAMESPACE));
+    // Unique on the session bus: Super's `pikko-shellctl focus-ask-bar`
+    // activates the running card.
     let app = gtk4::Application::builder()
-        .application_id("org.pikkoos.Safe")
-        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .application_id(SAFE_BUS_NAME)
         .build();
-    app.connect_activate(build);
+    let card: Rc<RefCell<Option<Rc<Card>>>> = Rc::default();
+    app.connect_activate(move |app| {
+        let existing = card.borrow().clone();
+        match existing {
+            Some(c) => c.take_keyboard(),
+            None => *card.borrow_mut() = Some(build(app)),
+        }
+    });
     // No arguments of ours reach GTK either.
     app.run_with_args::<&str>(&[])
 }
 
-/// The card's state: when it showed, and whether a button's call is under
-/// way (one at a time: a second press while one runs does nothing).
+/// The card's state.
 struct Card {
     window: gtk4::Window,
     status: gtk4::Label,
+    /// The three buttons' row, and the Log out question (one shows).
+    choices: gtk4::Box,
+    question: gtk4::Box,
+    try_again: gtk4::Button,
+    cancel: gtk4::Button,
+    /// When the card showed, and when the question did (arming).
     shown: Cell<Option<Instant>>,
+    asked: Cell<Option<Instant>>,
+    /// A call under way: a second press does nothing.
     busy: Cell<bool>,
+    /// The card holds the keyboard (`Exclusive`).
+    holding: Cell<bool>,
 }
 
 impl Card {
-    /// Whether a press now counts (armed, nothing else under way); marks
-    /// the card busy when it does.
-    fn begin(&self) -> bool {
-        let ready = self.shown.get().is_some_and(|t| armed(t, Instant::now()));
+    /// Whether a press now counts (the card armed, nothing under way);
+    /// marks the card busy when it does.
+    fn begin(&self, since: Option<Instant>) -> bool {
+        let ready = since.is_some_and(|t| armed(t, Instant::now()));
         if !ready || self.busy.get() {
             return false;
         }
@@ -99,14 +122,57 @@ impl Card {
         self.status.set_visible(!words.is_empty());
     }
 
-    /// The keyboard goes back to the compositor's choice: a click on the
-    /// card takes it again.
-    fn let_go_of_keyboard(&self) {
-        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
+    /// The card holds the keyboard.
+    fn hold_keyboard(&self) {
+        self.holding.set(true);
+        self.window.set_keyboard_mode(KeyboardMode::Exclusive);
+    }
+
+    /// Super: the card holds the keyboard, Try again (or the question's
+    /// Cancel) focused.
+    fn take_keyboard(&self) {
+        self.hold_keyboard();
+        if self.question.is_visible() {
+            self.cancel.grab_focus();
+        } else {
+            self.try_again.grab_focus();
+        }
+    }
+
+    /// The keyboard goes back to the apps (labwc focuses the topmost
+    /// window); a click or Super takes it again.
+    fn release_keyboard(&self) {
+        self.holding.set(false);
+        self.window.set_keyboard_mode(KeyboardMode::None);
+    }
+
+    fn ask(&self) {
+        self.choices.set_visible(false);
+        self.question.set_visible(true);
+        self.asked.set(Some(Instant::now()));
+        self.cancel.grab_focus();
+    }
+
+    fn unask(&self) {
+        self.question.set_visible(false);
+        self.asked.set(None);
+        self.choices.set_visible(true);
+        self.try_again.grab_focus();
     }
 }
 
-fn build(app: &gtk4::Application) {
+fn label(words: &str, class: &str) -> gtk4::Label {
+    // Fixed words, as text (never markup).
+    let l = gtk4::Label::new(None);
+    l.set_text(words);
+    l.set_wrap(true);
+    l.set_max_width_chars(36);
+    l.set_xalign(0.0);
+    l.add_css_class(class);
+    l
+}
+
+fn build(app: &gtk4::Application) -> Rc<Card> {
     add_css();
     let window = gtk4::Window::builder()
         .application(app)
@@ -118,82 +184,115 @@ fn build(app: &gtk4::Application) {
     window.set_namespace(Some(NAMESPACE));
     window.set_anchor(Edge::Bottom, true);
     window.set_margin(Edge::Bottom, BOTTOM_MARGIN);
-    window.set_keyboard_mode(KeyboardMode::Exclusive);
+    window.set_keyboard_mode(KeyboardMode::None);
 
-    let card = gtk4::Box::new(gtk4::Orientation::Vertical, 16);
-    card.add_css_class("pikko-safe");
-    // Fixed words, as text (never markup).
-    let words = gtk4::Label::new(None);
-    words.set_text(COPY);
-    words.set_wrap(true);
-    words.set_max_width_chars(36);
-    words.set_xalign(0.0);
-    words.add_css_class("words");
-    let status = gtk4::Label::new(None);
-    status.set_wrap(true);
-    status.set_xalign(0.0);
-    status.add_css_class("status");
+    let card_box = gtk4::Box::new(gtk4::Orientation::Vertical, 16);
+    card_box.add_css_class("pikko-safe");
+    let status = label("", "status");
     status.set_visible(false);
-    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-    row.set_halign(gtk4::Align::End);
-    card.append(&words);
-    card.append(&status);
-    card.append(&row);
-    window.set_child(Some(&card));
+    let choices = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    choices.set_halign(gtk4::Align::End);
+    let question = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+    question.append(&label(LOG_OUT_QUESTION, "question"));
+    let answers = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    answers.set_halign(gtk4::Align::End);
+    let cancel = gtk4::Button::with_label(CANCEL);
+    let confirm = gtk4::Button::with_label(Choice::LogOut.label());
+    confirm.add_css_class("suggested-action");
+    answers.append(&cancel);
+    answers.append(&confirm);
+    question.append(&answers);
+    question.set_visible(false);
+    card_box.append(&label(COPY, "words"));
+    card_box.append(&status);
+    card_box.append(&choices);
+    card_box.append(&question);
+    window.set_child(Some(&card_box));
 
-    let state = Rc::new(Card {
-        window: window.clone(),
-        status,
-        shown: Cell::new(None),
-        busy: Cell::new(false),
-    });
     let mut buttons = Vec::new();
     for choice in Choice::ALL {
-        let button = gtk4::Button::with_label(choice.label());
+        let b = gtk4::Button::with_label(choice.label());
         if choice == Choice::TryAgain {
-            button.add_css_class("suggested-action");
+            b.add_css_class("suggested-action");
         }
-        let card = state.clone();
-        let app = app.clone();
-        button.connect_clicked(move |_| pressed(&card, &app, choice));
-        row.append(&button);
-        buttons.push(button);
+        choices.append(&b);
+        buttons.push((choice, b));
     }
+    let card = Rc::new(Card {
+        window: window.clone(),
+        status,
+        choices,
+        question,
+        try_again: buttons[0].1.clone(),
+        cancel: cancel.clone(),
+        shown: Cell::new(None),
+        asked: Cell::new(None),
+        busy: Cell::new(false),
+        holding: Cell::new(false),
+    });
+    for (choice, b) in buttons {
+        let c = card.clone();
+        let app = app.clone();
+        b.connect_clicked(move |_| pressed(&c, &app, choice));
+    }
+    let c = card.clone();
+    cancel.connect_clicked(move |_| c.unask());
+    let c = card.clone();
+    confirm.connect_clicked(move |_| confirmed(&c));
 
-    // Esc: nothing to cancel, and the card stays (seen before the buttons).
+    // Esc, seen before the buttons: the question (if any) is cancelled and
+    // the keyboard goes back to the apps. The card stays.
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    keys.connect_key_pressed(|_, key, _, _| {
-        if key == gdk::Key::Escape {
-            glib::Propagation::Stop
-        } else {
-            glib::Propagation::Proceed
+    let c = card.clone();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key != gdk::Key::Escape {
+            return glib::Propagation::Proceed;
         }
+        if c.question.is_visible() {
+            c.unask();
+        }
+        c.release_keyboard();
+        glib::Propagation::Stop
     });
     window.add_controller(keys);
-    // The pointer went to something else: a click there should work.
+    // A click on the card gives it the keyboard (the button clicked works
+    // either way).
+    let click = gtk4::GestureClick::new();
+    click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let c = card.clone();
+    click.connect_pressed(move |_, _, _, _| {
+        if !c.holding.get() {
+            c.hold_keyboard();
+        }
+    });
+    window.add_controller(click);
+    // Holding the keyboard, the pointer went to something else: a click
+    // there should work.
     let pointer = gtk4::EventControllerMotion::new();
-    let card = state.clone();
-    pointer.connect_leave(move |_| card.let_go_of_keyboard());
+    let c = card.clone();
+    pointer.connect_leave(move |_| {
+        if c.holding.get() {
+            c.release_keyboard();
+        }
+    });
     window.add_controller(pointer);
     // Only the card ends itself (Try again).
     window.connect_close_request(|_| glib::Propagation::Stop);
-    let card = state.clone();
-    window.connect_map(move |_| card.shown.set(Some(Instant::now())));
+    let c = card.clone();
+    window.connect_map(move |_| c.shown.set(Some(Instant::now())));
 
     window.present();
-    // Try again: a stray Enter only restarts the shell.
-    if let Some(b) = buttons.first() {
-        b.grab_focus();
-    }
+    card.try_again.grab_focus();
+    card
 }
 
 fn pressed(card: &Rc<Card>, app: &gtk4::Application, choice: Choice) {
-    if !card.begin() {
-        return;
-    }
     match choice {
         Choice::TryAgain => {
+            if !card.begin(card.shown.get()) {
+                return;
+            }
             let card = card.clone();
             let app = app.clone();
             glib::spawn_future_local(async move {
@@ -206,34 +305,52 @@ fn pressed(card: &Rc<Card>, app: &gtk4::Application, choice: Choice) {
                 }
             });
         }
-        Choice::OpenTerminal => match terminal::open_terminal() {
-            Ok(started) => {
-                card.let_go_of_keyboard();
-                let card = card.clone();
-                glib::spawn_future_local(async move {
-                    terminal::scope(&started).await;
-                    card.end(None);
-                });
+        Choice::OpenTerminal => {
+            if !card.begin(card.shown.get()) {
+                return;
             }
-            Err(why) => {
-                eprintln!("pikko-safe: {why}");
-                card.end(Some(format!("{NO_TERMINAL}: {why}.").as_str()));
-            }
-        },
-        Choice::LogOut => {
+            // The keyboard goes back at once, for the terminal to come.
+            card.release_keyboard();
             let card = card.clone();
             glib::spawn_future_local(async move {
-                match log_out().await {
-                    // The session is ending; the card stays until it does.
-                    Ok(()) => card.end(None),
-                    Err(e) => {
-                        eprintln!("pikko-safe: logind TerminateSession failed: {e}");
-                        card.end(Some(NOT_LOGGED_OUT));
+                match terminal::open_terminal().await {
+                    Ok(_) => card.end(None),
+                    Err(why) => {
+                        eprintln!("pikko-safe: {why}");
+                        card.end(Some(&terminal_failure(&why)));
                     }
                 }
             });
         }
+        // Asks a second time; nothing ends yet.
+        Choice::LogOut => {
+            if card.shown.get().is_some_and(|t| armed(t, Instant::now())) && !card.busy.get() {
+                card.ask();
+            }
+        }
     }
+}
+
+/// The question's Log out: once, armed.
+fn confirmed(card: &Rc<Card>) {
+    if !card.begin(card.asked.get()) {
+        return;
+    }
+    // Answered: the question goes and the keyboard goes back at once, so
+    // nothing typed meanwhile lands on the card.
+    card.unask();
+    card.release_keyboard();
+    let card = card.clone();
+    glib::spawn_future_local(async move {
+        match log_out().await {
+            // The session is ending; the card stays until it does.
+            Ok(()) => card.end(None),
+            Err(e) => {
+                eprintln!("pikko-safe: logind TerminateSession failed: {e}");
+                card.end(Some(NOT_LOGGED_OUT));
+            }
+        }
+    });
 }
 
 /// [`TRY_AGAIN_CALLS`], in order. Resetting a unit that isn't failed may
@@ -305,7 +422,7 @@ fn add_css() {
          .pikko-safe { background: rgba(11, 21, 32, 0.96); color: #EAF0F5; \
            border-radius: 16px; padding: 24px; min-width: 420px; font-family: Inter; }\n\
          .pikko-safe .words { font-family: Sora; font-size: 18px; font-weight: 600; }\n\
-         .pikko-safe .status { color: #FFE2BE; }\n\
+         .pikko-safe .status, .pikko-safe .question { color: #FFE2BE; }\n\
          .pikko-safe button { border-radius: 10px; padding: 6px 16px; }\n\
          .pikko-safe button.suggested-action { background: #FF8A66; color: #0B1520; }\n\
          .pikko-safe *:focus-visible { outline: 2px solid #9FD3FF; }",

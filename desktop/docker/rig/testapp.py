@@ -10,6 +10,12 @@ With --refuse-close (first), the window refuses every request to close (as
 an app with unsaved work would while it shows its own save dialog); kill
 the process to end it.
 
+    python3 desktop/docker/rig/testapp.py --record FILE "Some title"
+
+With --record FILE (first), the window is a text editor that takes every
+key (Tab and Enter included) and writes all its text to FILE after each
+change, so a test can see what was typed into it.
+
 Each run is its own instance (NON_UNIQUE), so a test can open several.
 """
 
@@ -28,13 +34,28 @@ def main() -> int:
     refuse = bool(args) and args[0] == "--refuse-close"
     if refuse:
         args = args[1:]
+    record = None
+    if len(args) >= 2 and args[0] == "--record":
+        record, args = args[1], args[2:]
     title = args[0] if args else "TestApp"
     app = Gtk.Application(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
 
     def activate(app: Gtk.Application) -> None:
         win = Gtk.ApplicationWindow(application=app, title=title)
         win.set_default_size(480, 320)
-        win.set_child(Gtk.Label(label="TestApp"))
+        if record is None:
+            win.set_child(Gtk.Label(label="TestApp"))
+        else:
+            view = Gtk.TextView()
+            buf = view.get_buffer()
+
+            def changed(b: Gtk.TextBuffer) -> None:
+                with open(record, "w", encoding="utf-8") as f:
+                    f.write(b.get_text(b.get_start_iter(), b.get_end_iter(), True))
+
+            buf.connect("changed", changed)
+            win.set_child(view)
+            view.grab_focus()
         if refuse:
             # True: the close request is refused; the window stays.
             win.connect("close-request", lambda _w: True)

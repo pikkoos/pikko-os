@@ -3,21 +3,30 @@
 # session-bus systemd mock, logind's mock and labwc with the shipped menus.
 # - The units: pikko-shell.service gives up after 3 starts in 60 s and then
 #   starts pikko-safe.service (OnFailure=); pikko-safe restarts itself on
-#   failure, within a limit of its own, and starts nothing when it fails.
+#   failure, within a limit of its own that a user pressing Try again can
+#   never reach, and starts nothing when it fails.
 # - pikko-safe is native GTK: it never links WebKit.
 # - The card shows the exact words (AT-SPI) and exactly three buttons: Try
 #   again, Open Terminal, Log out ("Go back to the Ubuntu desktop" is for
-#   converted machines, not SP1). It takes the keyboard: Try again has the
-#   focus, Tab moves through the three buttons and wraps, Shift+Tab goes
-#   back, and Esc does nothing (the card stays; nothing is called).
-# - Log out (keyboard) records logind TerminateSession("3"), once.
-# - Open Terminal (keyboard) starts the first installed terminal of the
-#   fixed list on the apps' socket, in an app scope of its own, and the
-#   card stays.
-# - Try again (Enter, on a fresh card) records ResetFailedUnit
+#   converted machines, not SP1).
+# - It never takes the keyboard by itself: typing in an app (Tab, Enter and
+#   Space too) while it shows reaches the app and presses nothing.
+# - Super (pikko-shellctl focus-ask-bar, with the shell down) gives it the
+#   keyboard, Try again focused; Tab moves through the three buttons and
+#   wraps, Shift+Tab goes back. Esc gives the keyboard back to the app.
+# - Log out asks a second time ("Log out now? Unsaved work in open apps may
+#   be lost.", Cancel focused): Tab, Tab, Enter never logs out; Esc there
+#   cancels and gives the keyboard back; Super, Shift+Tab, Enter, Tab,
+#   Enter (keyboard only) records logind TerminateSession("3"), once.
+# - Open Terminal starts the first installed terminal of the fixed list on
+#   the apps' socket as a transient service of its own: systemd (the mock)
+#   starts it, never the card, so its forked child is never in the card's
+#   unit; the card stays and gives the keyboard back.
+# - Try again (Super, Enter, on a fresh card) records ResetFailedUnit
 #   ("pikko-shell.service") and then StartUnit("pikko-shell.service",
-#   "replace"), nothing else, and the card exits 0; the terminal it started
-#   keeps running. It works with no agentd and opens no network socket.
+#   "replace"), nothing else, and the card exits 0; the terminal and its
+#   forked child keep running. It works with no agentd and opens no network
+#   socket.
 # - labwc's root menu (ruling P31): with no shell running, Log out ends the
 #   session through logind at once (there is no question to ask); with the
 #   shell running, it asks "Log out now?" and logs nobody out.
@@ -30,10 +39,11 @@ cd "$(dirname "$0")/../../.."
 . desktop/docker/rig/rig.sh
 # shellcheck source=shell.sh
 . desktop/docker/session-tests/shell.sh
-trap 'rig_down; pkill -f "sleep 600.35" 2>/dev/null || true' EXIT
+trap 'rig_down; kill ${APP:-} 2>/dev/null || true; pkill -f "sleep 600.3" 2>/dev/null || true' EXIT
 
 D="$PWD/desktop/session/data"
 COPY="Pikko's desktop keeps stopping. Your apps and files are safe."
+QUESTION="Log out now? Unsaved work in open apps may be lost."
 
 # ------------------------------------------------------------- the units
 key() { # FILE KEY: every value of KEY
@@ -44,15 +54,27 @@ F="$D/units/pikko-safe.service"
 rig_assert_eq "$(key "$S" StartLimitBurst)" 3 "the shell: 3 starts"
 rig_assert_eq "$(key "$S" StartLimitIntervalSec)" 60 "the shell: in 60 s"
 rig_assert_eq "$(key "$S" Restart)" on-failure "the shell restarts on failure"
+rig_assert_eq "$(key "$S" RestartSec)" 1 "the shell waits 1 s before each restart"
 rig_assert_eq "$(key "$S" OnFailure)" pikko-safe.service "the shell's failure starts the safe desktop"
 [ -f "$F" ] || rig_assert_eq "missing" "$F" "the safe desktop's unit"
 rig_assert_eq "$(key "$F" ExecStart)" /usr/libexec/pikko/pikko-safe "pikko-safe's fixed path"
 rig_assert_eq "$(key "$F" EnvironmentFile)" "%t/pikko/trusted.env" "pikko-safe draws on the real socket (layer shell)"
 rig_assert_eq "$(key "$F" PartOf)" graphical-session.target "pikko-safe ends with the session"
 rig_assert_eq "$(key "$F" Restart)" on-failure "pikko-safe restarts on failure"
-rig_assert_eq "$(key "$F" StartLimitBurst)" 3 "pikko-safe: a limit of its own"
-rig_assert_eq "$(key "$F" StartLimitIntervalSec)" 60 "pikko-safe: in 60 s"
+rig_assert_eq "$(key "$F" RestartSec)" 1 "pikko-safe waits 1 s before a restart"
 rig_assert_eq "$(key "$F" OnFailure)" "" "pikko-safe's own failure starts nothing (the root menu remains)"
+# pikko-safe's start limit: a crashing card stops after BURST starts, but a
+# user can never reach it. Each card after a Try again needs 3 shell
+# starts, with 2 RestartSec waits between them, plus the card's 600 ms
+# arming: at least 2.6 s per card, so at most ceil(INTERVAL / 2.6) cards
+# start in any window of INTERVAL seconds.
+burst="$(key "$F" StartLimitBurst)"
+interval="$(key "$F" StartLimitIntervalSec)"
+[ -n "$burst" ] && [ -n "$interval" ] || rig_assert_eq "none" "a limit" "pikko-safe has a start limit of its own"
+most=$(((interval * 10 + 25) / 26))
+[ "$most" -lt "$burst" ] || rig_assert_eq "$most cards in ${interval}s vs burst $burst" "fewer than the burst" \
+  "pressing Try again never reaches pikko-safe's start limit"
+[ "$burst" -le 5 ] || rig_assert_eq "$burst" "<= 5" "a crashing card stops within a few starts"
 # The root menu still offers Terminal and Log out (Task 14).
 for item in '<item label="Terminal"><action name="Execute" command="/usr/bin/pikko-shellctl open-terminal" /></item>' \
   '<item label="Log out"><action name="Execute" command="/usr/bin/pikko-shellctl log-out" /></item>'; do
@@ -78,21 +100,29 @@ printf '\nDBUS_SYSTEM_BUS_ADDRESS=unix:path=%s/system_bus\n' "$LABWC_DIR" >>"$LA
 XDG_DATA_HOME="$(mktemp -d /tmp/pikko-data.XXXXXX)"
 export XDG_DATA_HOME
 mkdir -p "$XDG_DATA_HOME/applications"
-# A stand-in terminal (the rig has none installed): a process we can find.
-cat >"$XDG_DATA_HOME/applications/foot.desktop" <<'DESKTOP'
+# A stand-in terminal (the rig has none installed) that, like foot, forks a
+# child of its own at once (sleep 600.36) and runs on (sleep 600.35).
+STUB="$XDG_DATA_HOME/fork-stub"
+cat >"$STUB" <<'STUB'
+#!/bin/bash
+sleep 600.36 &
+exec sleep 600.35
+STUB
+chmod +x "$STUB"
+cat >"$XDG_DATA_HOME/applications/foot.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Test terminal
-Exec=sleep 600.35
+Exec=$STUB %U
 DESKTOP
 export GIO_USE_VFS=local
 
 rig_up --labwc-config "$LABWC_DIR"
 rig_mock_systemd
-# The terminal's own scope (as the dock's apps get).
-gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
-  -m org.freedesktop.DBus.Mock.AddMethod org.freedesktop.systemd1.Manager \
-  StartTransientUnit 'ssa(sv)a(sa(sv))' o 'ret = "/org/freedesktop/systemd1/job/2"' >/dev/null
+# StartTransientUnit, as systemd does it for a service: the call is logged,
+# then the unit's ExecStart runs (from the mock, never from the caller)
+# with exactly the unit's Environment.
+rig_mock_systemd_units
 rig_mock_start_file "$PWD/desktop/docker/rig/logind_mock.py" org.freedesktop.login1
 CALLS="$RIG_OUT/mock-logind.calls"
 ln -s "$RIG_RUNTIME/system_bus" "$LABWC_DIR/system_bus"
@@ -143,6 +173,28 @@ safe_start() {
 }
 systemd_calls() { grep -cE 'ResetFailedUnit|StartUnit|StopUnit|RestartUnit' "$RIG_SYSTEMD_CALLS" || true; }
 terminates() { grep -c 'CALL TerminateSession ' "$CALLS" || true; }
+typed() { cat "$TYPED" 2>/dev/null || true; }
+# The keyboard is back with the editor: CHAR, typed until it lands there
+# (the compositor applies the card's letting go a frame later; a letter
+# the card gets meanwhile presses nothing).
+keyboard_back() { # CHAR WHAT
+  rig_wait "rig_type $1; sleep 0.3; [ \"\$(typed | tail -c 1)\" = $1 ]" 10 || rig_assert_eq "$(typed)" "…$1" "$2"
+}
+# Super: labwc's binding runs pikko-shellctl focus-ask-bar, which with the
+# shell down gives the card the keyboard.
+card_takes_keyboard() {
+  rig_key super
+  focus_is "Try again" "Super gives the card the keyboard"
+}
+asking() { safe_tree | grep -qxF -- "label:$QUESTION"; }
+
+# An app with unsaved work, focused, before the card shows.
+TYPED="$RIG_RUNTIME/typed.txt"
+python3 desktop/docker/rig/testapp.py --record "$TYPED" "Editor" >"$RIG_OUT/editor.log" 2>&1 &
+APP=$!
+sleep 3
+rig_type "a"
+rig_wait '[ "$(typed)" = a ]' 20 || rig_assert_eq "$(typed)" "a" "the editor has the keyboard"
 
 # -------------------------------------------------------------- the card
 safe_start
@@ -151,8 +203,22 @@ safe_tree | grep -qi 'ubuntu' && rig_assert_eq "offered" "hidden" "no Ubuntu des
 # It opens no network socket and needs no agentd.
 rig_assert_eq "$(proc_tcp_sockets "$SAFE")" "" "pikko-safe opens no TCP socket"
 
+# ------------------------------------------- typing goes on in the app
+rig_type "bc"
+rig_key Tab
+rig_key Tab
+rig_key Return
+rig_key space
+want="$(printf 'abc\t\t\n ')"
+rig_wait '[ "$(typed)" = "$want" ]' 10 ||
+  rig_assert_eq "$(typed | od -c | head -2)" "abc\\t\\t\\n " "typing while the card shows reaches the app"
+sleep 1
+rig_assert_eq "$(terminates)" 0 "typing presses nothing on the card (logind)"
+rig_assert_eq "$(systemd_calls)" 0 "typing presses nothing on the card (systemd)"
+kill -0 "$SAFE" 2>/dev/null || rig_assert_eq "gone" "shown" "the card is still there"
+
 # ---------------------------------------------------------- the keyboard
-focus_is "Try again" "the card takes the keyboard, Try again focused"
+card_takes_keyboard
 rig_key Tab
 focus_is "Open Terminal" "Tab moves to Open Terminal"
 rig_key Tab
@@ -160,45 +226,85 @@ focus_is "Log out" "Tab moves to Log out"
 rig_key Tab
 focus_is "Try again" "Tab wraps to Try again"
 rig_key Escape
-sleep 1
+keyboard_back d "Esc gives the keyboard back to the app"
 kill -0 "$SAFE" 2>/dev/null || rig_assert_eq "gone" "shown" "Esc keeps the card"
-safe_tree | grep -qxF -- "label:$COPY" || rig_assert_eq "missing" "$COPY" "the card after Esc"
 rig_assert_eq "$(systemd_calls)" 0 "Esc calls nothing (systemd)"
 rig_assert_eq "$(terminates)" 0 "Esc calls nothing (logind)"
-focus_is "Try again" "Esc leaves the focus where it was"
 
-# -------------------------------------------------------------- Log out
+# ---------------------------------------- Log out asks a second time
+card_takes_keyboard
+rig_key Tab
+rig_key Tab
+rig_key Return
+rig_wait 'asking' 10 || { safe_tree >&2; rig_assert_eq "missing" "$QUESTION" "Log out asks a second time"; }
+focus_is "Cancel" "the question has Cancel focused"
+rig_assert_eq "$(buttons | tr '\n' '|')" "Cancel|Log out|" "the question's buttons"
+rig_key Return
+rig_wait '! asking' 10 || rig_assert_eq "asking" "back" "Enter on Cancel cancels"
+sleep 1
+rig_assert_eq "$(terminates)" 0 "Tab, Tab, Enter never logs out"
+# Esc on the question cancels it and gives the keyboard back.
+rig_key Tab
+rig_key Tab
+rig_key Return
+rig_wait 'asking' 10 || rig_assert_eq "missing" "$QUESTION" "asked again"
+rig_key Escape
+rig_wait '! asking' 10 || rig_assert_eq "asking" "cancelled" "Esc cancels the question"
+keyboard_back e "Esc on the question gives the keyboard back"
+rig_assert_eq "$(terminates)" 0 "Esc never logs out"
+
+# ------------------------------------------- Log out, keyboard only
+card_takes_keyboard
 # A real keyboard's Shift+Tab is ISO_Left_Tab with Shift (wtype's own
 # keymap would send plain Tab, which GTK doesn't bind with Shift).
 rig_key shift+ISO_Left_Tab
 focus_is "Log out" "Shift+Tab goes back (wrapping) to Log out"
 rig_key Return
-rig_wait '[ "$(terminates)" = 1 ]' 10 || rig_assert_eq "$(terminates)" 1 "Log out ends the session"
+rig_wait 'asking' 10 || rig_assert_eq "missing" "$QUESTION" "the question"
+focus_is "Cancel" "Cancel first"
+sleep 1 # the confirm arms
+rig_key Tab
+focus_is "Log out" "Tab to the question's Log out"
+rig_key Return
+rig_wait '[ "$(terminates)" = 1 ]' 10 || rig_assert_eq "$(terminates)" 1 "the confirmed Log out ends the session"
 grep -q 'CALL TerminateSession /org/freedesktop/login1 3$' "$CALLS" ||
   rig_assert_eq "$(grep 'CALL TerminateSession' "$CALLS")" "TerminateSession 3" "this session, by \$XDG_SESSION_ID"
 rig_assert_eq "$(systemd_calls)" 0 "Log out starts nothing"
+keyboard_back g "the confirmed Log out gives the keyboard back"
+rig_key Return
+sleep 1
+rig_assert_eq "$(terminates)" 1 "one Log out per confirm"
 
 # --------------------------------------------------------- Open Terminal
-rig_key shift+ISO_Left_Tab
-focus_is "Open Terminal" "Shift+Tab to Open Terminal"
+kill "$SAFE"
+wait "$SAFE" 2>/dev/null || true
+safe_start
+card_takes_keyboard
+rig_key Tab
+focus_is "Open Terminal" "Tab to Open Terminal"
 rig_key Return
-rig_wait 'pgrep -f "sleep 600.35"' 15 || { cat "$RIG_OUT/safe.log" >&2 || true; rig_assert_eq "none" "a terminal" "Open Terminal"; }
+rig_wait 'pgrep -f "sleep 600.35"' 15 || { cat "$RIG_SYSTEMD_CALLS" >&2 || true; rig_assert_eq "none" "a terminal" "Open Terminal"; }
+rig_wait 'pgrep -f "sleep 600.36"' 5 || rig_assert_eq "none" "its child" "the terminal's own child"
 TPID="$(pgrep -f 'sleep 600.35' | head -n 1)"
+CPID="$(pgrep -f 'sleep 600.36' | head -n 1)"
 tenv="$(tr '\0' '\n' <"/proc/$TPID/environ")"
 grep -qxF 'WAYLAND_DISPLAY=wayland-7' <<<"$tenv" ||
   rig_assert_eq "$(grep '^WAYLAND_DISPLAY=' <<<"$tenv")" "WAYLAND_DISPLAY=wayland-7" "the terminal gets the apps' socket"
 grep -qF "$(basename "$(rig_real_display)")" <<<"$tenv" && rig_assert_eq "the real socket" "the apps' one" "the terminal's environment"
-rig_wait 'grep -q "StartTransientUnit \"app-pikko-foot-[0-9a-f]\{8\}.scope\" \"fail\"" "$RIG_SYSTEMD_CALLS"' 10 ||
-  { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no scope" "app-pikko-foot-*.scope" "the terminal gets a scope of its own"; }
-sleep 1
+grep -q 'StartTransientUnit "app-pikko-foot-[0-9a-f]\{8\}.service" "fail"' "$RIG_SYSTEMD_CALLS" ||
+  { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no unit" "app-pikko-foot-*.service" "the terminal runs as a unit of its own"; }
+# systemd started it (in the unit's own cgroup from its first instruction),
+# not the card: neither the terminal nor its child is the card's.
+for p in "$TPID" "$CPID"; do
+  ppid="$(awk '{print $4}' "/proc/$p/stat")"
+  [ "$ppid" != "$SAFE" ] || rig_assert_eq "pikko-safe's child" "systemd's" "the terminal isn't started by the card"
+done
 kill -0 "$SAFE" 2>/dev/null || rig_assert_eq "gone" "shown" "the card stays after Open Terminal"
-rig_assert_eq "$(systemd_calls)" 0 "Open Terminal starts no unit"
+rig_assert_eq "$(systemd_calls)" 0 "Open Terminal starts no other unit"
+keyboard_back f "Open Terminal gives the keyboard back"
 
 # ------------------------------------------------------------- Try again
-kill "$SAFE"
-wait "$SAFE" 2>/dev/null || true
-safe_start
-focus_is "Try again" "a fresh card: Try again focused"
+card_takes_keyboard
 rig_key Return
 rc=0
 for _ in $(seq 1 100); do
@@ -215,7 +321,8 @@ second="$(grep -nE 'ResetFailedUnit|StartUnit' "$RIG_SYSTEMD_CALLS" | tail -1)"
 [[ "$second" == *'StartUnit "pikko-shell.service" "replace"' ]] ||
   rig_assert_eq "$second" 'StartUnit "pikko-shell.service" "replace"' "then the shell starts"
 rig_assert_eq "$(terminates)" 1 "Try again logs nobody out"
-pgrep -f 'sleep 600.35' >/dev/null || rig_assert_eq "gone" "running" "the terminal outlives the card"
+kill -0 "$TPID" 2>/dev/null || rig_assert_eq "gone" "running" "the terminal outlives the card"
+kill -0 "$CPID" 2>/dev/null || rig_assert_eq "gone" "running" "the terminal's forked child outlives the card"
 
 # ---------------------------------------- the root menu, with no shell
 rig_bus_has session "$SHELL_BUS_NAME" && rig_assert_eq "running" "stopped" "no shell yet"

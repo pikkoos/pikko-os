@@ -5,12 +5,19 @@
 # labwc's real socket from trusted.env (layer shell). It restarts itself on
 # failure, within a limit of its own, and its own failure starts nothing:
 # labwc's root menu still offers Terminal and Log out.
+#
+# The start limit (5 starts in 10 s) stops a crashing card within about
+# 5 s, yet a user can never reach it: every card after a Try again needs 3
+# shell starts with 2 RestartSec=1 waits between them, plus the card's
+# 600 ms arming, so cards start at most every 2.6 s, 4 in any 10 s.
+# (Clean exits count as starts too, so a long window would eventually
+# refuse the card to someone who keeps pressing Try again.)
 [Unit]
 Description=Pikko safe desktop
 PartOf=graphical-session.target
 After=graphical-session.target
-StartLimitIntervalSec=60
-StartLimitBurst=3
+StartLimitIntervalSec=10
+StartLimitBurst=5
 
 [Service]
 Type=simple

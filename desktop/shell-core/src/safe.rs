@@ -43,6 +43,49 @@ pub const NOT_RESTARTED: &str = "Pikko couldn't restart the desktop. Try again i
 pub const NO_TERMINAL: &str = "Pikko couldn't open a terminal.";
 pub const NOT_LOGGED_OUT: &str = "Pikko couldn't log you out. Try again.";
 
+/// Log out's second step: nothing asks apps to close here, so the card
+/// says what may be lost. Cancel is focused; the confirm arms after
+/// [`ARMED_AFTER`].
+pub const LOG_OUT_QUESTION: &str = "Log out now? Unsaved work in open apps may be lost.";
+pub const CANCEL: &str = "Cancel";
+
+/// The card's own bus name (a unique GApplication): `pikko-shellctl
+/// focus-ask-bar` (Super) activates it to give it the keyboard while the
+/// shell is down.
+pub const SAFE_BUS_NAME: &str = "org.pikkoos.Safe";
+pub const SAFE_PATH: &str = "/org/pikkoos/Safe";
+
+/// Where Super (`pikko-shellctl focus-ask-bar`) goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusRoute {
+    /// The shell's ask bar.
+    Shell,
+    /// The safe card takes the keyboard (the shell is down).
+    SafeCard,
+    /// Neither runs: nothing to focus.
+    Nothing,
+}
+
+/// The route, by which of the shell and the card own their bus names.
+pub fn focus_route(shell_has_owner: bool, card_has_owner: bool) -> FocusRoute {
+    match (shell_has_owner, card_has_owner) {
+        (true, _) => FocusRoute::Shell,
+        (false, true) => FocusRoute::SafeCard,
+        (false, false) => FocusRoute::Nothing,
+    }
+}
+
+/// What the card says when no terminal opened: [`NO_TERMINAL`], then the
+/// reason (plain words from the launcher) as a sentence on its own line.
+pub fn terminal_failure(why: &str) -> String {
+    let why = why.trim().trim_end_matches('.');
+    let mut chars = why.chars();
+    match chars.next() {
+        None => NO_TERMINAL.to_owned(),
+        Some(first) => format!("{NO_TERMINAL}\n{}{}.", first.to_uppercase(), chars.as_str()),
+    }
+}
+
 /// One button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Choice {

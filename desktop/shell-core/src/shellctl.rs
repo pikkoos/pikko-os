@@ -251,6 +251,36 @@ pub fn first_terminal(installed: impl Fn(&str) -> bool) -> Option<&'static str> 
     TERMINALS.iter().copied().find(|id| installed(id))
 }
 
+/// A terminal's `Exec=` words (already split, as GLib's shell-style
+/// parser does, with no shell run) without the desktop entry's field
+/// codes: a word that is exactly `%f`, `%F`, `%u`, `%U`, `%i`, `%c` or
+/// `%k` goes (no files are opened), `%%` becomes `%`. Any other `%`, or no
+/// program left, is not understood: `None`, and nothing is started.
+pub fn exec_argv(words: &[String]) -> Option<Vec<String>> {
+    const DROPPED: [&str; 7] = ["%f", "%F", "%u", "%U", "%i", "%c", "%k"];
+    let mut out = Vec::new();
+    for w in words {
+        if DROPPED.contains(&w.as_str()) {
+            continue;
+        }
+        let plain = w.replace("%%", "");
+        if plain.contains('%') {
+            return None;
+        }
+        out.push(w.replace("%%", "%"));
+    }
+    out.first().is_some_and(|p| !p.is_empty()).then_some(out)
+}
+
+/// The transient service a terminal runs in (`app-pikko-<id>-<rand>.service`,
+/// the dock's scope name with a service's suffix): systemd starts it inside
+/// its own cgroup, so the terminal's own children are never left in the
+/// unit of whatever asked for it.
+pub fn terminal_unit_name(desktop_id: &str, rand: u32) -> String {
+    let scope = crate::dock::app_scope_name(desktop_id, rand);
+    format!("{}.service", scope.trim_end_matches(".scope"))
+}
+
 /// The apps' socket name in `pikko/apps.env` (`WAYLAND_DISPLAY=wayland-<N>`,
 /// written by pikko-session-start). Anything else is refused, so a damaged
 /// file never yields a path or another socket.
@@ -469,6 +499,33 @@ mod tests {
         ] {
             assert_eq!(apps_display(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn exec_line_words_lose_their_field_codes() {
+        let w = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(exec_argv(&w(&["foot"])), Some(w(&["foot"])));
+        assert_eq!(
+            exec_argv(&w(&["/usr/bin/term", "%U", "--title", "100%%", "%f"])),
+            Some(w(&["/usr/bin/term", "--title", "100%"]))
+        );
+        // Anything else with a % is not understood: nothing is started.
+        assert_eq!(exec_argv(&w(&["term", "--x=%u"])), None);
+        assert_eq!(exec_argv(&w(&["term", "%z"])), None);
+        assert_eq!(exec_argv(&w(&["%U"])), None);
+        assert_eq!(exec_argv(&[]), None);
+    }
+
+    #[test]
+    fn a_terminal_runs_as_an_app_service_of_its_own() {
+        assert_eq!(
+            terminal_unit_name("foot.desktop", 0xab),
+            "app-pikko-foot-000000ab.service"
+        );
+        assert_eq!(
+            terminal_unit_name("org.gnome.Terminal.desktop", 1),
+            "app-pikko-org.gnome.Terminal-00000001.service"
+        );
     }
 
     #[test]

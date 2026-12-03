@@ -15,20 +15,24 @@
 //! labwc's root menu (design 9.5.6):
 //! - `open-terminal` (also Ctrl+Alt+T; ruling P13) is never a `Shell1`
 //!   call: it starts the first installed terminal of a fixed list by
-//!   desktop id (GIO, then a scope of its own) with `WAYLAND_DISPLAY` set to
+//!   desktop id (as a systemd unit of its own) with `WAYLAND_DISPLAY` set to
 //!   the apps' socket from `pikko/apps.env`; the real socket labwc's child
 //!   inherited never reaches the terminal (`terminal.rs`, shared with
 //!   pikko-safe).
 //! - `log-out` (ruling P31) asks the shell while the shell's bus name has
 //!   an owner; when it has none, there is nothing to ask with, so it calls
 //!   logind's `TerminateSession($XDG_SESSION_ID)` itself.
+//! - `focus-ask-bar` (Super) with the shell down gives the safe card
+//!   (pikko-safe, `org.pikkoos.Safe`) the keyboard, by activating it.
 //!
 //! Exit codes: 0 done, 1 the shell didn't answer / no terminal started /
 //! not logged out, 2 not a verb (clap).
 
 use clap::Parser;
 use clap::builder::PossibleValuesParser;
-use pikko_shell_core::safe::{LogOutRoute, log_out_route, valid_session_id};
+use pikko_shell_core::safe::{
+    FocusRoute, LogOutRoute, SAFE_BUS_NAME, SAFE_PATH, focus_route, log_out_route, valid_session_id,
+};
 use pikko_shell_core::shellctl::{BUS_NAME, INTERFACE, OPEN_TERMINAL, PATH, Verb};
 
 #[path = "../terminal.rs"]
@@ -50,12 +54,66 @@ fn fail(msg: &str) -> std::process::ExitCode {
 }
 
 fn open_terminal() -> std::process::ExitCode {
-    match terminal::open_terminal() {
-        Ok(started) => {
-            zbus::block_on(terminal::scope(&started));
-            std::process::ExitCode::SUCCESS
-        }
+    match zbus::block_on(terminal::open_terminal()) {
+        Ok(_) => std::process::ExitCode::SUCCESS,
         Err(why) => fail(&why),
+    }
+}
+
+/// Whether `name` has an owner on the session bus.
+async fn owned(conn: &zbus::Connection, name: &str) -> zbus::Result<bool> {
+    conn.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "NameHasOwner",
+        &(name,),
+    )
+    .await?
+    .body()
+    .deserialize()
+}
+
+/// Super (`focus-ask-bar`): the shell's ask bar; with the shell down, the
+/// safe card takes the keyboard (GApplication's `Activate`).
+fn focus_ask_bar() -> std::process::ExitCode {
+    let result = zbus::block_on(async {
+        let conn = zbus::Connection::session().await?;
+        let route = focus_route(
+            owned(&conn, BUS_NAME).await?,
+            owned(&conn, SAFE_BUS_NAME).await?,
+        );
+        match route {
+            FocusRoute::Shell => {
+                conn.call_method(
+                    Some(BUS_NAME),
+                    PATH,
+                    Some(INTERFACE),
+                    Verb::FocusAskBar.call().method(),
+                    &(),
+                )
+                .await?;
+            }
+            FocusRoute::SafeCard => {
+                let platform_data: std::collections::HashMap<&str, zbus::Variant> =
+                    std::collections::HashMap::new();
+                conn.call_method(
+                    Some(SAFE_BUS_NAME),
+                    SAFE_PATH,
+                    Some("org.freedesktop.Application"),
+                    "Activate",
+                    &(platform_data,),
+                )
+                .await?;
+            }
+            FocusRoute::Nothing => return Ok(false),
+        }
+        Ok::<_, zbus::Error>(true)
+    });
+    match result {
+        Ok(true) => std::process::ExitCode::SUCCESS,
+        Ok(false) => fail("Pikko's shell isn't running"),
+        Err(e) => fail(&format!("Pikko's shell didn't answer: {e}")),
     }
 }
 
@@ -73,18 +131,7 @@ fn log_out() -> std::process::ExitCode {
 /// `Ok(Some(why))`: nothing was asked or ended, for that reason.
 async fn log_out_now() -> zbus::Result<Option<&'static str>> {
     let conn = zbus::Connection::session().await?;
-    let owned: bool = conn
-        .call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "NameHasOwner",
-            &(BUS_NAME,),
-        )
-        .await?
-        .body()
-        .deserialize()?;
-    match log_out_route(owned) {
+    match log_out_route(owned(&conn, BUS_NAME).await?) {
         LogOutRoute::Shell => {
             conn.call_method(
                 Some(BUS_NAME),
@@ -125,6 +172,9 @@ fn main() -> std::process::ExitCode {
     };
     if verb == Verb::LogOut {
         return log_out();
+    }
+    if verb == Verb::FocusAskBar {
+        return focus_ask_bar();
     }
     let result = zbus::block_on(async {
         let conn = zbus::Connection::session().await?;
