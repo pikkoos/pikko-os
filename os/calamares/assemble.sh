@@ -40,6 +40,12 @@ if seq:
 open(out + "/settings.conf", "w", encoding="utf-8").write(text)
 stop = re.sub(r"(?s)sequence:\n.*?\n\nbranding:", "sequence:\n- show:\n  - welcome\n  - notesqml@pikko-preflight\n  - notesqml@pikko-choices\n\nbranding:", text, count=1)
 open(out + "/settings-stop.conf", "w", encoding="utf-8").write(stop)
+# The Advanced run (ruling P32): keyboard, language, account again (the first run closed), then
+# Calamares's own partition view, whose changes the partition and mount jobs apply before pikko-job.
+adv = re.sub(r"(?s)sequence:\n.*?\n\nbranding:",
+  "sequence:\n- show:\n  - keyboard\n  - locale\n  - users\n  - partition\n  - notesqml@pikko-progress\n"
+  "- exec:\n  - partition\n  - mount\n  - pikko-job\n- show:\n  - notesqml@pikko-finish\n\nbranding:", text, count=1)
+open(out + "/settings-advanced.conf", "w", encoding="utf-8").write(adv)
 PY
 # Calamares's own app-data dir (-c names it and it must hold qml/); absent when Calamares is not installed.
 if [ -d /usr/share/calamares/qml ]; then cp -R /usr/share/calamares/qml "$OUT/qml"; fi

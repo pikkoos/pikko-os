@@ -40,7 +40,14 @@ start_session() {
   [ "$stop" != "-" ] || stop=""
   CFG="$OUT/cfg-$name"
   if [ "$seq" = "-" ]; then bash "$CAL/assemble.sh" "$CFG" >/dev/null; else bash "$CAL/assemble.sh" "$CFG" --sequence "$seq" >/dev/null; fi
-  [ -z "$stop" ] || cp "$CFG/settings-stop.conf" "$CFG/settings.conf"
+  if [ "$stop" = adv ]; then # the Advanced run, cut down to its partition view (the others need no real disk)
+    python3 - "$CFG/settings-advanced.conf" "$CFG/settings.conf" <<'PYADV'
+import re, sys
+t = open(sys.argv[1]).read()
+t = re.sub(r"(?s)sequence:\n.*?\n\nbranding:", "sequence:\n- show:\n  - partition\n\nbranding:", t, count=1)
+open(sys.argv[2], "w").write(t)
+PYADV
+  elif [ -n "$stop" ]; then cp "$CFG/settings-stop.conf" "$CFG/settings.conf"; fi
   rm -rf "${RUNDIR:?}"/* 2>/dev/null
   mkdir -p "$STUBDIR"
   python3 "$CAL/modules/pikko-preflight/prep.py" --out "$RUNDIR" --check-json "/tmp/fixture-$fix.json" || { bad "$name" "prep failed"; return 1; }
@@ -51,7 +58,8 @@ start_session() {
   export QT_QPA_PLATFORM=wayland QT_ACCESSIBILITY=1 QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
   export XDG_CACHE_HOME="/tmp/cache-$name" MESA_SHADER_CACHE_DISABLE=true
   mkdir -p "$XDG_CACHE_HOME"
-  rig_spawn calamares -d -c "$CFG" >"$LOG" 2>&1
+  if [ -n "${CAL_WATCH:-}" ]; then rig_spawn sh "$CAL/run-calamares" watch "$RUNDIR" "$CFG" -d >"$LOG" 2>&1  # as the launcher runs it
+  else rig_spawn calamares -d -c "$CFG" >"$LOG" 2>&1; fi
   rig_wait '"${ATSPI[@]}" state "$NEXT_RX" | grep -qE "enabled|disabled"' 120 || { bad "$name" "window never showed (calamares running: $(pgrep -c -x calamares || true))"; grep -a -v AtSpi "$LOG" | tail -n 25 | cut -c1-200; rig_shot "never-$name"; return 1; }
   sleep 2
   if [ -n "$waitfor" ]; then rig_wait '"${ATSPI[@]}" has "$waitfor"' 60 || { bad "$name" "the view '"'"'$waitfor'"'"' never showed"; return 1; }; fi
@@ -127,6 +135,7 @@ if [ "$FAILS" = 0 ] || true; then
   [ "$("${ATSPI[@]}" slider 2>&1 | head -n1)" = missing ] && ok "B no slider when there is no room" || bad B "a slider is offered"
   [ "$(radio_state 'Install beside Windows' "$OUT/B-names.txt")" = disabled ] && ok "B Install beside is disabled" || bad B "Install beside is $(radio_state 'Install beside Windows' "$OUT/B-names.txt")"
   [ "$(radio_state 'Replace everything' "$OUT/B-names.txt")" = enabled ] && ok "B Replace is offered" || bad B "Replace is $(radio_state 'Replace everything' "$OUT/B-names.txt")"
+  [ "$(radio_state 'Advanced' "$OUT/B-names.txt")" = enabled ] && ok "B Advanced is offered" || bad B "Advanced is $(radio_state 'Advanced' "$OUT/B-names.txt")"
 fi
 end_session B
 
@@ -148,10 +157,35 @@ rig_wait 'names | grep -q "^radio button|Try Pikko OS"' 40
 rig_shot C2-choices; dump_to C2-choices-dump
 names >"$OUT/C2-names.txt"
 [ "$(radio_state 'Try Pikko OS' "$OUT/C2-names.txt")" = enabled ] && ok "C2 Try stays available" || bad C2 "Try is $(radio_state 'Try Pikko OS' "$OUT/C2-names.txt")"
-for m in 'Install beside Windows' 'Replace everything on the drive'; do
+for m in 'Install beside Windows' 'Replace everything on the drive' 'Advanced'; do
   [ "$(radio_state "$m" "$OUT/C2-names.txt")" = disabled ] && ok "C2 '$m' is disabled" || bad C2 "'$m' is $(radio_state "$m" "$OUT/C2-names.txt") on a BIOS boot"
 done
 end_session C2
+
+# ---------------------------------------------------------------------------- F: Advanced (ruling P32)
+echo "== F: Advanced is a separate run (R2: an old-style Windows PC gets Replace or Advanced)"
+fixture oldwin 120000 '["NoUefiWindows"]'
+CAL_WATCH=1 start_session F oldwin notesqml@pikko-choices - "^Open the partition tool$"; unset CAL_WATCH
+names >"$OUT/F-names.txt"; rig_shot F-choices
+[ "$(radio_state 'Install beside Windows' "$OUT/F-names.txt")" = disabled ] && ok "F beside is off on an old-style Windows" || bad F "beside is $(radio_state 'Install beside Windows' "$OUT/F-names.txt")"
+[ "$(radio_state 'Replace everything' "$OUT/F-names.txt")" = enabled ] && ok "F Replace is offered" || bad F "Replace is $(radio_state 'Replace everything' "$OUT/F-names.txt")"
+[ "$(radio_state 'Advanced' "$OUT/F-names.txt")" = enabled ] && ok "F Advanced is offered" || bad F "Advanced is $(radio_state 'Advanced' "$OUT/F-names.txt")"
+grep -q 'separate step' "$OUT/F-names.txt" && ok "F says in plain words that it is a separate step" || bad F "no separate-step words"
+rm -rf "${STUBDIR:?}"/*
+"${ATSPI[@]}" press '^Open the partition tool$'
+rig_wait '! pgrep -x calamares >/dev/null' 30 && ok "F the first window closes" || { bad F "calamares still running after the button"; names | head -n 20; rig_shot F-after-button; }
+grep -q '^mode="\?advanced"\?$' "$RUNDIR/choice.ini" && ok "F the armed Advanced choice was saved" || bad F "choice.ini: $(cat "$RUNDIR/choice.ini" 2>&1)"
+[ "$(python3 "$CAL/modules/pikko-preflight/prep.py" --next "$RUNDIR")" = advanced ] && ok "F the launcher would start the separate run" || bad F "next run is not advanced"
+[ -z "$(ls "$STUBDIR" 2>/dev/null)" ] && ok "F no install stage ran in the first run" || bad F "stages ran: $(ls "$STUBDIR")"
+end_session F
+
+echo "== G: the Advanced run opens Calamares's own partition view"
+start_session G oldwin - adv
+sleep 8
+names >"$OUT/G-names.txt"; rig_shot G-partition
+if grep -aq "Select storage device" "$OUT/G-names.txt"; then ok "G the partition view is up"; else bad G "no partition view: $(head -n 15 "$OUT/G-names.txt")"; fi
+grep -aiE "ERROR|cannot find module|bad config|Failed to load" "$LOG" | grep -ai partition | head -n 3 | grep -q . && bad G "partition module reported an error: $(grep -aiE 'ERROR|cannot find|bad config|Failed' "$LOG" | grep -ai partition | head -n 2 | cut -c1-200)" || ok "G no partition module errors"
+end_session G
 
 # ---------------------------------------------------------------------------- D: resume view
 echo "== D: progress with an earlier install to resume"

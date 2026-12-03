@@ -132,6 +132,20 @@ class Sequence(unittest.TestCase):
             s, e = sequence_of(d + "/c/settings.conf")
             self.assertEqual(e, ["pikko-job"])
 
+    def test_advanced_run_has_its_own_partition_and_mount_modules(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["bash", str(CAL / "assemble.sh"), d + "/c"], check=True, capture_output=True)
+            s, e = sequence_of(d + "/c/settings-advanced.conf")
+            self.assertEqual(s[0], ["keyboard", "locale", "users", "partition", "notesqml@pikko-progress"])
+            self.assertEqual(e, ["partition", "mount", "pikko-job"])   # users stays view only (R11)
+            self.assertEqual(s[1], ["notesqml@pikko-finish"])
+            self.assertIn(d + "/c/mods", (pathlib.Path(d) / "c/settings-advanced.conf").read_text())
+            for f in ("partition.conf", "mount.conf"):
+                self.assertTrue((pathlib.Path(d) / "c/modules" / f).is_file(), f)
+        # the ordinary sequence still has no partition or mount module
+        _, execs = sequence_of(CAL / "settings.conf")
+        self.assertEqual(execs, ["pikko-job"])
+
     def test_finish_page_stays_up(self):
         # quit-at-end: true quit Calamares the moment the job ended (seen in the rig), before the finish line
         self.assertRegex((CAL / "settings.conf").read_text(), r"(?m)^quit-at-end: false$")
@@ -262,23 +276,46 @@ class Job(unittest.TestCase):
         self.choice.unlink()
         self.assertIsNotNone(job.run(self.fake()))
 
-    def test_advanced_is_deferred_and_the_job_refuses_it(self):
-        # Advanced needs Calamares's partition and mount modules in the sequence, which cannot be
-        # limited to one choice; until that is built it is not offered and never runs.
+    def test_advanced_skips_our_disk_stages_and_passes_the_mount_target(self):
         self.write_choice(mode="advanced")
-        self.gs["rootMountPoint"] = self.tmp.name
-        r = job.run(self.fake())
-        self.assertEqual(r[0], SCREENS["generic_failure"]["title"])
-        self.assertEqual(self.calls, [])
-        self.assertNotIn("advanced", job.MODES)
+        mnt = self.tmp.name
+        self.gs["rootMountPoint"] = mnt
+        job.mount_points = lambda path=None: {os.path.realpath(mnt)}
+        self.assertIsNone(job.run(self.fake()))
+        got = [c[0] for c in self.calls]
+        self.assertEqual([a[2] for a in got], ["Checks", "MountTarget", "CopySystem", "Configure", "Bootloader", "Finish"])
+        mt = [a for a in got if a[2] == "MountTarget"][0]
+        self.assertEqual(mt[3:], ["--target", mnt])
+        self.assertTrue(all(len(a) == 3 for a in got if a[2] != "MountTarget"))
 
-    def test_advanced_is_not_offered_on_the_choices_screen(self):
+    def test_advanced_refuses_a_target_that_is_not_a_mount_point(self):
+        self.write_choice(mode="advanced")
+        for bad in (None, "relative/dir", "/", "/etc/../etc", self.tmp.name):
+            self.calls.clear()
+            if bad is None:
+                self.gs.pop("rootMountPoint", None)
+            else:
+                self.gs["rootMountPoint"] = bad
+            job.mount_points = lambda path=None: {"/mnt/real-mount"}
+            r = job.run(self.fake())
+            self.assertIsNotNone(r, bad)
+            self.assertEqual(self.calls, [], bad)
+
+    def test_advanced_is_offered_on_the_choices_screen_and_says_it_is_a_separate_step(self):
         qml = (CAL / "modules/pikko-choices/pikko-choices.qml").read_text(encoding="utf-8")
-        words = (CAL / "copy/words.toml").read_text(encoding="utf-8")
-        screens = (CAL / "copy/screens.toml").read_text(encoding="utf-8")
-        for text in (qml.split("\n", 6)[6], words, screens):
-            self.assertNotIn("dvanced", text)
-        self.assertNotIn("partition tool", words)
+        words = tomllib.loads((CAL / "copy/words.toml").read_text(encoding="utf-8"))["choices"]
+        self.assertIn('key: "advanced"', qml)
+        self.assertEqual(words["advanced_title"], "Advanced")
+        self.assertRegex(words["advanced_body"], r"(?i)separate")
+        self.assertIn("partition tool", words["advanced_body"])
+        self.assertTrue(words["advanced_button"])
+        # only an armed choice (the button) saves mode advanced, like Replace
+        self.assertIn("advancedArmed", qml)
+
+    def test_the_old_pc_screen_offers_replace_or_advanced(self):
+        screens = tomllib.loads((CAL / "copy/screens.toml").read_text(encoding="utf-8"))
+        self.assertIn("Advanced", screens["no_uefi_windows"]["body"])
+        self.assertIn("replace the whole drive", screens["no_uefi_windows"]["body"])
 
     def test_failure_stops_and_speaks_plainly(self):
         self.write_choice(mode="replace", typed_name="Disk 1", disk_id="d1", linux_mb=0)
@@ -383,6 +420,59 @@ class Prep(unittest.TestCase):
             self.assertEqual(doc["fullName"], ans["full_name"])
             self.assertEqual(doc["loginName"], "resumer")
             self.assertIn("editable: true", frag)
+
+    def test_old_windows_boot_still_enables_replace_and_advanced_but_not_beside(self):
+        d = self.build({"refusals": ["NoUefiWindows"], "disk": disk(120000)})
+        self.assertTrue(d["install_enabled"])
+        self.assertFalse(d["beside_enabled"])
+        self.assertEqual([x["id"] for x in d["soft"]], ["no_uefi_windows"])
+
+    def test_next_run_is_advanced_only_when_the_armed_choice_was_saved(self):
+        with tempfile.TemporaryDirectory() as t:
+            ini = pathlib.Path(t) / "choice.ini"
+            self.assertEqual(prep.next_run(str(ini)), "done")
+            for body, want in (('mode="advanced"', "advanced"), ('mode="replace"', "done"),
+                               ('mode="none"', "done"), ('mode="advanced "', "done")):
+                ini.write_text("[pikko]\n" + body + "\n")
+                self.assertEqual(prep.next_run(str(ini)), want, body)
+            ini.write_text("[pikko]\nmode=advanced\n")
+            self.assertEqual(prep.next_run(str(ini)), "advanced")
+
+    def test_launcher_starts_the_advanced_run_after_the_first(self):
+        # A QML view cannot close Calamares (ViewManager.quit() does nothing, seen in the rig), so
+        # run-calamares watches for the armed choice and stops the first run, then the launcher
+        # starts the second.
+        sh = (CAL / "pikko-installer").read_text()
+        self.assertEqual(sh.count("sh \"$SRC/run-calamares\""), 2)
+        self.assertIn("settings-advanced.conf", sh)
+        self.assertLess(sh.index("settings-advanced.conf"), sh.rindex("sh \"$SRC/run-calamares\""))
+        self.assertLess(sh.rindex("run-calamares"), sh.index("systemctl reboot"))
+        rc = (CAL / "run-calamares").read_text()
+        self.assertIn("--next", rc)
+        self.assertIn("kill", rc)
+        self.assertNotIn("kill -9", rc)
+        self.assertNotIn("closeInstaller()", (CAL / "modules/pikko-choices/pikko-choices.qml").read_text().split("function closeInstaller")[1].split("\n", 1)[1])
+
+    def test_run_calamares_stops_the_first_run_when_advanced_is_armed(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = pathlib.Path(t)
+            (t / "bin").mkdir()
+            fake = t / "bin" / "calamares"
+            fake.write_text("#!/bin/sh\necho started >> %s/log\nwhile :; do sleep 0.2; done\n" % t)
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=str(t / "bin") + ":" + os.environ["PATH"])
+            (t / "choice.ini").write_text('[pikko]\nmode="none"\n')
+            p = subprocess.Popen(["sh", str(CAL / "run-calamares"), "watch", str(t), str(t / "cfg")], env=env)
+            import time
+            time.sleep(1.0)
+            self.assertIsNone(p.poll())                       # still running: nothing armed
+            (t / "choice.ini").write_text('[pikko]\nmode="advanced"\n')
+            self.assertEqual(p.wait(timeout=10), 0)           # stopped by the watcher
+            # the second run (mode "once") is never stopped, whatever the file says
+            p2 = subprocess.Popen(["sh", str(CAL / "run-calamares"), "once", str(t), str(t / "cfg")], env=env, start_new_session=True)
+            time.sleep(1.5)
+            self.assertIsNone(p2.poll())
+            os.killpg(p2.pid, 15); p2.wait(timeout=10)
 
     def test_no_resume_means_no_presets_file(self):
         with tempfile.TemporaryDirectory() as d:

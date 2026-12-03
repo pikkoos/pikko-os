@@ -1,7 +1,10 @@
-// pikko-choices: Try / Install beside / Replace, in plain words (Advanced is deferred: it needs Calamares's partition and mount modules, which cannot be limited to one choice). The slider is limited
+// pikko-choices: Try / Install beside / Replace / Advanced, in plain words. The slider is limited
 // to the free space already on the disk (Pikko never shrinks Windows, so there is nothing to
 // grow). Not enough room shows the not_enough_space screen with the steps and offers Replace.
 // Replace stays disabled until the drive's name is typed exactly. The choice is handed to
+// Advanced (ruling P32) is a separate Calamares run with its own partition and mount modules: its
+// button saves the armed choice; the launcher (run-calamares) then closes this window, because a view
+// cannot, and starts the second run.
 // pikko-job through a settings file (non-secret; a QML view cannot write global storage).
 import QtQuick
 import QtCore
@@ -26,6 +29,7 @@ Item {
     readonly property int maxGb: Math.floor(disk.free_mb / 1024)
     property string selected: besideOk ? "beside" : "try"
     property bool replaceArmed: false
+    property bool advancedArmed: false
     readonly property bool nameOk: nameField.text === disk.name && disk.name !== ""
 
     Settings { id: choice; location: "file:///run/pikko-installer/choice.ini"; category: "pikko"
@@ -34,6 +38,7 @@ Item {
     function save() {
         var m = root.selected
         if (m === "replace" && !root.replaceArmed) m = "none"
+        if (m === "advanced" && !root.advancedArmed) m = "none"
         choice.mode = m
         choice.linux_mb = Math.round(slider.value) * 1024
         choice.typed_name = m === "replace" ? nameField.text : ""
@@ -134,6 +139,23 @@ Item {
                         background: Rectangle { color: replaceBtn.enabled ? P.coral : P.surface; radius: 8; border.color: P.line }
                     },
                     Words { visible: root.replaceArmed; color: P.warn; text: root.w.replace_chosen.replace("{name}", root.disk.name) }
+                ]
+            }
+            Card {
+                contentColumn: [
+                    Pick { text: root.w.advanced_title; key: "advanced"; enabled: root.installOk; current: root.selected; onPicked: (k) => root.selected = k },
+                    Words { text: root.w.advanced_body },
+                    Button {
+                        id: advancedBtn
+                        visible: root.installOk
+                        text: root.w.advanced_button
+                        Accessible.name: text
+                        onClicked: { root.selected = "advanced"; root.advancedArmed = true; root.save() }
+                        padding: 10
+                        contentItem: Text { text: advancedBtn.text; color: P.on_coral; font { family: P.font_body; pixelSize: 16; weight: Font.DemiBold } horizontalAlignment: Text.AlignHCenter }
+                        background: Rectangle { color: P.coral; radius: 8; border.color: P.line }
+                    },
+                    Words { visible: root.advancedArmed; color: P.warn; text: root.w.advanced_chosen }
                 ]
             }
         }

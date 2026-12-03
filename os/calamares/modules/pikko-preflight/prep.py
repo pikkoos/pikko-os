@@ -124,6 +124,21 @@ def users_presets(resume):
     return "\n".join(lines) + "\n"
 
 
+def next_run(choice_path="/run/pikko-installer/choice.ini"):
+    """What the launcher does after the first Calamares run: "advanced" when the choices view saved
+    the armed Advanced choice (it quits so a separate run with the partition and mount modules can
+    start, ruling P32), otherwise "done". Only the exact value mode="advanced"/advanced counts."""
+    try:
+        with open(choice_path, encoding="utf-8") as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k == "mode":
+                    return "advanced" if v in ('"advanced"', "advanced") else "done"
+    except OSError:
+        pass
+    return "done"
+
+
 def run_check(exe=INSTALL):
     try:
         out = subprocess.run([exe, "check", "--json"], capture_output=True, timeout=120, check=False)
@@ -135,6 +150,9 @@ def run_check(exe=INSTALL):
 
 
 def main(argv):
+    if len(argv) == 2 and argv[0] == "--next":
+        print(next_run(str(pathlib.Path(argv[1]) / "choice.ini")))
+        return 0
     if len(argv) < 2 or argv[0] != "--out":
         print("usage: prep.py --out DIR [--check-json FILE]", file=sys.stderr)
         return 2

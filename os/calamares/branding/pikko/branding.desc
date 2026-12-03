@@ -2,7 +2,7 @@
 componentName:  pikko
 welcomeStyleCalamares: true
 windowExpanding: normal
-windowSize: 960px,620px
+windowSize: 1000px,820px
 windowPlacement: center
 sidebar: none
 navigation: widget
