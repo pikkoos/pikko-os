@@ -65,7 +65,9 @@ EOF
 # systemd's user manager: StartTransientUnit and the apps' environment (an
 # apps' socket that isn't the shell's own).
 rig_mock_systemd
-ln -s "$RIG_RUNTIME/wayland-0" "$RIG_RUNTIME/wayland-1"
+# The apps' socket stands in for the real one (rig_real_display: wayland-0 on stock
+# labwc, inside pikko-wl on pikko-labwc, where $RIG_RUNTIME/wayland-0 does not exist).
+ln -s "$(rig_real_display)" "$RIG_RUNTIME/wayland-1"
 gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
   -m org.freedesktop.DBus.Mock.AddMethod org.freedesktop.systemd1.Manager \
   StartTransientUnit 'ssa(sv)a(sa(sv))' o 'ret = "/org/freedesktop/systemd1/job/2"' >/dev/null
