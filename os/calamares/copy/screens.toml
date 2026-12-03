@@ -1,0 +1,70 @@
+# The exact words of the installer's hard-case screens. Plain words, no jargon: the lint in
+# tests/lint-copy.py rejects technical terms in every value. The id of each refusal screen is
+# the snake_case name of a `Refusal` variant (os/install/src/refusal.rs); `stick_removed` and
+# `generic_failure` have no Refusal behind them.
+# Placeholders: {percent}, {need}, {have}. `action` is the label of the primary button.
+
+[on_battery]
+title = "Plug in the charger first"
+body = "The battery is at {percent}%. Installing takes a while, and a computer that runs out of power halfway is a worry. Plug in the charger, or wait until the battery is above 50%, then start again. Nothing has been changed."
+action = "Close and keep trying Pikko OS"
+
+[bitlocker]
+title = "Windows has locked this drive"
+body = "This drive is protected by BitLocker, so Pikko OS will not touch it. Start Windows, open Settings, search for \"BitLocker\" and choose to suspend protection. Then restart from the USB stick and try again. Nothing has been changed."
+action = "Close and keep trying Pikko OS"
+
+[intel_rst]
+title = "This drive is in a mode Pikko OS can't see yet"
+body = "The drive is set to Intel RST (RAID) mode. Changing that can stop Windows from starting, so we have not touched anything. You can still try Pikko OS from this stick."
+action = "Close and keep trying Pikko OS"
+
+[disk_errors]
+title = "The drive reports errors"
+body = "We won't write to a drive that says it is failing. Back up what matters and have the drive checked. Nothing has been changed. You can still try Pikko OS from this stick."
+action = "Close and keep trying Pikko OS"
+
+[stick_removed]
+title = "The USB stick was pulled out"
+body = "Put the USB stick back in and the install carries on from where it stopped. Nothing that was already done is done twice. If the computer was switched off, start it from the stick again and choose Resume. You will type your password again, because it is never saved."
+action = "Resume"
+
+[generic_failure]
+title = "Something went wrong"
+body = "The install stopped and put things back as they were wherever it could. Your files were not touched. A note of what happened was saved so it can be looked at. You can try again, or keep trying Pikko OS from this stick."
+action = "Close and keep trying Pikko OS"
+
+[windows_hibernated]
+title = "Windows is only half asleep"
+body = "Windows was put to sleep deeply (hibernation or fast startup) and has not shut down fully. In Windows, choose Restart (not Shut down), or turn off Fast startup. Then try again. Nothing has been changed."
+action = "Close and keep trying Pikko OS"
+
+[windows_marked_for_check]
+title = "Windows wants to check its drive"
+body = "Start Windows once and let it finish checking. Shut it down fully (not Sleep), then try again. Nothing has been changed."
+action = "Close and keep trying Pikko OS"
+
+[not_enough_space]
+title = "There is not enough free room beside Windows"
+body = "Pikko OS needs {need} and the biggest free gap on this drive is {have}. Pikko never shrinks Windows itself. To make room: start Windows, open Disk Management, right-click the C: drive and choose Shrink Volume. Or run the Pikko Windows assistant, which does it for you. Then start the installer again. You can also choose Replace to use the whole drive, which erases everything on it."
+action = "Replace the whole drive instead"
+
+[no_uefi_windows]
+title = "Windows starts in an older way here"
+body = "Windows on this computer starts in an older way, so Pikko OS can't be installed beside it. You can still replace the whole drive, or set things up yourself with Advanced."
+action = "Replace the whole drive instead"
+
+[bios_boot]
+title = "This computer starts in an older way"
+body = "Pikko OS can't be installed on a computer that starts in this older way yet. You can still try it from this stick: nothing is installed and nothing is changed."
+action = "Close and keep trying Pikko OS"
+
+[disk_name_mismatch]
+title = "That is not the drive's name"
+body = "The name you typed doesn't match the drive's name exactly. Type it again, with the same capital letters and no extra spaces."
+action = "Type the name again"
+
+[unsupported_layout]
+title = "This drive is set up in a way the installer doesn't handle yet"
+body = "Nothing has been changed. You can still try Pikko OS from this stick."
+action = "Close and keep trying Pikko OS"
