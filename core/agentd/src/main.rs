@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 use pikko_agent::computer::consent::GsettingsAccess;
-use pikko_agent::computer::service::{ChooserVision, ComputerService, DEFAULT_IDLE_CLOSE, RemoteHelperFactory};
+use pikko_agent::computer::service::{ChooserVision, ComputerService, DEFAULT_IDLE_CLOSE, RemoteHelperFactory, VisionSource};
 use pikko_agent::computer::{ChildLauncher, SystemClock};
 use pikko_agent::ipc::{Request, Response, wipe};
 use pikko_agent::lock::{FileLock, LockWatch};
@@ -46,6 +46,20 @@ struct Args {
     /// cloud in this process (test builds only; nothing goes over the network).
     #[arg(long, requires = "fake_system", hide = !cfg!(debug_assertions))]
     fake_cloud: bool,
+    /// With --fake-system: screen looks are answered by a pretend model in this
+    /// process, which writes the picture it was given to DIR/last.png (the only
+    /// way a screenshot reaches disk; test builds only).
+    #[cfg(feature = "test-hooks")]
+    #[arg(long, requires = "fake_system", value_name = "DIR")]
+    fake_vision_dump: Option<PathBuf>,
+    /// The pretend model's answer (test builds only).
+    #[cfg(feature = "test-hooks")]
+    #[arg(long, requires = "fake_system", value_name = "TEXT")]
+    fake_vision_text: Option<String>,
+    /// The pretend model takes this long to answer (test builds only).
+    #[cfg(feature = "test-hooks")]
+    #[arg(long, requires = "fake_system", value_name = "MS")]
+    fake_vision_delay_ms: Option<u64>,
 }
 
 /// Settings that could redirect where requests go are honoured in debug builds only.
@@ -95,7 +109,8 @@ fn system_lock() -> Arc<dyn LockWatch> {
 /// Screen looking for this service. The switch is always read through
 /// `gsettings`, in the rig too (R9). The helper is `pikko-input-helper` beside
 /// agentd, started with the trusted display from `trusted.env` (R8).
-fn with_computer(service: Service) -> std::io::Result<Service> {
+fn with_computer(service: Service, args: &Args) -> std::io::Result<Service> {
+    let _ = args;
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/nonexistent"));
     #[allow(unused_mut)]
     let mut idle = DEFAULT_IDLE_CLOSE;
@@ -103,11 +118,24 @@ fn with_computer(service: Service) -> std::io::Result<Service> {
     if let Some(ms) = std::env::var("PIKKO_CC_IDLE_CLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
         idle = Duration::from_millis(ms);
     }
+    #[allow(unused_mut)]
+    let mut vision: Arc<dyn VisionSource> = Arc::new(ChooserVision(service.chooser.vision_handle()));
+    #[cfg(feature = "test-hooks")]
+    if args.fake_vision_dump.is_some() || args.fake_vision_text.is_some() || args.fake_vision_delay_ms.is_some() {
+        vision = Arc::new(fake::FakeVisionSource {
+            handle: service.chooser.vision_handle(),
+            model: Arc::new(fake::FakeVision {
+                dump: args.fake_vision_dump.clone(),
+                text: args.fake_vision_text.clone().unwrap_or_else(|| "(pretend screen description)".into()),
+                delay: Duration::from_millis(args.fake_vision_delay_ms.unwrap_or(0)),
+            }),
+        });
+    }
     let computer = ComputerService::new(
         Arc::new(GsettingsAccess::system()),
         service.lock.clone(),
         service.events.clone(),
-        Arc::new(ChooserVision(service.chooser.vision_handle())),
+        vision,
         Arc::new(RemoteHelperFactory::new(ChildLauncher::beside_this_program()?, runtime)),
         Arc::new(SystemClock),
         idle,
@@ -160,7 +188,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         executor.load_history(load_file_snapshots(&staging_for_history));
         // The pretend lock screen: locked while this file exists.
         let lock = Arc::new(FileLock::new(base.join("fake-locked")));
-        return Ok((with_computer(Service::new(executor, chooser, lock))?, None));
+        return Ok((with_computer(Service::new(executor, chooser, lock), args)?, None));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -194,7 +222,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         device_only_path: Some(device_only_path),
         ..Service::new(executor, chooser, system_lock())
     };
-    Ok((with_computer(service)?, Some(staging)))
+    Ok((with_computer(service, args)?, Some(staging)))
 }
 
 async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, stream: UnixStream) {

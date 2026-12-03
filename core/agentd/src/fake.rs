@@ -59,3 +59,63 @@ impl MediaControl for FakeMedia {
         Ok(cmd.done_message().into())
     }
 }
+
+/// A pretend screen-reading model (test builds only). It writes the picture it
+/// was given to `dump/last.png`: the only way a screenshot reaches disk.
+#[cfg(feature = "test-hooks")]
+pub struct FakeVision {
+    pub dump: Option<std::path::PathBuf>,
+    pub text: String,
+    pub delay: Duration,
+}
+
+#[cfg(feature = "test-hooks")]
+#[async_trait]
+impl pikko_agent::computer::VisionModel for FakeVision {
+    async fn next_action(
+        &self,
+        _goal: &str,
+        _screenshot_png: &[u8],
+        _outline: &str,
+        _history: &[String],
+    ) -> Result<(String, Value), ModelError> {
+        Err(ModelError::BadReply)
+    }
+
+    async fn describe(&self, screenshot_png: &[u8], _outline: &str) -> Result<String, ModelError> {
+        if let Some(dir) = &self.dump {
+            let _ = fs::create_dir_all(dir);
+            // Written whole, then moved into place, so a reader never sees half a picture.
+            let tmp = dir.join(".last.png.tmp");
+            if fs::write(&tmp, screenshot_png).is_ok() {
+                let _ = fs::rename(&tmp, dir.join("last.png"));
+            }
+        }
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
+        }
+        Ok(self.text.clone())
+    }
+}
+
+/// The pretend model as the cloud model; the "This device only" switch is the real one.
+#[cfg(feature = "test-hooks")]
+pub struct FakeVisionSource {
+    pub handle: pikko_agent::model::VisionHandle,
+    pub model: std::sync::Arc<FakeVision>,
+}
+
+#[cfg(feature = "test-hooks")]
+#[async_trait]
+impl pikko_agent::computer::service::VisionSource for FakeVisionSource {
+    fn device_only(&self) -> bool {
+        self.handle.is_device_only()
+    }
+    async fn cloud_route(&self) -> Result<pikko_agent::model::VisionRoute, pikko_agent::model::VisionSetupError> {
+        Ok(pikko_agent::model::VisionRoute {
+            model: self.model.clone(),
+            budget: std::sync::Arc::new(pikko_agent::computer::NoBudget),
+            used: pikko_agent::model::Used::Cloud,
+        })
+    }
+}
