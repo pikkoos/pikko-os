@@ -14,7 +14,8 @@ the process to end it.
 
 With --record FILE (first), the window is a text editor that takes every
 key (Tab and Enter included) and writes all its text to FILE after each
-change, so a test can see what was typed into it.
+change, so a test can see what was typed into it. Its text area is
+#13579B, so a test can find it on screen and click into it.
 
 Each run is its own instance (NON_UNIQUE), so a test can open several.
 """
@@ -47,6 +48,12 @@ def main() -> int:
             win.set_child(Gtk.Label(label="TestApp"))
         else:
             view = Gtk.TextView()
+            # A colour tests can find on screen (to click into the text).
+            css = Gtk.CssProvider()
+            css.load_from_string("textview text { background-color: #13579B; }")
+            Gtk.StyleContext.add_provider_for_display(
+                win.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
             buf = view.get_buffer()
 
             def changed(b: Gtk.TextBuffer) -> None:

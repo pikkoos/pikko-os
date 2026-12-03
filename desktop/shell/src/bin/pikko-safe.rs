@@ -19,25 +19,38 @@
 //! No command, no shell, no agentd, no network. A failure is said on the
 //! card, which stays.
 //!
-//! **Keyboard.** The card never takes the keyboard by itself (keyboard
-//! interactivity `None`; labwc would give an `OnDemand` top-layer surface
-//! the keyboard as it maps): someone typing in an app when it appears goes
-//! on typing there, and its buttons still work by pointer. It takes the
-//! keyboard when it is clicked, or on **Super**: labwc runs
-//! `pikko-shellctl focus-ask-bar`, which with the shell down activates this
-//! application (`org.pikkoos.Safe`), and the card holds the keyboard
-//! (`Exclusive`) with Try again focused. Tab and Shift+Tab move through the
-//! buttons (wrapping). **Esc** always gives the keyboard back to the apps
-//! (and cancels the Log out question); so do a finished Open Terminal or
-//! Log out, and the pointer leaving the card while it holds the keyboard.
-//! A press in the card's first 600 ms does nothing.
+//! **Keyboard.** The card never takes the keyboard by itself. labwc gives
+//! an `OnDemand` top-layer surface the keyboard when it maps (not when an
+//! already mapped one switches to `OnDemand`), so the card maps with
+//! keyboard interactivity `None` and switches to `OnDemand` once it shows:
+//! someone typing in an app when it appears goes on typing there. It is
+//! never `Exclusive`.
+//! - A click on the card gives it the keyboard (labwc's `OnDemand`), and a
+//!   click on any window takes it away again.
+//! - **Super**: labwc runs `pikko-shellctl focus-ask-bar`, which with the
+//!   shell down activates this application (`org.pikkoos.Safe`); the card
+//!   maps itself again, so labwc gives it the keyboard, Try again focused.
+//! - When the keyboard goes elsewhere, the card resets (no question left
+//!   open).
+//! - Tab and Shift+Tab move through the three buttons (wrapping).
+//! - **Esc**, a second **Super**, and any key but Tab, Shift+Tab, Enter,
+//!   Space, the arrows and the modifiers give the keyboard back to the apps
+//!   and cancel the Log out question. So do Open Terminal and the confirmed
+//!   Log out.
+//! - In the Log out question Tab goes nowhere: only the arrows move between
+//!   Cancel (focused) and the confirm, which arms after 600 ms, so indented
+//!   typing (Tab, Tab, Enter, Tab, Enter) can never log out.
+//! - A press in the card's first 600 ms does nothing.
+//!
+//! A second copy (the name `org.pikkoos.Safe` already owned) exits 1, so
+//! systemd's `Restart=on-failure` tries again rather than leaving no card.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gtk4::prelude::*;
-use gtk4::{gdk, glib};
+use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use pikko_shell_core::safe::{
     CANCEL, COPY, Choice, LOG_OUT_QUESTION, NAMESPACE, NOT_LOGGED_OUT, NOT_RESTARTED,
@@ -53,6 +66,9 @@ const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 
 /// Space between the card and the bottom of the screen.
 const BOTTOM_MARGIN: i32 = 48;
+/// How long after mapping, or after letting go of the keyboard, the card
+/// becomes `OnDemand` (clickable for the keyboard): a commit of its own.
+const SETTLE: Duration = Duration::from_millis(300);
 
 fn main() -> glib::ExitCode {
     if std::env::args_os().len() > 1 {
@@ -66,10 +82,22 @@ fn main() -> glib::ExitCode {
     let app = gtk4::Application::builder()
         .application_id(SAFE_BUS_NAME)
         .build();
+    // Another copy owns the name: this one is not the card. Never a silent
+    // success, so systemd tries again.
+    if let Err(e) = app.register(gio::Cancellable::NONE) {
+        eprintln!("pikko-safe: can't register {SAFE_BUS_NAME}: {e}");
+        return glib::ExitCode::FAILURE;
+    }
+    if app.is_remote() {
+        eprintln!("pikko-safe: another card owns {SAFE_BUS_NAME}");
+        return glib::ExitCode::FAILURE;
+    }
     let card: Rc<RefCell<Option<Rc<Card>>>> = Rc::default();
     app.connect_activate(move |app| {
         let existing = card.borrow().clone();
         match existing {
+            // Super toggles.
+            Some(c) if c.window.is_active() => c.reset(),
             Some(c) => c.take_keyboard(),
             None => *card.borrow_mut() = Some(build(app)),
         }
@@ -87,13 +115,15 @@ struct Card {
     question: gtk4::Box,
     try_again: gtk4::Button,
     cancel: gtk4::Button,
+    confirm: gtk4::Button,
     /// When the card showed, and when the question did (arming).
     shown: Cell<Option<Instant>>,
     asked: Cell<Option<Instant>>,
     /// A call under way: a second press does nothing.
     busy: Cell<bool>,
-    /// The card holds the keyboard (`Exclusive`).
-    holding: Cell<bool>,
+    /// Giving the keyboard back is a `None` commit, then `OnDemand` again
+    /// (so a click can take it) as a later commit of its own.
+    later: RefCell<Option<glib::SourceId>>,
 }
 
 impl Card {
@@ -122,28 +152,46 @@ impl Card {
         self.status.set_visible(!words.is_empty());
     }
 
-    /// The card holds the keyboard.
-    fn hold_keyboard(&self) {
-        self.holding.set(true);
-        self.window.set_keyboard_mode(KeyboardMode::Exclusive);
+    /// `OnDemand` after `delay` (a commit of its own), unless something
+    /// else changes the mode first.
+    fn on_demand_after(self: &Rc<Self>, delay: Duration) {
+        let card = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(delay, move || {
+            if let Some(card) = card.upgrade() {
+                card.later.take();
+                card.window.set_keyboard_mode(KeyboardMode::OnDemand);
+            }
+        });
+        if let Some(old) = self.later.replace(Some(id)) {
+            old.remove();
+        }
     }
 
-    /// Super: the card holds the keyboard, Try again (or the question's
-    /// Cancel) focused.
+    /// Super: the card maps itself again as `OnDemand`, so labwc gives it
+    /// the keyboard; Try again focused.
     fn take_keyboard(&self) {
-        self.hold_keyboard();
-        if self.question.is_visible() {
-            self.cancel.grab_focus();
-        } else {
-            self.try_again.grab_focus();
+        if let Some(id) = self.later.take() {
+            id.remove();
         }
+        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
+        self.window.set_visible(false);
+        self.window.present();
+        self.try_again.grab_focus();
     }
 
     /// The keyboard goes back to the apps (labwc focuses the topmost
     /// window); a click or Super takes it again.
-    fn release_keyboard(&self) {
-        self.holding.set(false);
+    fn release_keyboard(self: &Rc<Self>) {
         self.window.set_keyboard_mode(KeyboardMode::None);
+        self.on_demand_after(SETTLE);
+    }
+
+    /// Back to how it showed: no question, no keyboard.
+    fn reset(self: &Rc<Self>) {
+        if self.question.is_visible() {
+            self.unask();
+        }
+        self.release_keyboard();
     }
 
     fn ask(&self) {
@@ -225,10 +273,11 @@ fn build(app: &gtk4::Application) -> Rc<Card> {
         question,
         try_again: buttons[0].1.clone(),
         cancel: cancel.clone(),
+        confirm: confirm.clone(),
         shown: Cell::new(None),
         asked: Cell::new(None),
         busy: Cell::new(false),
-        holding: Cell::new(false),
+        later: RefCell::new(None),
     });
     for (choice, b) in buttons {
         let c = card.clone();
@@ -240,51 +289,91 @@ fn build(app: &gtk4::Application) -> Rc<Card> {
     let c = card.clone();
     confirm.connect_clicked(move |_| confirmed(&c));
 
-    // Esc, seen before the buttons: the question (if any) is cancelled and
-    // the keyboard goes back to the apps. The card stays.
+    // Keys, seen before the buttons (see the module notes).
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let c = card.clone();
-    keys.connect_key_pressed(move |_, key, _, _| {
-        if key != gdk::Key::Escape {
-            return glib::Propagation::Proceed;
-        }
-        if c.question.is_visible() {
+    keys.connect_key_pressed(move |_, key, _, _| on_key(&c, key));
+    window.add_controller(keys);
+    // The keyboard went elsewhere (a click on a window): no question is
+    // left open for later.
+    let c = card.clone();
+    window.connect_is_active_notify(move |w| {
+        if !w.is_active() && c.question.is_visible() {
             c.unask();
         }
-        c.release_keyboard();
-        glib::Propagation::Stop
     });
-    window.add_controller(keys);
-    // A click on the card gives it the keyboard (the button clicked works
-    // either way).
-    let click = gtk4::GestureClick::new();
-    click.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    let c = card.clone();
-    click.connect_pressed(move |_, _, _, _| {
-        if !c.holding.get() {
-            c.hold_keyboard();
-        }
-    });
-    window.add_controller(click);
-    // Holding the keyboard, the pointer went to something else: a click
-    // there should work.
-    let pointer = gtk4::EventControllerMotion::new();
-    let c = card.clone();
-    pointer.connect_leave(move |_| {
-        if c.holding.get() {
-            c.release_keyboard();
-        }
-    });
-    window.add_controller(pointer);
     // Only the card ends itself (Try again).
     window.connect_close_request(|_| glib::Propagation::Stop);
     let c = card.clone();
-    window.connect_map(move |_| c.shown.set(Some(Instant::now())));
+    // Armed from the first time it shows; then clickable for the keyboard.
+    window.connect_map(move |_| {
+        if c.shown.get().is_none() {
+            c.shown.set(Some(Instant::now()));
+            c.on_demand_after(SETTLE);
+        }
+    });
 
     window.present();
     card.try_again.grab_focus();
     card
+}
+
+/// A key on the card (capture phase).
+fn on_key(card: &Rc<Card>, key: gdk::Key) -> glib::Propagation {
+    use gdk::Key;
+    if card.question.is_visible() {
+        // In the question Tab goes nowhere; the arrows move between Cancel
+        // and the confirm.
+        match key {
+            Key::Tab | Key::ISO_Left_Tab | Key::KP_Tab => return glib::Propagation::Stop,
+            Key::Left | Key::Up | Key::KP_Left | Key::KP_Up => {
+                card.cancel.grab_focus();
+                return glib::Propagation::Stop;
+            }
+            Key::Right | Key::Down | Key::KP_Right | Key::KP_Down => {
+                card.confirm.grab_focus();
+                return glib::Propagation::Stop;
+            }
+            _ => {}
+        }
+    }
+    match key {
+        Key::Tab
+        | Key::ISO_Left_Tab
+        | Key::KP_Tab
+        | Key::Return
+        | Key::KP_Enter
+        | Key::space
+        | Key::KP_Space
+        | Key::Left
+        | Key::Right
+        | Key::Up
+        | Key::Down
+        | Key::KP_Left
+        | Key::KP_Right
+        | Key::KP_Up
+        | Key::KP_Down
+        | Key::Shift_L
+        | Key::Shift_R
+        | Key::Control_L
+        | Key::Control_R
+        | Key::Alt_L
+        | Key::Alt_R
+        | Key::Super_L
+        | Key::Super_R
+        | Key::Meta_L
+        | Key::Meta_R
+        | Key::ISO_Level3_Shift
+        | Key::Caps_Lock
+        | Key::Num_Lock => glib::Propagation::Proceed,
+        // Esc, and anything typed that isn't meant for the card: the
+        // keyboard goes back and the card resets.
+        _ => {
+            card.reset();
+            glib::Propagation::Stop
+        }
+    }
 }
 
 fn pressed(card: &Rc<Card>, app: &gtk4::Application, choice: Choice) {
@@ -313,7 +402,8 @@ fn pressed(card: &Rc<Card>, app: &gtk4::Application, choice: Choice) {
             card.release_keyboard();
             let card = card.clone();
             glib::spawn_future_local(async move {
-                match terminal::open_terminal().await {
+                // Never started from inside this unit: no fallback.
+                match terminal::open_terminal(false).await {
                     Ok(_) => card.end(None),
                     Err(why) => {
                         eprintln!("pikko-safe: {why}");

@@ -13,11 +13,19 @@
 #   Space too) while it shows reaches the app and presses nothing.
 # - Super (pikko-shellctl focus-ask-bar, with the shell down) gives it the
 #   keyboard, Try again focused; Tab moves through the three buttons and
-#   wraps, Shift+Tab goes back. Esc gives the keyboard back to the app.
+#   wraps, Shift+Tab goes back. Esc gives the keyboard back to the app, and
+#   so does a second Super. A second copy of the card exits non-zero.
+# - Super, then a click on the app: the app has the keyboard again, and
+#   "\t\tx\n\ty\n" goes into it, logging nobody out.
+# - Any other key (a letter) gives the keyboard back and cancels the Log
+#   out question.
 # - Log out asks a second time ("Log out now? Unsaved work in open apps may
-#   be lost.", Cancel focused): Tab, Tab, Enter never logs out; Esc there
-#   cancels and gives the keyboard back; Super, Shift+Tab, Enter, Tab,
-#   Enter (keyboard only) records logind TerminateSession("3"), once.
+#   be lost.", Cancel focused). Tab never leaves Cancel there, so
+#   Super "\t\t\n\t\n" logs nobody out; Esc cancels and gives the keyboard
+#   back; Super, Shift+Tab, Enter, Right, Enter (keyboard only, once the
+#   confirm arms) records logind TerminateSession("3"), once.
+# - When systemd can't start the terminal, the card says so in two plain
+#   lines and starts nothing itself.
 # - Open Terminal starts the first installed terminal of the fixed list on
 #   the apps' socket as a transient service of its own: systemd (the mock)
 #   starts it, never the card, so its forked child is never in the card's
@@ -86,6 +94,8 @@ shell_ui_ready
 cargo build -q --manifest-path desktop/Cargo.toml -p pikko-shell --bin pikko-shellctl --bin pikko-safe
 SHELLCTL="$PWD/desktop/target/debug/pikko-shellctl"
 SAFE_BIN="$PWD/desktop/target/debug/pikko-safe"
+cargo build -q --manifest-path desktop/Cargo.toml -p rig-probe --bin rig-click
+CLICK="$PWD/desktop/target/debug/rig-click"
 libs="$(readelf -d "$SAFE_BIN")"
 grep -q 'libwebkitgtk' <<<"$libs" && rig_assert_eq "links WebKit" "no WebKit" "pikko-safe's libraries"
 grep -q 'libgtk-4' <<<"$libs" || rig_assert_eq "no GTK" "GTK 4" "pikko-safe is a native GTK card"
@@ -187,6 +197,26 @@ card_takes_keyboard() {
   focus_is "Try again" "Super gives the card the keyboard"
 }
 asking() { safe_tree | grep -qxF -- "label:$QUESTION"; }
+typed_ends_with() { # PYTHON-STRING
+  python3 -c 'import sys; sys.exit(0 if open(sys.argv[1]).read().endswith(eval(sys.argv[2])) else 1)' "$TYPED" "$1"
+}
+# A point inside the editor's text area (testapp --record paints it
+# #13579B), found on screen.
+editor_point() {
+  rig_shot editor
+  python3 - "$RIG_OUT/editor.png" <<'PY'
+import sys
+from PIL import Image
+
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+pts = [(x, y) for x in range(0, w, 4) for y in range(0, h, 4) if im.getpixel((x, y)) == (0x13, 0x57, 0x9B)]
+if len(pts) < 50:
+    sys.exit(1)
+xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+print((min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2)
+PY
+}
 
 # An app with unsaved work, focused, before the card shows.
 TYPED="$RIG_RUNTIME/typed.txt"
@@ -217,6 +247,26 @@ rig_assert_eq "$(terminates)" 0 "typing presses nothing on the card (logind)"
 rig_assert_eq "$(systemd_calls)" 0 "typing presses nothing on the card (systemd)"
 kill -0 "$SAFE" 2>/dev/null || rig_assert_eq "gone" "shown" "the card is still there"
 
+# ------------------------------ Super, then a click on the app, then typing
+card_takes_keyboard
+read -r ex ey < <(editor_point) || rig_assert_eq "none" "the editor" "the editor on screen"
+"$CLICK" "$ex" "$ey"
+sleep 1
+rig_key Tab
+rig_key Tab
+rig_type "x"
+rig_key Return
+rig_key Tab
+rig_type "y"
+rig_key Return
+clicked_and_typed() { typed_ends_with '"\t\tx\n\ty\n"'; }
+rig_wait 'clicked_and_typed' 10 ||
+  rig_assert_eq "$(typed | tail -c 12 | od -c | head -2)" "…\t\tx\n\ty\n" "after a click on the app, typing reaches the app"
+sleep 1
+asking && rig_assert_eq "asking" "not" "the click on the app left no question behind"
+rig_assert_eq "$(terminates)" 0 "typing in the app after a click logs nobody out"
+rig_assert_eq "$(systemd_calls)" 0 "and starts nothing"
+
 # ---------------------------------------------------------- the keyboard
 card_takes_keyboard
 rig_key Tab
@@ -230,6 +280,34 @@ keyboard_back d "Esc gives the keyboard back to the app"
 kill -0 "$SAFE" 2>/dev/null || rig_assert_eq "gone" "shown" "Esc keeps the card"
 rig_assert_eq "$(systemd_calls)" 0 "Esc calls nothing (systemd)"
 rig_assert_eq "$(terminates)" 0 "Esc calls nothing (logind)"
+# Super again gives it back (a toggle).
+card_takes_keyboard
+rig_key super
+keyboard_back h "a second Super gives the keyboard back"
+
+# ------------------------- Super, then "\t\t\n\t\n": the question holds
+card_takes_keyboard
+rig_key Tab
+rig_key Tab
+rig_key Return
+rig_key Tab
+rig_key Return
+sleep 1
+rig_assert_eq "$(terminates)" 0 "Super, Tab, Tab, Enter, Tab, Enter logs nobody out"
+asking && rig_assert_eq "asking" "cancelled" "Enter on Cancel cancelled the question"
+rig_key Escape
+keyboard_back i "Esc gives the keyboard back"
+
+# ------------------------------ any other key resets the card
+card_takes_keyboard
+rig_key Tab
+rig_key Tab
+rig_key Return
+rig_wait 'asking' 10 || rig_assert_eq "missing" "$QUESTION" "the question"
+rig_type "z"
+rig_wait '! asking' 10 || rig_assert_eq "asking" "cancelled" "a letter cancels the question"
+keyboard_back j "a letter gives the keyboard back"
+rig_assert_eq "$(terminates)" 0 "a letter logs nobody out"
 
 # ---------------------------------------- Log out asks a second time
 card_takes_keyboard
@@ -239,6 +317,10 @@ rig_key Return
 rig_wait 'asking' 10 || { safe_tree >&2; rig_assert_eq "missing" "$QUESTION" "Log out asks a second time"; }
 focus_is "Cancel" "the question has Cancel focused"
 rig_assert_eq "$(buttons | tr '\n' '|')" "Cancel|Log out|" "the question's buttons"
+sleep 1 # armed, and still Tab can't reach the confirm
+rig_key Tab
+sleep 0.5
+focus_is "Cancel" "Tab never leaves Cancel in the question"
 rig_key Return
 rig_wait '! asking' 10 || rig_assert_eq "asking" "back" "Enter on Cancel cancels"
 sleep 1
@@ -263,8 +345,8 @@ rig_key Return
 rig_wait 'asking' 10 || rig_assert_eq "missing" "$QUESTION" "the question"
 focus_is "Cancel" "Cancel first"
 sleep 1 # the confirm arms
-rig_key Tab
-focus_is "Log out" "Tab to the question's Log out"
+rig_key Right
+focus_is "Log out" "Right arrow to the question's Log out"
 rig_key Return
 rig_wait '[ "$(terminates)" = 1 ]' 10 || rig_assert_eq "$(terminates)" 1 "the confirmed Log out ends the session"
 grep -q 'CALL TerminateSession /org/freedesktop/login1 3$' "$CALLS" ||
@@ -275,10 +357,37 @@ rig_key Return
 sleep 1
 rig_assert_eq "$(terminates)" 1 "one Log out per confirm"
 
+# ----------------------------------------------------- a second copy
+# A second copy can't be the card: it exits non-zero (Restart=on-failure
+# then tries again), and the card stays as it was.
+rc=0
+"$SAFE_BIN" >"$RIG_OUT/safe-second.log" 2>&1 || rc=$?
+[ "$rc" != 0 ] || rig_assert_eq "$rc" "non-zero" "a second pikko-safe exits non-zero"
+kill -0 "$SAFE" 2>/dev/null || rig_assert_eq "gone" "shown" "the first card stays"
+
 # --------------------------------------------------------- Open Terminal
 kill "$SAFE"
 wait "$SAFE" 2>/dev/null || true
 safe_start
+# systemd refuses the terminal's unit: the card says so and starts nothing
+# itself (a terminal in the card's own unit would die with it).
+python3 - <<'PY'
+import dbus
+
+bus = dbus.SessionBus()
+mock = dbus.Interface(bus.get_object("org.freedesktop.systemd1", "/org/freedesktop/systemd1"),
+                      "org.freedesktop.DBus.Mock")
+mock.AddMethod("org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", "o",
+               "raise dbus.exceptions.DBusException('refused', name='org.freedesktop.DBus.Error.AccessDenied')")
+PY
+card_takes_keyboard
+rig_key Tab
+rig_key Return
+rig_wait "safe_tree | grep -qF -- \"label:Pikko couldn't open a terminal.\"" 10 ||
+  { safe_tree >&2; rig_assert_eq "nothing said" "Pikko couldn't open a terminal." "a refused unit is said on the card"; }
+sleep 1
+pgrep -f 'sleep 600.35' >/dev/null && rig_assert_eq "started" "nothing" "the card starts no terminal itself"
+rig_mock_systemd_units
 card_takes_keyboard
 rig_key Tab
 focus_is "Open Terminal" "Tab to Open Terminal"

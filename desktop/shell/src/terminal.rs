@@ -17,8 +17,10 @@
 //!   so the terminal and every process it forks are in that unit's cgroup
 //!   from their first instruction, never in the caller's (pikko-safe's unit
 //!   stopping never takes a terminal with it).
-//! - Only when systemd can't be asked (no user manager) does GIO start it
-//!   directly, so a terminal still opens in an emergency.
+//! - When systemd won't start it: `pikko-shellctl` (labwc's child, in the
+//!   session's scope) lets GIO start it directly, so a terminal still opens
+//!   in an emergency; pikko-safe doesn't (a terminal in its unit would die
+//!   with the card) and says why instead.
 
 use gio::prelude::*;
 use pikko_shell_core::shellctl::{
@@ -38,7 +40,8 @@ pub enum Started {
 }
 
 /// Starts the terminal, or says in plain words why it didn't.
-pub async fn open_terminal() -> Result<Started, String> {
+/// `direct_fallback`: GIO may start it itself when systemd won't.
+pub async fn open_terminal(direct_fallback: bool) -> Result<Started, String> {
     let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) else {
         return Err("XDG_RUNTIME_DIR is not set".into());
     };
@@ -77,7 +80,11 @@ pub async fn open_terminal() -> Result<Started, String> {
         let unit = terminal_unit_name(id, gio::glib::random_int());
         match start_unit(&unit, id, &program, &argv, &env).await {
             Ok(()) => return Ok(Started::Unit),
-            Err(e) => eprintln!("no unit for {id} ({e}); starting it directly"),
+            Err(e) if direct_fallback => eprintln!("no unit for {id} ({e}); starting it directly"),
+            Err(e) => {
+                eprintln!("no unit for {id}: {e}");
+                return Err(format!("the system couldn't start {}", info.name()));
+            }
         }
     }
     let bus = dbus_activatable(info);

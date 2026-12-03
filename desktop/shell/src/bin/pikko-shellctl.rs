@@ -54,7 +54,9 @@ fn fail(msg: &str) -> std::process::ExitCode {
 }
 
 fn open_terminal() -> std::process::ExitCode {
-    match zbus::block_on(terminal::open_terminal()) {
+    // labwc's child, not inside a unit that may stop: GIO may start the
+    // terminal itself if systemd won't.
+    match zbus::block_on(terminal::open_terminal(true)) {
         Ok(_) => std::process::ExitCode::SUCCESS,
         Err(why) => fail(&why),
     }
