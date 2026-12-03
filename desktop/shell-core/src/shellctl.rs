@@ -32,6 +32,7 @@ pub const XML: &str = r#"<node>
     <method name="CloseTopSurface"/>
     <method name="LogOut"/>
     <method name="FocusDesktop"/>
+    <method name="FocusCard"/>
   </interface>
 </node>"#;
 
@@ -79,6 +80,9 @@ pub enum Shell1 {
     /// Super+Shift+D: the keyboard goes into the desktop icons (the first
     /// one), or, while they hold it, comes back.
     FocusDesktop,
+    /// Super+P: the keyboard goes into the first-plug card while it is up
+    /// (its Esc closes it), or, while the card holds it, comes back.
+    FocusCard,
 }
 
 impl Shell1 {
@@ -100,6 +104,7 @@ impl Shell1 {
             Shell1::CloseTopSurface => "CloseTopSurface",
             Shell1::LogOut => "LogOut",
             Shell1::FocusDesktop => "FocusDesktop",
+            Shell1::FocusCard => "FocusCard",
         }
     }
 
@@ -132,6 +137,7 @@ impl Shell1 {
             ("CloseTopSurface", None) => Some(Shell1::CloseTopSurface),
             ("LogOut", None) => Some(Shell1::LogOut),
             ("FocusDesktop", None) => Some(Shell1::FocusDesktop),
+            ("FocusCard", None) => Some(Shell1::FocusCard),
             _ => None,
         }
     }
@@ -171,6 +177,8 @@ pub enum Verb {
     LogOut,
     /// Super+Shift+D.
     FocusDesktop,
+    /// Super+P.
+    FocusCard,
 }
 
 impl Verb {
@@ -192,6 +200,7 @@ impl Verb {
         Verb::CloseTopSurface,
         Verb::LogOut,
         Verb::FocusDesktop,
+        Verb::FocusCard,
     ];
 
     /// The verb as typed.
@@ -214,6 +223,7 @@ impl Verb {
             Verb::CloseTopSurface => "close-top-surface",
             Verb::LogOut => "log-out",
             Verb::FocusDesktop => "focus-desktop",
+            Verb::FocusCard => "focus-card",
         }
     }
 
@@ -237,6 +247,7 @@ impl Verb {
             Verb::CloseTopSurface => Shell1::CloseTopSurface,
             Verb::LogOut => Shell1::LogOut,
             Verb::FocusDesktop => Shell1::FocusDesktop,
+            Verb::FocusCard => Shell1::FocusCard,
         }
     }
 

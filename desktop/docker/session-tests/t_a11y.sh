@@ -14,6 +14,11 @@
 #   surfaces, such as the desktop icons' labels, grow) while every page's
 #   root font is 24 px with WebKit's own zoom undone (the page's CSS px are
 #   the window's px: its text is scaled once, by the page).
+# - Fix round 1: the command bar's field is a combo box (expanded, its
+#   picked result selected); Super+Shift+D holds through a relist (Delete)
+#   and gives the keyboard back on a click off the icons or an approval
+#   card; the icons' labels follow high contrast; Super+P gives the
+#   first-plug card the keyboard (nothing without a card), Esc closes it.
 # - Keyboard only: Super+Shift+D puts the keyboard in the desktop icons
 #   (Home focused, Down moves); Esc gives it back to the app being typed
 #   into, and so does a second Super+Shift+D. Super+M, Enter, Down to
@@ -39,13 +44,22 @@ export GSETTINGS_BACKEND=keyfile
 
 shell_build
 SHELLCTL="$PWD/desktop/target/debug/pikko-shellctl"
+cargo build -q --manifest-path desktop/Cargo.toml -p rig-probe --bin rig-click
+CLICK="$PWD/desktop/target/debug/rig-click"
 
 LABWC_DIR="$(mktemp -d /tmp/pikko-labwc.XXXXXX)"
 cp -R "$PWD/desktop/session/data/labwc/." "$LABWC_DIR/"
 grep -q '<keybind key="W-S-d"><action name="Execute" command="/usr/bin/pikko-shellctl focus-desktop" /></keybind>' \
   "$LABWC_DIR/rc.xml" || rig_assert_eq "missing" "W-S-d focus-desktop" "the shipped Super+Shift+D binding"
+grep -q '<keybind key="W-p"><action name="Execute" command="/usr/bin/pikko-shellctl focus-card" /></keybind>' \
+  "$LABWC_DIR/rc.xml" || rig_assert_eq "missing" "W-p focus-card" "the shipped Super+P binding"
 sed -i "s#command=\"/usr/bin/pikko-shellctl #command=\"$SHELLCTL #" "$LABWC_DIR/rc.xml" "$LABWC_DIR/menu.xml"
 rig_up --labwc-config "$LABWC_DIR"
+# A home of the test's own (after the build: cargo keeps the real one),
+# with one file on the desktop.
+export HOME="$RIG_RUNTIME/home"
+mkdir -p "$HOME/Desktop"
+: >"$HOME/Desktop/note.txt"
 export XDG_CONFIG_HOME="$RIG_RUNTIME/config"
 mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings"
 # wpctl and pw-dump stand-ins (the control centre and the OSD read them).
@@ -112,7 +126,7 @@ keyboard_back() { # CHAR WHAT
 expect_shown menu_bar "the menu bar"
 expect_shown dock "the dock"
 check "menu bar, dock and desktop icons" \
-  "push button:Pikko menu" "entry:Ask the computer" "push button:Home" "push button:Bin"
+  "combo box:Pikko menu" "entry:Ask the computer" "push button:Home" "push button:Bin"
 
 # -------------------------------------------- desktop icons, keyboard
 icons_focus() {
@@ -152,6 +166,45 @@ focus_is "Home" "Super+Shift+D again"
 rig_key super+shift+d
 keyboard_back c "a second Super+Shift+D gives the keyboard back"
 
+# Held through a relist (Delete moves a file to the Bin): the surface
+# still takes every click, so a click off the icons gives it back.
+engaged() { probe_get 'j["icons_engaged"]'; }
+shell_names() {
+  rig_atspi_dump | python3 -c '
+import json, sys
+
+def walk(n, inside):
+    inside = inside or (n["role"] == "application" and n["name"] == "pikko-shell")
+    if inside and n["name"]:
+        yield n["role"] + ":" + n["name"]
+    for c in n.get("children", []):
+        yield from walk(c, inside)
+
+print("\n".join(walk(json.load(sys.stdin), False)))'
+}
+rig_key super+shift+d
+focus_is "Home" "Super+Shift+D"
+for _ in 1 2 3; do rig_key Down; done
+focus_is "note.txt" "Down to the desktop's file"
+rig_key Delete
+rig_wait 'shell_names | grep -qx "label:Move note.txt to the Bin?"' 10 ||
+  rig_assert_eq "$(shell_names | grep Move || true)" "label:Move note.txt to the Bin?" "Delete asks first"
+rig_key Return
+rig_wait '[ ! -e "$HOME/Desktop/note.txt" ] && shell_names | grep -qx "button:Bin (1)"' 10 ||
+  rig_assert_eq "$(ls "$HOME/Desktop")" "" "Enter moves it to the Bin and the icons are listed again"
+rig_assert_eq "$(engaged)" True "the icons still hold the keyboard after the relist"
+"$CLICK" 720 450
+rig_wait '[ "$(engaged)" = False ]' 10 || rig_assert_eq "$(engaged)" False "a click off the icons gives the keyboard back"
+keyboard_back f "after the click off the icons, the keyboard is back with the editor"
+
+# An approval arriving on the dock puts the desktop back under the
+# windows: it never hides a question waiting for an answer.
+rig_key super+shift+d
+focus_is "Home" "Super+Shift+D"
+shell_test ShowCard '{"kind":"needs_approval","id":"6f1c2b9e-3d4a-4f5b-8c7d-9e0f1a2b3c4d","summary":"Free up 22 GB?","details":["Browser cache, 6.1 GB"],"not_run":[],"approve_label":"Free up 22 GB","place":"device"}'
+rig_wait '[ "$(engaged)" = False ]' 10 || rig_assert_eq "$(engaged)" False "an approval card gives the keyboard back"
+keyboard_back g "after the approval card, the keyboard is back with the editor"
+
 # --------------------------------------- live settings: text scale etc.
 rig_assert_eq "$(probe_get 'j["xft_dpi"]')" 98304 "GTK's font DPI at scale 1"
 rig_assert_eq "$(probe_get 'sorted(set(float(v["font_px"]) for v in j["views"]))')" "[16.0]" "every page's root font at scale 1"
@@ -171,13 +224,18 @@ rig_wait '[ "$(probe_get "sorted(set(float(v[\"font_px\"]) for v in j[\"views\"]
 rig_assert_eq "$(probe_get 'j["xft_dpi"]')" 98304 "GTK's font DPI back at scale 1"
 
 rig_assert_eq "$(probe_get 'any(v["hc"] or v["rm"] for v in j["views"])')" False "no switches yet"
+rig_assert_eq "$(probe_get 'j["icons_hc"]')" False "the icons' labels are plain"
 gsettings set org.gnome.desktop.a11y.interface high-contrast true
+rig_wait '[ "$(probe_get "j[\"icons_hc\"]")" = True ]' 10 ||
+  rig_assert_eq "$(probe_get 'j["icons_hc"]')" True "high-contrast gives the icons' labels their solid backing"
 rig_wait '[ "$(probe_get "all(v[\"hc\"] for v in j[\"views\"])")" = True ]' 10 ||
   rig_assert_eq "$(probe)" "data-hc on every page" "high-contrast reaches every page"
 gsettings set org.gnome.desktop.interface enable-animations false
 rig_wait '[ "$(probe_get "all(v[\"rm\"] for v in j[\"views\"])")" = True ]' 10 ||
   rig_assert_eq "$(probe)" "data-reduce-motion on every page" "enable-animations off reaches every page"
 gsettings set org.gnome.desktop.a11y.interface high-contrast false
+rig_wait '[ "$(probe_get "j[\"icons_hc\"]")" = False ]' 10 ||
+  rig_assert_eq "$(probe_get 'j["icons_hc"]')" False "and takes it away"
 gsettings set org.gnome.desktop.interface enable-animations true
 rig_wait '[ "$(probe_get "any(v[\"hc\"] or v[\"rm\"] for v in j[\"views\"])")" = False ]' 10 ||
   rig_assert_eq "$(probe)" "no switches" "both off again"
@@ -242,8 +300,43 @@ expect_gone notification_history "Esc closes the history"
 
 rig_key super+space
 expect_shown command_bar "Super+Space opens the command bar"
-rig_type "Bin"
-check "command bar" "document web:Command bar"
+rig_type "lock"
+check "command bar" "document web:Command bar" "combo box:Search"
+# The field reads as a combo box, expanded with results, and the result
+# picked is the one marked selected.
+combo() {
+  python3 - <<'PY'
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+
+S = Atspi.StateType
+out = {"expanded": None, "selected": []}
+
+
+def walk(n, inside, depth):
+    name = n.get_name() or ""
+    inside = inside or (n.get_role() == Atspi.Role.APPLICATION and name == "pikko-shell")
+    if inside:
+        st = n.get_state_set()
+        if n.get_role() == Atspi.Role.COMBO_BOX and name == "Search":
+            out["expanded"] = st.contains(S.EXPANDED)
+        if st.contains(S.SELECTED) and name:
+            out["selected"].append(name)
+    if depth < 40:
+        for i in range(n.get_child_count()):
+            c = n.get_child_at_index(i)
+            if c is not None:
+                walk(c, inside, depth + 1)
+
+
+walk(Atspi.get_desktop(0), False, 0)
+print(f"expanded={out['expanded']} selected={bool(out['selected'])}")
+PY
+}
+rig_wait '[ "$(combo)" = "expanded=True selected=True" ]' 15 ||
+  rig_assert_eq "$(combo)" "expanded=True selected=True" "the search field is an expanded combo box with its picked result exposed"
 rig_key Escape
 expect_gone command_bar "Esc closes the command bar"
 
@@ -256,7 +349,7 @@ expect_shown osd "the volume key shows the OSD"
 check "OSD"
 
 # --------------------------------------------------- Bin and wallpaper
-shell_test IconKey Bin Return
+shell_test IconKey "Bin (1)" Return # note.txt is in it
 expect_shown bin_window "the Bin window"
 check "Bin window" "document web:Bin"
 # A window like any app's: Alt+F4 closes it.
@@ -284,7 +377,18 @@ keyboard_back e "the keyboard is back with the editor after the question"
 rig_assert_eq "$(grep -c 'CALL Reboot' "$RIG_OUT/mock-logind.calls" || true)" 0 "nothing restarted"
 
 # ------------------------------------------------- the first-plug card
+# Super+P with no card up does nothing.
+rig_key super+p
+keyboard_back h "Super+P with no card up leaves the keyboard with the editor"
 rig_output_add HEADLESS-2
 expect_shown dialog "a new screen asks how to use it"
 check "the first-plug card" "push button:Extend"
+# It never takes the keyboard by itself: typing stays with the editor.
+keyboard_back i "the card leaves the keyboard with the editor"
+# Super+P gives it the keyboard; the host's Esc closes it.
+rig_key super+p
+sleep 1
+rig_key Escape
+expect_gone dialog "Super+P, then Esc, closes the card"
+keyboard_back j "after the card, the keyboard is back with the editor"
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"

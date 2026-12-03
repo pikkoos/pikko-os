@@ -96,7 +96,7 @@ test("clipboard mode shows \"Don’t save from password managers\" note", async 
   await expect(page.getByRole("group", { name: "Pinned" }).getByRole("option")).toHaveText([/Meeting moved/]);
   await expect(page.getByRole("group", { name: "Recent" }).getByRole("option")).toHaveCount(3);
   // The field keeps the keyboard and searches the clipboard.
-  const field = page.getByRole("textbox", { name: "Search the clipboard" });
+  const field = page.getByRole("combobox", { name: "Search the clipboard" });
   await expect(field).toBeFocused();
   await page.keyboard.type("ssh");
   await expect.poll(async () => (await named(page, "search_query")).at(-1)).toEqual({

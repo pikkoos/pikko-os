@@ -235,6 +235,18 @@ impl DesktopIcons {
         }
     }
 
+    /// Test hooks: whether Super+Shift+D's hold is on.
+    #[cfg(feature = "test-hooks")]
+    pub fn engaged(&self) -> bool {
+        self.0.engaged.get()
+    }
+
+    /// Test hooks: whether the icons' window has the high-contrast class.
+    #[cfg(feature = "test-hooks")]
+    pub fn high_contrast(&self) -> bool {
+        self.0.surface.window().has_css_class(crate::hc::CLASS)
+    }
+
     /// Test hooks: the first icon's label height, in logical pixels.
     #[cfg(feature = "test-hooks")]
     pub fn first_label_height(&self) -> Option<i32> {
@@ -604,8 +616,29 @@ impl Inner {
             self.fixed
                 .move_(&it.widget, f64::from(x + 4), f64::from(y + 4));
         }
-        let rects = icons::input_rects(items.len(), g.rows, top);
-        layer::set_input_rects(self.surface.window(), &rects);
+        // While Super+Shift+D holds the keyboard the surface takes every
+        // click (one off the icons gives the keyboard back), whatever was
+        // listed again meanwhile.
+        if self.engaged.get() {
+            self.take_every_click();
+        } else {
+            let rects = icons::input_rects(items.len(), g.rows, top);
+            layer::set_input_rects(self.surface.window(), &rects);
+        }
+    }
+
+    /// The whole screen takes clicks.
+    fn take_every_click(&self) {
+        let g = self.surface.monitor().geometry();
+        layer::set_input_rects(
+            self.surface.window(),
+            &[Rect {
+                x: 0,
+                y: 0,
+                width: g.width().unsigned_abs(),
+                height: g.height().unsigned_abs(),
+            }],
+        );
     }
 
     fn index_of(&self, w: &gtk4::Box) -> Option<usize> {
@@ -663,16 +696,7 @@ impl Inner {
         }
         self.engaged.set(true);
         let window = self.surface.window();
-        let g = self.surface.monitor().geometry();
-        layer::set_input_rects(
-            window,
-            &[Rect {
-                x: 0,
-                y: 0,
-                width: g.width().unsigned_abs(),
-                height: g.height().unsigned_abs(),
-            }],
-        );
+        self.take_every_click();
         window.set_layer(Layer::Top);
         window.set_keyboard_mode(KeyboardMode::Exclusive);
         if let Some(first) = self.items.borrow().first() {
@@ -1066,6 +1090,8 @@ fn ensure_css() {
          .pikko-icon:drop(active) { background: rgba(255, 138, 102, 0.35); }\n\
          .pikko-icon label { color: #FFFFFF; font-family: Inter; font-size: 9pt; \
            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }\n\
+         .pikko-hc .pikko-icon label { background-color: #0B1520; color: #FFFFFF; \
+           text-shadow: none; border-radius: 4px; padding: 0 4px; }\n\
          .pikko-bin-confirm { background: rgba(11, 21, 32, 0.96); color: #EAF0F5; \
            border-radius: 16px; padding: 24px; min-width: 320px; font-family: Inter; }\n\
          .pikko-bin-confirm button { border-radius: 10px; padding: 6px 16px; }\n\

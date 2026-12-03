@@ -81,7 +81,7 @@ pub fn app_exec_argv(words: &[String], files: &[AppFile]) -> Option<Vec<String>>
 /// real, trusted socket), the compositor's and its own private ones, the
 /// one-time activation tokens (each launch gets its own), and what systemd
 /// gave the shell's own service.
-const DROP: [&str; 12] = [
+const DROP: [&str; 14] = [
     "WAYLAND_DISPLAY",
     "WAYLAND_SOCKET",
     "XDG_ACTIVATION_TOKEN",
@@ -94,6 +94,8 @@ const DROP: [&str; 12] = [
     "WATCHDOG_PID",
     "WATCHDOG_USEC",
     "MAINPID",
+    "MEMORY_PRESSURE_WATCH",
+    "MEMORY_PRESSURE_WRITE",
 ];
 const DROP_PREFIXES: [&str; 3] = ["PIKKO_", "LABWC_", "LISTEN_"];
 

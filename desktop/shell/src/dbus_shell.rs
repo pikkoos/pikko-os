@@ -79,6 +79,11 @@ pub fn register(
                     host.focus_desktop();
                     invocation.return_value(None);
                 }
+                // Super+P: the first-plug card, while it is up.
+                Some(Shell1::FocusCard) => {
+                    host.focus_card();
+                    invocation.return_value(None);
+                }
                 // Super+E: file://$HOME in the default folder app.
                 Some(Shell1::OpenHome) => {
                     host.open_home();

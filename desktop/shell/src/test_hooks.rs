@@ -37,6 +37,7 @@ const XML: &str = r#"<node>
     </method>
     <method name="DomInputTypes"><arg name="json" type="s" direction="out"/></method>
     <method name="A11yProbe"><arg name="json" type="s" direction="out"/></method>
+    <method name="ShowCard"><arg name="card" type="s" direction="in"/></method>
     <method name="Notification">
       <arg name="action" type="s" direction="in"/>
       <arg name="id" type="u" direction="in"/>
@@ -82,6 +83,7 @@ pub fn register(
             "Window" => window(&host, &params, invocation),
             "DomInputTypes" => dom_input_types(&host, invocation),
             "A11yProbe" => a11y_probe(&host, invocation),
+            "ShowCard" => show_card(&host, &params, invocation),
             "Notification" => notification(&host, &params, invocation),
             "DropOnBin" => drop_on_bin(&host, &params, invocation),
             "IconKey" => icon_key(&host, &params, invocation),
@@ -302,7 +304,9 @@ fn dom_input_types(host: &Host, invocation: gio::DBusMethodInvocation) {
 }
 
 /// `A11yProbe()` (Task 31): `{"xft_dpi": n, "icon_label_px": n|null,
-/// "views": [...]}`: GTK's font DPI, the first desktop icon's label height,
+/// "icons_engaged": b|null, "icons_hc": b|null, "views": [...]}`: GTK's font
+/// DPI, the first desktop icon's label height, whether Super+Shift+D holds
+/// the icons and whether their window has the high-contrast class,
 /// and for every open web view its `surface`, whether its window is
 /// `visible`, its `zoom` level and `width` (logical px), and, read from the
 /// page (in a world of its own), its `inner_width` (CSS px), root
@@ -316,6 +320,8 @@ fn a11y_probe(host: &Host, invocation: gio::DBusMethodInvocation) {
     let views = host.surface_views();
     let dpi = gtk4::Settings::default().map_or(-1, |s| s.gtk_xft_dpi());
     let label = host.icons().and_then(|i| i.first_label_height());
+    let engaged = host.icons().map(|i| i.engaged());
+    let hc = host.icons().map(|i| i.high_contrast());
     glib::MainContext::default().spawn_local(async move {
         let mut out = Vec::new();
         for (surface, window, v) in views {
@@ -337,10 +343,34 @@ fn a11y_probe(host: &Host, invocation: gio::DBusMethodInvocation) {
                 "rm": page.get("rm"),
             }));
         }
-        let json =
-            serde_json::json!({ "xft_dpi": dpi, "icon_label_px": label, "views": out }).to_string();
+        let json = serde_json::json!({
+            "xft_dpi": dpi,
+            "icon_label_px": label,
+            "icons_engaged": engaged,
+            "icons_hc": hc,
+            "views": out,
+        })
+        .to_string();
         invocation.return_value(Some(&(json,).to_variant()));
     });
+}
+
+/// `ShowCard(card)`: an agent card (its JSON, as the dock gets it) shown on
+/// the dock as the answer to the user's ask would be.
+fn show_card(host: &Host, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    let card = params
+        .get::<(String,)>()
+        .and_then(|(j,)| serde_json::from_str::<pikko_bridge::AgentCard>(&j).ok());
+    match card {
+        Some(card) => {
+            host.show_card(card);
+            invocation.return_value(None);
+        }
+        None => invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "ShowCard takes an agent card as JSON",
+        ),
+    }
 }
 
 /// The glass slice `pikko://shell/<key>` would serve (`glass/<output>/menubar.png`),

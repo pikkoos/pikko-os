@@ -106,6 +106,8 @@ fn apps_get_the_shells_environment_on_the_apps_socket() {
         ("MANAGERPID", "1"),
         ("SYSTEMD_EXEC_PID", "9"),
         ("LISTEN_FDS", "1"),
+        ("MEMORY_PRESSURE_WATCH", "/sys/fs/cgroup/x/memory.pressure"),
+        ("MEMORY_PRESSURE_WRITE", "c29tZQ=="),
         ("bad name", "x"),
         ("=x", "y"),
     ]);

@@ -5,9 +5,9 @@
 
 Fails (exit 1, one line per problem on stderr) on any focusable node with
 an empty name, or with a role outside the set a screen reader handles for
-Pikko's surfaces. A node counts when it is focusable and showing: one that
-can't be on screen (WebKit's own scroll pane around each page, a panel
-kept hidden between opens) can't take the focus. Roles are compared by
+Pikko's surfaces. A node counts when it is focusable and visible (a row
+scrolled out of view still counts: Tab reaches it). WebKit's own scroll
+pane around each page (unnamed, never shown) is left out by its role. Roles are compared by
 AT-SPI's enum, so the check holds whatever names at-spi2-core prints for
 them. --require ROLE:NAME (the role as written below, e.g. "push
 button:Home", "slider:Sound") also fails unless such a node is there, so a
@@ -48,6 +48,11 @@ ALLOWED = {
     R.DOCUMENT_WEB: "document web",
     R.HEADING: "heading",
     R.IMAGE: "image",
+    # The command bar's field is an ARIA combobox and the menu buttons have
+    # aria-haspopup="menu"; WebKitGTK shows both as a combo box (AT-SPI has
+    # no menu-button role). Screen readers need that: it says a list or a
+    # menu opens from here, and whether it is expanded.
+    R.COMBO_BOX: "combo box",
 }
 MAX_DEPTH, MAX_NODES = 64, 50000
 
@@ -55,6 +60,14 @@ MAX_DEPTH, MAX_NODES = 64, 50000
 def role_key(role):
     """`Atspi.Role.PUSH_BUTTON` -> "push button" (as written in ALLOWED)."""
     return ALLOWED.get(role) or role.value_nick.replace("-", " ")
+
+
+def toolkit(acc):
+    """The toolkit attribute of `acc` ("" when it can't be read)."""
+    try:
+        return (acc.get_attributes() or {}).get("toolkit", "")
+    except GLib.Error:
+        return ""
 
 
 def walk(acc, path, depth, seen):
@@ -97,7 +110,9 @@ def main():
             except GLib.Error:
                 continue  # the node went while it was read
             found.add(f"{role_key(role)}:{name}")
-            if not (states.contains(Atspi.StateType.FOCUSABLE) and states.contains(Atspi.StateType.SHOWING)):
+            if not (states.contains(Atspi.StateType.FOCUSABLE) and states.contains(Atspi.StateType.VISIBLE)):
+                continue
+            if role == R.SCROLL_PANE and toolkit(acc) == "WebKitGTK":
                 continue
             focusable += 1
             where = f"{role_key(role)} {name!r} at {path}"

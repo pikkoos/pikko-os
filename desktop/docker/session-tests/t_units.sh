@@ -87,7 +87,7 @@ import xml.etree.ElementTree as ET
 VERBS = {"focus-ask-bar", "toggle-control-centre", "toggle-notifications", "volume-up", "volume-down",
          "mute-toggle", "brightness-up", "brightness-down", "toggle-command-bar", "open-terminal",
          "focus-menu-bar", "focus-dock", "open-home", "screenshot", "lock", "close-top-surface",
-         "log-out", "focus-desktop"}
+         "log-out", "focus-desktop", "focus-card"}
 local = lambda tag: tag.rsplit("}", 1)[-1]
 rc = ET.parse(sys.argv[1]).getroot()
 for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):
@@ -114,7 +114,7 @@ grep -q '<keybind key="W-c"><action name="Execute" command="/usr/bin/pikko-shell
 for b in 'W-n:toggle-notifications' 'XF86AudioRaiseVolume:volume-up' 'XF86AudioLowerVolume:volume-down' \
   'XF86AudioMute:mute-toggle' 'XF86MonBrightnessUp:brightness-up' 'XF86MonBrightnessDown:brightness-down' \
   'W-space:toggle-command-bar' 'W-m:focus-menu-bar' 'W-d:focus-dock' 'W-e:open-home' \
-  'C-A-t:open-terminal' 'Print:screenshot' 'W-l:lock' 'W-S-d:focus-desktop'; do
+  'C-A-t:open-terminal' 'Print:screenshot' 'W-l:lock' 'W-S-d:focus-desktop' 'W-p:focus-card'; do
   grep -q "<keybind key=\"${b%%:*}\"><action name=\"Execute\" command=\"/usr/bin/pikko-shellctl ${b#*:}\" /></keybind>" "$D/labwc/rc.xml" ||
     rig_assert_eq "missing" "${b%%:*}" "rc.xml binds ${b#*:}"
 done

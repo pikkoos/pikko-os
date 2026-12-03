@@ -57,8 +57,12 @@ use pikko_shell_core::safe::{
     SAFE_BUS_NAME, SystemdCall, TRY_AGAIN_CALLS, armed, terminal_failure, valid_session_id,
 };
 
+#[path = "../services/a11y.rs"]
+mod a11y;
 #[path = "../app_unit.rs"]
 mod app_unit;
+#[path = "../hc.rs"]
+mod hc;
 #[path = "../terminal.rs"]
 mod terminal;
 
@@ -101,7 +105,14 @@ fn main() -> glib::ExitCode {
             // Super toggles.
             Some(c) if c.window.is_active() => c.reset(),
             Some(c) => c.take_keyboard(),
-            None => *card.borrow_mut() = Some(build(app)),
+            None => {
+                // GNOME's high contrast, followed live (Task 31): the
+                // card's text gets full contrast on solid ink.
+                let (prefs, watch) = a11y::watch(|p| hc::set(p.high_contrast));
+                hc::set(prefs.high_contrast);
+                std::mem::forget(watch);
+                *card.borrow_mut() = Some(build(app));
+            }
         }
     });
     // No arguments of ours reach GTK either.
@@ -517,7 +528,10 @@ fn add_css() {
          .pikko-safe .status, .pikko-safe .question { color: #FFE2BE; }\n\
          .pikko-safe button { border-radius: 10px; padding: 6px 16px; }\n\
          .pikko-safe button.suggested-action { background: #FF8A66; color: #0B1520; }\n\
-         .pikko-safe *:focus-visible { outline: 2px solid #9FD3FF; }",
+         .pikko-safe *:focus-visible { outline: 2px solid #9FD3FF; }\n\
+         .pikko-hc .pikko-safe { background: #0B1520; color: #FFFFFF; \
+           border: 2px solid #EAF0F5; }\n\
+         .pikko-hc .pikko-safe .status, .pikko-hc .pikko-safe .question { color: #FFFFFF; }",
     );
     gtk4::style_context_add_provider_for_display(
         &display,

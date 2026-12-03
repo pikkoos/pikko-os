@@ -354,8 +354,7 @@ function MenuBar() {
             class="mark"
             btnRef={markRef}
             aria-label="Pikko menu"
-            // No aria-haspopup: WebKitGTK shows a button that has it as a combo
-            // box; a button that is expanded or not reads right (Task 31).
+            aria-haspopup="menu"
             aria-expanded={menuOpen ? "true" : "false"}
             aria-controls={menuOpen ? MENU_ID : undefined}
             onClick={() => setPopup(menuOpen ? null : { kind: "menu", start: "first" })}

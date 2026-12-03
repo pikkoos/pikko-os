@@ -6,6 +6,7 @@
 mod app_unit;
 mod assistant;
 mod dbus_shell;
+mod hc;
 mod host;
 mod native;
 mod services;

@@ -227,9 +227,7 @@ test("history closes on Esc and on a click outside", async ({ page }) => {
 test("golden history", async ({ page }) => {
   await mount(page, "history", [history(HISTORY)]);
   await expect(page.getByRole("article")).toHaveCount(3);
-  // Nothing is focused when it opens (the panel itself takes no focus:
-  // Task 31), so the picture has no focus ring.
-  await expect(page.locator(":focus")).toHaveCount(0);
+  await page.locator(":focus").evaluate((el) => (el as HTMLElement).blur());
   await expect(page).toHaveScreenshot("history.png");
 });
 

@@ -619,11 +619,10 @@ function CommandBar() {
             id="q"
             ref={fieldRef}
             type="text"
-            // A plain entry (Task 31): WebKitGTK shows an ARIA combobox as a
-            // combo box, which isn't one; the results it controls and the
-            // one picked (aria-activedescendant) are read the same way.
+            role={chat ? undefined : "combobox"}
             aria-label={field.label}
             aria-autocomplete={chat ? undefined : "list"}
+            aria-expanded={chat ? undefined : rows.length > 0 ? "true" : "false"}
             aria-controls={chat ? "thread" : "results"}
             aria-activedescendant={current ? optionId(rows.indexOf(current)) : undefined}
             autocomplete="off"
@@ -829,8 +828,7 @@ function CommandBar() {
               <button
                 type="button"
                 class="actions"
-                // No aria-haspopup: WebKitGTK shows a button that has it as a combo
-                // box; a button that is expanded or not reads right (Task 31).
+                aria-haspopup="menu"
                 aria-expanded={menuOpen ? "true" : "false"}
                 aria-controls={menuOpen ? "actions-menu" : undefined}
                 onPointerDown={(e) => e.preventDefault()}

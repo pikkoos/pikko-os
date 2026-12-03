@@ -231,7 +231,7 @@ const FIXTURES: Fixture[] = [
     surface: "cmdbar",
     events: [results([], 0)],
     settle: async (page) => {
-      await page.getByRole("textbox", { name: "Search", exact: true }).fill("te");
+      await page.getByRole("combobox", { name: "Search" }).fill("te");
       await emit(page, results(GROUPS, 3));
       await expect(page.getByRole("option")).toHaveCount(3);
     },
@@ -583,7 +583,7 @@ test("keyboard only: a banner's action", async ({ page }) => {
 
 test("keyboard only: the command bar opens a result, and focus back after Esc", async ({ page }) => {
   await mount(page, "cmdbar", [results([], 0)]);
-  const field = page.getByRole("textbox", { name: "Search", exact: true });
+  const field = page.getByRole("combobox", { name: "Search" });
   await expect(field).toBeFocused();
   await page.keyboard.type("te");
   await emit(page, results(GROUPS, 3));
@@ -640,4 +640,27 @@ test("keyboard only: the power dialog, question then the apps still open", async
   await clearCalls(page);
   await page.keyboard.press("Enter");
   expect(await made(page, "power_confirm")).toEqual([{ call: "power_confirm" }]);
+});
+
+// Fix round 1: what a screen reader is told stays the ARIA pattern's.
+test("screen readers hear a combo box, menu buttons and the history's name", async ({ page }) => {
+  await mount(page, "cmdbar", [results([], 0)]);
+  const field = page.getByRole("combobox", { name: "Search" });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.type("te");
+  await emit(page, results(GROUPS, 3));
+  await expect(field).toHaveAttribute("aria-expanded", "true");
+  await expect(field).toHaveAttribute("aria-controls", "results");
+  const active = await field.getAttribute("aria-activedescendant");
+  expect(active).toBeTruthy();
+  await expect(page.locator(`#${active}`)).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: /^Actions/ })).toHaveAttribute("aria-haspopup", "menu");
+
+  await mount(page, "menubar", [BAR, INDICATOR]);
+  await expect(page.getByRole("button", { name: "Pikko menu" })).toHaveAttribute("aria-haspopup", "menu");
+
+  // The history says what it is as it opens: its heading has the focus.
+  await mount(page, "history", [{ event: "history", data: HISTORY }]);
+  await expect(page.getByRole("heading", { name: "Notifications" })).toBeFocused();
 });

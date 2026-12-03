@@ -614,7 +614,8 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "Lock",
             "CloseTopSurface",
             "LogOut",
-            "FocusDesktop"
+            "FocusDesktop",
+            "FocusCard"
         ]
     );
     // The two step methods take one i32 each; the rest take nothing.
@@ -672,6 +673,8 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
         (Verb::LogOut, "log-out", Shell1::LogOut),
         // Task 31: Super+Shift+D, the keyboard's way into the desktop icons.
         (Verb::FocusDesktop, "focus-desktop", Shell1::FocusDesktop),
+        // Fix round 1: Super+P, the keyboard's way into the first-plug card.
+        (Verb::FocusCard, "focus-card", Shell1::FocusCard),
     ];
     assert_eq!(Verb::ALL.len(), table.len());
     for (verb, name, call) in table {

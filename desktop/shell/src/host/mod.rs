@@ -2144,12 +2144,25 @@ impl Host {
         }
         let card = self.dock_agent.borrow_mut().on_signal(s);
         if let Some(card) = card {
-            self.emit_to(Surface::Dock, &Event::AgentCardPushed(card));
+            self.card_to_dock(Event::AgentCardPushed(card));
         }
     }
 
-    fn show_card(&self, card: AgentCard) {
-        self.emit_to(Surface::Dock, &Event::AgentCard(card));
+    pub fn show_card(&self, card: AgentCard) {
+        self.card_to_dock(Event::AgentCard(card));
+    }
+
+    /// A card for the dock. An approval puts the desktop icons back under
+    /// the windows first (Super+Shift+D may have them on top), so nothing
+    /// hides a question waiting for an answer.
+    fn card_to_dock(&self, ev: Event) {
+        if let Event::AgentCard(AgentCard::NeedsApproval { .. })
+        | Event::AgentCardPushed(AgentCard::NeedsApproval { .. })
+        | Event::AgentCardQueued(AgentCard::NeedsApproval { .. }) = &ev
+        {
+            self.release_desktop_keyboard();
+        }
+        self.emit_to(Surface::Dock, &ev);
     }
 
     /// The dock's ask: "Thinking…" at once, each route agentd names, then
@@ -2330,6 +2343,30 @@ impl Host {
         }
     }
 
+    /// Super+P: the keyboard goes into the first-plug card while it is up
+    /// (the host's Esc closes it), or, while the card holds it, comes
+    /// back. Nothing when no card is up. The card never takes the keyboard
+    /// by itself (a plugged screen never takes the typing).
+    pub fn focus_card(&self) {
+        let Some(w) = self.card_window.borrow().clone() else {
+            return;
+        };
+        if !w.is_visible() {
+            return;
+        }
+        if w.keyboard_mode() == KeyboardMode::Exclusive {
+            release_keyboard(&w);
+            return;
+        }
+        self.release_dock_keyboard();
+        self.release_menubar_keyboard();
+        self.release_desktop_keyboard();
+        w.set_keyboard_mode(KeyboardMode::Exclusive);
+        if let Some(child) = w.child() {
+            child.grab_focus();
+        }
+    }
+
     /// Takes back the keyboard Super+Shift+D gave the desktop icons.
     fn release_desktop_keyboard(&self) {
         if let Some(icons) = self.icons() {
@@ -2351,6 +2388,7 @@ impl Host {
         *self.a11y_watch.borrow_mut() = Some(watch);
         self.a11y.set(prefs);
         set_font_dpi(prefs.text_scaling_factor);
+        crate::hc::set(prefs.high_contrast);
         // Whoever changes GTK's font DPI (this, or the session's own
         // settings), WebKit's zoom by it is undone on every page once the
         // change has reached the views.
@@ -2373,6 +2411,7 @@ impl Host {
         }
         self.a11y.set(prefs);
         set_font_dpi(prefs.text_scaling_factor);
+        crate::hc::set(prefs.high_contrast);
         self.unzoom_pages();
         let ev = prefs.event();
         for v in self.web_views() {
@@ -3031,7 +3070,7 @@ impl Host {
         // (no older answer of the dock's can replace it).
         let answer = self.dock_agent.borrow_mut().chat(r);
         if let Some(card) = answer.queue {
-            self.emit_to(Surface::Dock, &Event::AgentCardQueued(card));
+            self.card_to_dock(Event::AgentCardQueued(card));
         }
         serde_json::to_value(answer.reply).map_err(|e| e.to_string())
     }
@@ -3761,8 +3800,6 @@ fn max_height(w: &gtk4::Window) -> u32 {
     u32::try_from(screen - reserved).unwrap_or(1).clamp(1, 4096)
 }
 
-/// The surface goes back to its own keyboard mode (on demand for the
-/// dock), so a click on a window takes the keyboard again.
 /// Hides every text box inside `w` (not `w` itself) from assistive
 /// technology.
 fn hide_inner_text(w: &gtk4::Widget) {
@@ -3792,6 +3829,8 @@ fn set_font_dpi(scale: f64) {
     }
 }
 
+/// The surface goes back to its own keyboard mode (on demand for the
+/// dock), so a click on a window takes the keyboard again.
 fn release_keyboard(w: &gtk4::Window) {
     if let Some(spec) = layer::layer_spec(w) {
         w.set_keyboard_mode(spec.keyboard);

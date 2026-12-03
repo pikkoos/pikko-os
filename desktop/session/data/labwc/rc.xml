@@ -54,6 +54,9 @@
          shows over the windows until Esc, the same keys again or a click
          gives it back). -->
     <keybind key="W-S-d"><action name="Execute" command="/usr/bin/pikko-shellctl focus-desktop" /></keybind>
+    <!-- Super+P puts the keyboard in the card a newly plugged screen asks
+         with (Esc closes it); with no card up it does nothing. -->
+    <keybind key="W-p"><action name="Execute" command="/usr/bin/pikko-shellctl focus-card" /></keybind>
     <!-- Super+E opens the home folder; Ctrl+Alt+T a terminal (pikko-shellctl
          starts it itself, so it works with the shell down). -->
     <keybind key="W-e"><action name="Execute" command="/usr/bin/pikko-shellctl open-home" /></keybind>

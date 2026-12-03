@@ -24,11 +24,15 @@ function History() {
   const [groups, setGroups] = useState<AppGroup[]>([]);
   const [notice, setNotice] = useState("");
   const panelRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     const offs = [
       on("history", (d) => setGroups(d)),
     ];
+    // The heading has the focus as it opens, so a screen reader says
+    // what opened (the panel itself is never focused: Task 31).
+    titleRef.current?.focus();
     call({ call: "surface_ready" }).catch(() => undefined);
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -67,9 +71,8 @@ function History() {
     const before = groups;
     setNotice("");
     setGroups([]);
-    // Clear all goes with what it cleared: the keyboard stays in the page
-    // (Esc still closes it), on nothing in particular.
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    // Clear all goes with what it cleared: the focus goes to the heading.
+    titleRef.current?.focus();
     call({ call: "notify_clear_all" }).catch((e: unknown) => {
       setGroups(before);
       setNotice(message(e));
@@ -87,7 +90,7 @@ function History() {
       />
       <div class="panel" role="dialog" aria-labelledby="history-title" ref={panelRef}>
         <div class="panel-head">
-          <h1 class="panel-title" id="history-title">
+          <h1 class="panel-title" id="history-title" tabIndex={-1} ref={titleRef}>
             Notifications
           </h1>
           {groups.length > 0 && (
