@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gtk4::prelude::*;
-use gtk4::{gdk, glib};
+use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use pikko_bridge::Surface;
 use pikko_shell_core::cc::{BarPress, CcError, bar_event, keyboard_exclusive};
@@ -21,6 +21,8 @@ use crate::surfaces::ccbar;
 
 /// How often a session or look checks for a share.
 const SHARE_EVERY: Duration = Duration::from_secs(2);
+/// How often the watchdog looks for a silent helper.
+const DOG_EVERY: Duration = Duration::from_millis(100);
 /// A share answer older than this is asked again.
 const SHARE_FRESH: Duration = Duration::from_millis(2500);
 
@@ -35,9 +37,95 @@ pub struct Guard {
 }
 
 impl Host {
-    /// A call the service answered.
-    pub fn cc_counted(&self) {
+    /// A call the service answered, from `sender` on `conn`. It tells the
+    /// watchdog the helper is alive, and makes sure the helper's bus name is
+    /// watched: when it goes (the helper died or agentd closed it) the bar
+    /// and the holds clear at once, without waiting for the silence.
+    pub fn cc_counted(self: &Rc<Self>, conn: &gio::DBusConnection, sender: &str) {
         self.cc_calls.set(self.cc_calls.get().saturating_add(1));
+        self.cc.borrow_mut().heard(Instant::now());
+        if self
+            .cc_watch
+            .borrow()
+            .as_ref()
+            .is_some_and(|(name, _)| name == sender)
+        {
+            return;
+        }
+        let host = Rc::downgrade(self);
+        let name = sender.to_owned();
+        let id = gio::bus_watch_name_on_connection(
+            conn,
+            sender,
+            gio::BusNameWatcherFlags::NONE,
+            |_, _, _| {},
+            move |_, gone| {
+                if let Some(host) = host.upgrade() {
+                    host.cc_helper_gone(gone);
+                }
+            },
+        );
+        if let Some((_, old)) = self.cc_watch.borrow_mut().replace((name, id)) {
+            gio::bus_unwatch_name(old);
+        }
+    }
+
+    /// The bus name `name` has no owner any more. If it was the helper we
+    /// were listening to, the watchdog clears the bar and the holds after
+    /// two seconds with no call.
+    fn cc_helper_gone(self: &Rc<Self>, name: &str) {
+        let current = self
+            .cc_watch
+            .borrow()
+            .as_ref()
+            .is_some_and(|(n, _)| n == name);
+        if !current {
+            return;
+        }
+        if let Some((_, id)) = self.cc_watch.borrow_mut().take() {
+            // Not from inside its own callback.
+            glib::idle_add_local_once(move || gio::bus_unwatch_name(id));
+        }
+        // Not at once: it hides if no helper calls again within two seconds.
+        self.cc.borrow_mut().helper_vanished(Instant::now());
+    }
+
+    /// Hides the bar and frees the holds because nothing is driving them.
+    /// A bar that is already hidden stays as it is.
+    fn cc_clear_dead(self: &Rc<Self>, why: &str) {
+        if self.cc.borrow().view().state == pikko_shell_core::cc::BarState::Hidden {
+            return;
+        }
+        eprintln!("pikko-shell: {why}; hiding the computer-control bar");
+        let _ = self.cc_bar("hidden", "");
+    }
+
+    /// Runs the silence check every [`DOG_EVERY`] while a bar or the dot is up.
+    fn cc_watchdog(self: &Rc<Self>, on: bool) {
+        let mut timer = self.cc_dog.borrow_mut();
+        if !on {
+            if let Some(id) = timer.take() {
+                id.remove();
+            }
+            return;
+        }
+        if timer.is_some() {
+            return;
+        }
+        let host = Rc::downgrade(self);
+        *timer = Some(glib::timeout_add_local(DOG_EVERY, move || {
+            let Some(host) = host.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let overdue = host.cc.borrow().helper_overdue(Instant::now());
+            if overdue {
+                // This source is removed by the hide below; stop it here too.
+                host.cc_dog.borrow_mut().take();
+                host.cc_clear_dead("agentd and its helper have gone quiet");
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        }));
     }
 
     /// `Bar(state, text)`.
@@ -53,6 +141,7 @@ impl Host {
             .set_hold(HoldReason::ComputerControl, view.hold);
         self.cc_show_bars();
         self.cc_poll(view.looking || view.bar);
+        self.cc_watchdog(view.bar || view.looking);
         Ok(())
     }
 

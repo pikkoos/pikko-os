@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::action::{Button, ComputerAction, Dir, Element, Point, Rect, Target, parse_action};
-use super::helper::{BarState, HelperError, HelperEvent, INPUT_CUT_SHORT, InputHelper};
+use super::helper::{BarState, HELPER_STOPPED, HelperError, HelperEvent, INPUT_CUT_SHORT, InputHelper};
 use super::redact::{is_notification_owner, redact};
 use super::rules::{NeverShow, Verdict, judge};
 use crate::model::ModelError;
@@ -319,6 +319,7 @@ impl Session {
         if let Err(e) = self.run(deps).await {
             let reason = match e {
                 HelperError::PermissionMissing { which } => which.how_to_turn_on(),
+                HelperError::Unreachable => HELPER_STOPPED.into(),
                 other => other.to_string(),
             };
             self.end(SessionState::GaveUp { reason });

@@ -13,6 +13,8 @@
 //! must-hide elements.
 
 use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -113,6 +115,43 @@ pub trait ShellGuard: Send + Sync {
     }
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError>;
     async fn open_app(&self, name: &str) -> Result<(), HelperError>;
+}
+
+/// `do --even-while-sharing`: wraps the shell's guard so that, while the flag
+/// is set (for one session), a shared screen is not a reason to refuse. A
+/// lock, a system prompt and the protected rectangles still are.
+pub struct SharedOk {
+    inner: Arc<dyn ShellGuard>,
+    allowed: Arc<AtomicBool>,
+}
+
+impl SharedOk {
+    pub fn new(inner: Arc<dyn ShellGuard>, allowed: Arc<AtomicBool>) -> Self {
+        Self { inner, allowed }
+    }
+}
+
+#[async_trait]
+impl ShellGuard for SharedOk {
+    async fn guard(&self) -> Result<GuardState, HelperError> {
+        let mut state = self.inner.guard().await?;
+        if self.allowed.load(Ordering::SeqCst) {
+            state.shared = false;
+        }
+        Ok(state)
+    }
+    async fn bar(&self, s: BarState) -> Result<(), HelperError> {
+        self.inner.bar(s).await
+    }
+    async fn bar_with_text(&self, s: BarState, text: &str) -> Result<(), HelperError> {
+        self.inner.bar_with_text(s, text).await
+    }
+    async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
+        self.inner.events().await
+    }
+    async fn open_app(&self, name: &str) -> Result<(), HelperError> {
+        self.inner.open_app(name).await
+    }
 }
 
 /// The guard of a helper that has no way to reach the shell: it never
@@ -579,6 +618,23 @@ mod tests {
         let g = FakeGuard::new(GuardState { shared: true, ..state() });
         let err = run_elements(&g, &[practice()]).await.unwrap_err();
         assert_eq!(plain(err), "Your screen is being shared with someone else, so I stopped.");
+    }
+
+    #[tokio::test]
+    async fn a_share_the_person_allowed_is_not_a_refusal_but_a_lock_still_is() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let inner = Arc::new(FakeGuard::new(GuardState { shared: true, ..state() }));
+        let allowed = Arc::new(AtomicBool::new(false));
+        let g = SharedOk::new(inner.clone(), allowed.clone());
+        assert!(check(&g).await.is_err(), "refused until the person allows it");
+        allowed.store(true, Ordering::SeqCst);
+        let st = check(&g).await.expect("allowed while shared");
+        assert!(!st.shared);
+        inner.set(GuardState { shared: true, locked: true, ..state() });
+        assert_eq!(plain(check(&g).await.unwrap_err()), "Your screen is locked, so I stopped.");
+        allowed.store(false, Ordering::SeqCst);
+        inner.set(GuardState { shared: true, ..state() });
+        assert!(check(&g).await.is_err(), "and refused again when the session is over");
     }
 
     #[tokio::test]

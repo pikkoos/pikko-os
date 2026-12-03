@@ -43,6 +43,9 @@ pub enum Request {
     OpenSettings { which: Permission },
     /// "Is the screen being shared with someone else?"
     Shared,
+    /// `do --even-while-sharing`: for the session that starts (`true`) or
+    /// ends (`false`), a shared screen is not a reason to refuse.
+    AllowShared { allow: bool },
 }
 
 /// Every request and answer line carries a number. The answer echoes its
@@ -204,6 +207,7 @@ pub async fn handle(helper: &dyn InputHelper, req: Request) -> Response {
         Request::Events => helper.events().await.map(Response::Events),
         Request::OpenSettings { which } => helper.open_settings(which).await.map(|()| Response::Done),
         Request::Shared => helper.shared().await.map(Response::Shared),
+        Request::AllowShared { allow } => helper.allow_shared(allow).await.map(|()| Response::Done),
     };
     answer.unwrap_or_else(Response::Error)
 }

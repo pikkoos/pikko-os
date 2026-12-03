@@ -85,6 +85,9 @@ pub enum HelperError {
     Failed(String),
 }
 
+/// What a session says when its helper died under it.
+pub const HELPER_STOPPED: &str = "The screen helper stopped, so I stopped.";
+
 /// The helper's answer to an action that the person's own keyboard or mouse
 /// cut short (the pause latch tripped); the session pauses instead of giving up.
 pub const INPUT_CUT_SHORT: &str = "Stopped.";
@@ -129,6 +132,13 @@ pub trait InputHelper: Send + Sync {
     /// True while the screen is shared with someone else (or a camera is in
     /// use). Asked once before a session is offered; a helper that cannot tell
     /// says no, and its own reads still refuse while it is shared.
+    /// `do --even-while-sharing`: tells the helper that, for the session
+    /// that starts now (`true`) or just ended (`false`), a shared screen is
+    /// not a reason to refuse. A helper with no such check ignores it.
+    async fn allow_shared(&self, allow: bool) -> Result<(), HelperError> {
+        let _ = allow;
+        Ok(())
+    }
     async fn shared(&self) -> Result<bool, HelperError> {
         Ok(false)
     }
@@ -158,6 +168,7 @@ struct State {
     bars: Vec<BarState>,
     captures: usize,
     shared: bool,
+    allow_shared: Vec<bool>,
 }
 
 /// Scripted helper: nothing real is touched.
@@ -234,6 +245,14 @@ impl FakeHelper {
     /// Makes the next `perform` fail with `e` (and only that one).
     pub fn fail_next_perform(&self, e: HelperError) {
         self.st().perform_fail = Some(e);
+    }
+    /// Makes every call fail with `e`.
+    pub fn fail_with(&self, e: HelperError) {
+        self.st().fail = Some(e);
+    }
+    /// What `allow_shared` was told, in order.
+    pub fn allow_shared_calls(&self) -> Vec<bool> {
+        self.st().allow_shared.clone()
     }
     pub fn clear_failure(&self) {
         self.st().fail = None;
@@ -315,5 +334,10 @@ impl InputHelper for FakeHelper {
     async fn shared(&self) -> Result<bool, HelperError> {
         self.check()?;
         Ok(self.st().shared)
+    }
+    async fn allow_shared(&self, allow: bool) -> Result<(), HelperError> {
+        self.check()?;
+        self.st().allow_shared.push(allow);
+        Ok(())
     }
 }

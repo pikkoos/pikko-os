@@ -37,6 +37,9 @@ pub struct PikkoHelper {
     /// and when none was given every read is refused; `--fake-guard` stands
     /// one in.
     guard: Arc<dyn ShellGuard>,
+    /// Set for one `--even-while-sharing` session: `guard` then leaves a
+    /// shared screen out of its answer.
+    allow_shared: Arc<std::sync::atomic::AtomicBool>,
     /// What a real key or the mouse does while a session is on (R6).
     latch: Arc<PauseLatch>,
     /// The hardware-input watcher, started on first use.
@@ -59,7 +62,10 @@ impl PikkoHelper {
     pub fn new(config: PikkoConfig) -> Self {
         let windows: Arc<dyn WindowSource> = Arc::new(LiveSource::new(config.display.clone()));
         let break_flag = BreakFlag::new();
+        let allow_shared = Arc::new(std::sync::atomic::AtomicBool::new(false));
         Self {
+            guard: Arc::new(elements::SharedOk::new(Arc::new(NoShellGuard), allow_shared.clone())),
+            allow_shared,
             config,
             wl: tokio::sync::Mutex::new(None),
             latest: tokio::sync::Mutex::new(None),
@@ -68,7 +74,6 @@ impl PikkoHelper {
             activity: std::sync::Mutex::new(None),
             break_flag,
             input: Arc::new(std::sync::Mutex::new(None)),
-            guard: Arc::new(NoShellGuard),
             atspi: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(feature = "test-hooks")]
             delay_before_copy: std::env::var("PIKKO_HELPER_DELAY_BEFORE_COPY_MS")
@@ -80,13 +85,13 @@ impl PikkoHelper {
 
     #[cfg(feature = "test-hooks")]
     pub fn with_fake_guard(mut self, file: std::path::PathBuf) -> Self {
-        self.guard = Arc::new(elements::FileGuard(file));
+        self.guard = Arc::new(elements::SharedOk::new(Arc::new(elements::FileGuard(file)), self.allow_shared.clone()));
         self
     }
 
     /// Uses `guard` to reach the shell.
     pub fn with_guard(mut self, guard: Arc<dyn ShellGuard>) -> Self {
-        self.guard = guard;
+        self.guard = Arc::new(elements::SharedOk::new(guard, self.allow_shared.clone()));
         self
     }
 
@@ -226,6 +231,10 @@ impl InputHelper for PikkoHelper {
     }
     async fn shared(&self) -> Result<bool, HelperError> {
         Ok(self.guard.guard().await?.shared)
+    }
+    async fn allow_shared(&self, allow: bool) -> Result<(), HelperError> {
+        self.allow_shared.store(allow, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
     }
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
         // The shell's own events (its buttons) and the latch's Pause, in order.

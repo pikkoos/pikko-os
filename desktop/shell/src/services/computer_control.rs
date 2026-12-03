@@ -67,7 +67,7 @@ pub fn register(
                     invocation.return_dbus_error(ERROR_FAILED, "The shell is stopping.");
                     return;
                 };
-                host.cc_counted();
+                host.cc_counted(&conn, sender.as_deref().unwrap_or_default());
                 dispatch(&host, &method, &params, invocation).await;
             });
         })

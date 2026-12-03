@@ -486,6 +486,18 @@ async fn permission_missing_ends_with_plain_steps() {
     assert!(r.model.calls().is_empty());
 }
 
+#[tokio::test]
+async fn a_helper_that_is_gone_ends_the_session_in_words() {
+    let r = rig();
+    r.helper.push_step(vec![], cap());
+    r.model.push(SCROLL, scroll());
+    let mut s = approved("Scroll");
+    r.helper.fail_with(HelperError::Unreachable);
+    let SessionState::GaveUp { reason } = s.step(&r.deps).await else { panic!("expected to end") };
+    assert_eq!(reason, "The screen helper stopped, so I stopped.");
+    assert!(r.model.calls().is_empty());
+}
+
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
 }

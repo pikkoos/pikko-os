@@ -8,7 +8,7 @@
 //! that copies a binary under the helper's and agentd's names.
 
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use pikko_bridge::Event;
 
@@ -51,6 +51,10 @@ pub const PARENT_COMM: &str = "agentd";
 pub fn caller_ok(exe_name: &str, parent_comm: &str) -> bool {
     exe_name == HELPER_EXE && parent_comm == PARENT_COMM
 }
+
+/// A bar with no call from the helper for this long is hidden: agentd or the
+/// helper has died (the watchdog).
+pub const SILENCE_LIMIT: Duration = Duration::from_secs(2);
 
 /// Longest bar text shown, in characters.
 pub const TEXT_MAX: usize = 200;
@@ -142,6 +146,10 @@ impl BarPress {
 pub struct CcState {
     view: BarView,
     events: VecDeque<String>,
+    /// When the helper last called `Bar`, `TakeEvents` or `Guard`.
+    heard: Option<Instant>,
+    /// When the helper's bus name went away (cleared by its next call).
+    vanished: Option<Instant>,
 }
 
 impl CcState {
@@ -156,13 +164,15 @@ impl CcState {
         &mut self,
         state: &str,
         text: &str,
-        _now: Instant,
+        now: Instant,
     ) -> Result<BarView, CcError> {
         let state = BarState::parse(state).ok_or(CcError::UnknownState)?;
         let bar = matches!(
             state,
             BarState::Working | BarState::Paused | BarState::NeedsYou
         );
+        self.heard = Some(now);
+        self.vanished = None;
         self.view = BarView {
             state,
             text: if bar { plain(text) } else { String::new() },
@@ -171,6 +181,29 @@ impl CcState {
             hold: bar,
         };
         Ok(self.view.clone())
+    }
+
+    /// The helper called (any method): it is alive.
+    pub fn heard(&mut self, now: Instant) {
+        self.heard = Some(now);
+        self.vanished = None;
+    }
+
+    /// The helper's bus name has no owner any more.
+    pub fn helper_vanished(&mut self, now: Instant) {
+        self.vanished.get_or_insert(now);
+    }
+
+    /// Whether agentd or the helper is gone: a bar (`working`, `paused`,
+    /// `needs_you`) with no call from the helper for [`SILENCE_LIMIT`], or
+    /// anything but `hidden` (the looking dot too) whose helper's bus name
+    /// has been gone that long. A look is not judged by silence (it waits on
+    /// the model without calling).
+    pub fn helper_overdue(&self, now: Instant) -> bool {
+        let long = |at: Instant| now.saturating_duration_since(at) > SILENCE_LIMIT;
+        let shown = self.view.bar || self.view.looking;
+        (self.view.bar && self.heard.is_some_and(long))
+            || (shown && self.vanished.is_some_and(long))
     }
 
     /// The events since the last call: `stop`, `pause`, `resume`.

@@ -161,6 +161,9 @@ pub struct Host {
     cc_calls: Cell<u32>,
     cc_poll_timer: RefCell<Option<glib::SourceId>>,
     cc_share: RefCell<Option<(std::time::Instant, bool)>>,
+    /// The helper's bus name being watched, and the watchdog timer (Task 36).
+    cc_watch: RefCell<Option<(String, gio::WatcherId)>>,
+    cc_dog: RefCell<Option<glib::SourceId>>,
 }
 
 /// Key presses that add up while one is being applied.
@@ -251,6 +254,8 @@ impl Host {
             cc_calls: Cell::new(0),
             cc_poll_timer: RefCell::new(None),
             cc_share: RefCell::new(None),
+            cc_watch: RefCell::new(None),
+            cc_dog: RefCell::new(None),
         }))
     }
 

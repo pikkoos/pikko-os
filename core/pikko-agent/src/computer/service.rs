@@ -5,7 +5,7 @@
 //! answer until it has been redacted and sent, and is then dropped.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use super::consent::{PendingStore, QUESTION_TTL, ScreenAccess};
 use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
+pub use super::helper::HELPER_STOPPED;
 use super::redact::redact;
 use super::remote::{ChildLauncher, RemoteHelper, trusted_launcher};
 use super::rules::NeverShow;
@@ -108,7 +109,7 @@ impl HelperFactory for RemoteHelperFactory {
 enum Question {
     Look { window: Option<String>, route: VisionRoute },
     /// The start of a `do`; a yes spawns the session.
-    Start { goal: String, route: VisionRoute, estimate: Option<String> },
+    Start { goal: String, route: VisionRoute, estimate: Option<String>, allow_shared: bool },
     /// A risky click inside the running session `sid`; the driver waits on `answers`.
     Click { sid: u64, answers: mpsc::UnboundedSender<Answer> },
 }
@@ -279,7 +280,7 @@ impl ComputerService {
             approve_label: Some("Start".into()),
             place: Some(Where::Cloud),
         };
-        self.questions.add(question.clone(), Question::Start { goal, route, estimate }, self.clock.now());
+        self.questions.add(question.clone(), Question::Start { goal, route, estimate, allow_shared: allow_while_shared }, self.clock.now());
         self.events.publish(Self::needs_approval(&question));
         Self::needs_approval(&question)
     }
@@ -290,7 +291,13 @@ impl ComputerService {
     }
 
     /// A yes to the start question: the session's driver task starts.
-    async fn begin(&self, goal: String, route: VisionRoute, estimate: Option<String>) -> Response {
+    async fn begin(
+        &self,
+        goal: String,
+        route: VisionRoute,
+        estimate: Option<String>,
+        allow_shared: bool,
+    ) -> Response {
         let Some(me) = self.me.upgrade() else {
             return Self::refused("I can't start that right now.");
         };
@@ -317,7 +324,7 @@ impl ComputerService {
             estimate: estimate.clone(),
         };
         tokio::spawn(async move {
-            me.drive(sid, goal, route, helper, estimate, stop).await;
+            me.drive(sid, goal, route, helper, estimate, allow_shared, stop).await;
             let _ = done_tx.send(true);
         });
         Response::Session(started)
@@ -357,9 +364,14 @@ impl ComputerService {
         route: VisionRoute,
         helper: Arc<dyn InputHelper>,
         estimate: Option<String>,
+        allow_shared: bool,
         stop: Arc<Notify>,
     ) {
         let tee = Arc::new(Tee::new(helper.clone()));
+        if allow_shared {
+            // `--even-while-sharing`: the helper's own check lets this session through.
+            let _ = tee.allow_shared(true).await;
+        }
         let mut deps = SessionDeps::from_route(tee.clone(), route);
         deps.never_show = self.never_show.clone();
         deps.clock = self.clock.clone();
@@ -401,7 +413,7 @@ impl ComputerService {
                         }
                         _ = stop.notified() => { stopped = true; break; }
                         _ = tokio::time::sleep(POLL) => {
-                            if tee.poll_stop().await { stopped = true; break; }
+                            if tee.poll_stop().await || tee.gone() { stopped = true; break; }
                         }
                     }
                 }
@@ -416,7 +428,7 @@ impl ComputerService {
                             _ = &mut step => break,
                             _ = stop.notified() => { stopped = true; break; }
                             _ = tokio::time::sleep(POLL) => {
-                                if tee.poll_stop().await { stopped = true; break; }
+                                if tee.poll_stop().await || tee.gone() { stopped = true; break; }
                             }
                         }
                     }
@@ -431,8 +443,19 @@ impl ComputerService {
         if stopped {
             session.stop();
         }
-        // The bar goes away on every path.
-        let _ = helper.bar(BarState::Hidden).await;
+        if tee.gone() {
+            // The helper died: there is no one to hide the bar (the shell's
+            // watchdog does it) and no new helper is started just for that.
+            if stopped {
+                final_note = Some(HELPER_STOPPED);
+            }
+        } else {
+            if allow_shared {
+                let _ = helper.allow_shared(false).await;
+            }
+            // The bar goes away on every path.
+            let _ = helper.bar(BarState::Hidden).await;
+        }
         let mut view = view_of(&session, &estimate);
         if let Some(note) = final_note {
             view.text = note.into();
@@ -495,7 +518,9 @@ impl ComputerService {
         }
         Some(match what {
             Question::Look { window, route } => self.do_look(window, route).await,
-            Question::Start { goal, route, estimate } => self.begin(goal, route, estimate).await,
+            Question::Start { goal, route, estimate, allow_shared } => {
+                self.begin(goal, route, estimate, allow_shared).await
+            }
             Question::Click { .. } => unreachable!("answered above"),
         })
     }
@@ -612,6 +637,8 @@ struct Tee {
     inner: Arc<dyn InputHelper>,
     held: Mutex<Vec<HelperEvent>>,
     in_call: AtomicUsize,
+    /// Set when any call found the helper gone: it died under the session.
+    gone: AtomicBool,
 }
 
 /// Marks one of the session's helper calls as in flight, until dropped.
@@ -632,7 +659,20 @@ impl Drop for InCall<'_> {
 
 impl Tee {
     fn new(inner: Arc<dyn InputHelper>) -> Self {
-        Self { inner, held: Mutex::new(Vec::new()), in_call: AtomicUsize::new(0) }
+        Self { inner, held: Mutex::new(Vec::new()), in_call: AtomicUsize::new(0), gone: AtomicBool::new(false) }
+    }
+
+    /// The helper hung up or was killed during this session.
+    fn gone(&self) -> bool {
+        self.gone.load(Ordering::SeqCst)
+    }
+
+    /// Passes `r` on, remembering that the helper is gone.
+    fn note<T>(&self, r: Result<T, HelperError>) -> Result<T, HelperError> {
+        if matches!(r, Err(HelperError::Unreachable)) {
+            self.gone.store(true, Ordering::SeqCst);
+        }
+        r
     }
 
     fn call(&self) -> InCall<'_> {
@@ -646,7 +686,7 @@ impl Tee {
         if self.in_call.load(Ordering::SeqCst) > 0 {
             return false;
         }
-        let Ok(events) = self.inner.events().await else { return false };
+        let Ok(events) = self.note(self.inner.events().await) else { return false };
         let mut stop = false;
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         for e in events {
@@ -663,44 +703,48 @@ impl Tee {
 impl InputHelper for Tee {
     async fn screens(&self) -> Result<Vec<Rect>, HelperError> {
         let _call = self.call();
-        self.inner.screens().await
+        self.note(self.inner.screens().await)
     }
     async fn capture(&self, window: Option<&str>) -> Result<Capture, HelperError> {
         let _call = self.call();
-        self.inner.capture(window).await
+        self.note(self.inner.capture(window).await)
     }
     async fn elements(&self) -> Result<Vec<Element>, HelperError> {
         let _call = self.call();
-        self.inner.elements().await
+        self.note(self.inner.elements().await)
     }
     async fn element_at(&self, p: Point) -> Result<Option<Element>, HelperError> {
         let _call = self.call();
-        self.inner.element_at(p).await
+        self.note(self.inner.element_at(p).await)
     }
     async fn focused(&self) -> Result<Option<Element>, HelperError> {
         let _call = self.call();
-        self.inner.focused().await
+        self.note(self.inner.focused().await)
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
         let _call = self.call();
-        self.inner.perform(a).await
+        self.note(self.inner.perform(a).await)
     }
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
         let _call = self.call();
-        self.inner.user_active_since(t).await
+        self.note(self.inner.user_active_since(t).await)
     }
     async fn bar(&self, state: BarState) -> Result<(), HelperError> {
         let _call = self.call();
-        self.inner.bar(state).await
+        self.note(self.inner.bar(state).await)
     }
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
         let _call = self.call();
         let mut out = std::mem::take(&mut *self.held.lock().unwrap_or_else(|e| e.into_inner()));
-        out.extend(self.inner.events().await?);
+        out.extend(self.note(self.inner.events().await)?);
         Ok(out)
     }
     async fn shared(&self) -> Result<bool, HelperError> {
         let _call = self.call();
-        self.inner.shared().await
+        self.note(self.inner.shared().await)
+    }
+    async fn allow_shared(&self, allow: bool) -> Result<(), HelperError> {
+        let _call = self.call();
+        self.note(self.inner.allow_shared(allow).await)
     }
 }

@@ -635,7 +635,7 @@ fn gsettings_access_uses_fixed_argv_and_fails_closed() {
 
 // ------------------------------------------------------------ do: sessions
 
-use pikko_agent::computer::service::{BUSY_WORDS, SHARED_WORDS, estimate_text};
+use pikko_agent::computer::service::{BUSY_WORDS, HELPER_STOPPED, SHARED_WORDS, estimate_text};
 use pikko_agent::computer::session::start_preview;
 use pikko_agent::ipc::{SessionPhase, SessionView};
 
@@ -1049,4 +1049,37 @@ async fn a_session_runs_to_the_end_over_a_helper_that_takes_one_call_at_a_time()
     }
     assert!(!computer.session_active(), "the session never ended: the stop poll waited on the session's own call");
     assert_eq!(computer.last_session_log().last().map(|s| s.text.clone()), Some("Finished: Done over a slow line.".into()));
+}
+
+#[tokio::test]
+async fn helper_dying_mid_session_ends_it_in_words_and_starts_no_new_helper() {
+    let r = rig();
+    let hanging = Arc::new(Hanging(AtomicUsize::new(0)));
+    *r.source.custom.lock().unwrap() = Some(hanging.clone());
+    let mut rx = r.events.subscribe();
+    started(&r, "Wait forever").await;
+    until("the model call", || hanging.0.load(SeqCst) == 1).await;
+    r.helper.fail_with(HelperError::Unreachable);
+    session_over(&r).await;
+    let seen = views(&mut rx);
+    assert_eq!(seen.last().map(|v| v.text.as_str()), Some("The screen helper stopped, so I stopped."), "{seen:?}");
+    assert_eq!(HELPER_STOPPED, "The screen helper stopped, so I stopped.");
+    assert_eq!(r.factory.starts.load(SeqCst), 1, "no new helper was started just to hide the bar");
+}
+
+#[tokio::test]
+async fn even_while_sharing_is_told_to_the_helper_for_this_session_only() {
+    let r = rig();
+    r.helper.set_shared(true);
+    r.model.push(DONE, json!({ "summary": "Done." }));
+    let ask = r.computer.start("x".into(), true).await;
+    r.computer.approve(approval_id(&ask)).await.expect("ours");
+    session_over(&r).await;
+    assert_eq!(r.helper.allow_shared_calls(), vec![true, false]);
+
+    let r = rig();
+    r.model.push(DONE, json!({ "summary": "Done." }));
+    started(&r, "y").await;
+    session_over(&r).await;
+    assert!(r.helper.allow_shared_calls().is_empty(), "not allowed: the helper is not told anything");
 }

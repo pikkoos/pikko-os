@@ -227,3 +227,64 @@ fn an_app_name_resolves_exactly_ignoring_case() {
     assert!(ambiguous.contains("More than one"), "{ambiguous}");
     assert!(resolve_app("", &apps).is_err());
 }
+
+// ---- the watchdog (Task 36)
+
+#[test]
+fn a_bar_that_hears_nothing_is_overdue_after_two_seconds() {
+    use std::time::Duration;
+    let t0 = Instant::now();
+    let mut s = CcState::default();
+    s.apply_bar("working", "Opening Settings", t0).unwrap();
+    assert!(!s.helper_overdue(t0 + Duration::from_millis(1900)));
+    assert!(s.helper_overdue(t0 + Duration::from_millis(2100)));
+    // Paused and needs_you are bars too.
+    s.apply_bar("paused", "", t0).unwrap();
+    assert!(s.helper_overdue(t0 + Duration::from_secs(3)));
+    s.apply_bar("needs_you", "Enter your password", t0).unwrap();
+    assert!(s.helper_overdue(t0 + Duration::from_secs(3)));
+}
+
+#[test]
+fn every_call_from_the_helper_resets_the_clock() {
+    use std::time::Duration;
+    let t0 = Instant::now();
+    let mut s = CcState::default();
+    s.apply_bar("working", "", t0).unwrap();
+    s.heard(t0 + Duration::from_millis(1500));
+    assert!(!s.helper_overdue(t0 + Duration::from_millis(3400)));
+    assert!(s.helper_overdue(t0 + Duration::from_millis(3600)));
+}
+
+#[test]
+fn hidden_and_looking_are_never_overdue() {
+    use std::time::Duration;
+    let t0 = Instant::now();
+    let mut s = CcState::default();
+    assert!(!s.helper_overdue(t0 + Duration::from_secs(60)), "at rest");
+    // A look is long and silent while the model thinks: the dot stays until
+    // the helper hangs up (its bus name goes), not on a timer.
+    s.apply_bar("looking", "", t0).unwrap();
+    assert!(!s.helper_overdue(t0 + Duration::from_secs(60)));
+    s.apply_bar("working", "", t0).unwrap();
+    s.apply_bar("hidden", "", t0).unwrap();
+    assert!(!s.helper_overdue(t0 + Duration::from_secs(60)));
+}
+
+#[test]
+fn a_helper_name_gone_for_two_seconds_clears_even_the_looking_dot() {
+    use std::time::Duration;
+    let t0 = Instant::now();
+    let mut s = CcState::default();
+    s.apply_bar("looking", "", t0).unwrap();
+    s.helper_vanished(t0);
+    assert!(!s.helper_overdue(t0 + Duration::from_millis(1900)));
+    assert!(s.helper_overdue(t0 + Duration::from_millis(2100)));
+    // A new call (the helper came back under a new name) cancels it.
+    s.heard(t0 + Duration::from_millis(2200));
+    assert!(!s.helper_overdue(t0 + Duration::from_secs(10)));
+    // At rest nothing is judged.
+    let mut h = CcState::default();
+    h.helper_vanished(t0);
+    assert!(!h.helper_overdue(t0 + Duration::from_secs(60)));
+}
