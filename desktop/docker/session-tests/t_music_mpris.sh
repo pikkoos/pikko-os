@@ -22,7 +22,7 @@ MUSIC_TMP="$(mktemp -d /tmp/pikko-music-test.XXXXXX)"
 make_song() { # DIR TITLE
   mkdir -p "$1"
   gst-launch-1.0 -q audiotestsrc num-buffers=2000 \
-    ! taginject tags="title=$2,artist=Tester,album=Samples" \
+    ! taginject tags="title=\"$2\",artist=Tester,album=Samples" \
     ! lamemp3enc ! id3v2mux ! filesink location="$1/song.mp3"
 }
 
