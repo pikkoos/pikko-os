@@ -92,7 +92,8 @@ A task is **can start now** only if everything it consumes is on the branch toda
 | 28 Bootloader stage and `pikko-bootctl` | can start now (after 3, 5, 23, 25) | Windows-like disk with the stub `bootmgfw.efi` |
 | 29 Installer hard cases | can start now (after 3, 25-28) | stub ISO, dbusmock |
 | 30 Calamares wiring, branding, screens | wiring can start now (after 4, 23-29); golden screens need SP1 Task 8 tokens | `palette.toml` copy of the prototype colours; goldens skip with a printed reason |
-| 31 Installer end to end (QEMU) | can start now (after 17, 26-30) | stub ISO |
+| 30A `pikko-install` CLI and packaging | can start now (after 23-30) | loop files and `mkntfs` images in Docker; Task 30's stub stays only beside a contract test that runs the real binary |
+| 31 Installer end to end (QEMU) | can start now (after 17, 26-30, 30A) | stub ISO |
 | 32 M3 founder run | needs 31 | n/a |
 | 33 Migration bundle and program mapping | can start now | pure |
 | 34 Windows PC checks and guided actions | can start now | fake `WinProbe` |
@@ -756,6 +757,28 @@ Crate `os/install` (`pikko-install`, library + CLI). Calamares job modules are t
 - [ ] **Step 2:** Run `desktop/docker/rig-run.sh os/calamares/tests/t_screens.sh`. Expected: FAIL.
 - [ ] **Step 3-4:** Implement; rerun. Expected: PASS.
 - [ ] **Step 5: Commit** `os: Calamares branding, screens and job shims for pikko-install`.
+
+### Task 30A: `pikko-install` CLI and packaging
+
+Added 3 Dec: no task built the program that Task 30's shims call (Task 30 concern 1, Task 31 NEEDS_CONTEXT). The contract below is the one the callers already use (`os/calamares/modules/pikko-job/main.py`, `pikko-preflight/prep.py`, the stub in `os/calamares/tests/t_screens.sh`) plus what Task 31 drives.
+
+**Files:**
+- Create: `os/install/src/cli/{mod.rs,args.rs,payload.rs,run.rs}` (logic, testable on macOS), `os/install/src/bin/pikko-install.rs` (thin `main`), `os/install/tests/cli.rs`, `os/docker/install-tests/t_cli.sh`, `os/calamares/tests/t_contract.py`.
+- Modify: `os/install/Cargo.toml` (`[[bin]] pikko-install`, no required feature), `os/packaging/pikko-live/install.list` (`target/release/pikko-install usr/bin/pikko-install 755`; the installer belongs to `pikko-live`, Task 48), `os/calamares/modules/pikko-job/main.py` (exit 22) and `os/calamares/copy/screens.toml` (a `needs_secrets` screen), `os/docker/install-tests/run.sh`.
+
+**Interfaces:**
+- **Consumes:** Task 23 (`plan`, `Refusal::words`), Task 24 (`probe_disks`, `checks`, `ReadOnly`), Task 25 (`Engine`, journal, `Secrets`, `resume_detect`, `resume_verdict`), Tasks 26-29 (the stages, guards, `failure_report`, `verify_boot`), Task 30 (the callers).
+- **Produces:** `/usr/bin/pikko-install`, fixed argv only, run as root by the Calamares launcher and job. Nothing is read from the environment in a package build (test builds with feature `fault-injection` read `PIKKO_INSTALL_TEST_ROOT`, `PIKKO_INSTALL_TEST_SETTLE` and `PIKKO_INSTALL_KILL_AT`).
+  - `pikko-install check --json`: read-only. Prints one JSON object and exits 0: `{"refusals": [Refusal], "disk": DiskFacts | null, "resume": null | {"done": [StageId], "answers": Answers}, "notes": [String]}`. `refusals` are serde's external tagging of `Refusal` (Task 23): the `checks()` refusals of the chosen disk (through `ReadOnly`, the P25 probes only) plus the planner's `NotEnoughSpace` or `NoUefiWindows` for Install beside. The chosen disk is the largest non-removable whole disk that is not the live medium, a disk with Windows first. Exit 1 (no output) when the probe itself fails. The only other action is a read-only mount of that disk's ESP to read an unfinished journal.
+  - `pikko-install stage <StageId> [--target DIR]`: runs exactly one stage of the Task 25 engine, in the fixed order (`Checks`, `SavePtable`, `CreatePartitions`, `Format`, `MountTarget`, `CopySystem`, `Configure`, `Bootloader`, `Finish`), with the journal on the ESP and resume by units. `--target` only with `MountTarget` in Advanced, absolute and a mount point in `/proc/self/mountinfo`. Stdin: one JSON document, unknown keys refused: `{"mode": "beside"|"replace"|"advanced", "linux_mb": N, "disk_id": S, "typed_name": S, "answers": Answers, "secrets": {"account_password"?: S, "luks_passphrase"?: S}}`. Secrets are held in `Secrets` (zeroized) and the stdin buffer is wiped; no secret is ever in argv, the environment, the journal, stdout or a log. `Checks` with no journal is the only way to start: the disk must be the chosen disk of `check`, the checks must pass and `plan(mode, facts)` must accept (Beside: the disk's Windows partition and `linux_mb`; Replace: the exact typed name); then the journal is written. Every later stage needs the journal; the payload's mode and disk must match it and `resume_verdict` must say `Continue`. Exit codes: `0` done (or already done), `20` paused for the charger (`PlugIn`, also `NeedPower` at `Checks`), `21` paused for the stick (`PutStickBack`), `22` needs secrets (`NeedSecrets`), `2` bad argv or stdin, `3` refused in plain words (a check, the planner, or a resume that may not carry on), `1` failed (Task 29's `failure_report` rolls back where allowed and saves the log on the ESP). Stdout: one JSON line `{"stage", "result": "done"|"skipped"|"paused"|"refused"|"failed", "refusal"?, "words"?}`.
+  - `pikko-install verify-boot`: Task 28's `verify_boot` on the install's ESP (`/target/boot/efi`, else `/boot/efi`); exit 0 when Windows' loader and its firmware entry are both still there, else 1 with words.
+  - `pikko-install resume`: read-only. Prints `null` (exit 1) when no unfinished install is on the chosen disk's ESP, else `{"done", "answers", "mode", "disk_id", "verdict": "continue"|"refuse", "words"?}` (exit 0 to carry on, 3 when it may not).
+  - pikko-job maps 20, 21 and 22 to the `on_battery`, `stick_removed` and `needs_secrets` screens; everything else to `generic_failure`.
+- [ ] **Step 1: Failing tests:** `os/install/tests/cli.rs`: `argv_is_fixed_and_unknown_words_are_refused`, `target_only_for_mount_target`, `payload_refuses_unknown_keys_and_argv_secrets`, `exit_codes_match_the_job`, `password_never_in_output_and_buffer_wiped`, `chosen_disk_skips_the_stick_and_removable`, `payload_must_match_the_journal`, `binary_usage_errors_exit_2` (the real binary); `t_cli.sh` (Docker, `--privileged`, loop files only): `check_json_reports_refusals_on_mkntfs_images`, `check_never_writes` (image sha256 unchanged), `stages_in_order_on_a_loop_disk`, `stage_without_password_exits_22_then_completes`, `kill_then_resume_skips_done_stages`, `password_not_in_journal_esp_or_logs`; `t_contract.py`: the exact `payload_for` and `argv_for` of pikko-job against the real binary, and `exit_22_shows_needs_secrets`.
+- [ ] **Step 2:** `cargo test --manifest-path os/Cargo.toml -p pikko-install --test cli` and `os/docker/os-run.sh --privileged os/docker/install-tests/run.sh t_cli`. Expected: FAIL.
+- [ ] **Step 3:** Implement; add the `install.list` line; check `build-debs.sh` builds it and `install_lists_match_built_files` sees it.
+- [ ] **Step 4:** Rerun. Expected: PASS and `INSTALL DISK TESTS OK`.
+- [ ] **Step 5: Commit** `os: pikko-install command-line program for the installer shims, packaged in pikko-live`.
 
 ### Task 31: Installer end to end (QEMU) and the Windows-like disk
 
