@@ -502,6 +502,9 @@ pub enum Event {
         wifi: Option<WifiView>,
         network: NetworkKind,
         battery: Option<BatteryView>,
+        /// Pikko is looking at the screen (computer control): the bar
+        /// shows a small dot labelled "Pikko is looking at your screen".
+        looking: bool,
     },
     /// The wallpaper was drawn again: glass slices
     /// (`pikko://shell/glass/<output>/<region>.png`) are new. `version`

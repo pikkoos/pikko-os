@@ -67,6 +67,7 @@ pub struct MenuBarState {
     wifi: Option<WifiView>,
     network: NetworkKind,
     battery: Option<BatteryView>,
+    looking: bool,
 }
 
 impl MenuBarState {
@@ -79,6 +80,7 @@ impl MenuBarState {
             wifi: self.wifi.clone(),
             network: self.network,
             battery: self.battery,
+            looking: self.looking,
         }
     }
 
@@ -106,6 +108,14 @@ impl MenuBarState {
     /// Installed apps changed: read them again when next needed.
     pub fn forget_apps(&mut self) {
         self.apps = None;
+    }
+
+    /// Computer control is looking at the screen (or stopped); true when
+    /// that changed.
+    pub fn set_looking(&mut self, looking: bool) -> bool {
+        let changed = looking != self.looking;
+        self.looking = looking;
+        changed
     }
 
     pub fn set_clock(&mut self, clock: String) -> bool {

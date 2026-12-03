@@ -232,6 +232,11 @@ impl Server {
         self.changed();
     }
 
+    /// Whether `reason` holds banners back now.
+    pub fn holding(&self, reason: HoldReason) -> bool {
+        self.store.borrow().is_held_by(reason)
+    }
+
     /// Banners on screen, notifications held, and notifications in
     /// memory (test hooks).
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]

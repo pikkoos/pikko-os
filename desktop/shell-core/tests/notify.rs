@@ -623,3 +623,14 @@ fn banner_and_history_events_carry_plain_views() {
     assert_eq!(banners_event(&s), Event::Banners(vec![]));
     assert_eq!(history_event(&s), Event::History(vec![]));
 }
+
+#[test]
+fn a_hold_can_be_asked_about() {
+    let mut s = NotificationStore::default();
+    assert!(!s.is_held_by(HoldReason::Locked));
+    s.set_hold(HoldReason::Locked, true);
+    assert!(s.is_held_by(HoldReason::Locked));
+    assert!(!s.is_held_by(HoldReason::ComputerControl));
+    s.set_hold(HoldReason::Locked, false);
+    assert!(!s.is_held_by(HoldReason::Locked));
+}

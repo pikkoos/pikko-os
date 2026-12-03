@@ -310,6 +310,11 @@ impl NotificationStore {
             .is_some_and(|p| self.items[p].shown.actions.iter().any(|(k, _)| k == key))
     }
 
+    /// Whether `reason` holds banners back now.
+    pub fn is_held_by(&self, reason: HoldReason) -> bool {
+        self.holds & reason.bit() != 0
+    }
+
     /// Turns one hold on or off. Turning one on takes the banners and the
     /// queue off the screen (they stay in history); turning the last one
     /// off shows nothing that was held.

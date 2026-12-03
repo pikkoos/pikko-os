@@ -19,6 +19,7 @@ use pikko_bridge::{
 };
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
+use pikko_shell_core::cc::CcState;
 use pikko_shell_core::clip as clipboard;
 use pikko_shell_core::cmdbar::{ESC_GRACE, EscKeys, Escape, OneSearch, Turn, window_views};
 use pikko_shell_core::control::{ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, tier_summary};
@@ -38,6 +39,8 @@ use webkit6::WebView;
 use webkit6::prelude::*;
 
 pub use pikko_web_host::{layer, scheme, view};
+
+mod cc;
 
 use crate::assistant::{self, Assistant};
 use crate::native::secret_prompt;
@@ -151,6 +154,13 @@ pub struct Host {
     /// The installed apps are being read off the main loop (for Windows
     /// mode's names).
     apps_loading: Cell<bool>,
+    /// Computer control: the bar's state and events, how many calls the
+    /// service answered, the timer that looks for a share while a session
+    /// or look runs, and its latest answer.
+    cc: RefCell<CcState>,
+    cc_calls: Cell<u32>,
+    cc_poll_timer: RefCell<Option<glib::SourceId>>,
+    cc_share: RefCell<Option<(std::time::Instant, bool)>>,
 }
 
 /// Key presses that add up while one is being applied.
@@ -237,6 +247,10 @@ impl Host {
             clip_items: RefCell::new(None),
             snippets: RefCell::new(None),
             apps_loading: Cell::new(false),
+            cc: RefCell::new(CcState::default()),
+            cc_calls: Cell::new(0),
+            cc_poll_timer: RefCell::new(None),
+            cc_share: RefCell::new(None),
         }))
     }
 
@@ -1989,7 +2003,6 @@ impl Host {
     /// and whether the keyboard is in a window that holds some. Positions
     /// are read from the windows first, so a surface that moved since its
     /// last report (a dock that grew) is where it is, not where it was.
-    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn protected_snapshot(&self) -> Snapshot {
         let now = std::time::Instant::now();
         for o in self.open.borrow().iter() {

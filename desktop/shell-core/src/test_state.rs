@@ -39,6 +39,17 @@ pub struct ShellTestState {
     /// now (layout points).
     #[serde(default)]
     pub protected: Vec<ProtectedInfo>,
+    /// The computer-control bar's state (`hidden`, `looking`, `working`,
+    /// `paused`, `needs_you`; "" before the service is up).
+    #[serde(default)]
+    pub cc_bar: String,
+    /// Calls the computer-control service answered (callers it refused are
+    /// not counted).
+    #[serde(default)]
+    pub cc_calls: u32,
+    /// The menu bar's "Pikko is looking at your screen" dot is on.
+    #[serde(default)]
+    pub looking: bool,
 }
 
 /// One protected rectangle (`State().protected`).

@@ -264,3 +264,14 @@
 .about-done:hover {
   background: rgba(255, 255, 255, 0.1);
 }
+
+/* Computer control is looking at the screen: a small dot, never hidden by
+ * reduced motion because it does not move. */
+.looking {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--coral);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--peach) 45%, transparent);
+  flex: none;
+}

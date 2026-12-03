@@ -1,0 +1,242 @@
+//! `org.pikkoos.Shell.ComputerControl1`, the pure parts: who may call it,
+//! what the computer-control bar shows and holds, the events the helper
+//! takes, whether the screen is being shared, and how an app name is
+//! resolved. The service itself (D-Bus, logind, `pw-dump`) is in
+//! `pikko-shell`.
+//!
+//! Known limit (R27): the caller check cannot stop a same-user program
+//! that copies a binary under the helper's and agentd's names.
+
+use std::collections::VecDeque;
+use std::time::Instant;
+
+pub const BUS_NAME: &str = "org.pikkoos.Shell";
+pub const PATH: &str = "/org/pikkoos/Shell/ComputerControl1";
+pub const INTERFACE: &str = "org.pikkoos.Shell.ComputerControl1";
+/// The error every refusal of a well-formed call carries.
+pub const ERROR_FAILED: &str = "org.pikkoos.Shell.Error.Failed";
+pub const ERROR_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
+
+/// The interface, as the shell registers it.
+pub const XML: &str = r#"<node>
+  <interface name="org.pikkoos.Shell.ComputerControl1">
+    <method name="Bar">
+      <arg name="state" type="s" direction="in"/>
+      <arg name="text" type="s" direction="in"/>
+    </method>
+    <method name="TakeEvents">
+      <arg name="events" type="as" direction="out"/>
+    </method>
+    <method name="Guard">
+      <arg name="locked" type="b" direction="out"/>
+      <arg name="shared" type="b" direction="out"/>
+      <arg name="system_prompt" type="b" direction="out"/>
+      <arg name="protected_focus" type="b" direction="out"/>
+      <arg name="protected" type="a(dddds)" direction="out"/>
+    </method>
+    <method name="OpenApp">
+      <arg name="name" type="s" direction="in"/>
+    </method>
+  </interface>
+</node>"#;
+
+/// The only program that may call: this executable file name, started by
+/// a process with this `comm`.
+pub const HELPER_EXE: &str = "pikko-input-helper";
+pub const PARENT_COMM: &str = "agentd";
+
+/// The caller is the input helper, started by agentd.
+pub fn caller_ok(exe_name: &str, parent_comm: &str) -> bool {
+    exe_name == HELPER_EXE && parent_comm == PARENT_COMM
+}
+
+/// Longest bar text shown, in characters.
+pub const TEXT_MAX: usize = 200;
+/// Most events kept for the helper to take.
+pub const EVENTS_MAX: usize = 64;
+
+/// What the bar is doing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BarState {
+    #[default]
+    Hidden,
+    /// Only the dot in the menu bar.
+    Looking,
+    Working,
+    Paused,
+    NeedsYou,
+}
+
+impl BarState {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "hidden" => Self::Hidden,
+            "looking" => Self::Looking,
+            "working" => Self::Working,
+            "paused" => Self::Paused,
+            "needs_you" => Self::NeedsYou,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hidden => "hidden",
+            Self::Looking => "looking",
+            Self::Working => "working",
+            Self::Paused => "paused",
+            Self::NeedsYou => "needs_you",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CcError {
+    UnknownState,
+}
+
+impl CcError {
+    /// Plain words for the caller.
+    pub fn words(&self) -> &'static str {
+        match self {
+            CcError::UnknownState => "That isn't a state the bar knows.",
+        }
+    }
+}
+
+/// What the shell shows for the current state.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BarView {
+    pub state: BarState,
+    /// Plain, short text for the bar ("" when hidden or only looking).
+    pub text: String,
+    /// The menu bar's dot, "Pikko is looking at your screen".
+    pub looking: bool,
+    /// The bar is on screen.
+    pub bar: bool,
+    /// Banners are held back (`HoldReason::ComputerControl`).
+    pub hold: bool,
+}
+
+/// A button on the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarPress {
+    Stop,
+    Pause,
+    Resume,
+}
+
+impl BarPress {
+    fn word(self) -> &'static str {
+        match self {
+            BarPress::Stop => "stop",
+            BarPress::Pause => "pause",
+            BarPress::Resume => "resume",
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct CcState {
+    view: BarView,
+    events: VecDeque<String>,
+}
+
+impl CcState {
+    pub fn view(&self) -> &BarView {
+        &self.view
+    }
+
+    /// Follows `Bar(state, text)`. `looking` shows only the dot;
+    /// `working`, `paused` and `needs_you` show the bar and turn the hold
+    /// on; `hidden` frees both.
+    pub fn apply_bar(
+        &mut self,
+        state: &str,
+        text: &str,
+        _now: Instant,
+    ) -> Result<BarView, CcError> {
+        let state = BarState::parse(state).ok_or(CcError::UnknownState)?;
+        let bar = matches!(
+            state,
+            BarState::Working | BarState::Paused | BarState::NeedsYou
+        );
+        self.view = BarView {
+            state,
+            text: if bar { plain(text) } else { String::new() },
+            looking: state == BarState::Looking,
+            bar,
+            hold: bar,
+        };
+        Ok(self.view.clone())
+    }
+
+    /// The events since the last call: `stop`, `pause`, `resume`.
+    pub fn take_events(&mut self) -> Vec<String> {
+        self.events.drain(..).collect()
+    }
+
+    /// A button was pressed on the bar.
+    pub fn on_bar_press(&mut self, what: BarPress) {
+        if self.events.len() >= EVENTS_MAX {
+            self.events.pop_front();
+        }
+        self.events.push_back(what.word().to_owned());
+    }
+}
+
+/// Text from outside, made plain and short.
+fn plain(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(TEXT_MAX)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// Whether anything other than Pikko is capturing the screen or a camera:
+/// any `Video/Source`-class node that is running and not owned by
+/// `own_pid`. Best effort (R12): unreadable output says false, and says so
+/// on stderr.
+pub fn share_probe(pw_dump_json: &str, own_pid: u32) -> bool {
+    let parsed: serde_json::Value = match serde_json::from_str(pw_dump_json) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("pikko-shell: pw-dump output unreadable ({e}); not counting a share");
+            return false;
+        }
+    };
+    let Some(objects) = parsed.as_array() else {
+        eprintln!("pikko-shell: pw-dump output is not a list; not counting a share");
+        return false;
+    };
+    objects.iter().any(|o| {
+        let info = &o["info"];
+        let props = &info["props"];
+        let class = props["media.class"].as_str().unwrap_or("");
+        let video = class == "Video/Source" || class.starts_with("Video/Source/");
+        let running = info["state"].as_str() == Some("running");
+        let pid = match &props["application.process.id"] {
+            serde_json::Value::Number(n) => n.as_u64(),
+            serde_json::Value::String(s) => s.parse().ok(),
+            _ => None,
+        };
+        video && running && pid != Some(u64::from(own_pid))
+    })
+}
+
+/// The desktop id of the app called `name` (exact, case-insensitive,
+/// among `(desktop id, display name)`), or plain words for why not.
+pub fn resolve_app(name: &str, apps: &[(String, String)]) -> Result<String, String> {
+    let want = name.trim().to_lowercase();
+    if want.is_empty() {
+        return Err("No app was named.".to_owned());
+    }
+    let mut hits = apps.iter().filter(|(_, n)| n.to_lowercase() == want);
+    match (hits.next(), hits.next()) {
+        (Some((id, _)), None) => Ok(id.clone()),
+        (None, _) => Err("That app isn't installed.".to_owned()),
+        _ => Err("More than one app has that name.".to_owned()),
+    }
+}

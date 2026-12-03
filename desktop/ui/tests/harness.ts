@@ -115,9 +115,16 @@ export async function emit(page: Page, ...events: Event[]) {
   }, events);
 }
 
-/** The calls the page made so far (bodies, in order). */
-export function calls(page: Page) {
+/** Every call the page made so far (bodies, in order). */
+export function rawCalls(page: Page) {
   return page.evaluate(() => [...window.__mockBridge!.calls]);
+}
+
+/** The calls the page made on purpose: every surface also reports its
+ * protected rectangles once it is ready, which protect.spec.ts reads through
+ * [`rawCalls`]. */
+export async function calls(page: Page) {
+  return (await rawCalls(page)).filter((c) => c.call !== "surface_set_protected_rects");
 }
 
 export function clearCalls(page: Page) {

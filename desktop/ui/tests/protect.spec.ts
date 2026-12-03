@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Rect } from "../src/gen/Rect";
-import { calls, clearCalls, mount } from "./harness";
+import { clearCalls, mount, rawCalls } from "./harness";
 
 type Sent = Rect[];
 
 /** The protected-rects reports the page made, in order. */
 async function reports(page: Page): Promise<Sent[]> {
-  const all = await calls(page);
+  const all = await rawCalls(page);
   return all.flatMap((c) => (c.call === "surface_set_protected_rects" ? [c.args.rects] : []));
 }
 

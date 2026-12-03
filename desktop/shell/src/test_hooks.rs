@@ -106,6 +106,9 @@ fn state(host: &Host) -> ShellTestState {
                 rect: [p.rect.x, p.rect.y, p.rect.w, p.rect.h],
             })
             .collect(),
+        cc_bar: host.cc_state_name().to_owned(),
+        cc_calls: host.cc_calls(),
+        looking: host.cc_looking(),
     }
 }
 

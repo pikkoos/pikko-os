@@ -26,6 +26,7 @@ const BAR: Event = {
     wifi: { ssid: "Home", strength: 74 },
     network: "wifi",
     battery: { percent: 82, charging: false },
+    looking: false,
   },
 };
 
@@ -201,7 +202,7 @@ test("outside text stays text", async ({ page }) => {
 test("nothing in front shows Desktop and a quiet Wi-Fi", async ({ page }) => {
   await open(page, {
     event: "menu_bar",
-    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "offline", battery: null },
+    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "offline", battery: null, looking: false },
   });
   await expect(page.locator('[data-part="front-app"]')).toHaveText("Desktop");
   await expect(page.getByRole("button", { name: "Wi-Fi: not connected" })).toBeVisible();
@@ -210,7 +211,7 @@ test("nothing in front shows Desktop and a quiet Wi-Fi", async ({ page }) => {
 test("a cable reads as connected, not as no Wi-Fi", async ({ page }) => {
   await open(page, {
     event: "menu_bar",
-    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "cable", battery: null },
+    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "cable", battery: null, looking: false },
   });
   await expect(page.getByRole("button", { name: "Connected by cable" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Wi-Fi/ })).toHaveCount(0);
@@ -252,7 +253,7 @@ test("axe: no serious or critical violations", async ({ page }) => {
 test("any other connection reads Connected", async ({ page }) => {
   const bar = (data: Partial<Extract<Event, { event: "menu_bar" }>["data"]>): Event => ({
     event: "menu_bar",
-    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "offline", battery: null, ...data },
+    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "offline", battery: null, looking: false, ...data },
   });
   await open(page, bar({ network: "other" }));
   await expect(page.getByRole("button", { name: "Connected", exact: true })).toBeVisible();
@@ -348,7 +349,7 @@ test("an about reply after the menu was dismissed is ignored", async ({ page }) 
 test("wi-fi with an unknown signal shows a neutral icon", async ({ page }) => {
   await open(page, {
     event: "menu_bar",
-    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "wifi", battery: null },
+    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "wifi", battery: null, looking: false },
   });
   const icon = page.getByRole("button", { name: "Connected", exact: true }).locator(".icon-wifi");
   await expect(icon).toHaveAttribute("data-signal", "unknown");
@@ -356,4 +357,19 @@ test("wi-fi with an unknown signal shows a neutral icon", async ({ page }) => {
   await expect(icon.locator(".arc:not(.dim):not(.neutral)")).toHaveCount(0);
   await emit(page, BAR);
   await expect(page.getByRole("button", { name: "Wi-Fi: Home" }).locator(".icon-wifi")).toHaveAttribute("data-signal", "74");
+});
+
+test("the looking dot shows while Pikko looks at the screen and not after", async ({ page }) => {
+  await open(page);
+  await expect(page.locator('[data-part="looking"]')).toHaveCount(0);
+  const bar = (looking: boolean): Event => ({
+    event: "menu_bar",
+    data: { ...(BAR as Extract<Event, { event: "menu_bar" }>).data, looking },
+  });
+  await emit(page, bar(true));
+  const dot = page.getByRole("img", { name: "Pikko is looking at your screen" });
+  await expect(dot).toBeVisible();
+  await expect(dot).toHaveAttribute("title", "Pikko is looking at your screen");
+  await emit(page, bar(false));
+  await expect(page.locator('[data-part="looking"]')).toHaveCount(0);
 });
