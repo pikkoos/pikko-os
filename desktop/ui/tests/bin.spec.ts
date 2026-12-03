@@ -58,6 +58,56 @@ test("empty asks with exact copy", async ({ page }) => {
   expect(await made(page, "bin_empty_confirm")).toEqual([{ call: "bin_empty_confirm" }]);
 });
 
+test("a click counts only when its press started on the question", async ({ page }) => {
+  await mount(page, "bin", [bin()], ASKS);
+  await page.getByRole("button", { name: "Empty Bin" }).click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toBeVisible();
+  await page.waitForTimeout(700);
+  await clearCalls(page);
+  const del = ask.getByRole("button", { name: "Delete forever" });
+  // A click whose press began elsewhere (before the question showed).
+  await del.dispatchEvent("click", { detail: 1 });
+  expect(await made(page, "bin_empty_confirm")).toHaveLength(0);
+  // A whole click on the question works, once.
+  await del.click();
+  expect(await made(page, "bin_empty_confirm")).toEqual([{ call: "bin_empty_confirm" }]);
+});
+
+test("the keyboard still answers the question (no press needed)", async ({ page }) => {
+  await mount(page, "bin", [bin()], ASKS);
+  await page.getByRole("button", { name: "Empty Bin" }).click();
+  await page.waitForTimeout(700);
+  await clearCalls(page);
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Delete forever" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect(await made(page, "bin_empty_confirm")).toEqual([{ call: "bin_empty_confirm" }]);
+});
+
+test("a put back that asks first is answered on the dock", async ({ page }) => {
+  await mount(page, "bin", [bin()], {
+    replies: {
+      agent_undo: {
+        ok: {
+          kind: "needs_approval",
+          id: "0c6f2f7e-2f7a-4b55-9d2e-6c9a5f1e0b11",
+          summary: "Put back setup.deb",
+          details: ["Move setup.deb back to Downloads"],
+          not_run: [],
+          approve_label: "Put back",
+          place: "device",
+        },
+      },
+    },
+  });
+  const moved = page.getByRole("region", { name: "Moved by Pikko: undo works for 7 days" });
+  await moved.getByRole("button", { name: "Put back" }).click();
+  await expect(page.getByRole("status")).toHaveText("Answer on the dock.");
+  // Nothing here approves it.
+  await expect(page.getByRole("button", { name: "Put back" })).toHaveCount(1);
+});
+
 test("Esc and Keep them keep everything", async ({ page }) => {
   await mount(page, "bin", [bin()], ASKS);
   await page.getByRole("button", { name: "Empty Bin" }).click();

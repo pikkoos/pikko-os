@@ -123,6 +123,31 @@ fn launch_counts_round_trip_and_survive_damage() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Final review m4: the counts are written like the shell's other files
+/// (`write_private`): a file planted at the temporary name is never
+/// written through, and the file is the user's alone.
+#[cfg(unix)]
+#[test]
+fn launch_counts_never_write_through_a_planted_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = scratch("counts-link");
+    let file = dir.join("pikko/launch-counts.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let target = dir.join("elsewhere");
+    fs::write(&target, "theirs").unwrap();
+    symlink(&target, dir.join("pikko/.launch-counts.json.tmp")).unwrap();
+    record_use(&file, "firefox.desktop").unwrap();
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "theirs",
+        "not written through"
+    );
+    assert_eq!(load_uses(&file).get("firefox.desktop"), Some(&1));
+    let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "the user's alone");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // --------------------------------------------------------------- files
 
 #[test]

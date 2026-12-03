@@ -454,3 +454,22 @@ kbd {
 .undo:hover {
   background: rgba(255, 255, 255, 0.18);
 }
+
+/* Snippet Delete's question, in the detail pane's place. */
+.ask-delete {
+  width: 290px;
+  gap: 6px;
+}
+.ask-text {
+  margin: 0;
+  font: 600 0.875rem/1.4 var(--font-ui);
+  color: var(--mist);
+}
+/* Delete waits a moment before it takes a click. */
+.primary.arming {
+  opacity: 0.45;
+  transition: opacity 0.2s;
+}
+[data-reduce-motion] .primary.arming {
+  transition: none;
+}

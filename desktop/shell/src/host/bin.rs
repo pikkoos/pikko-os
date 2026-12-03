@@ -11,7 +11,9 @@
 //!   [`ARMED_AFTER`] after the question and within [`ASK_VALID`]) deletes
 //!   those items and nothing binned since.
 //! - Put back sends `Undo { change_id }` only for a change the latest Bin
-//!   event listed, once per change.
+//!   event listed, once per change. An answer that asks first goes to the
+//!   dock's queue (approvals are answered on the dock only); the Bin page
+//!   says "Answer on the dock.".
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -24,7 +26,6 @@ use pikko_bridge::{AgentCard, BinEmptyAsk, Call, Event, Surface};
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::agent::AgentDown;
 use pikko_shell_core::bin::{self, BinTokens, DAY, EmptyAsk, Journal};
-use pikko_shell_core::dock::card_for;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use webkit6::prelude::WebViewExt;
@@ -311,7 +312,15 @@ impl Host {
             Some(job) => job.await,
             None => Err(AgentDown),
         };
-        let card = card_for(r);
+        // A question (putting it back asks first) is answered on the dock,
+        // where approvals are, and only there: it waits in the dock's queue
+        // (offered there, so the dock may answer it) and the Bin page says
+        // so. Anything else is the reply.
+        let answer = self.dock_agent.borrow_mut().chat(r);
+        if let Some(question) = answer.queue {
+            self.card_to_dock(Event::AgentCardQueued(question));
+        }
+        let card = answer.reply;
         // agentd wasn't there to answer: Put back may be tried again.
         if matches!(card, AgentCard::AssistantOff { .. }) {
             self.bin.borrow_mut().undone.remove(&change_id);

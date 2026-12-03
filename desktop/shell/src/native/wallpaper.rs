@@ -191,9 +191,8 @@ impl Wallpapers {
         ON_DRAWN.with_borrow_mut(|v| v.push(Rc::new(f)));
     }
 
-    /// Tells the glass slices how tall the dock is (logical pixels). The
-    /// dock calls it once it knows (Task 13).
-    #[allow(dead_code)]
+    /// Tells the glass slices how tall the dock is (logical pixels), as
+    /// the host lays the screens out (`watch_outputs`).
     pub fn set_dock_height(height: u32) {
         DOCK_HEIGHT.set(height.clamp(1, 1024));
     }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs a command in desktop/ui inside the pikko-ui image (Node, Playwright and
 # the shell's fonts).
-#   desktop/docker/ui-run.sh <cmd…>      e.g. npm ci, npm run build, npx eslint src
+#   desktop/docker/ui-run.sh <cmd…>      e.g. npm ci, npm run build:test, npx eslint src
 # The image is built once and rebuilt only when ui.Dockerfile changes. The
 # repository is mounted at /src; node_modules lives in a named volume, so
 # Linux binaries (esbuild's) never land in a macOS checkout. The build output,

@@ -49,7 +49,7 @@ use pikko_shell_core::power::{
 use pikko_shell_core::toplevel::ToplevelId;
 use serde_json::{Value, json};
 
-use super::{Host, NOT_OPEN};
+use super::{Host, NOT_OPEN, layer};
 use crate::services::{logind, packagekit};
 use crate::surfaces::dialog;
 use crate::wl::WlCommand;
@@ -518,7 +518,37 @@ impl Host {
         true
     }
 
-    /// The shut-down dialog's window and the restart toast's (test hooks).
+    /// The main display changed (`main`): the shut-down dialog moves there
+    /// with what it shows, rather than being cancelled (the question is
+    /// still the user's), its buttons armed again and with the keyboard if
+    /// it had it; the restart toast closes, and
+    /// [`restart_toast_sync`](Self::restart_toast_sync) opens it again on
+    /// the main display. With no screen at all, both are left to close
+    /// with theirs (the dialog's closing is Cancel).
+    pub(super) fn power_follow_main(self: &Rc<Self>, main: Option<&gdk::Monitor>) {
+        let Some(main) = main else { return };
+        let (dialog, toast) = self.power_windows();
+        if let Some(t) = toast
+            && layer::layer_monitor(&t).as_ref() != Some(main)
+        {
+            self.power.borrow_mut().toast_window = None;
+            t.close();
+        }
+        let Some(d) = dialog else { return };
+        if layer::layer_monitor(&d).as_ref() == Some(main) {
+            return;
+        }
+        let Some(view) = self.power.borrow().view.clone() else {
+            return;
+        };
+        let keyboard = d.keyboard_mode() != KeyboardMode::None;
+        // No longer ours, so its closing isn't Cancel.
+        self.power.borrow_mut().dialog = None;
+        d.close();
+        self.show_power_dialog(view, keyboard);
+    }
+
+    /// The shut-down dialog's window and the restart toast's.
     pub(super) fn power_windows(&self) -> (Option<gtk4::Window>, Option<gtk4::Window>) {
         let p = self.power.borrow();
         (p.dialog.clone(), p.toast_window.clone())

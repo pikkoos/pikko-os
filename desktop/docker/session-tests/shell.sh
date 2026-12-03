@@ -14,7 +14,8 @@
 # shell_build                  cargo build pikko-shell with test hooks. The rig
 #                              has no npm, so the UI comes prebuilt from
 #                              desktop/ui/dist (PIKKO_UI_DIST): build it first
-#                              with `desktop/docker/ui-run.sh npm run build`.
+#                              with `desktop/docker/ui-run.sh npm run build:test`
+#                              (with the test page; a plain build has none).
 # shell_start                  start it (no wallpaper unless PIKKO_TEST_NO_WALLPAPER=0, no
 #                              menu bar unless PIKKO_TEST_NO_MENUBAR=0, no dock unless
 #                              PIKKO_TEST_NO_DOCK=0, the screens' layout left alone
@@ -44,14 +45,19 @@ shell_ui_ready() {
     export PIKKO_UI_DIST="${PIKKO_UI_DIST:-$PWD/desktop/ui/dist}"
     local stamp="$PIKKO_UI_DIST/inputs.sha256" want
     if [ ! -f "$stamp" ]; then
-      echo "shell_build: no UI build at $PIKKO_UI_DIST; run desktop/docker/ui-run.sh npm run build" >&2
+      echo "shell_build: no UI build at $PIKKO_UI_DIST; run desktop/docker/ui-run.sh npm run build:test" >&2
       return 1
     fi
     # The inputs' content, hashed the way build.mjs does.
     want="$(cd desktop/ui && find src build.mjs package-lock.json tsconfig.json -type f |
       LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)"
     if [ "$(cat "$stamp")" != "$want" ]; then
-      echo "shell_build: the UI build at $PIKKO_UI_DIST is stale; run desktop/docker/ui-run.sh npm run build" >&2
+      echo "shell_build: the UI build at $PIKKO_UI_DIST is stale; run desktop/docker/ui-run.sh npm run build:test" >&2
+      return 1
+    fi
+    # The rig's shell has test hooks, which open the test page.
+    if [ ! -f "$PIKKO_UI_DIST/testpage/index.html" ]; then
+      echo "shell_build: the UI build at $PIKKO_UI_DIST has no test page; run desktop/docker/ui-run.sh npm run build:test" >&2
       return 1
     fi
   fi

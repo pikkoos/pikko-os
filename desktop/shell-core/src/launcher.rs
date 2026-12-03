@@ -18,7 +18,6 @@
 //! agentd or the network (only AI chat mode talks to agentd).
 
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{OpenWithApp, ResultAction, ResultGroup, ResultItem, ResultKind, Surface};
@@ -161,8 +160,10 @@ pub fn load_uses(path: &Path) -> HashMap<String, u32> {
 }
 
 /// Counts one more launch of `id` in `path` (the folder is made if
-/// needed). The file is replaced whole, so a crash never leaves half of
-/// it; it keeps the [`MAX_COUNTED`] most used apps.
+/// needed, for the user alone). The file is replaced whole through
+/// [`write_private`](crate::clip::write_private), like the shell's other
+/// files: a crash never leaves half of it, and nothing planted next to it
+/// is written through. It keeps the [`MAX_COUNTED`] most used apps.
 pub fn record_use(path: &Path, id: &str) -> std::io::Result<()> {
     let mut uses = load_uses(path);
     let n = uses.entry(id.to_owned()).or_insert(0);
@@ -173,20 +174,7 @@ pub fn record_use(path: &Path, id: &str) -> std::io::Result<()> {
         v.truncate(MAX_COUNTED);
         uses = v.into_iter().collect();
     }
-    let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(
-        ".{}.tmp",
-        path.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    ));
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(serde_json::to_string(&uses)?.as_bytes())?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, path)
+    crate::clip::write_private(path, serde_json::to_string(&uses)?.as_bytes(), false)
 }
 
 // ------------------------------------------------- settings, commands

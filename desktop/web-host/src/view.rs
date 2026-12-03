@@ -137,6 +137,14 @@ impl ShellViews {
         &self.session
     }
 
+    /// The web process died: the views still live are on no process, so
+    /// the next view made starts a new one (with this context and
+    /// session), and those after it share that one. (Reloading the old
+    /// views would start one process each.)
+    pub fn process_died(&mut self) {
+        self.live.clear();
+    }
+
     /// A new view for `surface`, related to the first live view so it uses
     /// the same web process. It has its own content manager, so the bridge
     /// knows which view (and so which surface) a message came from. Nothing

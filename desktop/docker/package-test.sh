@@ -69,8 +69,13 @@ U=/usr/lib/systemd/user/pikko-shell.service
 grep -qx 'StartLimitBurst=3' "$U" || fail "pikko-shell.service: StartLimitBurst=3"
 grep -qx 'StartLimitIntervalSec=60' "$U" || fail "pikko-shell.service: StartLimitIntervalSec=60"
 grep -qx 'OnFailure=pikko-safe.service' "$U" || fail "pikko-shell.service: OnFailure=pikko-safe.service"
-grep -qx 'ExecStart=/usr/libexec/pikko/pikko-safe' /usr/lib/systemd/user/pikko-safe.service ||
+S=/usr/lib/systemd/user/pikko-safe.service
+grep -qx 'ExecStart=/usr/libexec/pikko/pikko-safe' "$S" ||
   fail "pikko-safe.service runs /usr/libexec/pikko/pikko-safe"
+# The safe desktop restarts itself, but never in a tight loop: at most five
+# starts in ten seconds (session-tests/t_safe.sh counts on these numbers).
+grep -qx 'StartLimitBurst=5' "$S" || fail "pikko-safe.service: StartLimitBurst=5"
+grep -qx 'StartLimitIntervalSec=10' "$S" || fail "pikko-safe.service: StartLimitIntervalSec=10"
 out="$(ldd /usr/libexec/pikko/pikko-safe 2>&1)" || fail "ldd pikko-safe: $out"
 ! grep -q 'not found' <<<"$out" || fail "pikko-safe misses a library: $out"
 ! grep -q 'libwebkitgtk-6.0' <<<"$out" || fail "pikko-safe links libwebkitgtk-6.0"
@@ -107,18 +112,31 @@ python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.a
   /usr/share/pikko/labwc/rc.xml /usr/share/pikko/labwc/menu.xml || fail "rc.xml or menu.xml is not XML"
 
 # No test hook in any shipped binary: the shell's ShellTest1 interface and
-# its switches, the session's systemd recorder and labwc overrides.
+# its switches (every PIKKO_TEST*, the sysfs root, the clipboard and command
+# bar timings), the test page, the session's systemd recorder, failure
+# switch and labwc overrides. A pattern, not a list, so a new hook named
+# like the others is caught too. (PIKKO_WL_DIR is the session's own.)
+HOOKS='PIKKO_(TEST|SESSION_(NO_SYSTEMD|RECORD|LABWC|START|FAIL)|SYSFS_ROOT|CLIP_READ|CMDBAR_KEEP)|ShellTest1|Pikko test page'
 for b in /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
   /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-lock-stopgap \
-  /usr/libexec/pikko/pikko-safe; do
-  for s in ShellTest1 PIKKO_TEST_NO_WALLPAPER PIKKO_TEST_NO_MENUBAR PIKKO_TEST_NO_DOCK \
-    PIKKO_TEST_NO_DISPLAYS PIKKO_TESTPAGE_PROBE PIKKO_TEST_WL_DISPLAY PIKKO_TEST_LOCK_HELPER \
-    "Pikko test page" PIKKO_TEST_REBOOT_REQUIRED PIKKO_TEST_REMIND_AFTER_MS \
-    PIKKO_SESSION_NO_SYSTEMD PIKKO_SESSION_RECORD PIKKO_SESSION_LABWC; do
-    n="$(strings "$b" | grep -c -- "$s" || true)"
-    [ "$n" = 0 ] || fail "$b contains the test hook string $s ($n times)"
-  done
+  /usr/libexec/pikko/pikko-safe /usr/libexec/pikko/pikko-not-in-pikko; do
+  hits="$(strings "$b" | grep -oE -- "$HOOKS" | sort | uniq -c || true)"
+  [ -z "$hits" ] || fail "$b contains test hook strings: $hits"
 done
+# The pattern itself catches every hook the test builds have (a pattern
+# that matched nothing would pass anything).
+for s in ShellTest1 PIKKO_TEST_NO_WALLPAPER PIKKO_TESTPAGE_PROBE PIKKO_TEST_AUDIO_BIN \
+  PIKKO_CLIP_READ_TIMEOUT_MS PIKKO_CMDBAR_KEEP_S PIKKO_SYSFS_ROOT \
+  PIKKO_SESSION_FAIL_IMPORT PIKKO_SESSION_NO_SYSTEMD PIKKO_SESSION_RECORD \
+  PIKKO_SESSION_LABWC PIKKO_SESSION_LABWC_CONFIG PIKKO_SESSION_START "Pikko test page"; do
+  grep -qE -- "$HOOKS" <<<"$s" || fail "the hook pattern misses $s"
+done
+! grep -qE -- "$HOOKS" <<<"PIKKO_WL_DIR" || fail "the hook pattern takes the session's PIKKO_WL_DIR"
+# The UI the shell embedded was built without the test page (build.mjs
+# leaves it out unless PIKKO_UI_TESTPAGE=1).
+[ -d /ui-dist ] || fail "the package build's UI dist/ is missing"
+[ -f /ui-dist/dock/index.html ] || fail "the package build's UI dist/ has no dock"
+[ ! -e /ui-dist/testpage ] || fail "the package build's UI dist/ has the test page"
 
 # No maintainer scripts: nothing runs on install, upgrade or removal.
 for s in preinst postinst prerm postrm config triggers; do

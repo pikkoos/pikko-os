@@ -157,3 +157,11 @@ test("the keyboard starts at the first screen each time the picker opens", async
   await emit(page, wallpaper(TWO, true));
   await expect(laptop.getByRole("button", { name: "Dawn" })).toBeFocused();
 });
+
+test("a thumbnail's name is encoded into its path", async ({ page }) => {
+  await mount(page, "wallpaper", [
+    { event: "wallpaper", data: { opened: true, choices: ["sunrise", "../x?y#z"], screens: ONE } } as const,
+  ]);
+  const srcs = await page.locator("img.thumb").evaluateAll((imgs) => imgs.map((i) => i.getAttribute("src")));
+  expect(srcs).toEqual(["thumbs/sunrise.svg", "thumbs/..%2Fx%3Fy%23z.svg"]);
+});

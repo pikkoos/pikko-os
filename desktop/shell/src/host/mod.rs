@@ -39,6 +39,7 @@ use pikko_shell_core::snippets::{self, SnippetError};
 use pikko_shell_core::test_state::SurfaceInfo;
 use pikko_shell_core::toplevel::{ToplevelEvent, Toplevels};
 use pikko_shell_core::wallpaper::{WALLPAPERS, choose as choose_wallpaper, picker_screens};
+use pikko_shell_core::webproc::{Death, WebDeaths};
 use pikko_shell_core::wifi::{WifiTokens, networks};
 use serde_json::{Value, json};
 use webkit6::WebView;
@@ -137,6 +138,15 @@ pub struct Host {
     /// The host gave the dock the keyboard (Exclusive) and hasn't had it
     /// back yet.
     dock_engaged: Cell<bool>,
+    /// The dock whose page is ready (said `surface_ready` and hasn't died
+    /// or closed since): the only one cards are sent to. Until there is
+    /// one, cards that ask nothing wait in `dock_backlog`; approvals wait
+    /// in `dock_agent` (both are given to the page once it is ready).
+    dock_page: RefCell<Option<gtk4::Window>>,
+    dock_backlog: RefCell<Vec<Event>>,
+    /// The web process's deaths (every page is loaded again; two close
+    /// together exit the shell).
+    web_deaths: RefCell<WebDeaths>,
     /// The menu bar the host gave the keyboard (Super+M), until it is
     /// given back.
     menubar_engaged: RefCell<Option<gtk4::Window>>,
@@ -281,6 +291,9 @@ impl Host {
             dock_agent: RefCell::new(DockAgent::new()),
             dock_settings: RefCell::new(None),
             dock_engaged: Cell::new(false),
+            dock_page: RefCell::new(None),
+            dock_backlog: RefCell::new(Vec::new()),
+            web_deaths: RefCell::new(WebDeaths::default()),
             menubar_engaged: RefCell::new(None),
             clock_settings: RefCell::new(None),
             clock_zone: RefCell::new(None),
@@ -368,14 +381,138 @@ impl Host {
         // (Task 31). Hidden from assistive technology once it exists.
         view.connect_map(|v| hide_inner_text(v.upcast_ref()));
         view::present_when_loaded(&view, window);
-        // A page that dies can't give back a keyboard the host gave it.
+        // A page that dies can't give back a keyboard the host gave it;
+        // then it is loaded again (or the shell exits; see `web_died`).
+        // The page it shows (with its query), kept here: a view whose web
+        // process died no longer says.
+        let page = Rc::new(RefCell::new(String::new()));
+        let p = page.clone();
+        view.connect_load_changed(move |v, e| {
+            if e == webkit6::LoadEvent::Committed
+                && let Some(uri) = v.uri().filter(|u| u.starts_with(scheme::SHELL_PREFIX))
+            {
+                *p.borrow_mut() = uri.to_string();
+            }
+        });
         let w = window.downgrade();
-        view.connect_web_process_terminated(move |_, _| {
+        let host = Rc::downgrade(self);
+        let loaded = Cell::new(self.web_deaths.borrow().generation());
+        view.connect_web_process_terminated(move |v, reason| {
             if let Some(w) = w.upgrade() {
                 release_keyboard(&w);
+                if let Some(host) = host.upgrade() {
+                    let page = page.borrow().clone();
+                    host.web_died(surface, v, &w, &loaded, page, reason);
+                }
             }
         });
         view
+    }
+
+    /// A page's web process died. All surfaces share it, so every view is
+    /// told; whatever keyboard its surface held is given back at once
+    /// (the host's own books too). Then each page is made again on a new
+    /// web process (one for all, as at start): a new view in the same
+    /// window loading `page` again, which once ready is given its state
+    /// again (`surface_ready`). A hidden panel's view is freed instead (it
+    /// loads when the panel opens) and the OSD closes. A second death
+    /// within [`WEB_DEATH_WINDOW`] exits the shell with an error: systemd
+    /// restarts it, then the safe desktop takes over (pikko-shell.service's
+    /// start limit).
+    ///
+    /// [`WEB_DEATH_WINDOW`]: pikko_shell_core::webproc::WEB_DEATH_WINDOW
+    fn web_died(
+        self: &Rc<Self>,
+        surface: Surface,
+        view: &WebView,
+        window: &gtk4::Window,
+        loaded: &Cell<u64>,
+        page: String,
+        reason: webkit6::WebProcessTerminationReason,
+    ) {
+        let before = self.web_deaths.borrow().generation();
+        let death = self
+            .web_deaths
+            .borrow_mut()
+            .died(loaded.get(), std::time::Instant::now());
+        let after = self.web_deaths.borrow().generation();
+        loaded.set(after);
+        if death == Death::Exit {
+            eprintln!(
+                "pikko-shell: the web process died again ({reason:?}) soon after the last time; \
+                 exiting so the shell is started again"
+            );
+            std::process::exit(1);
+        }
+        if after != before {
+            eprintln!("pikko-shell: the web process died ({reason:?}); loading every page again");
+            // Views made from now on start a new web process, together
+            // (reloading the old views would start one each).
+            self.views.borrow_mut().process_died();
+        }
+        match surface {
+            Surface::Dock => self.release_dock_keyboard(),
+            Surface::MenuBar if self.menubar_engaged.borrow().as_ref() == Some(window) => {
+                self.release_menubar_keyboard();
+            }
+            _ => {}
+        }
+        if self.dock_page.borrow().as_ref() == Some(window) {
+            self.dock_page.take();
+        }
+        if surface == Surface::Osd {
+            self.osd_ready.set(false);
+        }
+        // After the signal: every view is told (and gives back its
+        // keyboard) first.
+        let host = Rc::downgrade(self);
+        let (view, window) = (view.downgrade(), window.downgrade());
+        glib::idle_add_local_once(move || {
+            if let (Some(host), Some(view), Some(window)) =
+                (host.upgrade(), view.upgrade(), window.upgrade())
+            {
+                host.remake_page(surface, &window, &view, page);
+            }
+        });
+    }
+
+    /// Makes `old`'s page in `window` again, as [`web_died`](Self::web_died)
+    /// says (unless the window closed or got another view since).
+    fn remake_page(
+        self: &Rc<Self>,
+        surface: Surface,
+        window: &gtk4::Window,
+        old: &WebView,
+        page: String,
+    ) {
+        let still = self
+            .open
+            .borrow()
+            .iter()
+            .any(|o| &o.window == window && o.view.as_ref() == Some(old));
+        if !still {
+            return;
+        }
+        if surface == Surface::Osd {
+            window.close();
+            return;
+        }
+        if panel::is_panel(surface) && !window.is_visible() {
+            self.free_panel_view(surface);
+            return;
+        }
+        let uri = if page.is_empty() {
+            scheme::surface_prefix(surface)
+        } else {
+            page
+        };
+        let view = self.web_view_in(surface, window);
+        for o in self.open.borrow_mut().iter_mut() {
+            if &o.window == window {
+                o.view = Some(view.clone());
+            }
+        }
+        view.load_uri(&uri);
     }
 
     /// A panel's window and view, open or hidden.
@@ -1062,10 +1199,13 @@ impl Host {
 
     /// The banners and the OSD live on the main display: when theirs is
     /// gone or no longer main, they close, and banners still showing open
-    /// again on the main display.
+    /// again on the main display. So do the shut-down dialog (moved, still
+    /// asking) and the restart toast (closed here, opened again by
+    /// `restart_toast_sync`).
     fn sync_main_screen_surfaces(self: &Rc<Self>, current: &[gdk::Monitor]) {
         let main = self.main_of(current);
         let main = main.as_ref();
+        self.power_follow_main(main);
         let stale: Vec<gtk4::Window> = self
             .open
             .borrow()
@@ -1136,23 +1276,19 @@ impl Host {
             glib::Propagation::Proceed
         });
         window.add_controller(keys);
-        // A dock that closes (its screen went) holds nothing any more.
+        // A dock that closes (its screen went) holds nothing any more, and
+        // its page gets no more cards.
         let host = Rc::downgrade(self);
-        window.connect_close_request(move |_| {
+        window.connect_close_request(move |w| {
             if let Some(host) = host.upgrade() {
                 host.dock_engaged.set(false);
+                if host.dock_page.borrow().as_ref() == Some(w) {
+                    host.dock_page.take();
+                }
             }
             glib::Propagation::Proceed
         });
-        // A dock page that dies gives the keyboard back too.
-        if let Some((_, Some(view))) = self.dock_window() {
-            let host = Rc::downgrade(self);
-            view.connect_web_process_terminated(move |_, _| {
-                if let Some(host) = host.upgrade() {
-                    host.release_dock_keyboard();
-                }
-            });
-        }
+        // A dock page that dies gives the keyboard back too (`web_died`).
     }
 
     /// The shell arranges the screens (wlr-output-management): remembered
@@ -1881,23 +2017,7 @@ impl Host {
             }
             glib::Propagation::Proceed
         });
-        let view = self
-            .open
-            .borrow()
-            .iter()
-            .find(|o| &o.window == window)
-            .and_then(|o| o.view.clone());
-        if let Some(view) = view {
-            let host = Rc::downgrade(self);
-            let w = window.downgrade();
-            view.connect_web_process_terminated(move |_, _| {
-                if let (Some(host), Some(w)) = (host.upgrade(), w.upgrade())
-                    && host.menubar_engaged.borrow().as_ref() == Some(&w)
-                {
-                    host.release_menubar_keyboard();
-                }
-            });
-        }
+        // A bar whose page dies gives the keyboard back too (`web_died`).
     }
 
     /// Keeps the menu bars' clock, Wi-Fi and battery current, and names
@@ -2074,7 +2194,10 @@ impl Host {
         }
     }
 
-    /// The dock's page is ready: its apps, the indicator and its glass.
+    /// The dock's page is ready: its apps, the indicator and its glass,
+    /// then every approval still waiting for an answer (a page made again
+    /// loses none; each is armed again, so nothing is approved at once)
+    /// and the cards that came while no page was ready.
     fn dock_ready(&self, window: &gtk4::Window) {
         let ev = {
             let windows = self.windows.borrow();
@@ -2095,6 +2218,15 @@ impl Host {
                 view::emit(v, &indicator);
                 view::emit(v, &glass);
             }
+        }
+        *self.dock_page.borrow_mut() = Some(window.clone());
+        let cards = self.dock_agent.borrow().replay();
+        if !cards.is_empty() {
+            self.release_desktop_keyboard();
+        }
+        let backlog = std::mem::take(&mut *self.dock_backlog.borrow_mut());
+        for ev in cards.iter().chain(&backlog) {
+            self.emit_to_window(window, ev);
         }
     }
 
@@ -2155,14 +2287,34 @@ impl Host {
     /// A card for the dock. An approval puts the desktop icons back under
     /// the windows first (Super+Shift+D may have them on top), so nothing
     /// hides a question waiting for an answer.
+    ///
+    /// With no dock page ready (none yet, being made again, or loading
+    /// again after its web process died), an approval waits in
+    /// [`DockAgent`] and anything else in the backlog (the newest
+    /// [`MAX_DOCK_BACKLOG`]); [`dock_ready`](Self::dock_ready) gives the
+    /// page both.
     fn card_to_dock(&self, ev: Event) {
-        if let Event::AgentCard(AgentCard::NeedsApproval { .. })
-        | Event::AgentCardPushed(AgentCard::NeedsApproval { .. })
-        | Event::AgentCardQueued(AgentCard::NeedsApproval { .. }) = &ev
-        {
+        let approval = matches!(
+            &ev,
+            Event::AgentCard(AgentCard::NeedsApproval { .. })
+                | Event::AgentCardPushed(AgentCard::NeedsApproval { .. })
+                | Event::AgentCardQueued(AgentCard::NeedsApproval { .. })
+        );
+        if approval {
             self.release_desktop_keyboard();
         }
-        self.emit_to(Surface::Dock, &ev);
+        let page = self.dock_page.borrow().clone();
+        match page {
+            Some(w) => self.emit_to_window(&w, &ev),
+            None if approval => {}
+            None => {
+                let mut backlog = self.dock_backlog.borrow_mut();
+                backlog.push(ev);
+                if backlog.len() > MAX_DOCK_BACKLOG {
+                    backlog.remove(0);
+                }
+            }
+        }
     }
 
     /// The dock's ask: "Thinking…" at once, each route agentd names, then
@@ -2198,7 +2350,7 @@ impl Host {
             .approve(id)
             .map_err(str::to_owned)?;
         let r = self.agent_request(Request::Approve { id }).await;
-        Ok(self.dock_agent.borrow_mut().settle(r))
+        Ok(self.dock_agent.borrow_mut().settle_answer(id, r))
     }
 
     /// One decline (Not now, Esc), as for [`dock_approve`](Self::dock_approve).
@@ -3385,6 +3537,12 @@ fn copy_text(text: &str) {
 }
 /// An approve or decline from anywhere but the dock.
 const NOT_ON_DOCK: &str = "Approvals are answered on the dock.";
+/// Undo from a surface that shows no change, or Start it from anywhere but
+/// the dock.
+const NOT_FROM_HERE: &str = "That isn't done from here.";
+/// Cards kept for a dock page that isn't ready yet (approvals are kept
+/// apart, all of them).
+const MAX_DOCK_BACKLOG: usize = 8;
 /// For things a later part of Pikko adds.
 const NOT_YET: &str = "That isn't in this preview of Pikko yet.";
 /// A setting GSettings refused to write.
@@ -3403,6 +3561,26 @@ const NO_MENU: &str = "Only the command bar tells the shell about its menus.";
 const NO_CLIPBOARD: &str = "Pikko can't see the clipboard right now.";
 /// A search in AI chat mode (the page asks with agent_ask instead).
 const ASK_WITH_ENTER: &str = "In AI chat, press Enter to ask.";
+
+/// Why `surface` may not send `call`, one of the buttons on an agentd card:
+/// Approve and Not now are the dock's alone (approvals are answered on the
+/// dock only); Undo is the dock card's and the command bar's AI chat's
+/// (each shows the change it puts back; the Bin window's Put back is
+/// answered before this); Start it is the dock's alone. The bridge lets
+/// the control centre and the command bar into the whole agent namespace
+/// for their own calls, so the host narrows these.
+fn agent_card_refusal(surface: Surface, call: &Call) -> Option<&'static str> {
+    match call {
+        Call::AgentApprove { .. } | Call::AgentDecline { .. } => {
+            (surface != Surface::Dock).then_some(NOT_ON_DOCK)
+        }
+        Call::AgentUndo { .. } => {
+            (!matches!(surface, Surface::Dock | Surface::CommandBar)).then_some(NOT_FROM_HERE)
+        }
+        Call::AgentStartAssistant => (surface != Surface::Dock).then_some(NOT_FROM_HERE),
+        _ => None,
+    }
+}
 
 async fn handle(
     host: Option<Rc<Host>>,
@@ -3512,9 +3690,17 @@ async fn handle(
             host.dock_ask(text).await;
             Ok(json!(true))
         }
-        // Approval cards are the dock's: only the dock answers them.
-        Call::AgentApprove { .. } | Call::AgentDecline { .. } if surface != Surface::Dock => {
-            Err(NOT_ON_DOCK.to_owned())
+        // Approval cards are the dock's: only the dock answers them; Undo
+        // and Start it come only from where a card shows those buttons.
+        ref c @ (Call::AgentApprove { .. }
+        | Call::AgentDecline { .. }
+        | Call::AgentUndo { .. }
+        | Call::AgentStartAssistant)
+            if agent_card_refusal(surface, c).is_some() =>
+        {
+            Err(agent_card_refusal(surface, c)
+                .unwrap_or(NOT_FROM_HERE)
+                .to_owned())
         }
         Call::AgentApprove { id } => {
             let host = host.ok_or(NOT_OPEN)?;
@@ -3921,5 +4107,41 @@ fn shell_open(
             host.open_bin_window(false);
             Ok(json!(true))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Final review (core m1): the bridge lets the control centre and the
+    /// command bar use the whole agent namespace, so the host keeps a
+    /// card's buttons to the surfaces that show them.
+    #[test]
+    fn card_buttons_only_from_the_surfaces_that_show_them() {
+        let change = uuid::Uuid::from_u128(7);
+        let undo = Call::AgentUndo { change_id: change };
+        let approve = Call::AgentApprove { id: change };
+        let decline = Call::AgentDecline { id: change };
+        let start = Call::AgentStartAssistant;
+        for call in [&undo, &approve, &decline, &start] {
+            assert_eq!(agent_card_refusal(Surface::Dock, call), None, "{call:?}");
+        }
+        // Undo: the AI chat's own Done card has it too.
+        assert_eq!(agent_card_refusal(Surface::CommandBar, &undo), None);
+        assert_eq!(
+            agent_card_refusal(Surface::ControlCentre, &undo),
+            Some(NOT_FROM_HERE)
+        );
+        for s in [Surface::ControlCentre, Surface::CommandBar] {
+            assert_eq!(agent_card_refusal(s, &start), Some(NOT_FROM_HERE), "{s:?}");
+            assert_eq!(agent_card_refusal(s, &approve), Some(NOT_ON_DOCK), "{s:?}");
+            assert_eq!(agent_card_refusal(s, &decline), Some(NOT_ON_DOCK), "{s:?}");
+        }
+        // Not a card's button: not this rule's.
+        assert_eq!(
+            agent_card_refusal(Surface::ControlCentre, &Call::AgentTiers),
+            None
+        );
     }
 }

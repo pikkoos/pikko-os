@@ -2,7 +2,9 @@
 // "Bin", opened by the desktop's Bin icon or the command bar's Empty Bin.
 // - "Moved by Pikko: undo works for 7 days": the files Pikko's assistant
 //   moved, each with Put back (one `agent_undo` for that change's id, as
-//   the host listed it; a second click sends nothing more).
+//   the host listed it; a second click sends nothing more). When putting
+//   it back asks first, the question goes to the dock (approvals are
+//   answered there only) and this page says so.
 // - What is in the Bin, newest first, each with Restore (by the token the
 //   host issued with the latest list). Items binned since Pikko first
 //   started say when they are deleted for good (after 30 days); older
@@ -10,7 +12,8 @@
 // - Empty Bin asks first, in the host's count and these exact words, with
 //   Delete forever and Keep them: Delete forever takes a click only a
 //   moment after the question shows; Keep them, which has the keyboard,
-//   works at once, as Esc does; and one Delete forever is sent per question. The list stays in
+//   works at once, as Esc does; and one Delete forever is sent per question
+//   (a click counts only when the press started on the question). The list stays in
 //   view behind it: nothing hidden. Opened with `?ask=empty` (the command
 //   bar's Empty Bin), it asks at once.
 // Names, folders and summaries are outside text: text nodes only.
@@ -30,6 +33,7 @@ const ARM_MS = 600;
 const MOVED_TITLE = "Moved by Pikko: undo works for 7 days";
 const NOT_RUNNING = "Pikko's assistant isn't running.";
 const TOO_OLD = "Update Pikko's assistant to undo this.";
+export const ON_DOCK = "Answer on the dock.";
 
 /** Empty Bin's question, in the exact words. */
 export function emptyQuestion(n: number): string {
@@ -52,6 +56,8 @@ function undoWords(ok: unknown): string {
       return NOT_RUNNING;
     case "assistant_too_old":
       return TOO_OLD;
+    case "needs_approval":
+      return ON_DOCK;
     default:
       return "";
   }
@@ -73,6 +79,10 @@ function Bin() {
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const sent = useRef(new Set<string>());
   const askSent = useRef(false);
+  /** Which question a press started on (each one shown is counted), so a
+   * click that began before it showed never counts as Delete forever. */
+  const question = useRef(0);
+  const pressed = useRef<number | null>(null);
   const keepRef = useRef<HTMLButtonElement>(null);
   const emptyRef = useRef<HTMLButtonElement>(null);
   /** The question was showing (its closing gives Empty Bin the focus back). */
@@ -137,13 +147,17 @@ function Bin() {
       return;
     }
     wasAsking.current = true;
+    question.current += 1;
+    pressed.current = null;
     keepRef.current?.focus();
     const t = window.setTimeout(() => setArmed(true), ARM_MS);
     return () => window.clearTimeout(t);
   }, [asking]);
 
-  const deleteForever = () => {
+  /** Armed, once, and (for a pointer) pressed on this question. */
+  const deleteForever = (e: MouseEvent) => {
     if (!armed || askSent.current) return;
+    if (e.detail > 0 && pressed.current !== question.current) return;
     askSent.current = true;
     call({ call: "bin_empty_confirm" }).then(
       (ok) => {
@@ -256,7 +270,15 @@ function Bin() {
             if (e.target === e.currentTarget) keep();
           }}
         >
-          <div class="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-text">
+          <div
+            class="ask"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="ask-text"
+            onPointerDown={() => {
+              pressed.current = question.current;
+            }}
+          >
             <p id="ask-text" class="ask-text">
               {emptyQuestion(asking)}
             </p>

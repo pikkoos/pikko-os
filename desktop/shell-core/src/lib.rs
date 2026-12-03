@@ -32,4 +32,5 @@ pub mod snippets;
 pub mod test_state;
 pub mod toplevel;
 pub mod wallpaper;
+pub mod webproc;
 pub mod wifi;
