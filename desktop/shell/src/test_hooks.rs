@@ -11,7 +11,7 @@ use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use pikko_bridge::Surface;
-use pikko_shell_core::test_state::ShellTestState;
+use pikko_shell_core::test_state::{ProtectedInfo, ShellTestState};
 
 use crate::host::layer::{Edges, LayerSpec};
 use crate::host::{Host, view};
@@ -96,6 +96,16 @@ fn state(host: &Host) -> ShellTestState {
         notifications,
         toplevels: host.toplevels(),
         gamma: host.gamma(),
+        protected: host
+            .protected_snapshot()
+            .rects
+            .into_iter()
+            .map(|p| ProtectedInfo {
+                surface: p.id,
+                what: p.what,
+                rect: [p.rect.x, p.rect.y, p.rect.w, p.rect.h],
+            })
+            .collect(),
     }
 }
 

@@ -7,6 +7,7 @@ mod assistant;
 mod dbus_shell;
 mod host;
 mod native;
+mod protect;
 mod services;
 mod surfaces;
 #[cfg(feature = "test-hooks")]

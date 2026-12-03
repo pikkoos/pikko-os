@@ -56,6 +56,15 @@ pub enum Call {
     SurfaceSetInputRects {
         rects: Vec<Rect>,
     },
+    /// Where the page shows things computer control must never touch (an
+    /// approval card, a banner), in the surface's own pixels, rounded
+    /// outward. An empty list says none remain. The host adds the
+    /// surface's place on the screen and keeps the result for the guard;
+    /// a surface that says nothing, or nonsense, is covered by its input
+    /// region instead.
+    SurfaceSetProtectedRects {
+        rects: Vec<Rect>,
+    },
     /// The height the content needs (panels that grow with their content).
     SurfaceRequestHeight {
         px: u32,
@@ -318,6 +327,7 @@ impl Call {
         match self {
             Call::SurfaceReady
             | Call::SurfaceSetInputRects { .. }
+            | Call::SurfaceSetProtectedRects { .. }
             | Call::SurfaceRequestHeight { .. }
             | Call::SurfaceClose
             | Call::SurfaceReleaseKeyboard

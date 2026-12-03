@@ -27,6 +27,7 @@ use pikko_shell_core::launcher::{self, Act, Candidate, Command, ResultTokens, So
 use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, plain_text};
 use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::osd::{OSD_SHOWN, osd_event, stepped, volume_kind};
+use pikko_shell_core::protected::{self as protected_core, Rect as ProtectedRect, Snapshot};
 use pikko_shell_core::recent::{self, SearchBudget};
 use pikko_shell_core::snippets::{self, SnippetError};
 use pikko_shell_core::test_state::SurfaceInfo;
@@ -41,6 +42,7 @@ pub use pikko_web_host::{layer, scheme, view};
 use crate::assistant::{self, Assistant};
 use crate::native::secret_prompt;
 use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
+use crate::protect;
 use crate::services::clock::{self, ClockNews};
 use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{apps, bluez, brightness, logind, nm, sound, status, systemd};
@@ -268,6 +270,7 @@ impl Host {
             window: window.clone(),
             view: Some(view.clone()),
         });
+        protect_window(surface, &window);
         view.load_uri(&format!("{}{query}", scheme::surface_prefix(surface)));
         window
     }
@@ -1982,6 +1985,29 @@ impl Host {
         handler(Rc::downgrade(self), surface, window)
     }
 
+    /// Everything computer control must never touch, now (layout points),
+    /// and whether the keyboard is in a window that holds some. Positions
+    /// are read from the windows first, so a surface that moved since its
+    /// last report (a dock that grew) is where it is, not where it was.
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn protected_snapshot(&self) -> Snapshot {
+        let now = std::time::Instant::now();
+        for o in self.open.borrow().iter() {
+            let name = protect::surface_name(o.surface);
+            if protected_core::web_what(&name).is_none() || !o.window.is_mapped() {
+                continue;
+            }
+            let origin = protect::origin_of(&o.window);
+            let input = protect::input_region(&o.window);
+            protect::with(|r| {
+                r.set_origin(&name, origin);
+                r.mark_surface_mapped(&name, &input, now);
+            });
+        }
+        secret_prompt::refresh_protected();
+        protect::with(|r| r.snapshot(now))
+    }
+
     /// What is open, for the test hooks.
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn surfaces(&self) -> Vec<SurfaceInfo> {
@@ -2034,6 +2060,56 @@ pub fn handler(
         let host = host.upgrade();
         async move { handle(host, surface, envelope.body, window).await }.boxed_local()
     })
+}
+
+/// A protected kind of surface (cards, banners) is followed from the moment
+/// it maps: the 250 ms to report starts, the keyboard is tracked, and its
+/// rectangles go when it unmaps.
+fn protect_window(surface: Surface, window: &gtk4::Window) {
+    let name = protect::surface_name(surface);
+    if protected_core::web_what(&name).is_none() {
+        return;
+    }
+    let n = name.clone();
+    window.connect_map(move |w| {
+        let input = protect::input_region(w);
+        protect::with(|r| r.mark_surface_mapped(&n, &input, std::time::Instant::now()));
+    });
+    let n = name.clone();
+    window.connect_is_active_notify(move |w| {
+        protect::with(|r| r.set_keyboard_focus(&n, w.is_active()));
+    });
+    window.connect_unmap(move |_| protect::with(|r| r.remove(&name)));
+}
+
+/// A page said where its protected elements are (surface pixels): the
+/// registry adds the surface's place on the screen. Surfaces of kinds that
+/// aren't protected are ignored.
+fn set_protected_rects(surface: Surface, window: &gtk4::Window, rects: &[pikko_bridge::Rect]) {
+    let name = protect::surface_name(surface);
+    let Some(what) = protected_core::web_what(&name) else {
+        return;
+    };
+    let rects: Vec<ProtectedRect> = rects
+        .iter()
+        .map(|r| {
+            ProtectedRect::new(
+                f64::from(r.x),
+                f64::from(r.y),
+                f64::from(r.width),
+                f64::from(r.height),
+            )
+        })
+        .collect();
+    let origin = protect::origin_of(window);
+    let input = protect::input_region(window);
+    let now = std::time::Instant::now();
+    protect::with(|reg| {
+        if window.is_mapped() {
+            reg.mark_surface_mapped(&name, &input, now);
+        }
+        reg.set_web(&name, origin, &rects, what, now);
+    });
 }
 
 const NOT_OPEN: &str = "This surface isn't open.";
@@ -2128,6 +2204,11 @@ async fn handle(
         Call::SurfaceSetInputRects { rects } => {
             let w = window.ok_or(NOT_OPEN)?;
             layer::set_input_rects(&w, &rects);
+            Ok(json!(true))
+        }
+        Call::SurfaceSetProtectedRects { rects } => {
+            let w = window.ok_or(NOT_OPEN)?;
+            set_protected_rects(surface, &w, &rects);
             Ok(json!(true))
         }
         Call::SurfaceRequestHeight { px } => {

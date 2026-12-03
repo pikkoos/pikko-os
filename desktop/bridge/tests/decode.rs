@@ -67,6 +67,7 @@ fn unknown_field_rejected() {
         // An extra key inside a variant's args.
         r#"{"id":1,"body":{"call":"agent_ask","args":{"text":"hi","stream":true}}}"#,
         r#"{"id":1,"body":{"call":"surface_set_input_rects","args":{"rects":[{"x":0,"y":0,"width":1,"height":1,"z":0}]}}}"#,
+        r#"{"id":1,"body":{"call":"surface_set_protected_rects","args":{"rects":[{"x":0,"y":0,"width":-1,"height":1}]}}}"#,
         // A call nobody defined.
         r#"{"id":1,"body":{"call":"shell_run","args":{"command":"rm -rf ~"}}}"#,
         // Args given to a call that takes none.
@@ -1215,6 +1216,18 @@ fn every_call_decodes_and_names_its_namespace() {
             Namespace::Surface,
         ),
         (
+            serde_json::json!({"call":"surface_set_protected_rects","args":{"rects":[{"x":-4,"y":0,"width":40,"height":32}]}}),
+            Call::SurfaceSetProtectedRects {
+                rects: vec![Rect {
+                    x: -4,
+                    y: 0,
+                    width: 40,
+                    height: 32,
+                }],
+            },
+            Namespace::Surface,
+        ),
+        (
             serde_json::json!({"call":"surface_request_height","args":{"px":120}}),
             Call::SurfaceRequestHeight { px: 120 },
             Namespace::Surface,
@@ -1599,7 +1612,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 42, "{call_inline}");
+    assert_eq!(variants, 43, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {

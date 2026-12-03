@@ -17,6 +17,7 @@ pub mod mem;
 pub mod menubar;
 pub mod notify;
 pub mod osd;
+pub mod protected;
 pub mod recent;
 pub mod shellctl;
 pub mod snippets;
