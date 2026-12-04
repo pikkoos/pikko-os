@@ -348,7 +348,7 @@ fn do_even_while_sharing_sets_the_flag() {
 #[test]
 fn stop_with_no_session_says_nothing_to_stop() {
     let (sock, _d, rx) =
-        recording(Response::Done { message: "There is nothing to stop.".into(), place: None, change_id: None });
+        recording(Response::Done { message: "There is nothing to stop.".into(), place: None, change_id: None, result: None });
     let (code, out) = pikko(&sock, &["stop"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(out, "There is nothing to stop.\n");
@@ -368,7 +368,7 @@ fn unknown_flag_is_refused() {
 fn decline_with_an_id_sends_decline() {
     let id = uuid::Uuid::new_v4();
     let (sock, _d, rx) =
-        recording(Response::Done { message: "Okay, I won't.".into(), place: None, change_id: None });
+        recording(Response::Done { message: "Okay, I won't.".into(), place: None, change_id: None, result: None });
     let (code, out) = pikko(&sock, &["decline", &id.to_string()]);
     assert_eq!(code, 0, "{out}");
     let req: serde_json::Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();

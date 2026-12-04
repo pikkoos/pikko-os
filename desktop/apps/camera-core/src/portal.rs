@@ -65,8 +65,8 @@ impl CameraPortal for RealPortal {
         if !camera.is_present().await.map_err(map_portal_error)? {
             return Err(CameraError::NoCamera);
         }
-        camera.request_access().await.map_err(map_portal_error)?;
-        let fd = camera.open_pipe_wire_remote().await.map_err(map_portal_error)?;
+        camera.request_access(Default::default()).await.map_err(map_portal_error)?;
+        let fd = camera.open_pipe_wire_remote(Default::default()).await.map_err(map_portal_error)?;
         let node = first_camera_node(&fd)?;
         Ok(Portal { fd, node })
     }

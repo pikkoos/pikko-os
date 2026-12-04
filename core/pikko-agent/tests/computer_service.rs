@@ -277,7 +277,7 @@ impl Tool for Thing {
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.0.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: "did the thing".into() })
+        Ok(Outcome::Done { message: "did the thing".into(), result: None })
     }
 }
 
