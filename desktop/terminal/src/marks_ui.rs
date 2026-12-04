@@ -28,7 +28,7 @@ const SETTLE: Duration = Duration::from_millis(30);
 /// Shown in the gutter next to the exit code only above this.
 const SHOW_DURATION_MS: u64 = 1000;
 const NOTE_SECONDS: u32 = 6;
-pub const NO_MARKS_NOTE: &str = "Prompt marks aren't available for this shell.";
+pub const NO_MARKS_NOTE: &str = "Prompt marks and the danger check on Enter aren't available for this shell.";
 const FIRST_WORD_MAX: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -226,8 +226,10 @@ impl Pane {
             ShellEvent::Line { text, truncated } => {
                 // Only while a line is being typed.
                 if m.phase.get() == Phase::AtPrompt {
-                    *m.last_line.borrow_mut() = text;
+                    *m.last_line.borrow_mut() = text.clone();
                     m.last_truncated.set(truncated);
+                    // The Enter guard may be waiting for exactly this.
+                    self.guard_line(&text);
                 }
             }
             ev @ (ShellEvent::Prompt | ShellEvent::Command { .. } | ShellEvent::Done { .. }) => {
@@ -523,6 +525,14 @@ impl Pane {
         if self.marks.active.get() && self.marks.phase.get() == Phase::AtPrompt {
             self.feed_child(crate::integration::LINE_REPORT_KEYS);
         }
+    }
+
+    /// Test hook: the pane is treated as sitting at a prompt (a shell busy
+    /// with something else never reports one).
+    #[cfg(feature = "test-hooks")]
+    pub fn force_at_prompt(&self) {
+        self.marks.active.set(true);
+        self.marks.phase.set(Phase::AtPrompt);
     }
 
     /// Marks, oldest first, for the test hooks.

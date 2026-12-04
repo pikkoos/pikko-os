@@ -241,6 +241,10 @@ impl Window {
                 w.jump(1);
             } else if mods == cs && k == Key::y {
                 w.copy_last_output();
+            } else if mods == cs && k == Key::b {
+                if let Some(t) = w.current_tab() {
+                    t.toggle_broadcast();
+                }
             } else if mods == cs && k == Key::p {
                 crate::profile_ui::show(&w);
             } else if mods == ctrl && k == Key::Page_Down {

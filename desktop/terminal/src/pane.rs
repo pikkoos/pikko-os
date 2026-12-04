@@ -11,9 +11,14 @@ use pikko_apps_core::term::spawn;
 use vte4::prelude::*;
 
 use crate::app::{Ctx, resolve_shell};
-use crate::integration::Channel;
-use crate::marks_ui::MarkState;
+use crate::danger_bar::{BarAction, BarKind, DangerBar};
+use crate::integration::{Channel, LINE_REPORT_KEYS};
+use crate::marks_ui::{MarkState, Phase};
+use crate::paste::paste_warning;
 
+/// How long the Enter guard waits for the shell's `line` event.
+const GUARD_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+const GUARD_MAX_BYTES: usize = 2900;
 const SCROLLBACK_LINES: i64 = 10_000;
 pub const ZOOM_MIN: f64 = 0.5;
 pub const ZOOM_MAX: f64 = 4.0;
@@ -39,6 +44,13 @@ pub struct Pane {
     channel: RefCell<Option<Channel>>,
     /// Prompt marks, the gutter and the integration's other state.
     pub marks: MarkState,
+    /// The warning bar under the pane (typed lines and held pastes).
+    pub bar: Rc<DangerBar>,
+    /// True while the Enter guard waits for the shell's `line` event.
+    guard_waiting: Cell<bool>,
+    guard_gen: Cell<u32>,
+    /// The other panes of this tab while broadcast is on, else none. Set by the tab.
+    pub peers: RefCell<Option<Box<dyn Fn() -> Vec<Rc<Pane>>>>>,
     url_tag: Cell<i32>,
     zoom: Cell<f64>,
     // Kept so a pane never outlives what it must tell: set by the tab.
@@ -108,6 +120,8 @@ impl Pane {
         body.append(&term);
         root.append(&body);
         root.append(&marks.footer);
+        let bar = DangerBar::new();
+        root.append(&bar.root);
 
         let pane = Rc::new(Pane {
             root,
@@ -118,6 +132,10 @@ impl Pane {
             integration: Cell::new(false),
             channel: RefCell::new(None),
             marks,
+            bar,
+            guard_waiting: Cell::new(false),
+            guard_gen: Cell::new(0),
+            peers: RefCell::new(None),
             url_tag: Cell::new(-1),
             zoom: Cell::new(zoom.clamp(ZOOM_MIN, ZOOM_MAX)),
             on_exit: RefCell::new(None),
@@ -126,6 +144,7 @@ impl Pane {
         pane.wire_links();
         pane.wire_copy_on_select();
         pane.wire_exit();
+        pane.wire_guard();
         pane.spawn(profile, cwd);
         pane.wire_marks(pane.integration.get());
         pane
@@ -354,12 +373,250 @@ impl Pane {
         self.term.feed_child(bytes);
     }
 
-    #[allow(dead_code)] // Task 19 pastes the AI's suggestion through here
     pub fn paste(&self, text: &str) {
         self.ctx
             .pty_bytes_fed
             .set(self.ctx.pty_bytes_fed.get() + text.len() as u64);
         self.term.paste_text(text);
+    }
+
+    /// Capture-phase key and click controllers: the Enter guard, the paste
+    /// guard and broadcast typing.
+    fn wire_guard(self: &Rc<Self>) {
+        use gdk::{Key, ModifierType as M};
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let Some(p) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let mods = state
+                & (M::CONTROL_MASK | M::SHIFT_MASK | M::ALT_MASK | M::SUPER_MASK | M::META_MASK);
+            let k = key.to_lower();
+            // Ctrl+Shift+V and Shift+Insert paste: read first, then decide.
+            if (mods == (M::CONTROL_MASK | M::SHIFT_MASK) && k == Key::v)
+                || (mods == M::SHIFT_MASK && k == Key::Insert)
+            {
+                p.request_paste(false);
+                return glib::Propagation::Stop;
+            }
+            // Return, keypad Enter, Ctrl+J and Ctrl+M all end a line.
+            let enter = (matches!(k, Key::Return | Key::KP_Enter | Key::ISO_Enter)
+                && !mods.intersects(M::ALT_MASK | M::SUPER_MASK | M::META_MASK))
+                || (mods == M::CONTROL_MASK && matches!(k, Key::j | Key::m));
+            let peers = p.peers_now();
+            if enter {
+                let swallowed = p.guard_return();
+                for q in &peers {
+                    // Each pane runs its own guard; one that has none gets the Return.
+                    if !q.guard_return() {
+                        q.feed_child(b"\r");
+                    }
+                }
+                return if swallowed {
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                };
+            }
+            if !peers.is_empty()
+                && let Some(bytes) = crate::broadcast::key_bytes(key, state)
+            {
+                for q in &peers {
+                    q.feed_child(&bytes);
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        self.term.add_controller(keys);
+
+        // Middle click pastes the primary selection. Left to the program when
+        // the shell is known to be running one (it may use the mouse itself).
+        let click = gtk4::GestureClick::new();
+        click.set_button(gdk::BUTTON_MIDDLE);
+        click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        click.connect_pressed(move |g, _, _, _| {
+            let Some(p) = weak.upgrade() else { return };
+            if p.marks.active.get() && p.marks.phase.get() == Phase::Running {
+                return;
+            }
+            g.set_state(gtk4::EventSequenceState::Claimed);
+            p.request_paste(true);
+        });
+        self.term.add_controller(click);
+    }
+
+    fn peers_now(&self) -> Vec<Rc<Pane>> {
+        self.peers
+            .borrow()
+            .as_ref()
+            .map(|f| f())
+            .unwrap_or_default()
+    }
+
+    /// Reads the clipboard (or the primary selection) as text and pastes it,
+    /// or holds it behind the bar when a line of it is dangerous. A paste
+    /// with no warning goes straight through, newlines and all.
+    pub fn request_paste(self: &Rc<Self>, primary: bool) {
+        let display = self.term.display();
+        let clipboard = if primary {
+            display.primary_clipboard()
+        } else {
+            display.clipboard()
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Ok(Some(text)) = clipboard.read_text_future().await else {
+                return;
+            };
+            if let Some(p) = weak.upgrade() {
+                p.paste_checked(text.as_str());
+            }
+        });
+    }
+
+    fn paste_checked(self: &Rc<Self>, text: &str) {
+        if text.is_empty() || self.bar.is_shown() {
+            return;
+        }
+        let Some(w) = paste_warning(text) else {
+            self.paste(text);
+            return;
+        };
+        let held = text.to_string();
+        let (a, b) = (Rc::downgrade(self), Rc::downgrade(self));
+        self.bar.show(
+            BarKind::Paste,
+            &format!("This paste: {}", w.title),
+            &w.plain,
+            Some(text),
+            vec![
+                BarAction {
+                    label: "Cancel".into(),
+                    destructive: false,
+                    run: Box::new(move || {
+                        if let Some(p) = a.upgrade() {
+                            p.bar.hide();
+                            p.term.grab_focus();
+                        }
+                    }),
+                },
+                BarAction {
+                    label: "Paste anyway".into(),
+                    destructive: true,
+                    run: Box::new(move || {
+                        if let Some(p) = b.upgrade() {
+                            p.bar.hide();
+                            p.paste(&held);
+                            p.term.grab_focus();
+                        }
+                    }),
+                },
+            ],
+        );
+    }
+
+    /// The Enter guard. True when the Return was swallowed (the caller must
+    /// not let it through). Only between a Prompt and its Command, with
+    /// integration on; anything else is left alone.
+    pub fn guard_return(self: &Rc<Self>) -> bool {
+        let m = &self.marks;
+        if !m.active.get() || m.phase.get() != Phase::AtPrompt {
+            return false;
+        }
+        // A second Return while the first is being checked, or while the bar
+        // is up, is dropped: the line must not change under the check.
+        if self.guard_waiting.get() || self.bar.is_shown() {
+            return true;
+        }
+        self.guard_waiting.set(true);
+        let gen_ = self.guard_gen.get().wrapping_add(1);
+        self.guard_gen.set(gen_);
+        self.feed_child(LINE_REPORT_KEYS);
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(GUARD_WAIT, move || {
+            if let Some(p) = weak.upgrade()
+                && p.guard_waiting.get()
+                && p.guard_gen.get() == gen_
+            {
+                // The shell is busy: the guard is a nudge, not a lock (ruling 11).
+                p.guard_waiting.set(false);
+                p.ctx.guard_timeouts.set(p.ctx.guard_timeouts.get() + 1);
+                p.feed_child(b"\r");
+            }
+        });
+        true
+    }
+
+    /// The shell's `line` event arrived while the guard was waiting.
+    pub fn guard_line(self: &Rc<Self>, text: &str) {
+        if !self.guard_waiting.replace(false) {
+            return;
+        }
+        // The shell sends at most 2900 bytes; cut again on a character edge.
+        let mut end = text.len().min(GUARD_MAX_BYTES);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let line = &text[..end];
+        // Task 20 adds the `#` ask here, before the Return is fed.
+        match pikko_apps_core::term::danger::classify(line) {
+            None => self.feed_child(b"\r"),
+            Some(w) => {
+                let (a, b) = (Rc::downgrade(self), Rc::downgrade(self));
+                let mut actions = vec![
+                    BarAction {
+                        label: "Cancel".into(),
+                        destructive: false,
+                        run: Box::new(move || {
+                            // The line stays typed; nothing is fed.
+                            if let Some(p) = a.upgrade() {
+                                p.bar.hide();
+                                p.term.grab_focus();
+                            }
+                        }),
+                    },
+                    BarAction {
+                        label: "Run anyway".into(),
+                        destructive: true,
+                        run: Box::new(move || {
+                            if let Some(p) = b.upgrade() {
+                                p.bar.hide();
+                                p.feed_child(b"\r");
+                                p.term.grab_focus();
+                            }
+                        }),
+                    },
+                ];
+                if let Some(s) = w.safer {
+                    let c = Rc::downgrade(self);
+                    let replacement = s.replacement;
+                    actions.push(BarAction {
+                        label: s.label,
+                        destructive: false,
+                        run: Box::new(move || {
+                            if let Some(p) = c.upgrade() {
+                                p.bar.hide();
+                                // Ctrl+E, Ctrl+U clear the line; the safer
+                                // text is typed, never run.
+                                let mut bytes = vec![0x05, 0x15];
+                                bytes.extend(
+                                    replacement
+                                        .bytes()
+                                        .filter(|b| *b >= 0x20 && *b != 0x7f),
+                                );
+                                p.feed_child(&bytes);
+                                p.term.grab_focus();
+                            }
+                        }),
+                    });
+                }
+                self.bar
+                    .show(BarKind::Line, &w.title, &w.plain, None, actions);
+            }
+        }
     }
 
     /// The visible rows as text, one string per row.

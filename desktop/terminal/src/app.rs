@@ -62,6 +62,8 @@ pub struct Ctx {
     /// Bytes this code wrote to a pty through `Pane::feed_child` / `paste`.
     pub pty_bytes_fed: Cell<u64>,
     pub last_title: RefCell<String>,
+    /// Returns fed because no `line` event came in time.
+    pub guard_timeouts: Cell<u64>,
 }
 
 pub fn default_profile(shell: &str) -> Profile {
@@ -126,6 +128,7 @@ impl Ctx {
             windows: RefCell::new(Vec::new()),
             pty_bytes_fed: Cell::new(0),
             last_title: RefCell::new(String::new()),
+            guard_timeouts: Cell::new(0),
         })
     }
 

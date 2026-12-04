@@ -33,6 +33,7 @@ const XML: &str = r#"<node>
     </method>
     <method name="Search"><arg name="json" type="s" direction="out"/></method>
     <method name="Integration"><arg name="json" type="s" direction="out"/></method>
+    <method name="ForceAtPrompt"><arg name="pane" type="u" direction="in"/></method>
   </interface>
 </node>"#;
 
@@ -79,6 +80,16 @@ pub fn register(
                 let json = integration(&ctx).to_string();
                 invocation.return_value(Some(&(json,).to_variant()));
             }
+            "ForceAtPrompt" => match params.get::<(u32,)>() {
+                Some((pane,)) => match nth_pane(&ctx, pane) {
+                    Some(p) => {
+                        p.force_at_prompt();
+                        invocation.return_value(None);
+                    }
+                    None => bad(invocation, "no such pane"),
+                },
+                None => bad(invocation, "bad arguments"),
+            },
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
                 &format!("no method {method}"),
@@ -146,7 +157,25 @@ fn state(ctx: &Ctx) -> Value {
         Some(p) => (p.rows(), p.term.column_count()),
         None => (Vec::new(), 0),
     };
+    // The bar of the focused pane, and every pane's (a broadcast can warn in several).
+    let bar_json = |p: &crate::pane::Pane| {
+        p.bar.info().map(|b| {
+            json!({
+                "kind": match b.kind {
+                    crate::danger_bar::BarKind::Line => "line",
+                    crate::danger_bar::BarKind::Paste => "paste",
+                },
+                "title": b.title, "plain": b.plain, "text": b.text, "buttons": b.buttons,
+            })
+        })
+    };
+    let bar = focused.as_ref().and_then(|p| bar_json(p)).unwrap_or(Value::Null);
+    let bars: Vec<Value> = panes
+        .iter()
+        .map(|p| bar_json(p).unwrap_or(Value::Null))
+        .collect();
     json!({
+        "bars": bars,
         "tabs": w.tabs().len(),
         "panes": panes.len(),
         "rows": rows,
@@ -160,7 +189,8 @@ fn state(ctx: &Ctx) -> Value {
         "last_line": last_line,
         "commands_run": commands_run,
         "pty_bytes_fed": ctx.pty_bytes_fed.get(),
-        "guard_timeouts": 0,
-        "bar": Value::Null,
+        "guard_timeouts": ctx.guard_timeouts.get(),
+        "broadcast": w.current_tab().is_some_and(|t| t.broadcasting()),
+        "bar": bar,
     })
 }

@@ -6,9 +6,12 @@
 //! `org.pikkoos.Terminal`) and opens another window there.
 
 mod app;
+mod broadcast;
+mod danger_bar;
 mod integration;
 mod marks_ui;
 mod pane;
+mod paste;
 mod profile_ui;
 mod scheme;
 mod search;
