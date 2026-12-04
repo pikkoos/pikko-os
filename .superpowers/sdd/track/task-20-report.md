@@ -17,3 +17,7 @@ Base: ae148cf
 - Not compiled (labwc needs wlroots and Linux deps); read carefully only.
 - Compositor keybinds do not see the latched modifier (only clients do), e.g. latched Ctrl then Tab will not trigger a Ctrl+Tab keybind.
 - A key whose release is missed (device unplugged while held) can leave the held count off by one until the next reconfigure.
+
+## Fix round 1
+
+Added sticky_used to 0009-sticky-keys.patch: set when a non-modifier key is pressed while a modifier is held; the release skips the latch when set; cleared when sticky_held reaches 0 and on reset. Hunk length updated (104 to 111). Base d8e09ac, head 5d9dbfb.
