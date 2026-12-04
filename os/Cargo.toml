@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["bootctl", "convert", "core", "hwcheck", "install", "migrate", "recovery", "snapup", "usbtool"]
+members = ["bootctl", "convert", "core", "hwcheck", "import", "install", "migrate", "recovery", "snapup", "usbtool"]
 
 [workspace.package]
 version = "0.1.0"
