@@ -5,10 +5,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AgentCard, BatteryView, BridgeError, Call, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
-    IndicatorKind, IndicatorView, MAX_MESSAGE_BYTES, Namespace, NetworkKind, PowerAction, Rect,
-    Reply, ShellTarget, SoundOutput, Surface, TextScale, TierGroup, TierKind, WifiNet, WifiView,
-    WindowAction, allowed, decode,
+    AgentCard, AppGroup, BatteryView, BinEmptyAsk, BinItem, BridgeError, Call, ClipKind, ClipView,
+    DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event, FirstPlugView, IndicatorKind, IndicatorView,
+    MAX_MESSAGE_BYTES, MovedItem, Namespace, NetworkKind, NotificationAction, NotificationView,
+    OpenWithApp, OsdKind, PlugChoice, PowerAction, PowerView, Rect, Reply, ResultAction,
+    ResultGroup, ResultItem, ResultKind, SearchMode, ShellTarget, Side, SnippetView, SoundOutput,
+    Surface, TextScale, TierGroup, TierKind, ToastChoice, WallpaperScreen, WifiNet, WifiView,
+    WindowAction, WindowView, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -27,7 +30,7 @@ const ALL_SURFACES: [Surface; 11] = [
     Surface::TestPage,
 ];
 
-const ALL_NAMESPACES: [Namespace; 18] = [
+const ALL_NAMESPACES: [Namespace; 19] = [
     Namespace::Surface,
     Namespace::Shell,
     Namespace::Agent,
@@ -46,6 +49,7 @@ const ALL_NAMESPACES: [Namespace; 18] = [
     Namespace::Bin,
     Namespace::Displays,
     Namespace::Wallpaper,
+    Namespace::Present,
 ];
 
 fn ask(text: &str) -> String {
@@ -354,6 +358,12 @@ fn dock_events_have_the_documented_shape() {
         serde_json::to_value(Event::KeyboardReleased).unwrap(),
         serde_json::json!({"event":"keyboard_released"})
     );
+    // Super+M (menu bar) and Super+D (dock): the host gave the surface the
+    // keyboard, and the page puts it on its first control.
+    assert_eq!(
+        serde_json::to_value(Event::KeyboardFocus).unwrap(),
+        serde_json::json!({"event":"keyboard_focus"})
+    );
     assert_eq!(
         serde_json::to_value(Event::AskBarFocus {
             placeholder: "Ask to change Firefox".into()
@@ -602,6 +612,499 @@ fn tier_groups_have_the_documented_shape() {
     );
 }
 
+/// Banners and the history panel act on notifications by the id the host
+/// gave them: dismiss one, pick one of its actions (by the action name the
+/// host listed for it, `default` for a click on the notification itself;
+/// ruling P8 names the field `action`), or clear them all. Nothing else may.
+#[test]
+fn only_banners_and_history_act_on_notifications() {
+    let cases = [
+        (
+            serde_json::json!({"call":"notify_dismiss","args":{"id":7}}),
+            Call::NotifyDismiss { id: 7 },
+        ),
+        (
+            serde_json::json!({"call":"notify_action","args":{"id":7,"action":"archive"}}),
+            Call::NotifyAction {
+                id: 7,
+                action: "archive".into(),
+            },
+        ),
+        (
+            serde_json::json!({"call":"notify_clear_all"}),
+            Call::NotifyClearAll,
+        ),
+    ];
+    for (b, call) in cases {
+        let raw = body(b.clone());
+        for s in [Surface::Banners, Surface::NotificationHistory] {
+            let env = decode(s, &raw).unwrap_or_else(|e| panic!("{s:?} {raw}: {e:?}"));
+            assert_eq!(env.body, call);
+            assert_eq!(env.body.namespace(), Namespace::Notify);
+        }
+        for s in ALL_SURFACES
+            .into_iter()
+            .filter(|s| !matches!(s, Surface::Banners | Surface::NotificationHistory))
+        {
+            assert_eq!(
+                decode(s, &raw),
+                Err(BridgeError::NotAllowed(Namespace::Notify)),
+                "{s:?}: {raw}"
+            );
+        }
+    }
+    for bad in [
+        serde_json::json!({"call":"notify_dismiss","args":{"id":"7"}}),
+        serde_json::json!({"call":"notify_dismiss","args":{"id":-1}}),
+        serde_json::json!({"call":"notify_dismiss","args":{"id":7.5}}),
+        serde_json::json!({"call":"notify_dismiss","args":{"id":7,"reason":2}}),
+        serde_json::json!({"call":"notify_action","args":{"id":7,"key":"archive"}}),
+        serde_json::json!({"call":"notify_action","args":{"id":7}}),
+        serde_json::json!({"call":"notify_action","args":{"id":7,"action":3}}),
+        serde_json::json!({"call":"notify_clear_all","args":{"app":"Mail"}}),
+    ] {
+        assert_eq!(
+            decode(Surface::Banners, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+}
+
+/// Banners and history carry outside text (app names, summaries, bodies,
+/// action labels) already made plain and short by the host; the UI shows it
+/// as text nodes only. `clickable`: the notification has a `default`
+/// action (a click on it). The OSD names what changed and its level.
+#[test]
+fn notification_and_osd_events_have_the_documented_shape() {
+    let n = NotificationView {
+        id: 4,
+        app: "Mail".into(),
+        summary: "New mail".into(),
+        body: "<b>x</b>\nline 2".into(),
+        actions: vec![NotificationAction {
+            action: "archive".into(),
+            label: "Archive".into(),
+        }],
+        clickable: true,
+    };
+    let wire = serde_json::json!({"id":4,"app":"Mail","summary":"New mail","body":"<b>x</b>\nline 2",
+        "actions":[{"action":"archive","label":"Archive"}],"clickable":true});
+    assert_eq!(
+        serde_json::to_value(Event::Banners(vec![n.clone()])).unwrap(),
+        serde_json::json!({"event":"banners","data":[wire.clone()]})
+    );
+    assert_eq!(
+        serde_json::to_value(Event::Banners(vec![])).unwrap(),
+        serde_json::json!({"event":"banners","data":[]})
+    );
+    let h = Event::History(vec![AppGroup {
+        app: "Mail".into(),
+        notifications: vec![n],
+    }]);
+    assert_eq!(
+        serde_json::to_value(&h).unwrap(),
+        serde_json::json!({"event":"history","data":[{"app":"Mail","notifications":[wire]}]})
+    );
+    let osd = Event::Osd {
+        kind: OsdKind::Volume,
+        percent: 45,
+    };
+    assert_eq!(
+        serde_json::to_value(&osd).unwrap(),
+        serde_json::json!({"event":"osd","data":{"kind":"volume","percent":45}})
+    );
+    let wire = |ts: String| {
+        let mut v: Vec<String> = ts
+            .split(" | ")
+            .map(|s| s.trim_matches('"').to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        wire(OsdKind::inline(&Config::new())),
+        ["brightness", "muted", "volume"]
+    );
+}
+
+/// Only the command bar searches. A query names the text and the mode; a
+/// result is opened or acted on only by the token the host issued for it
+/// in its latest results, and "Open with" names a desktop id from the list
+/// the host gave with that result. Nothing names a path or a command.
+#[test]
+fn only_the_command_bar_searches() {
+    let cases = [
+        (
+            serde_json::json!({"call":"search_query","args":{"text":"Test","mode":"all"}}),
+            Call::SearchQuery {
+                text: "Test".into(),
+                mode: SearchMode::All,
+            },
+        ),
+        (
+            serde_json::json!({"call":"search_query","args":{"text":"","mode":"ai_chat"}}),
+            Call::SearchQuery {
+                text: String::new(),
+                mode: SearchMode::AiChat,
+            },
+        ),
+        (
+            serde_json::json!({"call":"search_open","args":{"token":"r1"}}),
+            Call::SearchOpen { token: "r1".into() },
+        ),
+        (
+            serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"open"}}}),
+            Call::SearchAction {
+                token: "r1".into(),
+                action: ResultAction::Open,
+            },
+        ),
+        (
+            serde_json::json!({"call":"search_action","args":{"token":"r1",
+                "action":{"kind":"open_with","desktop_id":"org.gnome.TextEditor.desktop"}}}),
+            Call::SearchAction {
+                token: "r1".into(),
+                action: ResultAction::OpenWith {
+                    desktop_id: "org.gnome.TextEditor.desktop".into(),
+                },
+            },
+        ),
+        (
+            serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"copy_path"}}}),
+            Call::SearchAction {
+                token: "r1".into(),
+                action: ResultAction::CopyPath,
+            },
+        ),
+        (
+            serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"pin_to_dock"}}}),
+            Call::SearchAction {
+                token: "r1".into(),
+                action: ResultAction::PinToDock,
+            },
+        ),
+    ];
+    for (b, call) in cases {
+        let raw = body(b.clone());
+        let env = decode(Surface::CommandBar, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        assert_eq!(env.body, call);
+        assert_eq!(env.body.namespace(), Namespace::Search);
+        for s in ALL_SURFACES
+            .into_iter()
+            .filter(|s| *s != Surface::CommandBar)
+        {
+            assert_eq!(
+                decode(s, &raw),
+                Err(BridgeError::NotAllowed(Namespace::Search)),
+                "{s:?}: {raw}"
+            );
+        }
+    }
+    for bad in [
+        serde_json::json!({"call":"search_query","args":{"text":"x"}}),
+        serde_json::json!({"call":"search_query","args":{"text":"x","mode":"files"}}),
+        serde_json::json!({"call":"search_query","args":{"text":"x","mode":"all","path":"/etc"}}),
+        serde_json::json!({"call":"search_query","args":{"text":7,"mode":"all"}}),
+        serde_json::json!({"call":"search_open","args":{"token":3}}),
+        serde_json::json!({"call":"search_open","args":{"path":"/etc/passwd"}}),
+        serde_json::json!({"call":"search_open","args":{"token":"r1","desktop_id":"x.desktop"}}),
+        serde_json::json!({"call":"search_action","args":{"token":"r1","action":"open"}}),
+        serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"open_with"}}}),
+        serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"open","desktop_id":"x.desktop"}}}),
+        serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"kind":"run","command":"rm"}}}),
+        serde_json::json!({"call":"search_action","args":{"token":"r1","action":{"open_with":{"desktop_id":"x.desktop"}}}}),
+        serde_json::json!({"call":"search_action","args":{"action":{"kind":"open"}}}),
+    ] {
+        assert_eq!(
+            decode(Surface::CommandBar, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+    let wire = |ts: String| {
+        let mut v: Vec<String> = ts
+            .split(" | ")
+            .map(|s| s.trim_matches('"').to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        wire(SearchMode::inline(&Config::new())),
+        ["ai_chat", "all", "clipboard", "snippets", "windows"]
+    );
+    assert_eq!(
+        wire(ResultKind::inline(&Config::new())),
+        ["apps", "calculator", "commands", "files", "settings"]
+    );
+}
+
+/// The command bar's results: groups of at most eight, each result with
+/// the token that opens it (valid for these results only), its words
+/// (outside text, made plain by the host), the apps it may be opened with
+/// and whether its path may be copied or it may be pinned to the dock.
+#[test]
+fn results_event_has_the_documented_shape() {
+    let ev = Event::Results {
+        query_id: 7,
+        groups: vec![
+            ResultGroup {
+                kind: ResultKind::Apps,
+                items: vec![ResultItem {
+                    token: "t1".into(),
+                    title: "TestApp".into(),
+                    detail: "Application".into(),
+                    open_with: vec![],
+                    copyable: false,
+                    pinnable: true,
+                }],
+            },
+            ResultGroup {
+                kind: ResultKind::Files,
+                items: vec![ResultItem {
+                    token: "t2".into(),
+                    title: "<b>notes</b>.txt".into(),
+                    detail: "~/Documents".into(),
+                    open_with: vec![OpenWithApp {
+                        desktop_id: "org.gnome.TextEditor.desktop".into(),
+                        name: "Text Editor".into(),
+                    }],
+                    copyable: true,
+                    pinnable: false,
+                }],
+            },
+        ],
+    };
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event":"results","data":{"query_id":7,"groups":[
+            {"kind":"apps","items":[{"token":"t1","title":"TestApp","detail":"Application",
+                "open_with":[],"copyable":false,"pinnable":true}]},
+            {"kind":"files","items":[{"token":"t2","title":"<b>notes</b>.txt","detail":"~/Documents",
+                "open_with":[{"desktop_id":"org.gnome.TextEditor.desktop","name":"Text Editor"}],
+                "copyable":true,"pinnable":false}]}]}})
+    );
+}
+
+/// The command bar's Clipboard and Snippets modes: only the command bar
+/// may list, pin, copy, save or delete, and only by the ids the host gave
+/// in its latest list (u32 counters, ruling P19). No call carries the
+/// clipboard's contents; a snippet's own text is the user's, typed here.
+/// Windows lists (Windows namespace) go to the command bar and the dock.
+#[test]
+fn clipboard_and_snippets_only_from_the_command_bar() {
+    let cases = [
+        (
+            serde_json::json!({"call":"clip_list"}),
+            Call::ClipList,
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"clip_pin","args":{"id":3,"on":true}}),
+            Call::ClipPin { id: 3, on: true },
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"clip_copy","args":{"id":4294967295u32}}),
+            Call::ClipCopy { id: u32::MAX },
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"snippet_list"}),
+            Call::SnippetList,
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_save","args":{"id":null,"short":"addr","text":"12 Main St"}}),
+            Call::SnippetSave {
+                id: None,
+                short: "addr".into(),
+                text: "12 Main St".into(),
+            },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_save","args":{"short":"addr","text":"12 Main St"}}),
+            Call::SnippetSave {
+                id: None,
+                short: "addr".into(),
+                text: "12 Main St".into(),
+            },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_save","args":{"id":2,"short":"sig","text":"Thanks,\nAsha"}}),
+            Call::SnippetSave {
+                id: Some(2),
+                short: "sig".into(),
+                text: "Thanks,\nAsha".into(),
+            },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_delete","args":{"id":2}}),
+            Call::SnippetDelete { id: 2 },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_copy","args":{"id":2}}),
+            Call::SnippetCopy { id: 2 },
+            Namespace::Snippets,
+        ),
+    ];
+    for (b, call, ns) in cases {
+        let raw = body(b.clone());
+        let env = decode(Surface::CommandBar, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        assert_eq!(env.body, call);
+        assert_eq!(env.body.namespace(), ns);
+        for s in ALL_SURFACES
+            .into_iter()
+            .filter(|s| *s != Surface::CommandBar)
+        {
+            assert_eq!(
+                decode(s, &raw),
+                Err(BridgeError::NotAllowed(ns)),
+                "{s:?}: {raw}"
+            );
+        }
+    }
+    let list = body(serde_json::json!({"call":"windows_list"}));
+    for s in [Surface::CommandBar, Surface::Dock] {
+        let env = decode(s, &list).unwrap();
+        assert_eq!(env.body, Call::WindowsList);
+        assert_eq!(env.body.namespace(), Namespace::Windows);
+    }
+    assert_eq!(
+        decode(Surface::MenuBar, &list),
+        Err(BridgeError::NotAllowed(Namespace::Windows))
+    );
+    for bad in [
+        serde_json::json!({"call":"clip_list","args":{"text":"x"}}),
+        serde_json::json!({"call":"clip_pin","args":{"id":3}}),
+        serde_json::json!({"call":"clip_pin","args":{"id":"3","on":true}}),
+        serde_json::json!({"call":"clip_pin","args":{"id":-1,"on":true}}),
+        serde_json::json!({"call":"clip_pin","args":{"id":4294967296u64,"on":true}}),
+        serde_json::json!({"call":"clip_pin","args":{"id":1.5,"on":true}}),
+        serde_json::json!({"call":"clip_copy","args":{"id":3,"mime":"text/plain"}}),
+        serde_json::json!({"call":"clip_copy","args":{"id":3,"text":"hello"}}),
+        serde_json::json!({"call":"clip_copy","args":{}}),
+        serde_json::json!({"call":"snippet_save","args":{"text":"x"}}),
+        serde_json::json!({"call":"snippet_save","args":{"short":"x"}}),
+        serde_json::json!({"call":"snippet_save","args":{"id":"2","short":"x","text":"y"}}),
+        serde_json::json!({"call":"snippet_save","args":{"short":"x","text":"y","path":"/etc/passwd"}}),
+        serde_json::json!({"call":"snippet_delete","args":{}}),
+        serde_json::json!({"call":"snippet_copy","args":{"id":2,"into":"firefox"}}),
+        serde_json::json!({"call":"windows_list","args":{"all":true}}),
+    ] {
+        assert_eq!(
+            decode(Surface::CommandBar, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+    let wire = |ts: String| {
+        let mut v: Vec<String> = ts
+            .split(" | ")
+            .map(|s| s.trim_matches('"').to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(wire(ClipKind::inline(&Config::new())), ["image", "text"]);
+}
+
+/// What Clipboard, Snippets and Windows modes show. Clipboard text,
+/// snippets, window titles and app names are shown as text nodes only;
+/// the host made them plain. An image is described in words (its size),
+/// never sent as a file or a link to one.
+#[test]
+fn clip_snippet_and_windows_events_have_the_documented_shape() {
+    let clip = Event::Clip {
+        items: vec![
+            ClipView {
+                id: 2,
+                kind: ClipKind::Text,
+                title: "hello <b>world</b>".into(),
+                body: "hello <b>world</b>\nsecond line".into(),
+                detail: "2 lines".into(),
+                pinned: true,
+            },
+            ClipView {
+                id: 1,
+                kind: ClipKind::Image,
+                title: "Image".into(),
+                body: String::new(),
+                detail: "640 × 480".into(),
+                pinned: false,
+            },
+        ],
+    };
+    assert_eq!(
+        serde_json::to_value(&clip).unwrap(),
+        serde_json::json!({"event":"clip","data":{"items":[
+            {"id":2,"kind":"text","title":"hello <b>world</b>","body":"hello <b>world</b>\nsecond line",
+                "detail":"2 lines","pinned":true},
+            {"id":1,"kind":"image","title":"Image","body":"","detail":"640 × 480","pinned":false}]}})
+    );
+    let snippets = Event::Snippets {
+        items: vec![SnippetView {
+            id: 1,
+            short: "addr".into(),
+            text: "12 Main St".into(),
+        }],
+    };
+    assert_eq!(
+        serde_json::to_value(&snippets).unwrap(),
+        serde_json::json!({"event":"snippets","data":{"items":[
+            {"id":1,"short":"addr","text":"12 Main St"}]}})
+    );
+    let windows = Event::Windows {
+        windows: vec![WindowView {
+            id: 7,
+            title: "notes.txt — Text Editor".into(),
+            app: "Text Editor".into(),
+            active: true,
+            minimised: false,
+            maximised: true,
+        }],
+    };
+    assert_eq!(
+        serde_json::to_value(&windows).unwrap(),
+        serde_json::json!({"event":"windows","data":{"windows":[
+            {"id":7,"title":"notes.txt — Text Editor","app":"Text Editor","active":true,
+                "minimised":false,"maximised":true}]}})
+    );
+}
+
+/// A page says when it has a menu open (the command bar's Actions menu):
+/// the host then lets Esc reach the page to close the menu, and closes the
+/// surface itself if the page doesn't answer. The message decodes from
+/// every surface; the host follows only the command bar's (others get an
+/// error reply, checked in the rig's t_cmdbar).
+#[test]
+fn any_surface_may_say_its_menu_is_open() {
+    for open in [true, false] {
+        let raw = body(serde_json::json!({"call":"surface_menu","args":{"open":open}}));
+        for s in ALL_SURFACES {
+            let env = decode(s, &raw).unwrap_or_else(|e| panic!("{s:?} {raw}: {e:?}"));
+            assert_eq!(env.body, Call::SurfaceMenu { open });
+        }
+    }
+    for bad in [
+        serde_json::json!({"call":"surface_menu"}),
+        serde_json::json!({"call":"surface_menu","args":{}}),
+        serde_json::json!({"call":"surface_menu","args":{"open":1}}),
+        serde_json::json!({"call":"surface_menu","args":{"open":true,"label":"Actions"}}),
+    ] {
+        assert_eq!(
+            decode(Surface::CommandBar, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+}
+
 #[test]
 fn shell_targets_and_power_actions_are_closed_sets() {
     let wire = |ts: String| {
@@ -632,6 +1135,409 @@ fn shell_targets_and_power_actions_are_closed_sets() {
         wire(PowerAction::inline(&Config::new())),
         ["lock", "log_out", "restart", "shut_down", "sleep"]
     );
+    // The restart toast: Now or Remind me. "Tonight" waits for scheduling
+    // (sub-project 6).
+    assert_eq!(
+        wire(ToastChoice::inline(&Config::new())),
+        ["now", "remind_me"]
+    );
+}
+
+/// The shut-down dialog's answers (Shut down anyway, Cancel, Update and
+/// shut down) and the restart toast's: the Power namespace, which the menu
+/// bar, the command bar and the dialog surface have. The host takes each
+/// only from the window it belongs to (the dialog or the toast it opened).
+#[test]
+fn power_answers_are_power_calls_with_nothing_else_in_them() {
+    let cases = [
+        (
+            serde_json::json!({"call": "power_confirm"}),
+            Call::PowerConfirm,
+        ),
+        (
+            serde_json::json!({"call": "power_cancel"}),
+            Call::PowerCancel,
+        ),
+        (
+            serde_json::json!({"call": "power_update_and", "args": {"action": "restart"}}),
+            Call::PowerUpdateAnd {
+                action: PowerAction::Restart,
+            },
+        ),
+        (
+            serde_json::json!({"call": "power_restart_toast", "args": {"choice": "remind_me"}}),
+            Call::PowerRestartToast {
+                choice: ToastChoice::RemindMe,
+            },
+        ),
+    ];
+    for (b, call) in cases {
+        let raw = serde_json::json!({"id": 1, "body": b}).to_string();
+        for s in ALL_SURFACES {
+            let got = decode(s, &raw).map(|e| e.body);
+            if matches!(s, Surface::MenuBar | Surface::CommandBar | Surface::Dialog) {
+                assert_eq!(got, Ok(call.clone()), "{s:?} {raw}");
+            } else {
+                assert_eq!(got, Err(BridgeError::NotAllowed(Namespace::Power)), "{s:?}");
+            }
+        }
+    }
+    for bad in [
+        serde_json::json!({"call": "power_confirm", "args": {"force": true}}),
+        serde_json::json!({"call": "power_cancel", "args": {"id": 1}}),
+        serde_json::json!({"call": "power_update_and"}),
+        serde_json::json!({"call": "power_update_and", "args": {"action": "power-off"}}),
+        serde_json::json!({"call": "power_update_and", "args": {"action": "restart", "when": 1}}),
+        serde_json::json!({"call": "power_restart_toast", "args": {"choice": "tonight"}}),
+        serde_json::json!({"call": "power_restart_toast", "args": {}}),
+        serde_json::json!({"call": "power_off", "args": {"interactive": true}}),
+    ] {
+        let raw = serde_json::json!({"id": 1, "body": bad}).to_string();
+        assert_eq!(
+            decode(Surface::Dialog, &raw),
+            Err(BridgeError::Malformed),
+            "{raw}"
+        );
+    }
+}
+
+/// What the shut-down dialog shows: the action, the apps still open and
+/// what is busy (outside text, made plain by the host), and whether an
+/// update is ready to install first.
+#[test]
+fn power_event_has_the_documented_shape() {
+    let ev = Event::Power(PowerView {
+        action: PowerAction::ShutDown,
+        ask: false,
+        apps: vec!["TestApp".into()],
+        more: 2,
+        busy: vec!["Firefox is downloading".into()],
+        update: false,
+    });
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event": "power", "data": {"action": "shut_down", "ask": false,
+            "apps": ["TestApp"], "more": 2, "busy": ["Firefox is downloading"], "update": false}})
+    );
+    // The question first ("Shut down now?"): nothing listed yet.
+    let ask = Event::Power(PowerView {
+        action: PowerAction::Restart,
+        ask: true,
+        apps: vec![],
+        more: 0,
+        busy: vec![],
+        update: false,
+    });
+    assert_eq!(
+        serde_json::to_value(&ask).unwrap()["data"]["ask"],
+        serde_json::json!(true)
+    );
+}
+
+/// The first-plug card (a dialog) arranges the screens; nothing else may.
+/// A head is named by its connector, which the host checks against the
+/// screens plugged in now.
+#[test]
+fn only_the_dialog_arranges_displays() {
+    let choose = serde_json::json!({"id": 1, "body": {"call": "displays_choose",
+        "args": {"head": "HEADLESS-2", "choice": "extend"}}})
+    .to_string();
+    for s in ALL_SURFACES {
+        let got = decode(s, &choose);
+        if s == Surface::Dialog {
+            assert_eq!(
+                got.map(|e| e.body),
+                Ok(Call::DisplaysChoose {
+                    head: "HEADLESS-2".into(),
+                    choice: PlugChoice::Extend,
+                })
+            );
+        } else {
+            assert_eq!(
+                got,
+                Err(BridgeError::NotAllowed(Namespace::Displays)),
+                "{s:?}"
+            );
+        }
+    }
+    let wire = |ts: String| {
+        let mut v: Vec<String> = ts
+            .split(" | ")
+            .map(|s| s.trim_matches('"').to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        wire(PlugChoice::inline(&Config::new())),
+        ["extend", "mirror", "only_monitor"]
+    );
+    assert_eq!(wire(Side::inline(&Config::new())), ["left", "right"]);
+    for bad in [
+        serde_json::json!({"call": "displays_choose", "args": {"head": "DP-1", "choice": "clone"}}),
+        serde_json::json!({"call": "displays_side", "args": {"head": "DP-1", "side": "up"}}),
+        serde_json::json!({"call": "displays_side", "args": {"head": "DP-1"}}),
+        serde_json::json!({"call": "displays_make_main", "args": {"head": "DP-1", "x": 0}}),
+        serde_json::json!({"call": "displays_make_main", "args": {"head": 2}}),
+    ] {
+        let raw = serde_json::json!({"id": 1, "body": bad}).to_string();
+        assert_eq!(
+            decode(Surface::Dialog, &raw),
+            Err(BridgeError::Malformed),
+            "{raw}"
+        );
+    }
+}
+
+/// The first-plug card's monitor: its connector (what the calls name), a
+/// label (the model: outside text, made plain and short by the host), which
+/// side of the main display it is on and whether it is main.
+#[test]
+fn first_plug_event_has_the_documented_shape() {
+    let ev = Event::FirstPlug(FirstPlugView {
+        head: "DP-1".into(),
+        label: "DELL U2720Q".into(),
+        side: Side::Right,
+        main: false,
+    });
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event": "first_plug", "data": {
+            "head": "DP-1", "label": "DELL U2720Q", "side": "right", "main": false}})
+    );
+}
+
+/// Presenting (Task 26) is the menu bar's item: on and off, nothing else.
+/// The command bar's "Present on {monitor}" goes through its own result
+/// tokens, and only the first-plug card arranges the screens.
+#[test]
+fn only_the_menu_bar_turns_presenting_on_and_off() {
+    let on = serde_json::json!({"id": 1, "body": {"call": "present_set", "args": {"on": true}}})
+        .to_string();
+    for s in ALL_SURFACES {
+        let got = decode(s, &on);
+        if s == Surface::MenuBar {
+            assert_eq!(got.map(|e| e.body), Ok(Call::PresentSet { on: true }));
+        } else {
+            assert_eq!(
+                got,
+                Err(BridgeError::NotAllowed(Namespace::Present)),
+                "{s:?}"
+            );
+        }
+    }
+    let choose = serde_json::json!({"id": 1, "body": {"call": "displays_choose",
+        "args": {"head": "HEADLESS-2", "choice": "extend"}}})
+    .to_string();
+    assert_eq!(
+        decode(Surface::MenuBar, &choose),
+        Err(BridgeError::NotAllowed(Namespace::Displays))
+    );
+    for bad in [
+        serde_json::json!({"call": "present_set"}),
+        serde_json::json!({"call": "present_set", "args": {}}),
+        serde_json::json!({"call": "present_set", "args": {"on": 1}}),
+        serde_json::json!({"call": "present_set", "args": {"on": true, "head": "DP-1"}}),
+    ] {
+        let raw = serde_json::json!({"id": 1, "body": bad}).to_string();
+        assert_eq!(
+            decode(Surface::MenuBar, &raw),
+            Err(BridgeError::Malformed),
+            "{raw}"
+        );
+    }
+}
+
+/// The menu bar's Present item: shown while two screens extend the
+/// desktop (`available`), saying whether presenting is on; and the unplug
+/// toast's words, which the host makes (outside text made plain).
+#[test]
+fn present_and_toast_events_have_the_documented_shape() {
+    assert_eq!(
+        serde_json::to_value(Event::Present {
+            available: true,
+            on: false
+        })
+        .unwrap(),
+        serde_json::json!({"event": "present", "data": {"available": true, "on": false}})
+    );
+    assert_eq!(
+        serde_json::to_value(Event::Toast {
+            text: "2 windows moved to the laptop screen".into()
+        })
+        .unwrap(),
+        serde_json::json!({"event": "toast", "data": {"text": "2 windows moved to the laptop screen"}})
+    );
+}
+
+/// The wallpaper picker (Task 27) is the only surface that sets the
+/// wallpaper: a bundled name, for one screen (its connector) or, with no
+/// screen named, the default for every screen. The host checks the name
+/// against the four bundled wallpapers and the screen against those
+/// plugged in now.
+#[test]
+fn only_the_wallpaper_picker_sets_the_wallpaper() {
+    let set = serde_json::json!({"id": 1, "body": {"call": "wallpaper_set",
+        "args": {"name": "night", "output": "HEADLESS-2"}}})
+    .to_string();
+    for s in ALL_SURFACES {
+        let got = decode(s, &set);
+        if s == Surface::WallpaperPicker {
+            assert_eq!(
+                got.map(|e| e.body),
+                Ok(Call::WallpaperSet {
+                    name: "night".into(),
+                    output: Some("HEADLESS-2".into()),
+                })
+            );
+        } else {
+            assert_eq!(
+                got,
+                Err(BridgeError::NotAllowed(Namespace::Wallpaper)),
+                "{s:?}"
+            );
+        }
+    }
+    // `output` may be left out (every screen).
+    let all = serde_json::json!({"id": 2, "body": {"call": "wallpaper_set",
+        "args": {"name": "dawn"}}})
+    .to_string();
+    assert_eq!(
+        decode(Surface::WallpaperPicker, &all).map(|e| e.body),
+        Ok(Call::WallpaperSet {
+            name: "dawn".into(),
+            output: None,
+        })
+    );
+    for bad in [
+        serde_json::json!({"call": "wallpaper_set"}),
+        serde_json::json!({"call": "wallpaper_set", "args": {}}),
+        serde_json::json!({"call": "wallpaper_set", "args": {"name": 2}}),
+        serde_json::json!({"call": "wallpaper_set", "args": {"name": "night", "output": 1}}),
+        serde_json::json!({"call": "wallpaper_set", "args": {"name": "night", "file": "/tmp/x.png"}}),
+    ] {
+        let raw = serde_json::json!({"id": 1, "body": bad}).to_string();
+        assert_eq!(
+            decode(Surface::WallpaperPicker, &raw),
+            Err(BridgeError::Malformed),
+            "{raw}"
+        );
+    }
+    // The picker may close itself, and nothing else.
+    let open = serde_json::json!({"id": 3, "body": {"call": "shell_open",
+        "args": {"target": "control_centre"}}})
+    .to_string();
+    assert_eq!(
+        decode(Surface::WallpaperPicker, &open),
+        Err(BridgeError::NotAllowed(Namespace::Shell))
+    );
+}
+
+/// Only the Bin window and the command bar reach the Bin, and its calls
+/// name items only by host-issued tokens: never a path, never extra keys.
+#[test]
+fn only_the_bin_window_and_command_bar_reach_the_bin() {
+    let restore = serde_json::json!({"id": 1, "body": {"call": "bin_restore",
+        "args": {"token": "t1"}}})
+    .to_string();
+    for s in ALL_SURFACES {
+        let got = decode(s, &restore);
+        if matches!(s, Surface::BinWindow | Surface::CommandBar) {
+            assert_eq!(
+                got.map(|e| e.body),
+                Ok(Call::BinRestore { token: "t1".into() }),
+                "{s:?}"
+            );
+        } else {
+            assert_eq!(got, Err(BridgeError::NotAllowed(Namespace::Bin)), "{s:?}");
+        }
+    }
+    for bad in [
+        serde_json::json!({"call": "bin_restore"}),
+        serde_json::json!({"call": "bin_restore", "args": {}}),
+        serde_json::json!({"call": "bin_restore", "args": {"token": 1}}),
+        serde_json::json!({"call": "bin_restore", "args": {"token": "t", "path": "/etc"}}),
+        serde_json::json!({"call": "bin_restore", "args": {"path": "/home/u/a"}}),
+        serde_json::json!({"call": "bin_empty_confirm", "args": {"count": 3}}),
+        serde_json::json!({"call": "bin_empty_request", "args": {"items": ["a"]}}),
+        serde_json::json!({"call": "bin_delete", "args": {"token": "t"}}),
+    ] {
+        let raw = serde_json::json!({"id": 1, "body": bad}).to_string();
+        assert_eq!(
+            decode(Surface::BinWindow, &raw),
+            Err(BridgeError::Malformed),
+            "{raw}"
+        );
+    }
+    // The Bin window may put back a change (agent), but opens nothing.
+    let open = serde_json::json!({"id": 3, "body": {"call": "shell_open",
+        "args": {"target": "control_centre"}}})
+    .to_string();
+    assert_eq!(
+        decode(Surface::BinWindow, &open),
+        Err(BridgeError::NotAllowed(Namespace::Shell))
+    );
+}
+
+/// What the Bin window shows: each item by token with plain words, and
+/// the changes Pikko made to files that can still be undone.
+#[test]
+fn bin_event_has_the_documented_shape() {
+    let id = Uuid::nil();
+    let ev = Event::Bin {
+        items: vec![BinItem {
+            token: "t1".into(),
+            name: "setup.deb".into(),
+            place: "~/Downloads".into(),
+            deleted: "Binned today".into(),
+            goes_in_days: Some(30),
+        }],
+        moved: vec![MovedItem {
+            change_id: id,
+            summary: "Moved 1 file".into(),
+            when: "Today".into(),
+        }],
+    };
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event": "bin", "data": {
+            "items": [{"token": "t1", "name": "setup.deb", "place": "~/Downloads",
+                "deleted": "Binned today", "goes_in_days": 30}],
+            "moved": [{"change_id": "00000000-0000-0000-0000-000000000000",
+                "summary": "Moved 1 file", "when": "Today"}]}})
+    );
+    assert_eq!(
+        serde_json::to_value(BinEmptyAsk { count: 3 }).unwrap(),
+        serde_json::json!({"count": 3})
+    );
+}
+
+/// What the picker shows: the bundled wallpapers by name, and each screen
+/// plugged in now (its connector, a label that is outside text made plain
+/// by the host, and the wallpaper it shows).
+#[test]
+fn wallpaper_event_has_the_documented_shape() {
+    let ev = Event::Wallpaper {
+        opened: true,
+        choices: vec![
+            "sunrise".into(),
+            "dawn".into(),
+            "night".into(),
+            "monsoon".into(),
+        ],
+        screens: vec![WallpaperScreen {
+            output: "HDMI-A-1".into(),
+            label: "DELL U2720Q".into(),
+            current: "night".into(),
+        }],
+    };
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event": "wallpaper", "data": {
+            "opened": true,
+            "choices": ["sunrise", "dawn", "night", "monsoon"],
+            "screens": [{"output": "HDMI-A-1", "label": "DELL U2720Q", "current": "night"}]}})
+    );
 }
 
 #[test]
@@ -650,7 +1556,10 @@ fn banners_cannot_touch_net() {
 fn permission_table_matches_spec_7_4() {
     use Namespace as N;
     let table: [(Surface, &[Namespace]); 11] = [
-        (Surface::MenuBar, &[N::Surface, N::Shell, N::Power]),
+        (
+            Surface::MenuBar,
+            &[N::Surface, N::Shell, N::Power, N::Present],
+        ),
         (
             Surface::Dock,
             &[N::Surface, N::Shell, N::Agent, N::Apps, N::Windows],
@@ -732,6 +1641,11 @@ fn every_call_decodes_and_names_its_namespace() {
         (
             serde_json::json!({"call":"surface_release_keyboard"}),
             Call::SurfaceReleaseKeyboard,
+            Namespace::Surface,
+        ),
+        (
+            serde_json::json!({"call":"surface_menu","args":{"open":true}}),
+            Call::SurfaceMenu { open: true },
             Namespace::Surface,
         ),
         (
@@ -855,10 +1769,186 @@ fn every_call_decodes_and_names_its_namespace() {
             Call::FocusSet { on: false },
             Namespace::Focus,
         ),
+        (
+            serde_json::json!({"call":"notify_dismiss","args":{"id":1}}),
+            Call::NotifyDismiss { id: 1 },
+            Namespace::Notify,
+        ),
+        (
+            serde_json::json!({"call":"notify_action","args":{"id":1,"action":"default"}}),
+            Call::NotifyAction {
+                id: 1,
+                action: "default".into(),
+            },
+            Namespace::Notify,
+        ),
+        (
+            serde_json::json!({"call":"notify_clear_all"}),
+            Call::NotifyClearAll,
+            Namespace::Notify,
+        ),
+        (
+            serde_json::json!({"call":"search_query","args":{"text":"15% of 2400","mode":"all"}}),
+            Call::SearchQuery {
+                text: "15% of 2400".into(),
+                mode: SearchMode::All,
+            },
+            Namespace::Search,
+        ),
+        (
+            serde_json::json!({"call":"search_open","args":{"token":"abc"}}),
+            Call::SearchOpen {
+                token: "abc".into(),
+            },
+            Namespace::Search,
+        ),
+        (
+            serde_json::json!({"call":"search_action","args":{"token":"abc","action":{"kind":"copy_path"}}}),
+            Call::SearchAction {
+                token: "abc".into(),
+                action: ResultAction::CopyPath,
+            },
+            Namespace::Search,
+        ),
+        (
+            serde_json::json!({"call":"clip_list"}),
+            Call::ClipList,
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"clip_pin","args":{"id":1,"on":false}}),
+            Call::ClipPin { id: 1, on: false },
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"clip_copy","args":{"id":1}}),
+            Call::ClipCopy { id: 1 },
+            Namespace::Clip,
+        ),
+        (
+            serde_json::json!({"call":"snippet_list"}),
+            Call::SnippetList,
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_save","args":{"id":5,"short":"a","text":"b"}}),
+            Call::SnippetSave {
+                id: Some(5),
+                short: "a".into(),
+                text: "b".into(),
+            },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_delete","args":{"id":5}}),
+            Call::SnippetDelete { id: 5 },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"snippet_copy","args":{"id":5}}),
+            Call::SnippetCopy { id: 5 },
+            Namespace::Snippets,
+        ),
+        (
+            serde_json::json!({"call":"windows_list"}),
+            Call::WindowsList,
+            Namespace::Windows,
+        ),
+        (
+            serde_json::json!({"call":"displays_choose","args":{"head":"HEADLESS-2","choice":"only_monitor"}}),
+            Call::DisplaysChoose {
+                head: "HEADLESS-2".into(),
+                choice: PlugChoice::OnlyMonitor,
+            },
+            Namespace::Displays,
+        ),
+        (
+            serde_json::json!({"call":"displays_make_main","args":{"head":"HEADLESS-2"}}),
+            Call::DisplaysMakeMain {
+                head: "HEADLESS-2".into(),
+            },
+            Namespace::Displays,
+        ),
+        (
+            serde_json::json!({"call":"displays_side","args":{"head":"DP-1","side":"left"}}),
+            Call::DisplaysSide {
+                head: "DP-1".into(),
+                side: Side::Left,
+            },
+            Namespace::Displays,
+        ),
+        (
+            serde_json::json!({"call":"present_set","args":{"on":true}}),
+            Call::PresentSet { on: true },
+            Namespace::Present,
+        ),
+        (
+            serde_json::json!({"call":"wallpaper_set","args":{"name":"night","output":"HEADLESS-2"}}),
+            Call::WallpaperSet {
+                name: "night".into(),
+                output: Some("HEADLESS-2".into()),
+            },
+            Namespace::Wallpaper,
+        ),
+        (
+            serde_json::json!({"call":"wallpaper_set","args":{"name":"dawn","output":null}}),
+            Call::WallpaperSet {
+                name: "dawn".into(),
+                output: None,
+            },
+            Namespace::Wallpaper,
+        ),
+        (
+            serde_json::json!({"call":"bin_list"}),
+            Call::BinList,
+            Namespace::Bin,
+        ),
+        (
+            serde_json::json!({"call":"bin_restore","args":{"token":"abc"}}),
+            Call::BinRestore {
+                token: "abc".into(),
+            },
+            Namespace::Bin,
+        ),
+        (
+            serde_json::json!({"call":"bin_empty_request"}),
+            Call::BinEmptyRequest,
+            Namespace::Bin,
+        ),
+        (
+            serde_json::json!({"call":"bin_empty_confirm"}),
+            Call::BinEmptyConfirm,
+            Namespace::Bin,
+        ),
+        (
+            serde_json::json!({"call":"power_confirm"}),
+            Call::PowerConfirm,
+            Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"power_cancel"}),
+            Call::PowerCancel,
+            Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"power_update_and","args":{"action":"shut_down"}}),
+            Call::PowerUpdateAnd {
+                action: PowerAction::ShutDown,
+            },
+            Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"power_restart_toast","args":{"choice":"now"}}),
+            Call::PowerRestartToast {
+                choice: ToastChoice::Now,
+            },
+            Namespace::Power,
+        ),
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
-        // The command bar may make every call but the control centre's own.
+        // The command bar may make every call but the control centre's own
+        // and the notification surfaces'.
         let s = if matches!(
             ns,
             Namespace::Net
@@ -868,6 +1958,14 @@ fn every_call_decodes_and_names_its_namespace() {
                 | Namespace::Focus
         ) {
             Surface::ControlCentre
+        } else if ns == Namespace::Notify {
+            Surface::NotificationHistory
+        } else if ns == Namespace::Displays {
+            Surface::Dialog
+        } else if ns == Namespace::Present {
+            Surface::MenuBar
+        } else if ns == Namespace::Wallpaper {
+            Surface::WallpaperPicker
         } else {
             Surface::CommandBar
         };
@@ -1007,10 +2105,11 @@ fn no_call_takes_a_path_or_command() {
         "{names:?}"
     );
 
-    // Each variant is one arm of Call's union.
+    // Each variant is one arm of Call's union, each arm starting with its
+    // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
-    let variants: Vec<&str> = call_inline.split(" | ").collect();
-    assert_eq!(variants.len(), 27, "{call_inline}");
+    let variants = call_inline.matches("{ \"call\": ").count();
+    assert_eq!(variants, 55, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -1030,6 +2129,14 @@ fn no_call_takes_a_path_or_command() {
         "ap_token",
         "percent",
         "node",
+        "mode",
+        "token",
+        "desktop_id",
+        "short",
+        "on",
+        "head",
+        "choice",
+        "side",
     ] {
         assert!(
             seen_fields.iter().any(|f| f == expected),
@@ -1080,7 +2187,23 @@ fn no_event_carries_a_secret() {
         }
     }
     // The scanner really reaches nested event types.
-    for expected in ["token", "ssid", "change_id", "outputs", "device_only"] {
+    for expected in [
+        "token",
+        "ssid",
+        "change_id",
+        "outputs",
+        "device_only",
+        "summary",
+        "action",
+        "notifications",
+        "percent",
+        "query_id",
+        "open_with",
+        "desktop_id",
+        "pinned",
+        "short",
+        "minimised",
+    ] {
         assert!(seen.iter().any(|f| f == expected), "{expected}: {seen:?}");
     }
     // And the replies the control centre reads (the tier summary).
@@ -1463,8 +2586,9 @@ fn bindings_are_current() {
     Surface::export_all(&cfg).unwrap();
     Namespace::export_all(&cfg).unwrap();
     BridgeError::export_all(&cfg).unwrap();
-    // Replies the UI reads by type (the tier summary).
+    // Replies the UI reads by type (the tier summary, Empty Bin's count).
     TierGroup::export_all(&cfg).unwrap();
+    BinEmptyAsk::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen"));
     let committed = read_dir_files(&committed_gen_dir());
@@ -1480,4 +2604,22 @@ fn bindings_are_current() {
             "desktop/ui/src/gen/{name} is out of date: run `cargo test -p pikko-bridge` and commit it"
         );
     }
+}
+
+/// Task 22 review I1: an approval asked for in the command bar's AI chat
+/// reaches the dock as its own event, which the dock queues (never in front
+/// of, nor in place of, the card it shows).
+#[test]
+fn a_queued_chat_card_has_its_own_event() {
+    let card = AgentCard::NeedsApproval {
+        id: Uuid::nil(),
+        summary: "Move 3 files to the Bin".into(),
+        details: vec!["a.txt".into()],
+        not_run: vec![],
+        approve_label: "Move them".into(),
+        place: Some(pikko_ipc::Where::Device),
+    };
+    let v = serde_json::to_value(Event::AgentCardQueued(card.clone())).unwrap();
+    assert_eq!(v["event"], "agent_card_queued");
+    assert_eq!(v["data"], serde_json::to_value(&card).unwrap());
 }

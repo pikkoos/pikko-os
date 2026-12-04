@@ -45,6 +45,8 @@ pub enum Namespace {
     Bin,
     Displays,
     Wallpaper,
+    /// Presenting on another screen (the menu bar's item).
+    Present,
 }
 
 /// Whether surface `s` may make calls in namespace `ns`. Anything not
@@ -52,7 +54,7 @@ pub enum Namespace {
 pub fn allowed(s: Surface, ns: Namespace) -> bool {
     use Namespace as N;
     match s {
-        Surface::MenuBar => matches!(ns, N::Surface | N::Shell | N::Power),
+        Surface::MenuBar => matches!(ns, N::Surface | N::Shell | N::Power | N::Present),
         Surface::Dock => matches!(ns, N::Surface | N::Shell | N::Agent | N::Apps | N::Windows),
         Surface::ControlCentre => matches!(
             ns,

@@ -14,15 +14,32 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use pikko_bridge::{
-    AgentCard, Call, Event, IndicatorKind, PowerAction, ShellTarget, Surface, WindowAction,
+    AgentCard, Call, Event, IndicatorKind, OpenWithApp, OsdKind, PlugChoice, PowerAction,
+    ResultAction, ResultKind, SearchMode, ShellTarget, SnippetView, Surface, WindowAction,
+    WindowView,
 };
 use pikko_ipc::{Request, Response};
+use pikko_shell_core::a11y::{A11yPrefs, web_zoom_level, xft_dpi};
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
+use pikko_shell_core::clip as clipboard;
+use pikko_shell_core::cmdbar::{ESC_GRACE, EscKeys, Escape, OneSearch, Turn, window_views};
 use pikko_shell_core::control::{ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, tier_summary};
 use pikko_shell_core::dock::{DOCK_HEIGHT, DockAgent};
-use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder};
+use pikko_shell_core::launcher::{self, Act, Candidate, Command, ResultTokens, Sources, Target};
+use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, plain_text};
+use pikko_shell_core::notify::HoldReason;
+use pikko_shell_core::osd::{OSD_SHOWN, osd_event, stepped, volume_kind};
+use pikko_shell_core::outputs::{
+    DISPLAYS_FILE, Head, Layout, MirrorRestarts, MirrorWindows, NOT_CONNECTED, Screens,
+    WindowMoves, moved_toast, moved_windows,
+};
+use pikko_shell_core::recent::{self, SearchBudget};
+use pikko_shell_core::screenshot;
+use pikko_shell_core::snippets::{self, SnippetError};
 use pikko_shell_core::test_state::SurfaceInfo;
-use pikko_shell_core::toplevel::Toplevels;
+use pikko_shell_core::toplevel::{ToplevelEvent, Toplevels};
+use pikko_shell_core::wallpaper::{WALLPAPERS, choose as choose_wallpaper, picker_screens};
+use pikko_shell_core::webproc::{Death, WebDeaths};
 use pikko_shell_core::wifi::{WifiTokens, networks};
 use serde_json::{Value, json};
 use webkit6::WebView;
@@ -30,15 +47,23 @@ use webkit6::prelude::*;
 
 pub use pikko_web_host::{layer, scheme, view};
 
+mod bin;
+mod power;
+
 use crate::assistant::{self, Assistant};
+use crate::native::icons::DesktopIcons;
 use crate::native::secret_prompt;
-use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
+use crate::native::wallpaper::{self, MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
 use crate::services::clock::{self, ClockNews};
-use crate::services::{apps, bluez, brightness, logind, nm, sound, status, systemd};
+use crate::services::notifications::{self, Server as Notifications};
+use crate::services::{
+    a11y, apps, bluez, brightness, lock, logind, nm, sound, status, systemd, upower,
+};
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::surfaces::panel::{self, PanelHost};
-use crate::wl::{GammaInfo, Toplevel, WlCommand, WlEvent, Worker, WorkerHandle};
+use crate::surfaces::{banners, cmdbar, dialog, osd};
+use crate::wl::{GammaInfo, Toplevel, WlCommand, WlEvent, Worker, WorkerHandle, capture};
 use layer::LayerSpec;
 use view::{Handler, ShellViews};
 
@@ -54,6 +79,10 @@ pub struct Host {
     views: RefCell<ShellViews>,
     open: RefCell<Vec<OpenSurface>>,
     wallpapers: RefCell<Vec<WallpaperSurface>>,
+    /// The desktop icons, on the main display's wallpaper.
+    icons: RefCell<Option<DesktopIcons>>,
+    /// Kept: the wallpaper picker follows the choice while it lives.
+    wallpaper_settings: RefCell<Option<gio::Settings>>,
     /// App windows, as the Wayland worker reports them.
     windows: RefCell<Toplevels>,
     wl: RefCell<Option<WorkerHandle>>,
@@ -64,6 +93,34 @@ pub struct Host {
     /// Screens whose connector name hasn't arrived yet (their menu bar
     /// opens when it does).
     unnamed: RefCell<Vec<gdk::Monitor>>,
+    /// The screens' remembered layouts and the first-plug card (`None`:
+    /// the shell doesn't arrange screens; test builds may turn it off).
+    screens: RefCell<Option<Screens>>,
+    /// The monitor the first-plug card is about, from the moment it is
+    /// asked about until the card closes.
+    card_head: RefCell<Option<String>>,
+    /// The first-plug card's window and the unplug toast's (both are
+    /// dialog surfaces; each is closed on its own).
+    card_window: RefCell<Option<gtk4::Window>>,
+    toast_window: RefCell<Option<gtk4::Window>>,
+    /// The toast's words, and the timer that closes it.
+    toast_text: RefCell<String>,
+    toast_timer: RefCell<Option<glib::SourceId>>,
+    /// The wl-mirror processes running now, by their argv, with when each
+    /// started; when to start one again that stopped by itself, and those
+    /// left stopped (until they are no longer wanted).
+    mirrors: RefCell<Vec<(Vec<String>, gio::Subprocess, std::time::Instant)>>,
+    mirror_restarts: RefCell<std::collections::HashMap<Vec<String>, MirrorRestarts>>,
+    mirrors_given_up: RefCell<Vec<Vec<String>>>,
+    /// wl-mirror's own window, kept off the list of windows.
+    mirror_windows: RefCell<MirrorWindows>,
+    /// Windows that just left their only screen (for the unplug toast).
+    window_moves: RefCell<WindowMoves>,
+    /// A panel the compositor closed (its screen went) while it was open:
+    /// it opens again on the main display.
+    panel_lost: RefCell<Option<(Surface, Option<gdk::Monitor>)>>,
+    /// Notifications are held for presenting.
+    presenting_held: Cell<bool>,
     /// What every menu bar shows, and the AI indicator.
     menubar: RefCell<MenuBarState>,
     indicator: Cell<IndicatorKind>,
@@ -81,6 +138,18 @@ pub struct Host {
     /// The host gave the dock the keyboard (Exclusive) and hasn't had it
     /// back yet.
     dock_engaged: Cell<bool>,
+    /// The dock whose page is ready (said `surface_ready` and hasn't died
+    /// or closed since): the only one cards are sent to. Until there is
+    /// one, cards that ask nothing wait in `dock_backlog`; approvals wait
+    /// in `dock_agent` (both are given to the page once it is ready).
+    dock_page: RefCell<Option<gtk4::Window>>,
+    dock_backlog: RefCell<Vec<Event>>,
+    /// The web process's deaths (every page is loaded again; two close
+    /// together exit the shell).
+    web_deaths: RefCell<WebDeaths>,
+    /// The menu bar the host gave the keyboard (Super+M), until it is
+    /// given back.
+    menubar_engaged: RefCell<Option<gtk4::Window>>,
     clock_settings: RefCell<Option<gio::Settings>>,
     /// The system's time zone (timedated); `None`: local time.
     clock_zone: RefCell<Option<glib::TimeZone>>,
@@ -93,14 +162,90 @@ pub struct Host {
     app_monitor: RefCell<Option<gio::AppInfoMonitor>>,
     /// The Wi-Fi tokens each surface was given with its latest list.
     wifi_tokens: RefCell<WifiTokens>,
-    /// The control centre between opens (its view is freed a while after
-    /// it closes), and what it shows besides Wi-Fi.
+    /// The panels between opens (a view is freed a while after its panel
+    /// closes), and what the control centre shows besides Wi-Fi.
     panel: RefCell<PanelHost>,
     control: RefCell<ControlState>,
     /// Kept: Focus and Night light follow the settings while it lives.
     control_settings: RefCell<Option<gio::Settings>>,
     /// Night light's gamma controls, as the Wayland worker last reported.
     gamma: RefCell<Vec<GammaInfo>>,
+    /// The `org.freedesktop.Notifications` server and its store.
+    notifications: Rc<Notifications>,
+    /// The OSD's last level, whether its page is ready, and the timer
+    /// that closes it.
+    osd_last: RefCell<Option<Event>>,
+    osd_ready: Cell<bool>,
+    osd_timer: RefCell<Option<glib::SourceId>>,
+    /// Volume and brightness key presses not yet applied.
+    volume_steps: Steps,
+    brightness_steps: Steps,
+    /// The tokens of the command bar's latest results, and the number of
+    /// its latest search (an older one's results are never shown).
+    results: RefCell<ResultTokens>,
+    search_gen: Cell<u32>,
+    /// The search reading files now, and those waiting for it (by search
+    /// number), told whether to read (true) or that a newer one replaced
+    /// them (false).
+    file_search: RefCell<OneSearch>,
+    file_turns: RefCell<std::collections::HashMap<u32, async_channel::Sender<bool>>>,
+    /// The command bar's page said its Actions menu is open; the timer that
+    /// closes the bar if the page doesn't close the menu on Esc.
+    cmdbar_menu: Cell<bool>,
+    esc_timer: RefCell<Option<glib::SourceId>>,
+    /// The Esc presses on the command bar since it opened (a second one
+    /// within a second always closes it).
+    esc_keys: RefCell<EscKeys>,
+    /// The command bar's mode and what was typed in it: a list that
+    /// changes while that mode shows (clipboard, windows) is sent again.
+    cmdbar_query: RefCell<(SearchMode, String)>,
+    /// The clipboard history as the Wayland worker last sent it (`None`:
+    /// no data control, so no history). Its contents never leave the
+    /// shell, except back to the clipboard.
+    clip_items: RefCell<Option<Vec<clipboard::Item>>>,
+    /// The user's snippets, read when first needed.
+    snippets: RefCell<Option<snippets::Store>>,
+    /// The installed apps are being read off the main loop (for Windows
+    /// mode's names).
+    apps_loading: Cell<bool>,
+    /// The Bin window's list, its Put back and Empty Bin's question.
+    bin: RefCell<bin::BinState>,
+    /// Shut down, Restart and Log out under way, the restart toast, and
+    /// "Pikko was updated".
+    power: RefCell<power::PowerState>,
+    /// GNOME's accessibility settings as last read (Task 31), and what
+    /// keeps them followed.
+    a11y: Cell<A11yPrefs>,
+    a11y_watch: RefCell<Option<a11y::Watch>>,
+}
+
+/// Key presses that add up while one is being applied.
+#[derive(Default)]
+struct Steps {
+    busy: Cell<bool>,
+    pending: Cell<i32>,
+}
+
+impl Steps {
+    /// Adds `step`; true when nothing is applying them (the caller starts).
+    fn add(&self, step: i32) -> bool {
+        let max = pikko_shell_core::shellctl::MAX_STEP;
+        self.pending
+            .set((self.pending.get().saturating_add(step)).clamp(-max, max));
+        !self.busy.replace(true)
+    }
+
+    /// The steps to apply next, or `None` (and no longer busy) when there
+    /// are none.
+    fn next(&self) -> Option<i32> {
+        let step = self.pending.replace(0);
+        if step == 0 {
+            self.busy.set(false);
+            None
+        } else {
+            Some(step)
+        }
+    }
 }
 
 impl Host {
@@ -117,12 +262,27 @@ impl Host {
             views: RefCell::new(views),
             open: RefCell::new(Vec::new()),
             wallpapers: RefCell::new(Vec::new()),
+            icons: RefCell::new(None),
+            wallpaper_settings: RefCell::new(None),
             windows: RefCell::new(Toplevels::default()),
             wl: RefCell::new(None),
             wallpapers_on: Cell::new(false),
             menubars_on: Cell::new(false),
             docks_on: Cell::new(false),
             unnamed: RefCell::new(Vec::new()),
+            screens: RefCell::new(None),
+            card_head: RefCell::new(None),
+            card_window: RefCell::new(None),
+            toast_window: RefCell::new(None),
+            toast_text: RefCell::new(String::new()),
+            toast_timer: RefCell::new(None),
+            mirrors: RefCell::new(Vec::new()),
+            mirror_restarts: RefCell::new(std::collections::HashMap::new()),
+            mirrors_given_up: RefCell::new(Vec::new()),
+            mirror_windows: RefCell::new(MirrorWindows::default()),
+            window_moves: RefCell::new(WindowMoves::default()),
+            panel_lost: RefCell::new(None),
+            presenting_held: Cell::new(false),
             menubar: RefCell::new(MenuBarState::default()),
             indicator: Cell::new(IndicatorKind::Off),
             assistant: RefCell::new(None),
@@ -131,6 +291,10 @@ impl Host {
             dock_agent: RefCell::new(DockAgent::new()),
             dock_settings: RefCell::new(None),
             dock_engaged: Cell::new(false),
+            dock_page: RefCell::new(None),
+            dock_backlog: RefCell::new(Vec::new()),
+            web_deaths: RefCell::new(WebDeaths::default()),
+            menubar_engaged: RefCell::new(None),
             clock_settings: RefCell::new(None),
             clock_zone: RefCell::new(None),
             clock_timer: RefCell::new(None),
@@ -141,6 +305,27 @@ impl Host {
             control: RefCell::new(ControlState::default()),
             control_settings: RefCell::new(None),
             gamma: RefCell::new(Vec::new()),
+            notifications: Notifications::new(),
+            osd_last: RefCell::new(None),
+            osd_ready: Cell::new(false),
+            osd_timer: RefCell::new(None),
+            volume_steps: Steps::default(),
+            brightness_steps: Steps::default(),
+            results: RefCell::new(ResultTokens::default()),
+            search_gen: Cell::new(0),
+            file_search: RefCell::new(OneSearch::default()),
+            file_turns: RefCell::new(std::collections::HashMap::new()),
+            cmdbar_menu: Cell::new(false),
+            esc_timer: RefCell::new(None),
+            esc_keys: RefCell::new(EscKeys::default()),
+            cmdbar_query: RefCell::new((SearchMode::All, String::new())),
+            clip_items: RefCell::new(None),
+            snippets: RefCell::new(None),
+            apps_loading: Cell::new(false),
+            bin: RefCell::new(bin::BinState::default()),
+            power: RefCell::new(power::PowerState::default()),
+            a11y: Cell::new(A11yPrefs::default()),
+            a11y_watch: RefCell::new(None),
         }))
     }
 
@@ -182,29 +367,160 @@ impl Host {
     /// page has loaded (the caller loads it).
     fn web_view_in(self: &Rc<Self>, surface: Surface, window: &gtk4::Window) -> WebView {
         let view = self.views.borrow_mut().create(surface);
+        // The page scales its own text (the a11y event): WebKit's zoom by
+        // GTK's font DPI is undone.
+        view.set_zoom_level(web_zoom_level(font_dpi()));
         view::bridge_attach(
             &view,
             surface,
             handler(Rc::downgrade(self), surface, Some(window.downgrade())),
         );
         window.set_child(Some(&view));
+        // WebKit keeps a text widget of its own inside each view (for input
+        // methods), with no name: no place for a screen reader to land
+        // (Task 31). Hidden from assistive technology once it exists.
+        view.connect_map(|v| hide_inner_text(v.upcast_ref()));
         view::present_when_loaded(&view, window);
-        // A page that dies can't give back a keyboard the host gave it.
+        // A page that dies can't give back a keyboard the host gave it;
+        // then it is loaded again (or the shell exits; see `web_died`).
+        // The page it shows (with its query), kept here: a view whose web
+        // process died no longer says.
+        let page = Rc::new(RefCell::new(String::new()));
+        let p = page.clone();
+        view.connect_load_changed(move |v, e| {
+            if e == webkit6::LoadEvent::Committed
+                && let Some(uri) = v.uri().filter(|u| u.starts_with(scheme::SHELL_PREFIX))
+            {
+                *p.borrow_mut() = uri.to_string();
+            }
+        });
         let w = window.downgrade();
-        view.connect_web_process_terminated(move |_, _| {
+        let host = Rc::downgrade(self);
+        let loaded = Cell::new(self.web_deaths.borrow().generation());
+        view.connect_web_process_terminated(move |v, reason| {
             if let Some(w) = w.upgrade() {
                 release_keyboard(&w);
+                if let Some(host) = host.upgrade() {
+                    let page = page.borrow().clone();
+                    host.web_died(surface, v, &w, &loaded, page, reason);
+                }
             }
         });
         view
     }
 
-    /// The control centre's window and view, open or hidden.
-    fn panel_entry(&self) -> Option<(gtk4::Window, Option<WebView>)> {
+    /// A page's web process died. All surfaces share it, so every view is
+    /// told; whatever keyboard its surface held is given back at once
+    /// (the host's own books too). Then each page is made again on a new
+    /// web process (one for all, as at start): a new view in the same
+    /// window loading `page` again, which once ready is given its state
+    /// again (`surface_ready`). A hidden panel's view is freed instead (it
+    /// loads when the panel opens) and the OSD closes. A second death
+    /// within [`WEB_DEATH_WINDOW`] exits the shell with an error: systemd
+    /// restarts it, then the safe desktop takes over (pikko-shell.service's
+    /// start limit).
+    ///
+    /// [`WEB_DEATH_WINDOW`]: pikko_shell_core::webproc::WEB_DEATH_WINDOW
+    fn web_died(
+        self: &Rc<Self>,
+        surface: Surface,
+        view: &WebView,
+        window: &gtk4::Window,
+        loaded: &Cell<u64>,
+        page: String,
+        reason: webkit6::WebProcessTerminationReason,
+    ) {
+        let before = self.web_deaths.borrow().generation();
+        let death = self
+            .web_deaths
+            .borrow_mut()
+            .died(loaded.get(), std::time::Instant::now());
+        let after = self.web_deaths.borrow().generation();
+        loaded.set(after);
+        if death == Death::Exit {
+            eprintln!(
+                "pikko-shell: the web process died again ({reason:?}) soon after the last time; \
+                 exiting so the shell is started again"
+            );
+            std::process::exit(1);
+        }
+        if after != before {
+            eprintln!("pikko-shell: the web process died ({reason:?}); loading every page again");
+            // Views made from now on start a new web process, together
+            // (reloading the old views would start one each).
+            self.views.borrow_mut().process_died();
+        }
+        match surface {
+            Surface::Dock => self.release_dock_keyboard(),
+            Surface::MenuBar if self.menubar_engaged.borrow().as_ref() == Some(window) => {
+                self.release_menubar_keyboard();
+            }
+            _ => {}
+        }
+        if self.dock_page.borrow().as_ref() == Some(window) {
+            self.dock_page.take();
+        }
+        if surface == Surface::Osd {
+            self.osd_ready.set(false);
+        }
+        // After the signal: every view is told (and gives back its
+        // keyboard) first.
+        let host = Rc::downgrade(self);
+        let (view, window) = (view.downgrade(), window.downgrade());
+        glib::idle_add_local_once(move || {
+            if let (Some(host), Some(view), Some(window)) =
+                (host.upgrade(), view.upgrade(), window.upgrade())
+            {
+                host.remake_page(surface, &window, &view, page);
+            }
+        });
+    }
+
+    /// Makes `old`'s page in `window` again, as [`web_died`](Self::web_died)
+    /// says (unless the window closed or got another view since).
+    fn remake_page(
+        self: &Rc<Self>,
+        surface: Surface,
+        window: &gtk4::Window,
+        old: &WebView,
+        page: String,
+    ) {
+        let still = self
+            .open
+            .borrow()
+            .iter()
+            .any(|o| &o.window == window && o.view.as_ref() == Some(old));
+        if !still {
+            return;
+        }
+        if surface == Surface::Osd {
+            window.close();
+            return;
+        }
+        if panel::is_panel(surface) && !window.is_visible() {
+            self.free_panel_view(surface);
+            return;
+        }
+        let uri = if page.is_empty() {
+            scheme::surface_prefix(surface)
+        } else {
+            page
+        };
+        let view = self.web_view_in(surface, window);
+        for o in self.open.borrow_mut().iter_mut() {
+            if &o.window == window {
+                o.view = Some(view.clone());
+            }
+        }
+        view.load_uri(&uri);
+    }
+
+    /// A panel's window and view, open or hidden.
+    fn panel_entry(&self, surface: Surface) -> Option<(gtk4::Window, Option<WebView>)> {
         self.open
             .borrow()
             .iter()
-            .find(|o| o.surface == Surface::ControlCentre)
+            .find(|o| o.surface == surface)
             .map(|o| (o.window.clone(), o.view.clone()))
     }
 
@@ -212,55 +528,91 @@ impl Host {
     /// `monitor` (the compositor's choice when `None`), or closes when it
     /// is open.
     pub fn toggle_control_centre(self: &Rc<Self>, monitor: Option<gdk::Monitor>) {
-        match self.panel_entry() {
+        self.toggle_panel(Surface::ControlCentre, monitor);
+    }
+
+    /// Super+N, or the menu bar's clock: the notification history opens on
+    /// `monitor` (the compositor's choice when `None`), or closes when it
+    /// is open.
+    pub fn toggle_notifications(self: &Rc<Self>, monitor: Option<gdk::Monitor>) {
+        self.toggle_panel(Surface::NotificationHistory, monitor);
+    }
+
+    /// Super+Space, or the dock's All apps: the command bar opens on the
+    /// screen in use (the compositor's choice: the one under the pointer),
+    /// or closes when it is open.
+    pub fn toggle_command_bar(self: &Rc<Self>) {
+        self.toggle_panel(Surface::CommandBar, None);
+    }
+
+    fn toggle_panel(self: &Rc<Self>, surface: Surface, monitor: Option<gdk::Monitor>) {
+        match self.panel_entry(surface) {
             Some((w, _)) if w.is_visible() => self.hide_panel(&w),
-            _ => self.open_panel(monitor),
+            _ => self.open_panel(surface, monitor),
         }
     }
 
-    fn open_panel(self: &Rc<Self>, monitor: Option<gdk::Monitor>) {
-        self.panel.borrow_mut().cancel_free();
-        if let Some((w, view)) = self.panel_entry() {
+    fn open_panel(self: &Rc<Self>, surface: Surface, monitor: Option<gdk::Monitor>) {
+        // One panel at a time: another one open closes.
+        for other in panel::PANELS.into_iter().filter(|s| *s != surface) {
+            if let Some((w, _)) = self.panel_entry(other) {
+                self.hide_panel(&w);
+            }
+        }
+        // The command bar's view is kept from its first open, not its close.
+        if panel::frees_after_close(surface) {
+            self.panel.borrow_mut().cancel_free(surface);
+        }
+        if let Some((w, view)) = self.panel_entry(surface) {
             let here = layer::layer_spec(&w).map(|s| s.monitor);
             if here.as_ref() == Some(&monitor) {
                 match view {
                     // Hidden a moment ago: back at once, as it was.
                     Some(_) => {
                         w.present();
-                        self.refresh_control(true);
+                        self.panel_opened(surface);
                     }
                     // Freed: the page loads again in the same window.
                     None => {
-                        let view = self.web_view_in(Surface::ControlCentre, &w);
+                        let view = self.web_view_in(surface, &w);
                         for o in self.open.borrow_mut().iter_mut() {
                             if o.window == w {
                                 o.view = Some(view.clone());
                             }
                         }
-                        view.load_uri(&scheme::surface_prefix(Surface::ControlCentre));
+                        view.load_uri(&scheme::surface_prefix(surface));
+                        self.panel_view_created(surface);
                     }
                 }
                 return;
             }
             // Asked for on another screen: start again there.
+            self.panel.borrow_mut().cancel_free(surface);
+            self.panel.borrow_mut().take_expired(surface);
             self.open.borrow_mut().retain(|o| o.window != w);
             w.destroy();
         }
         let size = panel::size(monitor.as_ref());
-        let window = self.open_web(
-            Surface::ControlCentre,
-            &panel::spec(monitor.as_ref()),
-            size,
-            "",
-        );
+        let window = self.open_web(surface, &panel::spec(surface, monitor.as_ref()), size, "");
+        self.panel_view_created(surface);
+        // The user's ways of closing it (its keys, the page's Close, another
+        // panel) hide it directly: a close asked of the window while it
+        // shows is the compositor's (its screen went), so it opens again on
+        // the main display.
         let host = Rc::downgrade(self);
         window.connect_close_request(move |w| {
             if let Some(host) = host.upgrade() {
-                host.hide_panel(w);
+                if w.is_visible() {
+                    host.panel_was_lost(surface, w);
+                } else {
+                    host.hide_panel(w);
+                }
             }
             glib::Propagation::Stop
         });
         // Esc always closes it, even if the page is stuck: seen here first.
+        // The command bar's page gets it only while its Actions menu is
+        // open, and only for a moment (see `cmdbar_escape`).
         let keys = gtk4::EventControllerKey::new();
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let host = Rc::downgrade(self);
@@ -269,6 +621,9 @@ impl Host {
                 && let Some(host) = host.upgrade()
                 && let Some(w) = c.widget().and_downcast::<gtk4::Window>()
             {
+                if surface == Surface::CommandBar && host.cmdbar_escape(&w) {
+                    return glib::Propagation::Proceed;
+                }
                 host.hide_panel(&w);
                 return glib::Propagation::Stop;
             }
@@ -283,33 +638,99 @@ impl Host {
         });
     }
 
+    /// A panel's page is ready, or a hidden panel shows again: it gets
+    /// what it shows.
+    fn panel_opened(self: &Rc<Self>, surface: Surface) {
+        match surface {
+            Surface::ControlCentre => self.refresh_control(true),
+            Surface::NotificationHistory => {
+                let ev = self.notifications.history();
+                self.emit_to(Surface::NotificationHistory, &ev);
+            }
+            // Opened: an empty field, and what shows before anything is
+            // typed (the most used apps, recent files).
+            Surface::CommandBar => {
+                let host = self.clone();
+                glib::MainContext::default().spawn_local(async move {
+                    let _ = host.search(Surface::CommandBar, String::new()).await;
+                });
+            }
+            Surface::WallpaperPicker => {
+                self.emit_to(Surface::WallpaperPicker, &self.wallpaper_event(true));
+            }
+            _ => {}
+        }
+    }
+
+    /// A panel got a new web view. The command bar's is kept
+    /// [`cmdbar::keep`] from now, then freed (at once if it is closed then,
+    /// else when it closes).
+    fn panel_view_created(self: &Rc<Self>, surface: Surface) {
+        if panel::frees_after_close(surface) {
+            return;
+        }
+        self.panel.borrow_mut().take_expired(surface);
+        let host = Rc::downgrade(self);
+        let timer = glib::timeout_add_local_once(cmdbar::keep(), move || {
+            let Some(host) = host.upgrade() else { return };
+            // This timer is done; forget it rather than remove it.
+            let _done = host.panel.borrow_mut().forget(surface);
+            let closed = host
+                .panel_entry(surface)
+                .is_some_and(|(w, _)| !w.is_visible());
+            if closed {
+                host.free_panel_view(surface);
+            } else {
+                host.panel.borrow_mut().set_expired(surface);
+            }
+        });
+        self.panel.borrow_mut().set_free(surface, timer);
+    }
+
     /// The panel closes: hidden now, its view freed after
     /// [`panel::FREE_AFTER`] unless it opens again first.
     fn hide_panel(self: &Rc<Self>, w: &gtk4::Window) {
         if !w.is_visible() {
             return;
         }
+        let Some(surface) = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == w)
+            .map(|o| o.surface)
+        else {
+            return;
+        };
         w.set_visible(false);
+        if surface == Surface::CommandBar {
+            self.cmdbar_closed();
+        }
+        if !panel::frees_after_close(surface) {
+            // Its time ran out while it was open: freed now.
+            if self.panel.borrow_mut().take_expired(surface) {
+                self.free_panel_view(surface);
+            }
+            return;
+        }
         let host = Rc::downgrade(self);
         let timer = glib::timeout_add_local_once(panel::FREE_AFTER, move || {
             if let Some(host) = host.upgrade() {
                 // This timer is done; forget it rather than remove it.
-                let _done = host.panel.borrow_mut().free_timer.take();
-                host.free_panel_view();
+                let _done = host.panel.borrow_mut().forget(surface);
+                host.free_panel_view(surface);
             }
         });
-        let mut p = self.panel.borrow_mut();
-        p.cancel_free();
-        p.free_timer = Some(timer);
+        self.panel.borrow_mut().set_free(surface, timer);
     }
 
     /// Drops the hidden panel's web view (the window stays, empty).
-    fn free_panel_view(&self) {
+    fn free_panel_view(&self, surface: Surface) {
         let freed: Vec<WebView> = self
             .open
             .borrow_mut()
             .iter_mut()
-            .filter(|o| panel::is_panel(o.surface) && !o.window.is_visible())
+            .filter(|o| o.surface == surface && !o.window.is_visible())
             .filter_map(|o| {
                 let v = o.view.take()?;
                 o.window.set_child(None::<&gtk4::Widget>);
@@ -318,6 +739,258 @@ impl Host {
             .collect();
         // The last references: the views (and their pages) go here.
         drop(freed);
+        // Its results go with it.
+        self.results.borrow_mut().clear(surface);
+    }
+
+    /// The panel `surface` was closed by the compositor while open (its
+    /// screen went): hidden, and opened again on the main display once the
+    /// screens have settled (at the latest after [`PANEL_RETURN`]).
+    fn panel_was_lost(self: &Rc<Self>, surface: Surface, w: &gtk4::Window) {
+        let from = layer::layer_monitor(w);
+        self.hide_panel(w);
+        *self.panel_lost.borrow_mut() = Some((surface, from));
+        let host = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(host) = host.upgrade() {
+                host.restore_lost_panel(false);
+            }
+        });
+        let host = Rc::downgrade(self);
+        glib::timeout_add_local_once(PANEL_RETURN, move || {
+            if let Some(host) = host.upgrade() {
+                host.restore_lost_panel(true);
+            }
+        });
+    }
+
+    /// A lost panel opens again on the main display, with the keyboard (its
+    /// Esc and keys work as ever). While its own screen still looks like
+    /// the main display (the compositor's news not all in yet), it waits,
+    /// unless `force`.
+    fn restore_lost_panel(self: &Rc<Self>, force: bool) {
+        let Some((surface, from)) = self.panel_lost.borrow().clone() else {
+            return;
+        };
+        let current = current_monitors();
+        let Some(main) = self.main_of(&current) else {
+            return;
+        };
+        let from_here = from
+            .as_ref()
+            .is_some_and(|m| m.is_valid() && current.contains(m));
+        if !force && from.as_ref() == Some(&main) && from_here {
+            return;
+        }
+        self.panel_lost.take();
+        // Closed by the user meanwhile (or open again): nothing to do.
+        if self
+            .panel_entry(surface)
+            .is_some_and(|(w, _)| w.is_visible())
+        {
+            return;
+        }
+        self.open_panel(surface, Some(main));
+    }
+
+    /// A panel still showing on a screen that went is lost too (whether or
+    /// not the compositor closed it).
+    fn sync_panels(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let lost: Vec<(Surface, gtk4::Window)> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| panel::is_panel(o.surface) && o.window.is_visible())
+            .filter(|o| {
+                layer::layer_spec(&o.window)
+                    .and_then(|s| s.monitor)
+                    .is_some_and(|m| !m.is_valid() || !current.contains(&m))
+            })
+            .map(|o| (o.surface, o.window.clone()))
+            .collect();
+        for (surface, w) in lost {
+            self.panel_was_lost(surface, &w);
+        }
+        self.restore_lost_panel(false);
+    }
+
+    /// The main display: the dock's, the banners' and the OSD's (and the
+    /// desktop icons', Task 27).
+    fn main_monitor(&self) -> Option<gdk::Monitor> {
+        let current: Vec<gdk::Monitor> = gdk::Display::default()?
+            .monitors()
+            .iter::<gdk::Monitor>()
+            .filter_map(Result::ok)
+            .collect();
+        self.main_of(&current)
+    }
+
+    /// The main display among `current`: the one the screens' layout says
+    /// (see [`Host::arrange_screens`]), else the first one listed.
+    fn main_of(&self, current: &[gdk::Monitor]) -> Option<gdk::Monitor> {
+        let main = self.main_name();
+        main.and_then(|name| {
+            current
+                .iter()
+                .find(|m| m.connector().is_some_and(|c| c.as_str() == name))
+        })
+        .or_else(|| current.first())
+        .cloned()
+    }
+
+    /// The main display's connector, when the shell arranges the screens.
+    fn main_name(&self) -> Option<String> {
+        self.screens
+            .borrow()
+            .as_ref()
+            .and_then(|s| s.main().map(str::to_owned))
+    }
+
+    /// The notification store changed: the banners surface opens while a
+    /// banner shows (and closes when none does), and the banners and the
+    /// history panel get what they show now.
+    fn notifications_changed(self: &Rc<Self>) {
+        let showing = self.notifications.has_banners();
+        if showing && !self.has_open(Surface::Banners) {
+            if let Some(monitor) = self.main_monitor() {
+                self.open_web(
+                    Surface::Banners,
+                    &banners::spec(&monitor),
+                    (banners::WIDTH, banners::START_HEIGHT),
+                    "",
+                );
+            }
+        } else if !showing {
+            self.close_all(Surface::Banners);
+        }
+        self.emit_to(Surface::Banners, &self.notifications.banners());
+        self.emit_to(Surface::NotificationHistory, &self.notifications.history());
+        // A hold may have come on or gone (locked, presenting): the
+        // restart toast waits for it.
+        self.restart_toast_sync();
+    }
+
+    /// Closes (and forgets) every surface of kind `surface`.
+    fn close_all(&self, surface: Surface) {
+        let windows: Vec<gtk4::Window> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| o.surface == surface)
+            .map(|o| o.window.clone())
+            .collect();
+        for w in windows {
+            w.close();
+        }
+    }
+
+    /// A volume or brightness key changed `kind` to `percent`: the OSD
+    /// shows it (opening on the main screen if it isn't open) and closes
+    /// [`OSD_SHOWN`] after the last change.
+    fn show_osd(self: &Rc<Self>, kind: OsdKind, percent: u8) {
+        let ev = osd_event(kind, percent);
+        *self.osd_last.borrow_mut() = Some(ev.clone());
+        if self.has_open(Surface::Osd) {
+            // Still loading: it shows the latest level once ready.
+            if self.osd_ready.get() {
+                self.emit_to(Surface::Osd, &ev);
+                self.close_osd_after(OSD_SHOWN);
+            }
+            return;
+        }
+        let Some(monitor) = self.main_monitor() else {
+            return;
+        };
+        self.osd_ready.set(false);
+        self.open_web(Surface::Osd, &osd::spec(&monitor), osd::SIZE, "");
+        // Timed from when its page is ready; closed anyway if it never is.
+        self.close_osd_after(osd::LOAD_GRACE);
+    }
+
+    /// The OSD's page is ready: the level, and its time starts.
+    fn osd_page_ready(self: &Rc<Self>) {
+        self.osd_ready.set(true);
+        let ev = self.osd_last.borrow().clone();
+        if let Some(ev) = ev {
+            self.emit_to(Surface::Osd, &ev);
+        }
+        self.close_osd_after(OSD_SHOWN);
+    }
+
+    fn close_osd_after(self: &Rc<Self>, after: std::time::Duration) {
+        if let Some(t) = self.osd_timer.take() {
+            t.remove();
+        }
+        let host = Rc::downgrade(self);
+        let timer = glib::timeout_add_local_once(after, move || {
+            if let Some(host) = host.upgrade() {
+                // This timer is done; forget it rather than remove it.
+                let _done = host.osd_timer.take();
+                host.close_all(Surface::Osd);
+            }
+        });
+        *self.osd_timer.borrow_mut() = Some(timer);
+    }
+
+    /// A volume key (`VolumeStep`): the volume moves by `step` points and
+    /// the OSD shows it. Presses that come while one is being applied add
+    /// up and are applied next, so none is lost.
+    pub fn volume_step(self: &Rc<Self>, step: i32) {
+        if !self.volume_steps.add(step) {
+            return;
+        }
+        let host = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            while let Some(step) = host.volume_steps.next() {
+                let Some((now, muted)) = sound::level().await else {
+                    continue;
+                };
+                let level = stepped(now, step);
+                if sound::set_volume(level).await.is_err() {
+                    continue;
+                }
+                host.control.borrow_mut().volume = Some(level);
+                host.control_changed();
+                host.show_osd(volume_kind(muted), level);
+            }
+        });
+    }
+
+    /// The mute key: muted or unmuted, and the OSD shows which.
+    pub fn mute_toggle(self: &Rc<Self>) {
+        let host = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            if sound::toggle_mute().await.is_err() {
+                return;
+            }
+            if let Some((level, muted)) = sound::level().await {
+                host.show_osd(volume_kind(muted), level);
+            }
+        });
+    }
+
+    /// A brightness key (`BrightnessStep`): as [`volume_step`](Self::volume_step),
+    /// through logind. No backlight: nothing happens.
+    pub fn brightness_step(self: &Rc<Self>, step: i32) {
+        if !self.brightness_steps.add(step) {
+            return;
+        }
+        let host = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            while let Some(step) = host.brightness_steps.next() {
+                let Some(b) = brightness::backlight() else {
+                    continue;
+                };
+                // At least one level per press, even on a coarse backlight.
+                let value = b.stepped_value(step);
+                let Ok(shown) = brightness::set_value(b, value).await else {
+                    continue;
+                };
+                host.control.borrow_mut().brightness = Some(shown);
+                host.control_changed();
+                host.show_osd(OsdKind::Brightness, shown);
+            }
+        });
     }
 
     /// Reads what the control centre shows (Bluetooth, sound, brightness)
@@ -357,11 +1030,17 @@ impl Host {
                 c.focus = s.boolean("focus");
                 c.night_light = s.boolean("night-light");
             }
+            self.notifications
+                .set_hold(HoldReason::Focus, s.boolean("focus"));
             let host = Rc::downgrade(self);
             s.connect_changed(None, move |s, key| {
                 let Some(host) = host.upgrade() else { return };
                 match key {
-                    "focus" => host.control.borrow_mut().focus = s.boolean("focus"),
+                    "focus" => {
+                        let on = s.boolean("focus");
+                        host.control.borrow_mut().focus = on;
+                        host.notifications.set_hold(HoldReason::Focus, on);
+                    }
                     "night-light" | "night-light-temperature" => {
                         host.control.borrow_mut().night_light = s.boolean("night-light");
                         host.apply_night_light();
@@ -402,6 +1081,7 @@ impl Host {
 
     fn set_focus(&self, on: bool) {
         self.control.borrow_mut().focus = on;
+        self.notifications.set_hold(HoldReason::Focus, on);
         if let Some(s) = self.control_settings.borrow().as_ref()
             && s.set_boolean("focus", on).is_err()
         {
@@ -435,6 +1115,26 @@ impl Host {
         }
     }
 
+    /// Serves `org.freedesktop.Notifications` on `conn` (the session bus);
+    /// the lock holds notifications from now on, as Focus already does.
+    /// Banners and the history panel follow the store from now on.
+    pub fn start_notifications(self: &Rc<Self>, conn: &gio::DBusConnection) {
+        let host = Rc::downgrade(self);
+        self.notifications.on_change(move || {
+            if let Some(host) = host.upgrade() {
+                host.notifications_changed();
+            }
+        });
+        if let Err(e) = self.notifications.start(conn) {
+            eprintln!("pikko-shell: {} not served: {e}", notifications::NAME);
+        }
+    }
+
+    /// The notification server (the lock's hold; test hooks).
+    pub fn notifications(&self) -> &Rc<Notifications> {
+        &self.notifications
+    }
+
     /// Night light's gamma controls, as last reported (test hooks).
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn gamma(&self) -> Vec<GammaInfo> {
@@ -449,6 +1149,9 @@ impl Host {
         self.menubars_on.set(menubars);
         self.docks_on.set(docks);
         Wallpapers::set_dock_height(DOCK_HEIGHT);
+        if wallpapers {
+            self.watch_wallpaper_choice();
+        }
         let Some(display) = gdk::Display::default() else {
             return;
         };
@@ -470,6 +1173,7 @@ impl Host {
         // Wallpapers first: a menu bar's glass is cut from its screen's.
         if self.wallpapers_on.get() {
             self.sync_wallpapers(&current);
+            self.sync_icons(&current);
         }
         if self.menubars_on.get() {
             self.sync_menubars(&current);
@@ -477,12 +1181,56 @@ impl Host {
         if self.docks_on.get() {
             self.sync_dock(&current);
         }
+        self.sync_main_screen_surfaces(&current);
+        self.sync_card(&current);
+        self.sync_panels(&current);
+        self.wallpaper_changed();
+        // A restart toast waiting for a screen shows now.
+        self.restart_toast_sync();
     }
 
-    /// One dock, on the main screen (the first one listed). When its screen
-    /// goes, it opens again on the one that is now first.
+    /// Lays the surfaces out again on the screens there are now (the main
+    /// display changed).
+    fn resync_outputs(self: &Rc<Self>) {
+        if let Some(display) = gdk::Display::default() {
+            self.sync_outputs(&display.monitors());
+        }
+    }
+
+    /// The banners and the OSD live on the main display: when theirs is
+    /// gone or no longer main, they close, and banners still showing open
+    /// again on the main display. So do the shut-down dialog (moved, still
+    /// asking) and the restart toast (closed here, opened again by
+    /// `restart_toast_sync`).
+    fn sync_main_screen_surfaces(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let main = self.main_of(current);
+        let main = main.as_ref();
+        self.power_follow_main(main);
+        let stale: Vec<gtk4::Window> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| {
+                matches!(o.surface, Surface::Banners | Surface::Osd)
+                    || self.toast_window.borrow().as_ref() == Some(&o.window)
+            })
+            .filter(|o| layer::layer_monitor(&o.window).as_ref() != main)
+            .map(|o| o.window.clone())
+            .collect();
+        if stale.is_empty() {
+            return;
+        }
+        for w in stale {
+            w.close();
+        }
+        self.notifications_changed();
+    }
+
+    /// One dock, on the main display. When its screen goes or another one
+    /// becomes main, it opens again on the main display.
     fn sync_dock(self: &Rc<Self>, current: &[gdk::Monitor]) {
-        let main = current.first();
+        let main = self.main_of(current);
+        let main = main.as_ref();
         let docks: Vec<gtk4::Window> = self
             .open
             .borrow()
@@ -528,23 +1276,646 @@ impl Host {
             glib::Propagation::Proceed
         });
         window.add_controller(keys);
-        // A dock that closes (its screen went) holds nothing any more.
+        // A dock that closes (its screen went) holds nothing any more, and
+        // its page gets no more cards.
         let host = Rc::downgrade(self);
-        window.connect_close_request(move |_| {
+        window.connect_close_request(move |w| {
             if let Some(host) = host.upgrade() {
                 host.dock_engaged.set(false);
+                if host.dock_page.borrow().as_ref() == Some(w) {
+                    host.dock_page.take();
+                }
             }
             glib::Propagation::Proceed
         });
-        // A dock page that dies gives the keyboard back too.
-        if let Some((_, Some(view))) = self.dock_window() {
+        // A dock page that dies gives the keyboard back too (`web_died`).
+    }
+
+    /// The shell arranges the screens (wlr-output-management): remembered
+    /// layouts from `~/.config/pikko/displays.json`, the first-plug card,
+    /// and the main display the dock follows. Without it, the main display
+    /// is the first screen listed. Call before the Wayland worker starts.
+    pub fn arrange_screens(&self, on: bool) {
+        *self.screens.borrow_mut() =
+            on.then(|| Screens::load(glib::user_config_dir().join(DISPLAYS_FILE)));
+    }
+
+    /// The compositor reported the screens connected now: a new set is set
+    /// up as remembered (or extended, with the first-plug card for a new
+    /// monitor), the surfaces follow the main display, windows moved off an
+    /// unplugged screen are told in a toast, and mirroring follows the
+    /// layout.
+    fn heads_changed(self: &Rc<Self>, heads: Vec<Head>) {
+        let before = self.main_name();
+        let step = {
+            let mut screens = self.screens.borrow_mut();
+            let Some(screens) = screens.as_mut() else {
+                return;
+            };
+            screens.heads_changed(heads)
+        };
+        self.log_unsaved();
+        // A mirror whose screen went stops first; its window is never one
+        // of the windows counted.
+        self.sync_mirrors();
+        let moved = self.moved_off(&step.gone);
+        if let Some(layout) = step.apply {
+            self.window_command(WlCommand::ApplyLayout(layout));
+        }
+        if step.close_card || step.ask.is_some() {
+            // Closed by the host: not an answer, nothing is remembered.
+            self.card_head.take();
+            self.close_card();
+        }
+        if let Some(head) = step.ask {
+            *self.card_head.borrow_mut() = Some(head);
+        }
+        if self.main_name() != before {
+            self.resync_outputs();
+        } else {
+            self.sync_card(&current_monitors());
+        }
+        if moved > 0 {
+            self.show_moved_toast(moved);
+        }
+        self.presenting_changed();
+        self.restore_lost_panel(false);
+    }
+
+    /// How many windows were on the screens in `gone` alone (the compositor
+    /// moves them to another screen).
+    fn moved_off(&self, gone: &[String]) -> usize {
+        let now = std::time::Instant::now();
+        let windows = self.windows.borrow();
+        let moves = self.window_moves.borrow();
+        gone.iter()
+            .map(|g| moved_windows(&moves.before_loss(windows.all(), g, now), g))
+            .sum()
+    }
+
+    /// The first-plug card shows on its monitor once GTK knows that
+    /// screen, and closes when the screen goes.
+    fn sync_card(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let Some(head) = self.card_head.borrow().clone() else {
+            return;
+        };
+        let monitor = current
+            .iter()
+            .find(|m| m.connector().is_some_and(|c| c.as_str() == head));
+        let open = self.card_window.borrow().is_some();
+        match monitor {
+            Some(m) if !open => self.open_card(m),
+            // Its screen went: not an answer, nothing is remembered.
+            None if open => {
+                self.card_head.take();
+                self.close_card();
+            }
+            _ => {}
+        }
+    }
+
+    fn open_card(self: &Rc<Self>, monitor: &gdk::Monitor) {
+        let window = self.open_web(Surface::Dialog, &dialog::spec(monitor), dialog::SIZE, "");
+        *self.card_window.borrow_mut() = Some(window.clone());
+        // Esc always closes it (keeping the default), seen here first.
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        keys.connect_key_pressed(|c, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(w) = c.widget().and_downcast::<gtk4::Window>()
+            {
+                w.close();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
+        let host = Rc::downgrade(self);
+        window.connect_close_request(move |w| {
+            if let Some(host) = host.upgrade() {
+                host.card_closed(w);
+            }
+            glib::Propagation::Proceed
+        });
+        window.connect_map(|w| {
+            if let Some(child) = w.child() {
+                child.grab_focus();
+            }
+        });
+    }
+
+    /// Closes the first-plug card (never the toast, the other dialog).
+    fn close_card(&self) {
+        let card = self.card_window.borrow().clone();
+        if let Some(w) = card {
+            w.close();
+        }
+    }
+
+    /// The card closed: unanswered, its default stays and is remembered.
+    /// Then the next new monitor waiting for its turn is asked about.
+    fn card_closed(self: &Rc<Self>, w: &gtk4::Window) {
+        {
+            let mut card = self.card_window.borrow_mut();
+            if card.as_ref() != Some(w) {
+                return;
+            }
+            *card = None;
+        }
+        let Some(head) = self.card_head.take() else {
+            return;
+        };
+        let next = {
+            let mut screens = self.screens.borrow_mut();
+            screens.as_mut().and_then(|s| {
+                if s.asking() == Some(head.as_str()) {
+                    s.dismiss();
+                }
+                s.next_card()
+            })
+        };
+        self.log_unsaved();
+        if let Some(next) = next {
+            *self.card_head.borrow_mut() = Some(next);
+            // Opened once this one has gone.
             let host = Rc::downgrade(self);
-            view.connect_web_process_terminated(move |_, _| {
+            glib::idle_add_local_once(move || {
                 if let Some(host) = host.upgrade() {
-                    host.release_dock_keyboard();
+                    host.sync_card(&current_monitors());
                 }
             });
         }
+    }
+
+    /// Sends the card what it shows now (its page is ready, or a change
+    /// was made).
+    fn card_changed(&self) {
+        let Some(head) = self.card_head.borrow().clone() else {
+            return;
+        };
+        let view = self.screens.borrow().as_ref().and_then(|s| s.view(&head));
+        let card = self.card_window.borrow().clone();
+        if let (Some(view), Some(w)) = (view, card) {
+            self.emit_to_window(&w, &Event::FirstPlug(view));
+        }
+    }
+
+    /// A Displays call is the open card's own, about its own monitor.
+    fn card_call(&self, head: &str, window: Option<&gtk4::Window>) -> Result<(), String> {
+        let card = self.card_window.borrow().clone();
+        if card.is_none() || card.as_ref() != window {
+            return Err(NO_CARD.to_owned());
+        }
+        if self.card_head.borrow().as_deref() == Some(head) {
+            return Ok(());
+        }
+        let connected = self
+            .screens
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| s.heads().iter().any(|h| h.name == head));
+        let words = if connected { OTHER_CARD } else { NOT_CONNECTED };
+        Err(words.to_owned())
+    }
+
+    /// One of the screens' changes (the card's, presenting): remembered,
+    /// applied, and the surfaces follow the main display.
+    fn arrange(
+        self: &Rc<Self>,
+        change: impl FnOnce(&mut Screens) -> Result<Layout, &'static str>,
+    ) -> Result<Value, String> {
+        let before = self.main_name();
+        let layout = {
+            let mut screens = self.screens.borrow_mut();
+            let screens = screens.as_mut().ok_or(NOT_ARRANGING)?;
+            change(screens).map_err(str::to_owned)?
+        };
+        self.log_unsaved();
+        self.window_command(WlCommand::ApplyLayout(layout));
+        if self.main_name() != before {
+            self.resync_outputs();
+        }
+        self.card_changed();
+        self.sync_mirrors();
+        self.presenting_changed();
+        Ok(json!(true))
+    }
+
+    /// The first-plug card's answer. Extend keeps the card open for the
+    /// main display and left/right; the others close it (that card only).
+    fn displays_choose(self: &Rc<Self>, head: &str, choice: PlugChoice) -> Result<Value, String> {
+        let card = self.card_window.borrow().clone();
+        let reply = self.arrange(|s| s.choose(head, choice))?;
+        if choice != PlugChoice::Extend
+            && let Some(card) = card
+        {
+            // After the reply has gone back to the page.
+            glib::idle_add_local_once(move || card.close());
+        }
+        Ok(reply)
+    }
+
+    /// The lid closed or opened: with another screen on, the laptop's own
+    /// screen goes off (or comes back).
+    pub fn start_lid_watch(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            upower::watch_lid(|closed| {
+                let Some(host) = host.upgrade() else {
+                    return false;
+                };
+                host.lid_changed(closed);
+                true
+            })
+            .await;
+        });
+    }
+
+    fn lid_changed(self: &Rc<Self>, closed: bool) {
+        let before = self.main_name();
+        let layout = self
+            .screens
+            .borrow_mut()
+            .as_mut()
+            .and_then(|s| s.set_lid(closed));
+        let Some(layout) = layout else { return };
+        self.window_command(WlCommand::ApplyLayout(layout));
+        if self.main_name() != before {
+            self.resync_outputs();
+        }
+        self.sync_mirrors();
+        self.presenting_changed();
+    }
+
+    /// "Present on {monitor}" (the command bar) or the menu bar's item:
+    /// `head` extends the desktop and notifications are held.
+    fn present_on(self: &Rc<Self>, head: &str) -> Result<Value, String> {
+        self.arrange(|s| s.present_on(head))
+    }
+
+    /// Presenting ends: notifications show again.
+    fn stop_presenting(self: &Rc<Self>) {
+        if let Some(s) = self.screens.borrow_mut().as_mut() {
+            s.stop_presenting();
+        }
+        self.presenting_changed();
+    }
+
+    /// The menu bar's item, on the screen of `window` (its bar).
+    fn present_set(
+        self: &Rc<Self>,
+        on: bool,
+        window: Option<&gtk4::Window>,
+    ) -> Result<Value, String> {
+        if !on {
+            self.stop_presenting();
+            return Ok(json!(true));
+        }
+        let from = window
+            .and_then(layer::layer_monitor)
+            .and_then(|m| m.connector())
+            .map(|c| c.to_string());
+        let target = self
+            .screens
+            .borrow()
+            .as_ref()
+            .ok_or(NOT_ARRANGING)?
+            .present_target(from.as_deref())
+            .ok_or(NO_OTHER_SCREEN)?;
+        self.present_on(&target)
+    }
+
+    /// Holds notifications while presenting, and tells the menu bars
+    /// whether to offer "Present" or "Stop presenting".
+    fn presenting_changed(&self) {
+        let (available, on) = self.screens.borrow().as_ref().map_or((false, false), |s| {
+            (s.can_present(), s.presenting().is_some())
+        });
+        if self.presenting_held.replace(on) != on {
+            self.notifications.set_hold(HoldReason::Presenting, on);
+        }
+        self.emit_to(Surface::MenuBar, &Event::Present { available, on });
+    }
+
+    /// wl-mirror runs for each screen that mirrors another, only while it
+    /// does (and both screens are on): started with its fixed argv, ended
+    /// when the layout stops mirroring or a screen goes.
+    fn sync_mirrors(self: &Rc<Self>) {
+        let wanted = self
+            .screens
+            .borrow()
+            .as_ref()
+            .map(Screens::mirror_commands)
+            .unwrap_or_default();
+        // No longer wanted: its restarts start again from nothing.
+        self.mirror_restarts
+            .borrow_mut()
+            .retain(|argv, _| wanted.contains(argv));
+        self.mirrors_given_up
+            .borrow_mut()
+            .retain(|argv| wanted.contains(argv));
+        let stale: Vec<gio::Subprocess> = {
+            let mut running = self.mirrors.borrow_mut();
+            let (keep, stale): (Vec<_>, Vec<_>) = running
+                .drain(..)
+                .partition(|(argv, _, _)| wanted.contains(argv));
+            *running = keep;
+            stale.into_iter().map(|(_, p, _)| p).collect()
+        };
+        for p in stale {
+            stop_mirror(&p);
+        }
+        for argv in wanted {
+            let running = self.mirrors.borrow().iter().any(|(a, _, _)| *a == argv);
+            if running || self.mirrors_given_up.borrow().contains(&argv) {
+                continue;
+            }
+            match spawn_mirror(&argv) {
+                Ok(p) => {
+                    let host = Rc::downgrade(self);
+                    let (child, args) = (p.clone(), argv.clone());
+                    p.wait_async(None::<&gio::Cancellable>, move |_| {
+                        if let Some(host) = host.upgrade() {
+                            host.mirror_exited(&child, &args);
+                        }
+                    });
+                    let now = std::time::Instant::now();
+                    self.mirrors.borrow_mut().push((argv, p, now));
+                }
+                Err(e) => eprintln!("pikko-shell: wl-mirror didn't start: {e}"),
+            }
+        }
+    }
+
+    /// A wl-mirror ended. One the shell stopped is forgotten already; one
+    /// that stopped by itself while still wanted starts again after a
+    /// short wait (growing; given up after a few quick stops in a row).
+    fn mirror_exited(self: &Rc<Self>, child: &gio::Subprocess, argv: &[String]) {
+        let started = {
+            let mut running = self.mirrors.borrow_mut();
+            let i = running.iter().position(|(_, q, _)| q == child);
+            i.map(|i| running.remove(i).2)
+        };
+        let Some(started) = started else { return };
+        let what = argv.get(2..).map(|a| a.join(" ")).unwrap_or_default();
+        let wanted = self
+            .screens
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| s.mirror_commands().iter().any(|a| a == argv));
+        if !wanted {
+            return;
+        }
+        let delay = self
+            .mirror_restarts
+            .borrow_mut()
+            .entry(argv.to_vec())
+            .or_default()
+            .exited(started.elapsed());
+        match delay {
+            Some(delay) => {
+                eprintln!("pikko-shell: wl-mirror stopped ({what}); starting it again");
+                let host = Rc::downgrade(self);
+                glib::timeout_add_local_once(delay, move || {
+                    if let Some(host) = host.upgrade() {
+                        host.sync_mirrors();
+                    }
+                });
+            }
+            None => {
+                eprintln!("pikko-shell: wl-mirror keeps stopping ({what}); left stopped");
+                self.mirrors_given_up.borrow_mut().push(argv.to_vec());
+            }
+        }
+    }
+
+    /// The unplug toast on the main display: "{n} window(s) moved to the
+    /// {laptop screen | model}", with Dismiss only. It never takes the
+    /// keyboard, and closes by itself after a while.
+    fn show_moved_toast(self: &Rc<Self>, n: usize) {
+        let text = {
+            let screens = self.screens.borrow();
+            let Some(to) = screens.as_ref().and_then(Screens::main_head) else {
+                return;
+            };
+            moved_toast(n, to)
+        };
+        let Some(monitor) = self.main_monitor() else {
+            return;
+        };
+        *self.toast_text.borrow_mut() = text;
+        let open = self.toast_window.borrow().clone();
+        match open {
+            Some(w) if layer::layer_monitor(&w).as_ref() == Some(&monitor) => {
+                self.emit_to_window(&w, &self.toast_event());
+            }
+            other => {
+                if let Some(w) = other {
+                    w.close();
+                }
+                let window = self.open_web(
+                    Surface::Dialog,
+                    &dialog::toast_spec(&monitor),
+                    dialog::TOAST_SIZE,
+                    dialog::TOAST_QUERY,
+                );
+                *self.toast_window.borrow_mut() = Some(window.clone());
+                let host = Rc::downgrade(self);
+                window.connect_close_request(move |w| {
+                    if let Some(host) = host.upgrade() {
+                        let mut toast = host.toast_window.borrow_mut();
+                        if toast.as_ref() == Some(w) {
+                            *toast = None;
+                            if let Some(t) = host.toast_timer.take() {
+                                t.remove();
+                            }
+                        }
+                    }
+                    glib::Propagation::Proceed
+                });
+            }
+        }
+        if let Some(t) = self.toast_timer.take() {
+            t.remove();
+        }
+        let host = Rc::downgrade(self);
+        let timer = glib::timeout_add_local_once(dialog::TOAST_SHOWN, move || {
+            if let Some(host) = host.upgrade() {
+                // This timer is done; forget it rather than remove it.
+                let _done = host.toast_timer.take();
+                let toast = host.toast_window.borrow().clone();
+                if let Some(w) = toast {
+                    w.close();
+                }
+            }
+        });
+        *self.toast_timer.borrow_mut() = Some(timer);
+    }
+
+    fn toast_event(&self) -> Event {
+        Event::Toast {
+            text: self.toast_text.borrow().clone(),
+        }
+    }
+
+    /// A dialog page is ready: the card gets its monitor, the toast its
+    /// words, the shut-down dialog what it shows (the restart toast needs
+    /// nothing).
+    fn dialog_ready(&self, w: &gtk4::Window) {
+        if self.power_dialog_ready(w) {
+            return;
+        }
+        if self.toast_window.borrow().as_ref() == Some(w) {
+            self.emit_to_window(w, &self.toast_event());
+        } else {
+            self.card_changed();
+        }
+    }
+
+    /// Sends `ev` to the surface in `w` only.
+    fn emit_to_window(&self, w: &gtk4::Window, ev: &Event) {
+        for o in self.open.borrow().iter().filter(|o| &o.window == w) {
+            if let Some(v) = &o.view {
+                view::emit(v, ev);
+            }
+        }
+    }
+
+    fn log_unsaved(&self) {
+        if self
+            .screens
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(Screens::take_unsaved)
+        {
+            eprintln!("pikko-shell: the screen layouts couldn't be saved");
+        }
+    }
+
+    /// The desktop icons live on the main display's wallpaper: when it
+    /// changes (another screen made main, its screen unplugged), they move.
+    fn sync_icons(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let main = self.main_of(current);
+        let target = self
+            .wallpapers
+            .borrow()
+            .iter()
+            .find(|w| main.as_ref() == Some(w.monitor()))
+            .cloned();
+        let mut icons = self.icons.borrow_mut();
+        if let (Some(i), Some(t)) = (icons.as_ref(), target.as_ref())
+            && i.on(t)
+        {
+            return;
+        }
+        if let Some(old) = icons.take() {
+            old.detach();
+        }
+        let Some(target) = target else { return };
+        let host = Rc::downgrade(self);
+        let open_picker: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(host) = host.upgrade() {
+                let on = host.icons.borrow().as_ref().map(DesktopIcons::monitor);
+                host.open_panel(Surface::WallpaperPicker, on);
+            }
+        });
+        let host = Rc::downgrade(self);
+        let open_bin: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(host) = host.upgrade() {
+                host.open_bin_window(false);
+            }
+        });
+        *icons = Some(DesktopIcons::attach(&target, open_picker, open_bin));
+    }
+
+    /// The desktop icons (test hooks: `DropOnBin`).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn icons(&self) -> Option<DesktopIcons> {
+        self.icons.borrow().clone()
+    }
+
+    /// Follows the wallpaper choice for the picker.
+    fn watch_wallpaper_choice(self: &Rc<Self>) {
+        let Some(settings) = panel::wallpaper_settings() else {
+            return;
+        };
+        let host = Rc::downgrade(self);
+        settings.connect_changed(None, move |_, key| {
+            if matches!(key, "wallpaper" | "wallpaper-per-output")
+                && let Some(host) = host.upgrade()
+            {
+                host.wallpaper_changed();
+            }
+        });
+        *self.wallpaper_settings.borrow_mut() = Some(settings);
+    }
+
+    /// What the wallpaper picker shows: the bundled wallpapers, and each
+    /// screen plugged in now with the one it shows (`opened`: the picker
+    /// has just opened).
+    fn wallpaper_event(&self, opened: bool) -> Event {
+        let screens = self.screen_labels();
+        let (default, per_output) =
+            wallpaper::read_choice(self.wallpaper_settings.borrow().as_ref());
+        Event::Wallpaper {
+            opened,
+            choices: WALLPAPERS.iter().map(|n| (*n).to_owned()).collect(),
+            screens: picker_screens(&screens, &default, &per_output),
+        }
+    }
+
+    /// Each screen plugged in now, left to right as GDK lists them, as
+    /// (connector, name for people): "laptop screen" or the model when the
+    /// shell arranges the screens, else the connector. Two screens with
+    /// the same name are told apart by their connectors.
+    fn screen_labels(&self) -> Vec<(String, String)> {
+        let screens = self.screens.borrow();
+        let heads = screens.as_ref().map(|s| s.heads()).unwrap_or_default();
+        let mut out: Vec<(String, String)> = current_monitors()
+            .iter()
+            .filter_map(|m| m.connector().map(|c| c.to_string()))
+            .map(|c| {
+                let label = heads
+                    .iter()
+                    .find(|h| h.name == c)
+                    .map(|h| h.screen_name())
+                    .unwrap_or_else(|| c.clone());
+                (c, label)
+            })
+            .collect();
+        let names: Vec<String> = out.iter().map(|(_, l)| l.clone()).collect();
+        for (c, l) in &mut out {
+            if names.iter().filter(|n| *n == l).count() > 1 {
+                *l = format!("{l} ({c})");
+            }
+        }
+        out
+    }
+
+    /// The choice or the screens changed: an open picker shows it.
+    fn wallpaper_changed(&self) {
+        if self.has_open(Surface::WallpaperPicker) {
+            self.emit_to(Surface::WallpaperPicker, &self.wallpaper_event(false));
+        }
+    }
+
+    /// The picker's choice: `name` for `output`, or for every screen.
+    fn wallpaper_set(&self, name: &str, output: Option<&str>) -> Result<Value, String> {
+        let settings = self.wallpaper_settings.borrow().clone().ok_or(NOT_YET)?;
+        let connected: Vec<String> = self.screen_labels().into_iter().map(|(c, _)| c).collect();
+        let (_, per_output) = wallpaper::read_choice(Some(&settings));
+        let choice = choose_wallpaper(name, output, &connected, &per_output)?;
+        if let Some(default) = choice.default {
+            settings
+                .set_string("wallpaper", default)
+                .map_err(|_| NOT_SAVED.to_owned())?;
+        }
+        let map: std::collections::HashMap<String, String> =
+            choice.per_output.into_iter().collect();
+        settings
+            .set_value("wallpaper-per-output", &map.to_variant())
+            .map_err(|_| NOT_SAVED.to_owned())?;
+        Ok(json!(true))
     }
 
     fn sync_wallpapers(&self, current: &[gdk::Monitor]) {
@@ -594,12 +1965,13 @@ impl Host {
             match monitor.connector() {
                 Some(connector) => {
                     let width = monitor.geometry().width().max(1);
-                    self.open_web(
+                    let window = self.open_web(
                         Surface::MenuBar,
                         &menubar::spec(monitor),
                         (width, MENU_BAR_HEIGHT as i32),
                         &menubar::query(&connector),
                     );
+                    self.guard_menubar_keyboard(&window);
                 }
                 None if !self.unnamed.borrow().contains(monitor) => {
                     self.unnamed.borrow_mut().push(monitor.clone());
@@ -617,6 +1989,35 @@ impl Host {
                 None => {}
             }
         }
+    }
+
+    /// A keyboard the host gave this menu bar (Super+M) always comes back,
+    /// even if its page is stuck: Esc is seen here first (and still reaches
+    /// the page, which closes its menu), and a bar that closes or whose
+    /// page dies holds nothing.
+    fn guard_menubar_keyboard(self: &Rc<Self>, window: &gtk4::Window) {
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let host = Rc::downgrade(self);
+        keys.connect_key_pressed(move |c, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(host) = host.upgrade()
+                && let Some(w) = c.widget().and_downcast::<gtk4::Window>()
+                && host.menubar_engaged.borrow().as_ref() == Some(&w)
+            {
+                host.release_menubar_keyboard();
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
+        let host = Rc::downgrade(self);
+        window.connect_close_request(move |w| {
+            if let Some(host) = host.upgrade() {
+                host.menubar_released(w);
+            }
+            glib::Propagation::Proceed
+        });
+        // A bar whose page dies gives the keyboard back too (`web_died`).
     }
 
     /// Keeps the menu bars' clock, Wi-Fi and battery current, and names
@@ -779,16 +2180,24 @@ impl Host {
         let glass = Event::Glass {
             version: self.glass_version.get(),
         };
+        let (available, on) = self.screens.borrow().as_ref().map_or((false, false), |s| {
+            (s.can_present(), s.presenting().is_some())
+        });
+        let present = Event::Present { available, on };
         for o in self.open.borrow().iter().filter(|o| &o.window == window) {
             if let Some(v) = &o.view {
                 view::emit(v, &ev);
                 view::emit(v, &indicator);
                 view::emit(v, &glass);
+                view::emit(v, &present);
             }
         }
     }
 
-    /// The dock's page is ready: its apps, the indicator and its glass.
+    /// The dock's page is ready: its apps, the indicator and its glass,
+    /// then every approval still waiting for an answer (a page made again
+    /// loses none; each is armed again, so nothing is approved at once)
+    /// and the cards that came while no page was ready.
     fn dock_ready(&self, window: &gtk4::Window) {
         let ev = {
             let windows = self.windows.borrow();
@@ -809,6 +2218,15 @@ impl Host {
                 view::emit(v, &indicator);
                 view::emit(v, &glass);
             }
+        }
+        *self.dock_page.borrow_mut() = Some(window.clone());
+        let cards = self.dock_agent.borrow().replay();
+        if !cards.is_empty() {
+            self.release_desktop_keyboard();
+        }
+        let backlog = std::mem::take(&mut *self.dock_backlog.borrow_mut());
+        for ev in cards.iter().chain(&backlog) {
+            self.emit_to_window(window, ev);
         }
     }
 
@@ -858,12 +2276,45 @@ impl Host {
         }
         let card = self.dock_agent.borrow_mut().on_signal(s);
         if let Some(card) = card {
-            self.emit_to(Surface::Dock, &Event::AgentCardPushed(card));
+            self.card_to_dock(Event::AgentCardPushed(card));
         }
     }
 
-    fn show_card(&self, card: AgentCard) {
-        self.emit_to(Surface::Dock, &Event::AgentCard(card));
+    pub fn show_card(&self, card: AgentCard) {
+        self.card_to_dock(Event::AgentCard(card));
+    }
+
+    /// A card for the dock. An approval puts the desktop icons back under
+    /// the windows first (Super+Shift+D may have them on top), so nothing
+    /// hides a question waiting for an answer.
+    ///
+    /// With no dock page ready (none yet, being made again, or loading
+    /// again after its web process died), an approval waits in
+    /// [`DockAgent`] and anything else in the backlog (the newest
+    /// [`MAX_DOCK_BACKLOG`]); [`dock_ready`](Self::dock_ready) gives the
+    /// page both.
+    fn card_to_dock(&self, ev: Event) {
+        let approval = matches!(
+            &ev,
+            Event::AgentCard(AgentCard::NeedsApproval { .. })
+                | Event::AgentCardPushed(AgentCard::NeedsApproval { .. })
+                | Event::AgentCardQueued(AgentCard::NeedsApproval { .. })
+        );
+        if approval {
+            self.release_desktop_keyboard();
+        }
+        let page = self.dock_page.borrow().clone();
+        match page {
+            Some(w) => self.emit_to_window(&w, &ev),
+            None if approval => {}
+            None => {
+                let mut backlog = self.dock_backlog.borrow_mut();
+                backlog.push(ev);
+                if backlog.len() > MAX_DOCK_BACKLOG {
+                    backlog.remove(0);
+                }
+            }
+        }
     }
 
     /// The dock's ask: "Thinking…" at once, each route agentd names, then
@@ -899,7 +2350,7 @@ impl Host {
             .approve(id)
             .map_err(str::to_owned)?;
         let r = self.agent_request(Request::Approve { id }).await;
-        Ok(self.dock_agent.borrow_mut().settle(r))
+        Ok(self.dock_agent.borrow_mut().settle_answer(id, r))
     }
 
     /// One decline (Not now, Esc), as for [`dock_approve`](Self::dock_approve).
@@ -995,6 +2446,8 @@ impl Host {
         let Some((window, view)) = self.dock_window() else {
             return;
         };
+        self.release_menubar_keyboard();
+        self.release_desktop_keyboard();
         self.dock_engaged.set(true);
         // labwc gives an on-demand surface the keyboard only on a click
         // (and takes it away when a surface goes from exclusive back to on
@@ -1007,6 +2460,281 @@ impl Host {
             v.grab_focus();
             view::emit(v, &Event::AskBarFocus { placeholder });
         }
+    }
+
+    /// Super+D: the keyboard goes to the dock's first app (labwc's own
+    /// show-desktop isn't bound), or, while the dock holds it, comes back.
+    /// Held like the ask bar's: Esc, a click elsewhere or a second Super+D
+    /// gives it back.
+    pub fn focus_dock(&self) {
+        if self.dock_engaged.get() {
+            self.release_dock_keyboard();
+            return;
+        }
+        let Some((window, view)) = self.dock_window() else {
+            return;
+        };
+        self.release_menubar_keyboard();
+        self.release_desktop_keyboard();
+        self.dock_engaged.set(true);
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
+        if let Some(v) = &view {
+            v.grab_focus();
+            view::emit(v, &Event::KeyboardFocus);
+        }
+    }
+
+    /// Super+Shift+D (Task 31): the keyboard goes into the desktop icons
+    /// (the first one), or, while they hold it, comes back. The dock and
+    /// the menu bar give it up first.
+    pub fn focus_desktop(&self) {
+        self.release_dock_keyboard();
+        self.release_menubar_keyboard();
+        if let Some(icons) = self.icons() {
+            icons.toggle_keyboard();
+        }
+    }
+
+    /// Super+P: the keyboard goes into the first-plug card while it is up
+    /// (the host's Esc closes it), or, while the card holds it, comes
+    /// back. Nothing when no card is up. The card never takes the keyboard
+    /// by itself (a plugged screen never takes the typing).
+    pub fn focus_card(&self) {
+        let Some(w) = self.card_window.borrow().clone() else {
+            return;
+        };
+        if !w.is_visible() {
+            return;
+        }
+        if w.keyboard_mode() == KeyboardMode::Exclusive {
+            release_keyboard(&w);
+            return;
+        }
+        self.release_dock_keyboard();
+        self.release_menubar_keyboard();
+        self.release_desktop_keyboard();
+        w.set_keyboard_mode(KeyboardMode::Exclusive);
+        if let Some(child) = w.child() {
+            child.grab_focus();
+        }
+    }
+
+    /// Takes back the keyboard Super+Shift+D gave the desktop icons.
+    fn release_desktop_keyboard(&self) {
+        if let Some(icons) = self.icons() {
+            icons.release_keyboard();
+        }
+    }
+
+    /// Follows GNOME's accessibility settings (Task 31): native GTK gets
+    /// the text scale as its font DPI, every open page the a11y event, and
+    /// each page that opens later gets it when it says it is ready. Call
+    /// it before any surface opens.
+    pub fn start_a11y(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        let (prefs, watch) = a11y::watch(move |p| {
+            if let Some(h) = host.upgrade() {
+                h.a11y_changed(p);
+            }
+        });
+        *self.a11y_watch.borrow_mut() = Some(watch);
+        self.a11y.set(prefs);
+        set_font_dpi(prefs.text_scaling_factor);
+        crate::hc::set(prefs.high_contrast);
+        // Whoever changes GTK's font DPI (this, or the session's own
+        // settings), WebKit's zoom by it is undone on every page once the
+        // change has reached the views.
+        if let Some(gtk) = gtk4::Settings::default() {
+            let host = Rc::downgrade(self);
+            gtk.connect_gtk_xft_dpi_notify(move |_| {
+                let host = host.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(h) = host.upgrade() {
+                        h.unzoom_pages();
+                    }
+                });
+            });
+        }
+    }
+
+    fn a11y_changed(&self, prefs: A11yPrefs) {
+        if prefs == self.a11y.get() {
+            return;
+        }
+        self.a11y.set(prefs);
+        set_font_dpi(prefs.text_scaling_factor);
+        crate::hc::set(prefs.high_contrast);
+        self.unzoom_pages();
+        let ev = prefs.event();
+        for v in self.web_views() {
+            view::emit(&v, &ev);
+        }
+    }
+
+    /// Every page at 1:1: its own text scale is the only one.
+    fn unzoom_pages(&self) {
+        let level = web_zoom_level(font_dpi());
+        for v in self.web_views() {
+            if v.zoom_level() != level {
+                v.set_zoom_level(level);
+            }
+        }
+    }
+
+    /// The menu bar the keyboard goes to: the main screen's.
+    fn main_menubar(&self) -> Option<(gtk4::Window, Option<WebView>)> {
+        let main = self.main_monitor();
+        let open = self.open.borrow();
+        let bars = || open.iter().filter(|o| o.surface == Surface::MenuBar);
+        bars()
+            .find(|o| main.is_some() && layer::layer_monitor(&o.window) == main)
+            .or_else(|| bars().next())
+            .map(|o| (o.window.clone(), o.view.clone()))
+    }
+
+    /// Super+M: the keyboard goes to the menu bar's Pikko menu, or, while
+    /// the bar holds it, comes back. Until then the page takes every click
+    /// on the screen (so a click elsewhere gives it back) and Esc, seen
+    /// here first, always gives it back.
+    pub fn focus_menu_bar(&self) {
+        if self.menubar_engaged.borrow().is_some() {
+            self.release_menubar_keyboard();
+            return;
+        }
+        let Some((window, view)) = self.main_menubar() else {
+            return;
+        };
+        self.release_dock_keyboard();
+        self.release_desktop_keyboard();
+        *self.menubar_engaged.borrow_mut() = Some(window.clone());
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
+        if let Some(v) = &view {
+            v.grab_focus();
+            view::emit(v, &Event::KeyboardFocus);
+        }
+    }
+
+    /// The page gave the keyboard back (`surface_release_keyboard`).
+    fn menubar_released(&self, w: &gtk4::Window) {
+        let mut engaged = self.menubar_engaged.borrow_mut();
+        if engaged.as_ref() == Some(w) {
+            *engaged = None;
+        }
+    }
+
+    /// Takes back the keyboard the host gave the menu bar, telling the
+    /// page. The screen comes back without waiting for the page: the bar
+    /// shrinks to its strip and takes clicks only there.
+    pub fn release_menubar_keyboard(&self) {
+        let Some(window) = self.menubar_engaged.borrow_mut().take() else {
+            return;
+        };
+        release_keyboard(&window);
+        let width = window.default_width().max(1);
+        window.set_default_size(width, MENU_BAR_HEIGHT as i32);
+        layer::set_input_rects(
+            &window,
+            &[pikko_bridge::Rect {
+                x: 0,
+                y: 0,
+                width: width.unsigned_abs(),
+                height: MENU_BAR_HEIGHT,
+            }],
+        );
+        let view = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| o.window == window)
+            .and_then(|o| o.view.clone());
+        if let Some(v) = &view {
+            view::emit(v, &Event::KeyboardReleased);
+        }
+    }
+
+    /// Super+E: the home folder (`file://$HOME`) in the default
+    /// `inode/directory` app, started like any app (its own scope, the
+    /// apps' socket).
+    pub fn open_home(&self) {
+        let home = glib::home_dir();
+        glib::MainContext::default().spawn_local(async move {
+            if let Err(e) = apps::open_file(&home).await {
+                eprintln!("pikko-shell: the home folder didn't open: {e:?}");
+            }
+        });
+    }
+
+    /// Print: the main screen, saved to Pictures/Screenshots, and a
+    /// notification that says so (its Open opens the file). The capture
+    /// and the file are made off the main loop; the picture goes nowhere
+    /// else.
+    pub fn screenshot(self: &Rc<Self>) {
+        let output = self
+            .main_monitor()
+            .and_then(|m| m.connector())
+            .map(|c| c.to_string());
+        let pictures = glib::user_special_dir(glib::UserDirectory::Pictures)
+            .unwrap_or_else(|| glib::home_dir().join("Pictures"));
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let saved = gio::spawn_blocking(move || {
+                let png = capture::screenshot(output.as_deref()).map_err(|e| e.to_string())?;
+                screenshot::save(&pictures, &png, screenshot::now()).map_err(|e| e.to_string())
+            })
+            .await;
+            let Some(host) = host.upgrade() else { return };
+            match saved {
+                Ok(Ok(path)) => {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    host.notifications.notify_own(
+                        screenshot::saved_notification(&name),
+                        move |action| {
+                            if action != screenshot::OPEN_ACTION {
+                                return;
+                            }
+                            let path = path.clone();
+                            glib::MainContext::default().spawn_local(async move {
+                                if let Err(e) = apps::open_file(&path).await {
+                                    eprintln!("pikko-shell: the screenshot didn't open: {e:?}");
+                                }
+                            });
+                        },
+                    );
+                }
+                Ok(Err(e)) => {
+                    eprintln!("pikko-shell: no screenshot: {e}");
+                    host.notifications.notify(screenshot::failed_notification());
+                }
+                Err(_) => {
+                    eprintln!("pikko-shell: no screenshot: the capture stopped");
+                    host.notifications.notify(screenshot::failed_notification());
+                }
+            }
+        });
+    }
+
+    /// What Esc does inside each surface, as a method (no key is bound to
+    /// it): the command bar or panel on top closes; else a keyboard the
+    /// host gave the menu bar or the dock comes back.
+    pub fn close_top_surface(self: &Rc<Self>) {
+        for surface in [
+            Surface::CommandBar,
+            Surface::ControlCentre,
+            Surface::NotificationHistory,
+            Surface::WallpaperPicker,
+        ] {
+            if let Some((w, _)) = self.panel_entry(surface)
+                && w.is_visible()
+            {
+                self.hide_panel(&w);
+                return;
+            }
+        }
+        self.release_menubar_keyboard();
+        self.release_dock_keyboard();
     }
 
     /// Acts on a window the dock shows. A minimised window is brought back
@@ -1060,8 +2788,457 @@ impl Host {
         Ok(json!(true))
     }
 
-    /// The web views open now (the test hooks look into them).
+    /// The command bar's search: what `text` finds in All mode, with fresh
+    /// tokens for `surface` (its earlier ones stop working), sent to it as
+    /// an `Event::Results` and returned as that event's data. A search
+    /// that a newer one overtook shows nothing. Files are read off the main
+    /// loop, within the name search's budget, one search at a time (one
+    /// waiting at most: the newest). Nothing here goes to agentd or the
+    /// network.
+    async fn search(self: &Rc<Self>, surface: Surface, text: String) -> Result<Value, String> {
+        let generation = match self.search_gen.get().wrapping_add(1) {
+            0 => 1,
+            n => n,
+        };
+        self.search_gen.set(generation);
+        let query = clip(text.trim(), launcher::MAX_QUERY).to_owned();
+        let home = glib::home_dir();
+        let xbel = glib::user_data_dir().join("recently-used.xbel");
+        if !self.file_turn(generation).await {
+            return Err(SUPERSEDED.to_owned());
+        }
+        let (q, h) = (query.clone(), home.clone());
+        let read = gio::spawn_blocking(move || {
+            let recent = recent::recent_files(&xbel, RECENT_READ);
+            let found = if q.chars().count() >= launcher::MIN_NAME_SEARCH {
+                recent::name_search(&h, &q, SearchBudget::DEFAULT)
+            } else {
+                Vec::new()
+            };
+            (recent, found)
+        })
+        .await;
+        self.pass_file_turn();
+        let (recent, found) = read.unwrap_or_default();
+        if self.search_gen.get() != generation {
+            return Err(SUPERSEDED.to_owned());
+        }
+        let files = launcher::rank_files(&query, &recent, &found);
+        let apps: Vec<Candidate> = apps::list()
+            .into_iter()
+            .map(|(id, name)| Candidate {
+                id,
+                name,
+                keywords: Vec::new(),
+            })
+            .collect();
+        let uses = launcher::load_uses(&launch_counts());
+        let pinned = self.dock.borrow().pinned();
+        let mut groups = launcher::all_groups(&Sources {
+            query: &query,
+            apps: &apps,
+            uses: &uses,
+            pinned: &pinned,
+            files: &files,
+            home: &home,
+            answer: pikko_shell_core::calc::evaluate_now(&query),
+        });
+        // Files: the apps that open them, as GIO lists them.
+        for (_, items) in &mut groups {
+            for item in items.iter_mut() {
+                if let Target::File(p) = &item.target {
+                    item.open_with = apps::handlers(p, MAX_OPEN_WITH)
+                        .into_iter()
+                        .map(|(desktop_id, name)| OpenWithApp {
+                            desktop_id,
+                            name: plain_text(&name, launcher::MAX_TITLE),
+                        })
+                        .collect();
+                }
+            }
+        }
+        // "Present on {monitor}" / "Stop presenting", with the commands.
+        let present = {
+            let screens = self.screens.borrow();
+            screens.as_ref().map_or_else(Vec::new, |s| {
+                launcher::present_commands(&query, &s.present_choices(), s.presenting().is_some())
+            })
+        };
+        if !present.is_empty() {
+            match groups.iter_mut().find(|(k, _)| *k == ResultKind::Commands) {
+                Some((_, items)) => {
+                    items.extend(present);
+                    items.truncate(launcher::MAX_PER_GROUP);
+                }
+                None => groups.push((ResultKind::Commands, present)),
+            }
+        }
+        let groups = self.results.borrow_mut().issue(surface, groups);
+        let ev = Event::Results {
+            query_id: generation,
+            groups,
+        };
+        self.emit_to(surface, &ev);
+        let mut v = serde_json::to_value(&ev).map_err(|e| e.to_string())?;
+        Ok(v["data"].take())
+    }
+
+    /// Opens the result `token` names in `surface`'s latest results.
+    async fn search_open(self: &Rc<Self>, surface: Surface, token: &str) -> Result<Value, String> {
+        let act = self
+            .results
+            .borrow()
+            .act(surface, token, &ResultAction::Open)
+            .map_err(str::to_owned)?;
+        self.search_act(act).await
+    }
+
+    /// One of the Actions menu's entries on the result `token` names.
+    async fn search_action(
+        self: &Rc<Self>,
+        surface: Surface,
+        token: &str,
+        action: &ResultAction,
+    ) -> Result<Value, String> {
+        let act = self
+            .results
+            .borrow()
+            .act(surface, token, action)
+            .map_err(str::to_owned)?;
+        self.search_act(act).await
+    }
+
+    /// Does what a result's action does (already checked against what the
+    /// host issued), then closes the bar; pinning keeps it open.
+    async fn search_act(self: &Rc<Self>, act: Act) -> Result<Value, String> {
+        let words = |e: apps::LaunchError| {
+            if let apps::LaunchError::Failed(why) = &e {
+                eprintln!("pikko-shell: didn't open: {why}");
+            }
+            e.words().to_owned()
+        };
+        match act {
+            Act::Open(Target::App(id)) => {
+                apps::launch(&id).await.map_err(words)?;
+                count_launch(&id);
+            }
+            Act::Open(Target::File(path)) => apps::open_file(&path).await.map_err(words)?,
+            Act::OpenWith(path, id) => apps::open_file_with(&path, &id).await.map_err(words)?,
+            // The control centre opens on the bar's screen (and the bar,
+            // one panel at a time, closes).
+            Act::Open(Target::Setting(_)) => {
+                let monitor = self
+                    .panel_entry(Surface::CommandBar)
+                    .and_then(|(w, _)| layer::layer_monitor(&w));
+                self.open_panel(Surface::ControlCentre, monitor);
+                return Ok(json!(true));
+            }
+            // Closed first: nothing of the bar stays over the lock or sleep.
+            Act::Open(Target::Command(c)) => {
+                self.close_command_bar();
+                match c {
+                    Command::Lock => lock::lock_now(),
+                    Command::Sleep => logind::suspend().await.map_err(str::to_owned)?,
+                    // The same flow as the menu bar's: apps asked to close
+                    // first, then the apps still open listed.
+                    Command::LogOut => return self.power_request(PowerAction::LogOut),
+                    Command::Restart => return self.power_request(PowerAction::Restart),
+                    Command::ShutDown => return self.power_request(PowerAction::ShutDown),
+                    // The Bin window opens and asks first.
+                    Command::EmptyBin => self.open_bin_window(true),
+                }
+                return Ok(json!(true));
+            }
+            Act::Open(Target::Answer(answer)) => copy_text(&answer),
+            Act::Open(Target::Present(Some(head))) => {
+                self.present_on(&head)?;
+            }
+            Act::Open(Target::Present(None)) => self.stop_presenting(),
+            Act::CopyPath(path) => copy_text(&path.to_string_lossy()),
+            Act::Pin(id) => {
+                dock::pin(self.dock_settings.borrow().as_ref(), &id)?;
+                return Ok(json!(true));
+            }
+        }
+        self.close_command_bar();
+        Ok(json!(true))
+    }
+
+    /// Closes (hides) the command bar, if it is open.
+    fn close_command_bar(self: &Rc<Self>) {
+        if let Some((w, _)) = self.panel_entry(Surface::CommandBar) {
+            self.hide_panel(&w);
+        }
+    }
+
+    /// Waits until search `generation` may read files: true to read now,
+    /// false when a newer search replaced it (it reads nothing).
+    async fn file_turn(&self, generation: u32) -> bool {
+        let turn = self.file_search.borrow_mut().request(generation);
+        match turn {
+            Turn::Run => true,
+            Turn::Wait { dropped } => {
+                if let Some(old) = dropped
+                    && let Some(tx) = self.file_turns.borrow_mut().remove(&old)
+                {
+                    let _ = tx.try_send(false);
+                }
+                let (tx, rx) = async_channel::bounded(1);
+                self.file_turns.borrow_mut().insert(generation, tx);
+                rx.recv().await.unwrap_or(false)
+            }
+        }
+    }
+
+    /// The search reading files is done: the one waiting reads next.
+    fn pass_file_turn(&self) {
+        loop {
+            let next = self.file_search.borrow_mut().done();
+            let Some(next) = next else { return };
+            let tx = self.file_turns.borrow_mut().remove(&next);
+            match tx {
+                Some(tx) if tx.try_send(true).is_ok() => return,
+                // Its search is gone: the turn goes on (never stuck).
+                _ => continue,
+            }
+        }
+    }
+
+    /// Esc on the command bar (seen by the host first): true to let the
+    /// page have it (its Actions menu or snippet editor is open: it closes
+    /// that), with the bar closed anyway [`ESC_GRACE`] later unless the
+    /// page says it closed (a held Esc's repeats don't put that off); false
+    /// to close the bar now, as for a second Esc within a second.
+    fn cmdbar_escape(self: &Rc<Self>, w: &gtk4::Window) -> bool {
+        let press = self
+            .esc_keys
+            .borrow_mut()
+            .press(std::time::Instant::now(), self.cmdbar_menu.get());
+        match press {
+            Escape::CloseNow => false,
+            // A held Esc repeats: the first press's timer keeps running.
+            Escape::PageFirst { start_timer: false } => true,
+            Escape::PageFirst { start_timer: true } => {
+                if let Some(t) = self.esc_timer.take() {
+                    t.remove();
+                }
+                let host = Rc::downgrade(self);
+                let w = w.downgrade();
+                let timer = glib::timeout_add_local_once(ESC_GRACE, move || {
+                    let Some(host) = host.upgrade() else { return };
+                    // This timer is done; forget it rather than remove it.
+                    let _done = host.esc_timer.take();
+                    host.esc_keys.borrow_mut().timer_done();
+                    if host.cmdbar_menu.get()
+                        && let Some(w) = w.upgrade()
+                    {
+                        host.hide_panel(&w);
+                    }
+                });
+                *self.esc_timer.borrow_mut() = Some(timer);
+                true
+            }
+        }
+    }
+
+    /// The command bar's page says its Actions menu (or snippet editor)
+    /// opened or closed.
+    fn set_cmdbar_menu(&self, open: bool) {
+        self.cmdbar_menu.set(open);
+        if !open && let Some(t) = self.esc_timer.take() {
+            t.remove();
+            self.esc_keys.borrow_mut().timer_done();
+        }
+    }
+
+    /// The command bar closed: no menu is open any more, its results stop
+    /// working, and its page empties its field (`Results` with query_id 0)
+    /// so it opens empty next time; nothing typed after it opens again is
+    /// ever cleared.
+    fn cmdbar_closed(&self) {
+        self.set_cmdbar_menu(false);
+        self.esc_keys.borrow_mut().reset();
+        *self.cmdbar_query.borrow_mut() = (SearchMode::All, String::new());
+        let groups = self
+            .results
+            .borrow_mut()
+            .issue(Surface::CommandBar, Vec::new());
+        self.emit_to(
+            Surface::CommandBar,
+            &Event::Results {
+                query_id: 0,
+                groups,
+            },
+        );
+    }
+
+    /// The command bar shows `mode`: a list in it changed (the clipboard,
+    /// the windows), so it is sent again, matching what is typed.
+    fn cmdbar_list_changed(self: &Rc<Self>, mode: SearchMode) {
+        let visible = self
+            .panel_entry(Surface::CommandBar)
+            .is_some_and(|(w, _)| w.is_visible());
+        let (shown, text) = self.cmdbar_query.borrow().clone();
+        if !visible || shown != mode {
+            return;
+        }
+        let ev = match mode {
+            SearchMode::Clipboard => match self.clip_views(&text) {
+                Ok(items) => Event::Clip { items },
+                Err(_) => return,
+            },
+            SearchMode::Windows => Event::Windows {
+                windows: self.window_list(&text),
+            },
+            _ => return,
+        };
+        self.emit_to(Surface::CommandBar, &ev);
+    }
+
+    /// Remembers what the command bar shows (`surface` is the bar).
+    fn cmdbar_shows(&self, surface: Surface, mode: SearchMode, text: &str) {
+        if surface == Surface::CommandBar {
+            *self.cmdbar_query.borrow_mut() = (mode, text.to_owned());
+        }
+    }
+
+    /// The clipboard items matching `text`, as the command bar shows them.
+    fn clip_views(&self, text: &str) -> Result<Vec<pikko_bridge::ClipView>, String> {
+        let items = self.clip_items.borrow();
+        let items = items.as_ref().ok_or(NO_CLIPBOARD)?;
+        Ok(clipboard::matching(items, text)
+            .into_iter()
+            .map(clipboard::view)
+            .collect())
+    }
+
+    /// Clipboard mode's list (also the reply to `clip_list`).
+    fn clip_list(&self, surface: Surface, text: &str) -> Result<Value, String> {
+        self.cmdbar_shows(surface, SearchMode::Clipboard, text);
+        let items = self.clip_views(text)?;
+        Ok(json!({ "items": items }))
+    }
+
+    /// Item `id` of the clipboard history, if it is still there.
+    fn clip_known(&self, id: u32) -> Result<(), String> {
+        let items = self.clip_items.borrow();
+        let items = items.as_ref().ok_or(NO_CLIPBOARD)?;
+        if items.iter().any(|i| i.id == id) {
+            Ok(())
+        } else {
+            Err(clipboard::ClipError::Gone.words().to_owned())
+        }
+    }
+
+    /// Runs `f` on the user's snippets (read from
+    /// `$XDG_CONFIG_HOME/pikko/snippets.json` the first time).
+    fn with_snippets<T>(&self, f: impl FnOnce(&mut snippets::Store) -> T) -> T {
+        let mut store = self.snippets.borrow_mut();
+        let store = store.get_or_insert_with(|| {
+            snippets::Store::load(glib::user_config_dir().join(snippets::SNIPPETS_FILE))
+        });
+        f(store)
+    }
+
+    /// Snippets mode's list (also the reply to `snippet_list`).
+    fn snippet_list(&self, surface: Surface, text: &str) -> Value {
+        self.cmdbar_shows(surface, SearchMode::Snippets, text);
+        let items: Vec<SnippetView> = self.with_snippets(|s| {
+            s.search(text)
+                .into_iter()
+                .map(|s| SnippetView {
+                    id: s.id,
+                    short: s.short.clone(),
+                    text: s.text.clone(),
+                })
+                .collect()
+        });
+        json!({ "items": items })
+    }
+
+    /// "Paste": the snippet goes to the clipboard (through data control
+    /// when the worker has it, else GTK's clipboard).
+    fn snippet_copy(&self, id: u32) -> Result<Value, String> {
+        let text = self
+            .with_snippets(|s| s.get(id).map(|s| s.text.clone()))
+            .ok_or(SnippetError::Gone.words())?;
+        if self.clip_items.borrow().is_some() {
+            self.window_command(WlCommand::CopyText(text));
+        } else {
+            copy_text(&text);
+        }
+        Ok(json!(true))
+    }
+
+    /// The app windows matching `text`, as Windows mode shows them, named
+    /// after the installed apps the dock already read. Never read here, on
+    /// the main loop: until they are (off the main loop, once), windows go
+    /// by their app ids, and the list is sent again when the names come.
+    fn window_list(self: &Rc<Self>, text: &str) -> Vec<WindowView> {
+        let windows = self.windows.borrow();
+        let dock = self.dock.borrow();
+        if let Some(apps) = dock.cached_installed() {
+            return window_views(windows.all(), apps, text);
+        }
+        drop(dock);
+        if !self.apps_loading.replace(true) {
+            let host = Rc::downgrade(self);
+            glib::MainContext::default().spawn_local(async move {
+                let read = gio::spawn_blocking(|| (apps::installed(), apps::launchable())).await;
+                let Some(host) = host.upgrade() else { return };
+                host.apps_loading.set(false);
+                if let Ok(apps) = read {
+                    host.dock.borrow_mut().prime(apps);
+                    host.cmdbar_list_changed(SearchMode::Windows);
+                }
+            });
+        }
+        window_views(windows.all(), &[], text)
+    }
+
+    /// The command bar's AI chat: one ask, its answer as the reply (the
+    /// page threads them). Where it runs, as agentd names it, goes to the
+    /// bar as `agent_card` Working events. Only the text typed in AI chat
+    /// is sent. An answer that asks first is queued on the dock too, where
+    /// approvals are answered.
+    async fn cmdbar_ask(self: Rc<Self>, text: String) -> Result<Value, String> {
+        let weak = Rc::downgrade(&self);
+        let job = self.assistant.borrow().as_ref().map(|a| {
+            a.ask(text, move |place| {
+                if let Some(host) = weak.upgrade() {
+                    host.emit_to(
+                        Surface::CommandBar,
+                        &Event::AgentCard(AgentCard::Working { place }),
+                    );
+                }
+            })
+        });
+        let r = match job {
+            Some(job) => job.await,
+            None => Err(AgentDown),
+        };
+        // An approval goes to the dock's queue: never in front of, nor in
+        // place of, the card the dock shows, and outside its asks' sequence
+        // (no older answer of the dock's can replace it).
+        let answer = self.dock_agent.borrow_mut().chat(r);
+        if let Some(card) = answer.queue {
+            self.card_to_dock(Event::AgentCardQueued(card));
+        }
+        serde_json::to_value(answer.reply).map_err(|e| e.to_string())
+    }
+
+    /// Every open surface with a web view: its kind, window and view (the
+    /// test hooks look into them).
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn surface_views(&self) -> Vec<(Surface, gtk4::Window, WebView)> {
+        self.open
+            .borrow()
+            .iter()
+            .filter_map(|o| Some((o.surface, o.window.clone(), o.view.clone()?)))
+            .collect()
+    }
+
+    /// The web views open now.
     pub fn web_views(&self) -> Vec<WebView> {
         self.open
             .borrow()
@@ -1102,7 +3279,8 @@ impl Host {
                 return;
             }
         };
-        let (handle, events) = Worker::spawn(&display);
+        let pins = glib::user_data_dir().join(clipboard::PINS_FILE);
+        let (handle, events) = Worker::spawn(&display, Some(pins));
         *self.wl.borrow_mut() = Some(handle);
         // Night light that was on stays on.
         if self.control.borrow().night_light {
@@ -1118,10 +3296,39 @@ impl Host {
                 };
                 match event {
                     WlEvent::Toplevel(ev) => {
+                        // wl-mirror's window is never one of the user's.
+                        let mirroring = !host.mirrors.borrow().is_empty();
+                        let Some(ev) = host.mirror_windows.borrow_mut().filter(ev, mirroring)
+                        else {
+                            continue;
+                        };
+                        if let ToplevelEvent::Changed(after) = &ev {
+                            let windows = host.windows.borrow();
+                            if let Some(before) = windows.all().iter().find(|w| w.id == after.id) {
+                                host.window_moves.borrow_mut().changed(
+                                    before,
+                                    after,
+                                    std::time::Instant::now(),
+                                );
+                            }
+                        }
+                        let closed = match &ev {
+                            ToplevelEvent::Closed(id) => Some(*id),
+                            _ => None,
+                        };
                         host.windows.borrow_mut().apply(ev);
                         host.front_changed();
+                        host.cmdbar_list_changed(SearchMode::Windows);
+                        if let Some(id) = closed {
+                            host.power_window_closed(id);
+                        }
                     }
                     WlEvent::Gamma(infos) => *host.gamma.borrow_mut() = infos,
+                    WlEvent::Clip(items) => {
+                        *host.clip_items.borrow_mut() = Some(items);
+                        host.cmdbar_list_changed(SearchMode::Clipboard);
+                    }
+                    WlEvent::Heads(heads) => host.heads_changed(heads),
                     WlEvent::Disconnected => break,
                 }
             }
@@ -1139,6 +3346,7 @@ impl Host {
         eprintln!("pikko-shell: Wayland worker disconnected; windows are no longer tracked");
         self.windows.borrow_mut().clear();
         *self.wl.borrow_mut() = None;
+        *self.clip_items.borrow_mut() = None;
         self.front_changed();
     }
 
@@ -1159,13 +3367,31 @@ impl Host {
     /// The bridge handler of the first open surface of this kind, or one
     /// with no window when none is open (the test hooks' `CallAs`).
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
-    pub fn handler_for(self: &Rc<Self>, surface: Surface) -> Handler {
-        let window = self
-            .open
+    /// With `output`, the one on that screen; a dialog is the first-plug
+    /// card when it is open (the toast is a dialog too).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn handler_for(self: &Rc<Self>, surface: Surface, output: Option<&str>) -> Handler {
+        let on = |w: &gtk4::Window| {
+            output.is_none_or(|out| {
+                layer::layer_monitor(w)
+                    .and_then(|m| m.connector())
+                    .is_some_and(|c| c.as_str() == out)
+            })
+        };
+        let card = self
+            .card_window
             .borrow()
-            .iter()
-            .find(|o| o.surface == surface)
-            .map(|o| o.window.downgrade());
+            .clone()
+            .filter(|w| surface == Surface::Dialog && on(w));
+        let window = card
+            .or_else(|| {
+                self.open
+                    .borrow()
+                    .iter()
+                    .find(|o| o.surface == surface && on(&o.window))
+                    .map(|o| o.window.clone())
+            })
+            .map(|w| w.downgrade());
         handler(Rc::downgrade(self), surface, window)
     }
 
@@ -1188,14 +3414,43 @@ impl Host {
             visible: w.is_mapped(),
             has_view: false,
         });
+        let icons = self.icons.borrow().clone();
+        let confirm = icons.as_ref().and_then(DesktopIcons::confirm_window);
+        let icons = icons.map(|i| SurfaceInfo {
+            kind: "desktop_icons".to_owned(),
+            output: i.output(),
+            visible: true,
+            has_view: false,
+        });
+        let confirm = confirm.map(|w| SurfaceInfo {
+            kind: "bin_confirm".to_owned(),
+            output: layer::layer_monitor(&w)
+                .and_then(|m| m.connector())
+                .map(|c| c.to_string())
+                .unwrap_or_default(),
+            visible: w.is_mapped(),
+            has_view: false,
+        });
+        let toast = self.toast_window.borrow().clone();
+        let (power_dialog, restart_toast) = self.power_windows();
         self.open
             .borrow()
             .iter()
             .map(|o| SurfaceInfo {
-                kind: serde_json::to_value(o.surface)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_default(),
+                // The toasts and the shut-down dialog are dialog surfaces;
+                // told apart for the tests.
+                kind: if toast.as_ref() == Some(&o.window) {
+                    "toast".to_owned()
+                } else if power_dialog.as_ref() == Some(&o.window) {
+                    "power_dialog".to_owned()
+                } else if restart_toast.as_ref() == Some(&o.window) {
+                    "restart_toast".to_owned()
+                } else {
+                    serde_json::to_value(o.surface)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .unwrap_or_default()
+                },
                 output: layer::layer_monitor(&o.window)
                     .and_then(|m| m.connector())
                     .map(|c| c.to_string())
@@ -1204,6 +3459,8 @@ impl Host {
                 has_view: o.view.is_some(),
             })
             .chain(wallpapers)
+            .chain(icons)
+            .chain(confirm)
             .chain(prompt)
             .collect()
     }
@@ -1224,16 +3481,106 @@ pub fn handler(
 }
 
 const NOT_OPEN: &str = "This surface isn't open.";
+/// The screens' calls in a shell that doesn't arrange them (test builds).
+const NOT_ARRANGING: &str = "Pikko isn't arranging the screens here.";
+/// A Displays call from anything but the first-plug card that is open, or
+/// about another monitor than the card's.
+const NO_CARD: &str = "That card is closed.";
+const OTHER_CARD: &str = "That card is about another screen.";
+/// "Present" with no other screen to present on.
+const NO_OTHER_SCREEN: &str = "Plug in another screen to present on it.";
+/// How long a panel whose screen went waits, at most, for the screens to
+/// settle before it opens again on the main display.
+const PANEL_RETURN: std::time::Duration = std::time::Duration::from_millis(1500);
+/// A search that a newer one overtook (its results are never shown).
+const SUPERSEDED: &str = "A newer search took its place.";
+/// How many recent files are read for a search, and how many apps a file
+/// may be opened with.
+const RECENT_READ: usize = 50;
+const MAX_OPEN_WITH: usize = 6;
+
+/// `s` cut to at most `max` bytes, at a character boundary.
+fn clip(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// `$XDG_STATE_HOME/pikko/launch-counts.json` (`~/.local/state` by default).
+fn launch_counts() -> std::path::PathBuf {
+    std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| glib::home_dir().join(".local/state"))
+        .join(launcher::COUNTS_FILE)
+}
+
+/// One more launch of `desktop_id` from Pikko (the command bar ranks apps
+/// by it).
+fn count_launch(desktop_id: &str) {
+    if let Err(e) = launcher::record_use(&launch_counts(), desktop_id) {
+        eprintln!("pikko-shell: launch not counted: {e}");
+    }
+}
+
+/// `text` to the clipboard (the shell's own surfaces hold the keyboard
+/// when this is asked, so the compositor takes it).
+fn copy_text(text: &str) {
+    if let Some(display) = gdk::Display::default() {
+        display.clipboard().set_text(text);
+    }
+}
 /// An approve or decline from anywhere but the dock.
 const NOT_ON_DOCK: &str = "Approvals are answered on the dock.";
+/// Undo from a surface that shows no change, or Start it from anywhere but
+/// the dock.
+const NOT_FROM_HERE: &str = "That isn't done from here.";
+/// Cards kept for a dock page that isn't ready yet (approvals are kept
+/// apart, all of them).
+const MAX_DOCK_BACKLOG: usize = 8;
 /// For things a later part of Pikko adds.
 const NOT_YET: &str = "That isn't in this preview of Pikko yet.";
+/// A setting GSettings refused to write.
+const NOT_SAVED: &str = "That couldn't be saved. Try again.";
 /// A Wi-Fi token that isn't in the surface's latest list.
 const STALE_WIFI_LIST: &str = "That list of networks is out of date. Look again.";
 /// "Where the AI may run" is the control centre's.
 const NOT_IN_CONTROL_CENTRE: &str = "That choice is in the control centre.";
 const NOT_SWITCHED_AI: &str = "Pikko couldn't change where the AI may run. Try again.";
 const NO_TIERS: &str = "Pikko couldn't read what the AI does without asking.";
+/// An action on a notification that closed, or that it doesn't have.
+const NOTIFICATION_GONE: &str = "That notification is gone.";
+/// `surface_menu` from a surface whose menus the host doesn't follow.
+const NO_MENU: &str = "Only the command bar tells the shell about its menus.";
+/// The compositor gives the shell no data control (or the worker ended).
+const NO_CLIPBOARD: &str = "Pikko can't see the clipboard right now.";
+/// A search in AI chat mode (the page asks with agent_ask instead).
+const ASK_WITH_ENTER: &str = "In AI chat, press Enter to ask.";
+
+/// Why `surface` may not send `call`, one of the buttons on an agentd card:
+/// Approve and Not now are the dock's alone (approvals are answered on the
+/// dock only); Undo is the dock card's and the command bar's AI chat's
+/// (each shows the change it puts back; the Bin window's Put back is
+/// answered before this); Start it is the dock's alone. The bridge lets
+/// the control centre and the command bar into the whole agent namespace
+/// for their own calls, so the host narrows these.
+fn agent_card_refusal(surface: Surface, call: &Call) -> Option<&'static str> {
+    match call {
+        Call::AgentApprove { .. } | Call::AgentDecline { .. } => {
+            (surface != Surface::Dock).then_some(NOT_ON_DOCK)
+        }
+        Call::AgentUndo { .. } => {
+            (!matches!(surface, Surface::Dock | Surface::CommandBar)).then_some(NOT_FROM_HERE)
+        }
+        Call::AgentStartAssistant => (surface != Surface::Dock).then_some(NOT_FROM_HERE),
+        _ => None,
+    }
+}
 
 async fn handle(
     host: Option<Rc<Host>>,
@@ -1243,10 +3590,34 @@ async fn handle(
 ) -> Result<Value, String> {
     match call {
         Call::SurfaceReady => {
+            // The accessibility settings first, so the page draws with them.
+            if let (Some(host), Some(w)) = (&host, &window) {
+                host.emit_to_window(w, &host.a11y.get().event());
+            }
             match (&host, &window, surface) {
                 (Some(host), Some(w), Surface::MenuBar) => host.menubar_ready(w),
                 (Some(host), Some(w), Surface::Dock) => host.dock_ready(w),
-                (Some(host), Some(_), Surface::ControlCentre) => host.refresh_control(true),
+                (
+                    Some(host),
+                    Some(_),
+                    Surface::ControlCentre
+                    | Surface::NotificationHistory
+                    | Surface::CommandBar
+                    | Surface::WallpaperPicker,
+                ) => {
+                    host.panel_opened(surface);
+                }
+                (Some(host), Some(_), Surface::Banners) => {
+                    host.emit_to(Surface::Banners, &host.notifications.banners());
+                }
+                (Some(host), Some(_), Surface::Osd) => host.osd_page_ready(),
+                (Some(host), Some(w), Surface::Dialog) => host.dialog_ready(w),
+                (Some(host), Some(_), Surface::BinWindow) => {
+                    let host = host.clone();
+                    glib::MainContext::default().spawn_local(async move {
+                        let _ = host.bin_refresh().await;
+                    });
+                }
                 _ => {}
             }
             Ok(json!(true))
@@ -1264,25 +3635,72 @@ async fn handle(
         }
         Call::SurfaceClose => {
             let w = window.ok_or(NOT_OPEN)?;
-            w.close();
+            // A panel's page closing it is the user closing it.
+            match &host {
+                Some(host) if panel::is_panel(surface) => host.hide_panel(&w),
+                _ => w.close(),
+            }
+            Ok(json!(true))
+        }
+        // Only the command bar has a menu the host follows.
+        Call::SurfaceMenu { .. } if surface != Surface::CommandBar => Err(NO_MENU.to_owned()),
+        Call::SurfaceMenu { open } => {
+            if let Some(host) = &host {
+                host.set_cmdbar_menu(open);
+            }
             Ok(json!(true))
         }
         Call::SurfaceReleaseKeyboard => {
             let w = window.ok_or(NOT_OPEN)?;
             release_keyboard(&w);
-            if let (Some(host), Surface::Dock) = (&host, surface) {
-                host.dock_engaged.set(false);
+            match (&host, surface) {
+                (Some(host), Surface::Dock) => host.dock_engaged.set(false),
+                (Some(host), Surface::MenuBar) => host.menubar_released(&w),
+                _ => {}
             }
             Ok(json!(true))
+        }
+        // The Bin window: Put back (only a change it was shown) and the
+        // list; nothing else of the assistant's.
+        Call::AgentUndo { change_id } if surface == Surface::BinWindow => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.bin_put_back(change_id).await
+        }
+        Call::AgentHistory if surface == Surface::BinWindow => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.bin_refresh().await
+        }
+        Call::AgentAsk { .. }
+        | Call::AgentApprove { .. }
+        | Call::AgentDecline { .. }
+        | Call::AgentStartAssistant
+        | Call::AgentSetDeviceOnly { .. }
+        | Call::AgentTiers
+            if surface == Surface::BinWindow =>
+        {
+            Err(Host::bin_agent_refused())
+        }
+        // The command bar's AI chat: the answer is the reply.
+        Call::AgentAsk { text } if surface == Surface::CommandBar => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.cmdbar_ask(text).await
         }
         Call::AgentAsk { text } => {
             let host = host.ok_or(NOT_OPEN)?;
             host.dock_ask(text).await;
             Ok(json!(true))
         }
-        // Approval cards are the dock's: only the dock answers them.
-        Call::AgentApprove { .. } | Call::AgentDecline { .. } if surface != Surface::Dock => {
-            Err(NOT_ON_DOCK.to_owned())
+        // Approval cards are the dock's: only the dock answers them; Undo
+        // and Start it come only from where a card shows those buttons.
+        ref c @ (Call::AgentApprove { .. }
+        | Call::AgentDecline { .. }
+        | Call::AgentUndo { .. }
+        | Call::AgentStartAssistant)
+            if agent_card_refusal(surface, c).is_some() =>
+        {
+            Err(agent_card_refusal(surface, c)
+                .unwrap_or(NOT_FROM_HERE)
+                .to_owned())
         }
         Call::AgentApprove { id } => {
             let host = host.ok_or(NOT_OPEN)?;
@@ -1313,8 +3731,15 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.agent_tiers().await
         }
-        // History (Task 28) wires this.
+        // Only the Bin window shows agentd's history so far (Moved by Pikko).
         Call::AgentHistory => Err(NOT_YET.to_owned()),
+        c @ (Call::BinList
+        | Call::BinRestore { .. }
+        | Call::BinEmptyRequest
+        | Call::BinEmptyConfirm) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.bin_call(surface, c).await
+        }
         Call::AppsList => Ok(Value::Array(
             apps::list()
                 .into_iter()
@@ -1323,7 +3748,10 @@ async fn handle(
         )),
         Call::AppsLaunch { desktop_id } => apps::launch(&desktop_id)
             .await
-            .map(|()| json!(true))
+            .map(|()| {
+                count_launch(&desktop_id);
+                json!(true)
+            })
             .map_err(|e| {
                 if let apps::LaunchError::Failed(why) = &e {
                     eprintln!("pikko-shell: {desktop_id} didn't start: {why}");
@@ -1332,21 +3760,47 @@ async fn handle(
             }),
         Call::WindowsAct { id, action } => {
             let host = host.ok_or(NOT_OPEN)?;
-            host.window_act(id, action).map(|()| json!(true))
+            host.window_act(id, action)?;
+            // Switching from the command bar: the bar gets out of the way.
+            if surface == Surface::CommandBar && action == WindowAction::Activate {
+                host.close_command_bar();
+            }
+            Ok(json!(true))
+        }
+        Call::WindowsList => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.cmdbar_shows(surface, SearchMode::Windows, "");
+            Ok(json!({ "windows": host.window_list("") }))
         }
         Call::ShellOpen { target } => shell_open(host.as_ref(), target, window.as_ref()),
+        // Only the menu bar and the command bar ask (the dialog surface
+        // answers; it never starts anything).
+        Call::PowerRequest { .. } if !matches!(surface, Surface::MenuBar | Surface::CommandBar) => {
+            Err(power::NOT_FROM_HERE.to_owned())
+        }
         Call::PowerRequest { action } => match action {
-            // Task 29 puts the full flow (apps asked to close, a
-            // confirmation) in front of this.
-            PowerAction::LogOut => logind::log_out()
-                .await
-                .map(|()| json!(true))
-                .map_err(str::to_owned),
-            PowerAction::Restart
-            | PowerAction::ShutDown
-            | PowerAction::Lock
-            | PowerAction::Sleep => Err(NOT_YET.to_owned()),
+            // Every Log out, Restart and Shut down goes through the one
+            // flow: apps asked to close, then the apps still open listed.
+            PowerAction::LogOut | PowerAction::Restart | PowerAction::ShutDown => {
+                let host = host.ok_or(NOT_OPEN)?;
+                host.power_request(action)
+            }
+            // The menu bar's Lock: the same lock as Super+L.
+            PowerAction::Lock => {
+                lock::lock_now();
+                Ok(json!(true))
+            }
+            PowerAction::Sleep => Err(NOT_YET.to_owned()),
         },
+        // The shut-down dialog's and the restart toast's answers, each
+        // taken only from its own window.
+        c @ (Call::PowerConfirm
+        | Call::PowerCancel
+        | Call::PowerUpdateAnd { .. }
+        | Call::PowerRestartToast { .. }) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.power_call(c, window.as_ref())
+        }
         Call::NetWifiList => {
             let host = host.ok_or(NOT_OPEN)?;
             host.wifi_list(surface).await
@@ -1399,6 +3853,120 @@ async fn handle(
             host.set_focus(on);
             Ok(json!(true))
         }
+        // Banners and the history panel: the user acting on a notification
+        // by the id the host gave it.
+        Call::NotifyDismiss { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.notifications.dismiss(id);
+            Ok(json!(true))
+        }
+        Call::NotifyAction { id, action } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            if host.notifications.invoke(id, &action) {
+                Ok(json!(true))
+            } else {
+                Err(NOTIFICATION_GONE.to_owned())
+            }
+        }
+        Call::NotifyClearAll => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.notifications.clear_all();
+            Ok(json!(true))
+        }
+        // The command bar: what is typed stays in the shell (AI chat sends
+        // its asks with agent_ask, never as a search).
+        Call::SearchQuery { text, mode } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            let text = clip(text.trim(), launcher::MAX_QUERY).to_owned();
+            match mode {
+                SearchMode::All => {
+                    host.cmdbar_shows(surface, mode, &text);
+                    host.search(surface, text).await
+                }
+                SearchMode::Clipboard => host.clip_list(surface, &text),
+                SearchMode::Snippets => Ok(host.snippet_list(surface, &text)),
+                SearchMode::Windows => {
+                    host.cmdbar_shows(surface, mode, &text);
+                    Ok(json!({ "windows": host.window_list(&text) }))
+                }
+                SearchMode::AiChat => Err(ASK_WITH_ENTER.to_owned()),
+            }
+        }
+        Call::SearchOpen { token } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.search_open(surface, &token).await
+        }
+        Call::SearchAction { token, action } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.search_action(surface, &token, &action).await
+        }
+        // Clipboard mode: by the ids of the latest list; the contents
+        // never come from (or go back to) the page but as plain text shown.
+        Call::ClipList => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.clip_list(surface, "")
+        }
+        Call::ClipPin { id, on } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.clip_known(id)?;
+            host.window_command(WlCommand::ClipPin(id, on));
+            Ok(json!(true))
+        }
+        Call::ClipCopy { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.clip_known(id)?;
+            host.window_command(WlCommand::ClipCopy(id));
+            Ok(json!(true))
+        }
+        Call::SnippetList => {
+            let host = host.ok_or(NOT_OPEN)?;
+            Ok(host.snippet_list(surface, ""))
+        }
+        Call::SnippetSave { id, short, text } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.with_snippets(|s| s.save(id, &short, &text))
+                .map(|id| json!(id))
+                .map_err(|e| e.words().to_owned())
+        }
+        Call::SnippetDelete { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.with_snippets(|s| s.delete(id))
+                .map(|()| json!(true))
+                .map_err(|e| e.words().to_owned())
+        }
+        Call::SnippetCopy { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.snippet_copy(id)
+        }
+        // The first-plug card: from the card that is open, about its own
+        // monitor (by the connector name it was given), checked against
+        // the screens plugged in now.
+        Call::DisplaysChoose { head, choice } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.card_call(&head, window.as_ref())?;
+            host.displays_choose(&head, choice)
+        }
+        Call::DisplaysMakeMain { head } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.card_call(&head, window.as_ref())?;
+            host.arrange(|s| s.make_main(&head))
+        }
+        Call::DisplaysSide { head, side } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.card_call(&head, window.as_ref())?;
+            host.arrange(|s| s.set_side(&head, side))
+        }
+        // The menu bar's Present item, on the screen of the bar it is in.
+        Call::PresentSet { on } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.present_set(on, window.as_ref())
+        }
+        // The picker's choice: a bundled name, for a screen plugged in now
+        // or for every screen.
+        Call::WallpaperSet { name, output } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.wallpaper_set(&name, output.as_deref())
+        }
     }
 }
 
@@ -1418,12 +3986,75 @@ fn max_height(w: &gtk4::Window) -> u32 {
     u32::try_from(screen - reserved).unwrap_or(1).clamp(1, 4096)
 }
 
+/// Hides every text box inside `w` (not `w` itself) from assistive
+/// technology.
+fn hide_inner_text(w: &gtk4::Widget) {
+    let mut child = w.first_child();
+    while let Some(c) = child {
+        if c.accessible_role() == gtk4::AccessibleRole::TextBox {
+            c.update_state(&[gtk4::accessible::State::Hidden(true)]);
+        }
+        hide_inner_text(&c);
+        child = c.next_sibling();
+    }
+}
+
+/// GTK's font DPI now (`gtk-xft-dpi`; -1 while unset).
+fn font_dpi() -> i32 {
+    gtk4::Settings::default().map_or(-1, |s| s.gtk_xft_dpi())
+}
+
+/// GTK's font DPI for the text scale `scale` (native surfaces draw their
+/// text with it).
+fn set_font_dpi(scale: f64) {
+    if let Some(gtk) = gtk4::Settings::default() {
+        let dpi = xft_dpi(scale);
+        if gtk.gtk_xft_dpi() != dpi {
+            gtk.set_gtk_xft_dpi(dpi);
+        }
+    }
+}
+
 /// The surface goes back to its own keyboard mode (on demand for the
 /// dock), so a click on a window takes the keyboard again.
 fn release_keyboard(w: &gtk4::Window) {
     if let Some(spec) = layer::layer_spec(w) {
         w.set_keyboard_mode(spec.keyboard);
     }
+}
+
+/// The screens GTK knows now.
+fn current_monitors() -> Vec<gdk::Monitor> {
+    gdk::Display::default()
+        .map(|d| {
+            d.monitors()
+                .iter::<gdk::Monitor>()
+                .filter_map(Result::ok)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Starts wl-mirror with `argv` (from `Screens::mirror_commands`: the fixed
+/// program and options, two connector names checked against the screens
+/// plugged in now; no shell). It goes with the shell if the shell dies.
+fn spawn_mirror(argv: &[String]) -> Result<gio::Subprocess, glib::Error> {
+    let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::NONE);
+    // SAFETY: runs in the child between fork and exec; prctl is
+    // async-signal-safe and touches nothing of the parent's.
+    launcher.set_child_setup(|| unsafe {
+        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+    });
+    let args: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
+    launcher.spawn(&args)
+}
+
+/// Ends a wl-mirror: SIGTERM now, killed if it is still there a moment
+/// later (nothing happens if it has exited by then).
+fn stop_mirror(p: &gio::Subprocess) {
+    p.send_signal(libc::SIGTERM);
+    let p = p.clone();
+    glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || p.force_exit());
 }
 
 fn shell_open(
@@ -1450,9 +4081,67 @@ fn shell_open(
             host.toggle_control_centre(window.and_then(layer::layer_monitor));
             Ok(json!(true))
         }
-        ShellTarget::Notifications
-        | ShellTarget::CommandBar
-        | ShellTarget::BinWindow
-        | ShellTarget::WallpaperPicker => Err(NOT_YET.to_owned()),
+        // The clock: the history, on its menu bar's screen.
+        ShellTarget::Notifications => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.toggle_notifications(window.and_then(layer::layer_monitor));
+            Ok(json!(true))
+        }
+        // The dock's All apps: on the screen in use.
+        ShellTarget::CommandBar => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.toggle_command_bar();
+            Ok(json!(true))
+        }
+        // On the screen of the surface it was asked from.
+        ShellTarget::WallpaperPicker => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.open_panel(
+                Surface::WallpaperPicker,
+                window.and_then(layer::layer_monitor),
+            );
+            Ok(json!(true))
+        }
+        ShellTarget::BinWindow => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.open_bin_window(false);
+            Ok(json!(true))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Final review (core m1): the bridge lets the control centre and the
+    /// command bar use the whole agent namespace, so the host keeps a
+    /// card's buttons to the surfaces that show them.
+    #[test]
+    fn card_buttons_only_from_the_surfaces_that_show_them() {
+        let change = uuid::Uuid::from_u128(7);
+        let undo = Call::AgentUndo { change_id: change };
+        let approve = Call::AgentApprove { id: change };
+        let decline = Call::AgentDecline { id: change };
+        let start = Call::AgentStartAssistant;
+        for call in [&undo, &approve, &decline, &start] {
+            assert_eq!(agent_card_refusal(Surface::Dock, call), None, "{call:?}");
+        }
+        // Undo: the AI chat's own Done card has it too.
+        assert_eq!(agent_card_refusal(Surface::CommandBar, &undo), None);
+        assert_eq!(
+            agent_card_refusal(Surface::ControlCentre, &undo),
+            Some(NOT_FROM_HERE)
+        );
+        for s in [Surface::ControlCentre, Surface::CommandBar] {
+            assert_eq!(agent_card_refusal(s, &start), Some(NOT_FROM_HERE), "{s:?}");
+            assert_eq!(agent_card_refusal(s, &approve), Some(NOT_ON_DOCK), "{s:?}");
+            assert_eq!(agent_card_refusal(s, &decline), Some(NOT_ON_DOCK), "{s:?}");
+        }
+        // Not a card's button: not this rule's.
+        assert_eq!(
+            agent_card_refusal(Surface::ControlCentre, &Call::AgentTiers),
+            None
+        );
     }
 }

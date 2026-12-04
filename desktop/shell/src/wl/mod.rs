@@ -1,9 +1,11 @@
 //! The shell's Wayland worker: a second Wayland connection of its own (GTK
 //! keeps the first), on its own thread, for the wlroots protocols GTK does
 //! not speak. It binds `zwlr_foreign_toplevel_manager_v1` (app windows,
-//! [`toplevel`]) and `zwlr_gamma_control_manager_v1` (Night light,
-//! [`gamma`]); output management, data control and screencopy join it
-//! later.
+//! [`toplevel`]), `zwlr_gamma_control_manager_v1` (Night light,
+//! [`gamma`]), data control (the clipboard history, [`clip`]) and
+//! `zwlr_output_manager_v1` (the screens and their layout, [`outputs`]).
+//! Print's screencopy ([`capture`]) opens a short connection of its own
+//! for each screenshot.
 //!
 //! It connects to the display it is given, which must be the compositor's
 //! real (trusted) socket: the shell's own `WAYLAND_DISPLAY`, which the
@@ -19,7 +21,10 @@
 //! session, and restarting the shell with a new one is the session's job
 //! (`pikko-shell.service` is part of the graphical session).
 
+pub mod capture;
+pub mod clip;
 pub mod gamma;
+pub mod outputs;
 pub mod toplevel;
 
 use std::collections::HashMap;
@@ -28,6 +33,8 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
+use pikko_shell_core::clip::{ClipId, Item as ClipItem};
+use pikko_shell_core::outputs::{Head, Layout};
 use rustix::event::{PollFd, PollFlags, poll};
 use wayland_client::backend::{ObjectId, WaylandError};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -43,6 +50,13 @@ pub enum WlEvent {
     Toplevel(ToplevelEvent),
     /// Night light's gamma controls, one per output (after each change).
     Gamma(Vec<GammaInfo>),
+    /// The clipboard history, newest first, after each change (and once
+    /// when the worker starts watching the selection; never without data
+    /// control). The contents are shared with the worker, not copied.
+    Clip(Vec<ClipItem>),
+    /// The screens connected now (on or off), by connector name, after
+    /// each change the compositor reports.
+    Heads(Vec<Head>),
     /// The worker has ended (the compositor went away or the connection
     /// failed). No `Closed` follows for the windows it reported: forget
     /// them all. Commands sent from now on go nowhere.
@@ -53,7 +67,7 @@ pub enum WlEvent {
 /// (`u32`, a per-session counter); an id that is gone is ignored.
 // Only the test hooks send commands until the dock does (Task 13).
 #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum WlCommand {
     Activate(ToplevelId),
     Minimise(ToplevelId),
@@ -63,6 +77,15 @@ pub enum WlCommand {
     Close(ToplevelId),
     /// Night light on every output at `Some(kelvin)`, or off.
     NightLight(Option<u32>),
+    /// Pins or unpins a clipboard item (by the history's id).
+    ClipPin(ClipId, bool),
+    /// Puts a clipboard item back on the clipboard.
+    ClipCopy(ClipId),
+    /// Puts this text on the clipboard (a snippet).
+    CopyText(String),
+    /// Sets the screens up so (tested, then applied; nothing when they
+    /// already are).
+    ApplyLayout(Layout),
 }
 
 /// Sends commands to the worker thread. Cheap to clone.
@@ -90,9 +113,13 @@ pub struct Worker;
 
 impl Worker {
     /// Starts the worker on its own thread, connected to `display` (a
-    /// socket name in `$XDG_RUNTIME_DIR`, or an absolute path). Failures are
+    /// socket name in `$XDG_RUNTIME_DIR`, or an absolute path). Pinned
+    /// clipboard text is kept at `pins` (`None`: memory only). Failures are
     /// logged; the receiver then just closes.
-    pub fn spawn(display: &str) -> (WorkerHandle, async_channel::Receiver<WlEvent>) {
+    pub fn spawn(
+        display: &str,
+        pins: Option<PathBuf>,
+    ) -> (WorkerHandle, async_channel::Receiver<WlEvent>) {
         let (events_tx, events_rx) = async_channel::unbounded();
         let (commands_tx, commands_rx) = mpsc::channel();
         let pair = UnixStream::pair().and_then(|(a, b)| {
@@ -115,7 +142,7 @@ impl Worker {
         let started = std::thread::Builder::new()
             .name("pikko-wl".into())
             .spawn(move || {
-                if let Err(e) = run(&display, events_tx.clone(), commands_rx, wake_rx) {
+                if let Err(e) = run(&display, pins, events_tx.clone(), commands_rx, wake_rx) {
                     eprintln!("pikko-shell: Wayland worker stopped: {e}");
                 }
                 let _ = events_tx.send_blocking(WlEvent::Disconnected);
@@ -137,7 +164,7 @@ impl Worker {
 
 /// Where the socket is: an absolute path as it is, a name in the runtime
 /// folder (as libwayland resolves `WAYLAND_DISPLAY`).
-fn socket_path(display: &str) -> io::Result<PathBuf> {
+pub(crate) fn socket_path(display: &str) -> io::Result<PathBuf> {
     if display.is_empty() {
         return Err(io::Error::other("no Wayland display given"));
     }
@@ -161,8 +188,15 @@ pub(crate) struct State {
     /// output bound this session.
     outputs: HashMap<u32, wl_output::WlOutput>,
     output_names: HashMap<ObjectId, String>,
+    /// Each output's current mode (width, height, mHz) as wl_output last
+    /// said: the size of a custom mode, which output management doesn't
+    /// list.
+    output_modes: HashMap<ObjectId, (u32, u32, u32)>,
     pub(crate) toplevels: toplevel::Windows,
     pub(crate) gamma: gamma::Gamma,
+    pub(crate) clip: clip::Clipboard,
+    /// The screens' layout (output management).
+    pub(crate) screens: outputs::Outputs,
 }
 
 impl State {
@@ -176,9 +210,21 @@ impl State {
         self.output_names.get(&output.id()).cloned()
     }
 
+    /// The current mode of the output named `name`, as wl_output said.
+    pub(crate) fn output_size(&self, name: &str) -> Option<(u32, u32, u32)> {
+        self.output_names
+            .iter()
+            .find(|(_, n)| *n == name)
+            .and_then(|(id, _)| self.output_modes.get(id).copied())
+    }
+
     fn command(&mut self, cmd: WlCommand) {
         match cmd {
             WlCommand::NightLight(temperature) => gamma::set(self, temperature),
+            WlCommand::ClipPin(id, on) => clip::pin(self, id, on),
+            WlCommand::ClipCopy(id) => clip::copy_item(self, id),
+            WlCommand::CopyText(text) => clip::copy_text(self, text),
+            WlCommand::ApplyLayout(layout) => outputs::apply(self, layout),
             _ => self.toplevels.command(cmd, self.seat.as_ref()),
         }
     }
@@ -190,6 +236,7 @@ fn wl_err(what: &str, e: impl std::fmt::Display) -> io::Error {
 
 fn run(
     display: &str,
+    pins: Option<PathBuf>,
     events: async_channel::Sender<WlEvent>,
     commands: mpsc::Receiver<WlCommand>,
     mut wake: UnixStream,
@@ -208,8 +255,11 @@ fn run(
         seat: None,
         outputs: HashMap::new(),
         output_names: HashMap::new(),
+        output_modes: HashMap::new(),
         toplevels: toplevel::Windows::default(),
         gamma: gamma::Gamma::default(),
+        clip: clip::Clipboard::new(pins),
+        screens: outputs::Outputs::default(),
     };
     state.seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=1, ()).ok();
     let outputs: Vec<(u32, u32)> = globals.contents().with_list(|list| {
@@ -227,6 +277,8 @@ fn run(
         .map_err(|e| wl_err("the compositor did not answer", e))?;
     toplevel::bind(&mut state, &globals, &qh);
     gamma::bind(&mut state, &globals, &qh);
+    clip::bind(&mut state, &globals, &qh);
+    outputs::bind(&mut state, &globals, &qh);
 
     loop {
         queue
@@ -244,16 +296,20 @@ fn run(
         let Some(guard) = conn.prepare_read() else {
             continue;
         };
-        let (wayland_ready, wake_ready) = {
+        let (wayland_ready, wake_ready, clip_ready) = {
             let wayland_flags = if want_write {
                 PollFlags::IN | PollFlags::OUT
             } else {
                 PollFlags::IN
             };
-            let mut fds = [
+            let mut fds = vec![
                 PollFd::from_borrowed_fd(guard.connection_fd(), wayland_flags),
                 PollFd::new(&wake, PollFlags::IN),
             ];
+            // Clipboard reads that finished on their own threads.
+            if let Some(fd) = state.clip.wake_fd() {
+                fds.push(PollFd::from_borrowed_fd(fd, PollFlags::IN));
+            }
             match poll(&mut fds, None) {
                 Ok(_) => {}
                 Err(rustix::io::Errno::INTR) => continue,
@@ -263,6 +319,7 @@ fn run(
             (
                 wl.intersects(PollFlags::IN | PollFlags::ERR | PollFlags::HUP),
                 !fds[1].revents().is_empty(),
+                fds.get(2).is_some_and(|f| !f.revents().is_empty()),
             )
         };
         // Writable only: drop the guard; the next turn flushes again.
@@ -281,6 +338,9 @@ fn run(
         }
         while let Ok(cmd) = commands.try_recv() {
             state.command(cmd);
+        }
+        if clip_ready {
+            clip::reads_done(&mut state, &conn);
         }
     }
 }
@@ -342,6 +402,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
                 // The name stays known: an output_leave for a window on it
                 // may still arrive after the output is gone.
                 if let Some(output) = state.outputs.remove(&name) {
+                    state.output_modes.remove(&output.id());
                     state.toplevels.output_gone(&output.id());
                     gamma::output_gone(state, &output.id());
                     if output.version() >= 3 {
@@ -363,12 +424,29 @@ impl Dispatch<wl_output::WlOutput, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Name { name } = event {
-            state.output_names.insert(output.id(), name.clone());
-            // Windows that entered it before its name was known.
-            for ev in state.toplevels.output_named(&output.id(), &name) {
-                state.emit(WlEvent::Toplevel(ev));
+        match event {
+            wl_output::Event::Name { name } => {
+                state.output_names.insert(output.id(), name.clone());
+                // Windows that entered it before its name was known.
+                for ev in state.toplevels.output_named(&output.id(), &name) {
+                    state.emit(WlEvent::Toplevel(ev));
+                }
             }
+            wl_output::Event::Mode {
+                flags,
+                width,
+                height,
+                refresh,
+            } if flags
+                .into_result()
+                .is_ok_and(|f| f.contains(wl_output::Mode::Current)) =>
+            {
+                let size = |v: i32| u32::try_from(v).unwrap_or(0);
+                state
+                    .output_modes
+                    .insert(output.id(), (size(width), size(height), size(refresh)));
+            }
+            _ => {}
         }
     }
 }

@@ -1,12 +1,17 @@
 //! Panels: web surfaces that open on demand over everything (the overlay
 //! layer), on the screen where they were opened, and close on Esc, on a
 //! click outside the panel (the page's click catcher) or on the key or
-//! button that opened them. Today: the control centre (`pikko://shell/control/`).
+//! button that opened them. One is open at a time. Today: the control
+//! centre (`pikko://shell/control/`), the notification history
+//! (`pikko://shell/history/`, [`super::history`]), the command bar
+//! (`pikko://shell/cmdbar/`, [`super::cmdbar`]) and the wallpaper picker
+//! (`pikko://shell/wallpaper/`, opened by the desktop's Wallpaper icon).
 //!
 //! A closed panel is hidden, not destroyed: opened again within
 //! [`FREE_AFTER`] it comes back at once, with its page as it was. After
 //! that its web view is freed (`State().surfaces` reports `has_view:
-//! false`) and the next open loads the page again.
+//! false`) and the next open loads the page again. The command bar is
+//! kept longer, from its first open ([`super::cmdbar::KEEP`]).
 //!
 //! The surface covers its screen's free area (between the menu bar and
 //! the dock, which reserve theirs) and holds the keyboard exclusively while
@@ -22,18 +27,40 @@ use pikko_web_host::layer::{Edges, LayerSpec};
 
 /// The layer-shell namespace of the control centre.
 pub const NAMESPACE: &str = "pikko-control-centre";
+/// The layer-shell namespace of the wallpaper picker.
+pub const WALLPAPER_NAMESPACE: &str = "pikko-wallpaper-picker";
 
 /// How long a closed panel keeps its web view.
 pub const FREE_AFTER: Duration = Duration::from_secs(60);
 
+/// The surfaces that are panels (hidden on close, freed later).
+pub const PANELS: [Surface; 4] = [
+    Surface::ControlCentre,
+    Surface::NotificationHistory,
+    Surface::CommandBar,
+    Surface::WallpaperPicker,
+];
+
 /// Whether `surface` is a panel (hidden on close, freed later).
 pub fn is_panel(surface: Surface) -> bool {
-    surface == Surface::ControlCentre
+    PANELS.contains(&surface)
 }
 
-/// Where the control centre sits: over the free area of `monitor` (the
-/// compositor's choice, the screen in use, when `None`).
-pub fn spec(monitor: Option<&gdk::Monitor>) -> LayerSpec {
+/// Whether `surface`'s view is freed [`FREE_AFTER`] after it closes. The
+/// command bar's is freed by the time from its first open instead.
+pub fn frees_after_close(surface: Surface) -> bool {
+    surface != Surface::CommandBar
+}
+
+/// Where a panel sits: over the free area of `monitor` (the compositor's
+/// choice, the screen in use, when `None`).
+pub fn spec(surface: Surface, monitor: Option<&gdk::Monitor>) -> LayerSpec {
+    let namespace = match surface {
+        Surface::NotificationHistory => super::history::NAMESPACE,
+        Surface::CommandBar => super::cmdbar::NAMESPACE,
+        Surface::WallpaperPicker => WALLPAPER_NAMESPACE,
+        _ => NAMESPACE,
+    };
     LayerSpec {
         layer: Layer::Overlay,
         anchors: Edges {
@@ -45,7 +72,7 @@ pub fn spec(monitor: Option<&gdk::Monitor>) -> LayerSpec {
         exclusive: 0,
         keyboard: KeyboardMode::Exclusive,
         monitor: monitor.cloned(),
-        namespace: NAMESPACE,
+        namespace,
     }
 }
 
@@ -62,6 +89,16 @@ pub fn settings() -> Option<gio::Settings> {
         .then(|| gio::Settings::new(SCHEMA))
 }
 
+/// Pikko's settings, when the installed schema has the wallpaper keys.
+pub fn wallpaper_settings() -> Option<gio::Settings> {
+    let source = gio::SettingsSchemaSource::default()?;
+    let schema = source.lookup(SCHEMA, true)?;
+    ["wallpaper", "wallpaper-per-output"]
+        .iter()
+        .all(|k| schema.has_key(k))
+        .then(|| gio::Settings::new(SCHEMA))
+}
+
 /// The panel's place on a screen.
 pub fn size(monitor: Option<&gdk::Monitor>) -> (i32, i32) {
     monitor
@@ -72,18 +109,46 @@ pub fn size(monitor: Option<&gdk::Monitor>) -> (i32, i32) {
         .unwrap_or((1440, 900))
 }
 
-/// What the host keeps for the panel between opens.
+/// What the host keeps for the panels between opens.
 #[derive(Default)]
 pub struct PanelHost {
-    /// The timer that frees the hidden panel's view.
-    pub free_timer: Option<glib::SourceId>,
+    /// The timers that free hidden panels' views, one per panel.
+    free_timers: Vec<(Surface, glib::SourceId)>,
+    /// Panels whose time ran out while they were open: freed on close.
+    expired: Vec<Surface>,
 }
 
 impl PanelHost {
-    /// Stops a pending free (the panel opens again).
-    pub fn cancel_free(&mut self) {
-        if let Some(t) = self.free_timer.take() {
+    /// Stops a pending free of `surface` (it opens again).
+    pub fn cancel_free(&mut self, surface: Surface) {
+        if let Some(t) = self.forget(surface) {
             t.remove();
         }
+    }
+
+    /// Frees `surface`'s view when `timer` fires (replacing a pending one).
+    pub fn set_free(&mut self, surface: Surface, timer: glib::SourceId) {
+        self.cancel_free(surface);
+        self.free_timers.push((surface, timer));
+    }
+
+    /// Forgets `surface`'s timer without removing it (it has fired).
+    pub fn forget(&mut self, surface: Surface) -> Option<glib::SourceId> {
+        let i = self.free_timers.iter().position(|(s, _)| *s == surface)?;
+        Some(self.free_timers.remove(i).1)
+    }
+
+    /// `surface`'s time ran out while it was open: free it when it closes.
+    pub fn set_expired(&mut self, surface: Surface) {
+        if !self.expired.contains(&surface) {
+            self.expired.push(surface);
+        }
+    }
+
+    /// Whether `surface`'s time had run out (and forgets that it had).
+    pub fn take_expired(&mut self, surface: Surface) -> bool {
+        let had = self.expired.contains(&surface);
+        self.expired.retain(|s| *s != surface);
+        had
     }
 }

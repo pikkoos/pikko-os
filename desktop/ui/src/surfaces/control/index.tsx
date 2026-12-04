@@ -93,6 +93,8 @@ function useLatest(send: (v: number) => Promise<unknown>, onError: (e: unknown) 
 function ControlCentre() {
   const [state, setState] = useState<ControlData>(EMPTY);
   const [wifi, setWifi] = useState<WifiData | null>(null);
+  /** The last Wi-Fi list was refused (no network service): nothing to switch. */
+  const [wifiFailed, setWifiFailed] = useState(false);
   const [tiers, setTiers] = useState<TierGroup[] | null>(null);
   const [tiersFailed, setTiersFailed] = useState(false);
   const [networksOpen, setNetworksOpen] = useState(false);
@@ -106,8 +108,12 @@ function ControlCentre() {
     call({ call: "net_wifi_list" }).then(
       (v) => {
         if (isWifi(v)) setWifi(v);
+        setWifiFailed(!isWifi(v));
       },
-      () => setWifi(null),
+      () => {
+        setWifi(null);
+        setWifiFailed(true);
+      },
     );
   const fetchTiers = () =>
     call({ call: "agent_tiers" }).then(
@@ -133,10 +139,9 @@ function ControlCentre() {
           firstTile.current?.focus();
         }
       }),
-      on("wifi", (d) => setWifi(d)),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
+      on("wifi", (d) => {
+        setWifi(d);
+        setWifiFailed(false);
       }),
     ];
     call({ call: "surface_ready" }).catch(() => undefined);
@@ -213,7 +218,7 @@ function ControlCentre() {
   const close = () => void call({ call: "surface_close" }).catch(() => undefined);
 
   const active = wifi?.networks.find((n) => n.active);
-  const wifiDetail = !wifi ? "…" : !wifi.enabled ? "Off" : active ? active.ssid || "Hidden network" : "On";
+  const wifiDetail = !wifi ? (wifiFailed ? "Not available" : "…") : !wifi.enabled ? "Off" : active ? active.ssid || "Hidden network" : "On";
   const where = state.device_only === null ? null : state.device_only ? "device" : "cloud";
   const defaultOutput = state.outputs.find((o) => o.default)?.node ?? null;
 
@@ -232,6 +237,7 @@ function ControlCentre() {
             name="Wi-Fi"
             detail={wifiDetail}
             on={wifi?.enabled ?? false}
+            unavailable={!wifi && wifiFailed}
             onToggle={wifiToggle}
             btnRef={firstTile}
           >

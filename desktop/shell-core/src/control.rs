@@ -106,6 +106,21 @@ impl Backlight {
         let v = (p * u64::from(self.max) + 50) / 100;
         u32::try_from(v).unwrap_or(self.max).max(1)
     }
+    /// The device value after one brightness key press of `step` points:
+    /// about `step`% away, but on a coarse backlight (a firmware or
+    /// acpi_video one with a handful of levels), where that rounds back to
+    /// the same value, one level in the step's direction, so every press
+    /// moves it until the end of the range. Never 0 (see
+    /// [`value_for`](Self::value_for)).
+    pub fn stepped_value(&self, step: i32) -> u32 {
+        let now = self.value.clamp(1, self.max.max(1));
+        let target = self.value_for(crate::osd::stepped(self.percent(), step));
+        match step.signum() {
+            1 if target <= now => (now + 1).min(self.max.max(1)),
+            -1 if target >= now => now.saturating_sub(1).max(1),
+            _ => target,
+        }
+    }
 }
 
 /// A plain device name: what logind accepts, and nothing that could be read
@@ -174,6 +189,16 @@ pub fn parse_volume(out: &str) -> Option<u8> {
         return None;
     }
     Some((v * 100.0).round().min(100.0) as u8)
+}
+
+/// `wpctl`'s arguments to mute the output in use, or unmute it.
+pub const WPCTL_TOGGLE_MUTE: [&str; 3] = ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"];
+
+/// Whether `wpctl get-volume`'s output says the output is muted.
+pub fn parse_muted(out: &str) -> bool {
+    out.trim()
+        .strip_prefix("Volume:")
+        .is_some_and(|rest| rest.split_whitespace().any(|w| w == "[MUTED]"))
 }
 
 /// `wpctl`'s arguments to set the volume of the output in use to `percent`
