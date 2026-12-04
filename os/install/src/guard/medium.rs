@@ -113,6 +113,18 @@ pub fn medium_node(mounts: &str) -> Option<String> {
     })
 }
 
+/// Like [`medium_node`], but a symlink source such as `/dev/disk/by-label/PIKKO_OS`
+/// (casper mounts the stick by label) is followed to the real device node under `root`.
+pub fn medium_node_in(root: &Path, mounts: &str) -> Option<String> {
+    let node = medium_node(mounts)?;
+    if !node.contains('/') {
+        return Some(node);
+    }
+    let real = std::fs::canonicalize(root.join("dev").join(&node)).ok()?;
+    let name = real.file_name()?.to_str()?.to_string();
+    Some(disk_of(&name))
+}
+
 /// Pauses with `PutStickBack` once the live medium's block device is gone.
 pub struct MediumWatch {
     root: PathBuf,
@@ -136,7 +148,7 @@ impl MediumWatch {
     pub fn detect(root: impl Into<PathBuf>) -> Option<MediumWatch> {
         let root = root.into();
         let mounts = std::fs::read_to_string(root.join("proc/mounts")).ok()?;
-        let device = medium_node(&mounts)?;
+        let device = medium_node_in(&root, &mounts)?;
         let cmdline = std::fs::read_to_string(root.join("proc/cmdline")).unwrap_or_default();
         Some(MediumWatch {
             in_memory: has_word(&cmdline, "toram"),

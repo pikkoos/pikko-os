@@ -95,4 +95,10 @@ impl Stage for MountTarget {
     fn safe_point(&self) -> bool {
         true
     }
+
+    /// Mounts (and the opened LUKS volume) are gone after a restart; every mount here is skipped
+    /// when it is already there, so running it again is harmless.
+    fn runs_again_after_a_restart(&self) -> bool {
+        true
+    }
 }

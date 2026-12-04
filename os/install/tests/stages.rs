@@ -557,3 +557,97 @@ fn real_kill_exits_137_then_resume_completes() {
     assert_eq!(run(None), Some(0));
     assert!(resume_detect(&[dir]).is_none());
 }
+
+#[test]
+fn a_journal_whose_replacement_was_cut_short_is_read_from_its_finished_tmp_file() {
+    // FAT is not atomic across a power cut: the rename of journal.json.tmp over journal.json can
+    // leave the old file with no data (its clusters freed) while the new one is complete on disk.
+    let d = tmp("tmp-fallback");
+    let path = d.join("journal.json");
+    let mut j = journal();
+    j.done.push(StageId::Checks);
+    j.save(&path).unwrap();
+    let tmp_path = d.join("journal.json.tmp");
+    std::fs::rename(&path, &tmp_path).unwrap(); // the finished new copy
+    std::fs::write(&path, b"").unwrap(); // the old one, emptied by the cut
+    let got = InstallJournal::load(&path).unwrap().unwrap();
+    assert_eq!(got.done, vec![StageId::Checks]);
+    // Both readable: the tmp file is the newer one (a finished rename leaves none).
+    let mut newer = journal();
+    newer.done = vec![StageId::Checks, StageId::SavePtable];
+    newer.save(&d.join("both.json")).unwrap();
+    std::fs::rename(d.join("both.json"), d.join("both.json.tmp")).unwrap();
+    j.save(&d.join("old.json")).unwrap();
+    std::fs::rename(d.join("old.json"), d.join("both.json")).unwrap();
+    assert_eq!(
+        InstallJournal::load(&d.join("both.json"))
+            .unwrap()
+            .unwrap()
+            .done
+            .len(),
+        2
+    );
+    // Only the tmp file survived (the very first save was cut before its rename).
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(
+        InstallJournal::load(&path).unwrap().unwrap().done,
+        vec![StageId::Checks]
+    );
+    // Nothing at all is still "no journal"; a broken file with no tmp stays an error.
+    std::fs::remove_file(&tmp_path).unwrap();
+    assert!(InstallJournal::load(&path).unwrap().is_none());
+    std::fs::write(&path, b"").unwrap();
+    assert!(InstallJournal::load(&path).is_err());
+}
+
+struct Remount(Runs);
+impl Stage for Remount {
+    fn id(&self) -> StageId {
+        StageId::MountTarget
+    }
+    fn needs(&self, _: &InstallJournal) -> &'static [SecretKind] {
+        &[]
+    }
+    fn run(&self, _: &mut Ctx, resume_from: u64) -> Result<(), StageError> {
+        self.0
+            .borrow_mut()
+            .push((StageId::MountTarget, resume_from));
+        Ok(())
+    }
+    fn safe_point(&self) -> bool {
+        true
+    }
+    fn runs_again_after_a_restart(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_done_mount_stage_runs_again_because_mounts_do_not_survive_a_restart() {
+    // Power cut mid copy: MountTarget is in `done`, but after the restart nothing is mounted, so the
+    // copy would find no target folder (Task 31 first Resume run).
+    let rig = Rig::new("remount");
+    let mut j = journal();
+    j.done = vec![
+        StageId::Checks,
+        StageId::SavePtable,
+        StageId::CreatePartitions,
+        StageId::Format,
+        StageId::MountTarget,
+    ];
+    let mut e = Engine::new(
+        vec![Box::new(Remount(rig.runs.clone()))],
+        Box::new(Recorder::new()),
+        rig.path(),
+    );
+    e.run(&mut j, &|_| {}).unwrap();
+    assert_eq!(rig.count(StageId::MountTarget), 1);
+    assert_eq!(
+        j.done
+            .iter()
+            .filter(|d| **d == StageId::MountTarget)
+            .count(),
+        1,
+        "done must not list it twice"
+    );
+}

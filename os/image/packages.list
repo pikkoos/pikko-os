@@ -18,6 +18,7 @@ greetd
 calamares
 snapper
 btrfs-progs
+squashfs-tools # the copy stage reads the image with unsquashfs (Task 31 first run: it was missing)
 ntfs-3g
 cryptsetup
 efibootmgr

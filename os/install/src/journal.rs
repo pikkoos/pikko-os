@@ -97,7 +97,22 @@ impl InstallJournal {
     }
 
     /// `Ok(None)` when there is no journal. An unknown version is refused.
+    ///
+    /// A FAT ESP is not atomic across a power cut: replacing `journal.json` by renaming
+    /// `journal.json.tmp` over it can leave the old file with no data (its clusters freed) while
+    /// the new one is complete (it was written and synced before the rename began; a successful
+    /// rename leaves no `.tmp`). So a readable `.tmp` beside `path` is the newest journal, and it
+    /// is read first: reading the damaged `journal.json` makes the kernel remount the ESP read-only.
     pub fn load(path: &Path) -> io::Result<Option<InstallJournal>> {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".tmp");
+        if let Ok(Some(j)) = Self::load_file(Path::new(&tmp)) {
+            return Ok(Some(j));
+        }
+        Self::load_file(path)
+    }
+
+    fn load_file(path: &Path) -> io::Result<Option<InstallJournal>> {
         let data = match std::fs::read(path) {
             Ok(d) => d,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),

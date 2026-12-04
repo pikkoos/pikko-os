@@ -33,6 +33,7 @@ sleep 3
 exec >/dev/console 2>&1
 say() { echo "PIKKO E2E $*"; }
 say "START scen=$SCEN cut=${CUT:-none} resume=${RESUME:-0} efi=$([ -d /sys/firmware/efi ] && echo present || echo absent)"
+say "MEDIUM $(grep ' /cdrom ' /proc/mounts | cut -d' ' -f1,3) blocks=$(ls /sys/class/block | tr '\n' ' ')"
 
 finish() { # poweroff after unmounting what we mounted
   findmnt -rn -o TARGET | grep -E '^/(target|run/pikko-install)' | sort -r | while read -r m; do umount "$m" 2>/dev/null; done
@@ -79,6 +80,9 @@ stage_run() { # STAGE MODE WITH_PASSWORD
   RC=$?
   say "STAGE $1 rc=$RC"
   say "LINE $LINE"
+  if [ "$RC" != 0 ] && [ "$RC" != 22 ]; then
+    { head -c 1500 "$E/err-$1"; grep -E 'pikko-install|/dev/sda' /proc/mounts; dmesg | tail -n 8; } 2>&1 | sed 's/^/PIKKO E2E DIAGFAIL /'
+  fi
 }
 
 journal_units() {
@@ -167,7 +171,9 @@ if ! efibootmgr 2>/dev/null | grep -qi 'Windows Boot Manager'; then
 fi
 
 if [ "${RESUME:-0}" = 1 ]; then
-  pikko-install check --json | jget '"CHECK-RESUME done=" + ",".join((j.get("resume") or {}).get("done", ["none"])) + " refusals=" + str(len(j.get("refusals", [])))' | sed 's/^/PIKKO E2E /'
+  # diagnostics for a Resume that does not find its journal (read-only probe of the ESP)
+  { mkdir -p /run/e2e-diag && mount -t vfat -o ro,nosuid,nodev,noexec "/dev/${DISK}1" /run/e2e-diag 2>&1 && ls -la /run/e2e-diag/EFI/pikko-install 2>&1; umount /run/e2e-diag 2>&1; dmesg | grep -i -E 'fat|vfat' | tail -n 5; } 2>&1 | sed 's/^/PIKKO E2E DIAG /'
+  pikko-install check --json | jget '"CHECK-RESUME done=" + ",".join((j.get("resume") or {}).get("done", ["none"])) + " refusals=" + str(len(j.get("refusals", []))) + " " + json.dumps(j.get("refusals", []))[:300]' | sed 's/^/PIKKO E2E /'
   out="$(pikko-install resume)"
   say "RESUME rc=$? $out"
   case "$CUT" in
@@ -182,31 +188,31 @@ if [ "${RESUME:-0}" = 1 ]; then
 else
   case "$CUT" in
     partitions)
-      mkdir -p /run/e2e-bin
-      cat >/run/e2e-bin/sfdisk <<'SH'
+      # /run is mounted noexec in the live system, so the shims live in /usr/local/sbin (the live
+      # overlay; it is gone with the power cut).
+      REAL_SFDISK="$(command -v sfdisk)"
+      cat >/usr/local/sbin/sfdisk <<SH
 #!/bin/sh
 # test shim: after the real sfdisk appended our partitions, stand still (the host pulls the power)
-PATH="${PATH#/run/e2e-bin:}"
-sfdisk "$@"
-rc=$?
-case " $* " in
-  *" --append "*) if [ "$rc" = 0 ]; then echo "PIKKO E2E CUTPOINT partitions" >/dev/console; sleep 100000; fi ;;
+$REAL_SFDISK "\$@"
+rc=\$?
+case " \$* " in
+  *" --append "*) if [ "\$rc" = 0 ]; then echo "PIKKO E2E CUTPOINT partitions" >/dev/console; sleep 100000; fi ;;
 esac
-exit "$rc"
+exit "\$rc"
 SH
-      chmod +x /run/e2e-bin/sfdisk
-      export PATH="/run/e2e-bin:$PATH"
+      chmod +x /usr/local/sbin/sfdisk
+      export PATH="/usr/local/sbin:$PATH"
       ;;
     bootloader)
-      mkdir -p /run/e2e-bin
-      cat >/run/e2e-bin/grub-install <<'SH'
+      cat >/usr/local/sbin/grub-install <<'SH'
 #!/bin/sh
 # test shim: the Bootloader stage has started and nothing is installed yet; stand still
 echo "PIKKO E2E CUTPOINT bootloader" >/dev/console
 sleep 100000
 SH
-      chmod +x /run/e2e-bin/grub-install
-      export PATH="/run/e2e-bin:$PATH"
+      chmod +x /usr/local/sbin/grub-install
+      export PATH="/usr/local/sbin:$PATH"
       ;;
   esac
   run_all 1
@@ -229,10 +235,13 @@ say "ESPWIN $(cd /target/boot/efi && find EFI/Microsoft -type f -print0 | sort -
 # Fingerprint of the new system: names only, per top folder (the parts that must be the same after a
 # Resume as after a clean run).
 for d in usr etc boot var opt root home srv; do
-  h="$(cd /target && find "$d" -xdev \( -path boot/grub/grubenv -o -path 'var/log/pikko-install*' -o -path var/log -o -path var/cache -o -path var/tmp \) -prune -o -print 2>/dev/null | LC_ALL=C sort | sha256sum | cut -c1-16)"
-  n="$(cd /target && find "$d" -xdev 2>/dev/null | wc -l)"
+  h="$(cd /target && find "$d" -xdev \( -path boot/grub/grubenv -o -path 'boot/initrd.img-*.dpkg-bak' -o -path 'var/log/pikko-install*' -o -path var/log -o -path var/cache -o -path var/tmp \) -prune -o -print 2>/dev/null | LC_ALL=C sort | sha256sum | cut -c1-16)"
+  n="$(cd /target && find "$d" -xdev \( -path boot/grub/grubenv -o -path 'boot/initrd.img-*.dpkg-bak' -o -path 'var/log/pikko-install*' -o -path var/log -o -path var/cache -o -path var/tmp \) -prune -o -print 2>/dev/null | wc -l)"
   say "TREE $d $h $n"
 done
+
+# Diagnostics: the names under /boot (a Resume that differs from the clean run shows here).
+(cd /target && find boot -xdev | LC_ALL=C sort) | sed 's/^/PIKKO E2E BOOTLS /'
 
 # R11: no password text anywhere the install or the live session wrote (the pattern comes from the
 # credential file, so the password is in no argv).

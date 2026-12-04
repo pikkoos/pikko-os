@@ -80,7 +80,21 @@ impl FsOps for RealFs {
         std::fs::rename(from, to)
     }
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {
-        std::fs::File::open(dir)?.sync_all()
+        let d = std::fs::File::open(dir)?;
+        d.sync_all()?;
+        // fsync of a directory does not push a FAT volume's directory entries and allocation
+        // table to the disk in step (QEMU power-cut run, Task 31: a finished rename was lost while
+        // the old file's clusters were already freed, which left the journal unreadable and made
+        // the kernel remount the ESP read-only). Flush the whole file system.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: syncfs takes a valid open file descriptor and has no other arguments.
+            if unsafe { libc::syncfs(d.as_raw_fd()) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
     }
     fn create_dir_all(&self, dir: &Path) -> io::Result<()> {
         std::fs::create_dir_all(dir)

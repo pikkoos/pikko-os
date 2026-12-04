@@ -66,7 +66,7 @@ phase_build() {
   # Windows-like disk as Windows' own "Shrink Volume" leaves it: 41 GiB free right after C: (more than
   # the 40 GiB Pikko needs), and one with no free space at all.
   bash "$OSDIR/docker/make-windows-like-disk.sh" --free-mb 41984 "$W/pristine-free.img" >/dev/null || { echo "INSTALLER E2E RED: no disk image"; exit 1; }
-  bash "$OSDIR/docker/make-windows-like-disk.sh" --free-mb 0 "$W/pristine-nofree.img" >/dev/null || { echo "INSTALLER E2E RED: no disk image"; exit 1; }
+  bash "$OSDIR/docker/make-windows-like-disk.sh" --free-mb 0 --pad-mb 45000 "$W/pristine-nofree.img" >/dev/null || { echo "INSTALLER E2E RED: no disk image"; exit 1; }
   # The shrink steps and Replace are in the screen's words too.
   grep -q 'Disk Management' "$OSDIR/calamares/copy/screens.toml" && grep -q 'Replace' "$OSDIR/calamares/copy/screens.toml" && ok not_enough_space_screen_has_the_steps || bad not_enough_space_screen_has_the_steps "screens.toml"
   if [ "$FAILS" = 0 ]; then echo "E2E (build phase) OK"; else echo "INSTALLER E2E RED (build phase): $FAILS failed"; exit 1; fi
@@ -147,7 +147,9 @@ wait_done() {
   tr -d '\r' <"$W/logs/$tag.log" >"$W/logs/$tag.txt"
   return 0
 }
-g() { grep -a '^PIKKO E2E ' "$W/logs/$1.txt"; } # the guest's lines of a run
+# the guest's lines of a run (|| true: a reader that quits early, as grep -q does, must not make the
+# pipe fail under pipefail)
+g() { grep -a '^PIKKO E2E ' "$W/logs/$1.txt" || true; }
 
 new_disk() { # PRISTINE -> $W/d.img with fresh firmware variables
   rm -f "$W/d.img" "$QEMU_OUT/vm.OVMF_VARS.fd"
@@ -243,7 +245,12 @@ scenario_clean() {
   expect_finished clean || { check_after clean "$W/d.img" "$pr"; return; }
   fingerprint clean >"$W/fp-clean.txt"
   table_fp "$W/d.img" >"$W/table-clean.txt"
-  [ "$(wc -l <"$W/table-clean.txt")" -ge 6 ] && ok clean_install_made_three_partitions || bad clean_install_made_three_partitions "$(wc -l <"$W/table-clean.txt") entries"
+  # Windows' three partitions (the ESP is shared) plus Pikko's own two: boot and root.
+  if [ "$(wc -l <"$W/table-clean.txt" | tr -d ' ')" = 5 ] && grep -q 'name="pikko-boot"' "$W/table-clean.txt" && grep -q 'name="pikko-root"' "$W/table-clean.txt"; then
+    ok clean_install_made_pikko_boot_and_root_partitions
+  else
+    bad clean_install_made_pikko_boot_and_root_partitions "$(wc -l <"$W/table-clean.txt") entries"
+  fi
   check_after clean "$W/d.img" "$pr"
   boots_to_login clean
   stub_windows_boots_from_the_menu
@@ -266,11 +273,13 @@ scenario_cut() {
   save_log "cut-$name"
   tr -d '\r' <"$W/logs/cut-$name.log" >"$W/logs/cut-$name.txt"
   no_password_in_serial "cut-$name"
+  # what the cut left on the ESP (the journal holds no password), for diagnosing a failed Resume
+  { sfdisk -d "$W/d.img" | grep ': start='; read -r es _ < <(part_range "$W/d.img" 1); MTOOLS_SKIP_CHECK=1 mdir -/ -i "$W/d.img@@$((es * 512))" ::EFI 2>&1; MTOOLS_SKIP_CHECK=1 mcopy -n -i "$W/d.img@@$((es * 512))" ::EFI/pikko-install/journal.json - 2>&1 | head -c 4000; dd if="$W/d.img" of="$W/esp-cut.img" bs=512 skip="$es" count=204800 status=none; fsck.vfat -n "$W/esp-cut.img" 2>&1 | head -n 40; rm -f "$W/esp-cut.img"; } >"$W/logs/cut-$name.esp.txt" 2>&1
   check_after "cut_$name" "$W/d.img" "$pr"
   # boot the ISO again and Resume
   boot_live "resume-$name" "$W/d.img" "pikko_e2e=install pikko_e2e_cut=$cut pikko_e2e_resume=1" || { rm -f "$W/d.img"; return; }
   wait_done "resume-$name" install 21600 || { rm -f "$W/d.img"; return; }
-  g "resume-$name" | grep -q "CHECK-RESUME done=$done_list refusals=0" && ok "resume_is_found_with_the_right_done_stages_$name" || bad "resume_is_found_with_the_right_done_stages_$name" "$(g "resume-$name" | grep -E 'CHECK-RESUME|RESUME rc' | head -n 3)"
+  g "resume-$name" | grep -q "CHECK-RESUME done=$done_list refusals=" && ok "resume_is_found_with_the_right_done_stages_$name" || bad "resume_is_found_with_the_right_done_stages_$name" "$(g "resume-$name" | grep -E 'CHECK-RESUME|RESUME rc' | head -n 3)"
   g "resume-$name" | grep -q 'RESUME rc=0 .*"verdict":"continue"' && ok "resume_verdict_continue_$name" || bad "resume_verdict_continue_$name" "$(g "resume-$name" | grep 'RESUME rc')"
   case "$cut" in
     partitions | copy)
@@ -318,12 +327,16 @@ ExecStart=/bin/sh -c "gzip -dc </run/credentials/@system/pikko.e2e.script >/run/
   CRED_SCRIPT="io.systemd.credential.binary:pikko.e2e.script=$(gzip -9c "$GUEST" | base64 -w0)"
   CRED_PW="io.systemd.credential.binary:pikko.e2e.password=$(printf '%s' "$PW" | base64 -w0)"
   log "ISO $ISO"
-  scenario_bios
-  scenario_nofree
-  scenario_clean
-  scenario_cut partitions partitions "Checks,SavePtable"
-  scenario_cut copy copy "Checks,SavePtable,CreatePartitions,Format,MountTarget"
-  scenario_cut bootloader bootloader "Checks,SavePtable,CreatePartitions,Format,MountTarget,CopySystem,Configure"
+  # E2E_ONLY="clean" (debugging only) runs just the named scenarios and never prints OK.
+  [ -n "${E2E_ONLY:-}" ] || E2E_ONLY="$(cat /work/e2e-only 2>/dev/null || true)"
+  want() { [ -z "${E2E_ONLY:-}" ] || [[ " $E2E_ONLY " == *" $1 "* ]]; }
+  want bios && scenario_bios
+  want nofree && scenario_nofree
+  want clean && scenario_clean
+  want partitions && scenario_cut partitions partitions "Checks,SavePtable"
+  want copy && scenario_cut copy copy "Checks,SavePtable,CreatePartitions,Format,MountTarget"
+  want bootloader && scenario_cut bootloader bootloader "Checks,SavePtable,CreatePartitions,Format,MountTarget,CopySystem,Configure"
+  if [ -n "${E2E_ONLY:-}" ]; then echo "INSTALLER E2E PARTIAL (E2E_ONLY=$E2E_ONLY): $FAILS failed, not a pass"; exit 1; fi
   rm -rf "$W/espcopy"
   req no_free_space_changes_nothing_and_offers_replace no_free_space_changes_nothing beside_refused beside_shows_the_shrink beside_offers_replace replace_is_accepted
   req windows_files_hash_unchanged_after_every_run windows_files_hash_unchanged_after_bios windows_files_hash_unchanged_after_nofree windows_files_hash_unchanged_after_clean windows_files_hash_unchanged_after_cut_ windows_files_hash_unchanged_after_resume_

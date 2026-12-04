@@ -411,6 +411,31 @@ fn medium_watch_finds_the_stick_and_names_its_disk() {
 }
 
 #[test]
+fn medium_watch_follows_the_by_label_link_casper_mounts() {
+    // Casper mounts the stick as /dev/disk/by-label/PIKKO_OS, a link to the partition node.
+    let d = tmp("medium-label");
+    put(&d, "dev/sdb1", "");
+    std::fs::create_dir_all(d.join("dev/disk/by-label")).unwrap();
+    std::os::unix::fs::symlink("../../sdb1", d.join("dev/disk/by-label/PIKKO_OS")).unwrap();
+    put(
+        &d,
+        "proc/mounts",
+        "overlay / overlay rw 0 0\n/dev/disk/by-label/PIKKO_OS /cdrom iso9660 ro 0 0\n",
+    );
+    put(&d, "proc/cmdline", "boot=casper quiet");
+    put(&d, "sys/class/block/sdb/size", "1\n");
+    let w = MediumWatch::detect(&d).unwrap();
+    assert_eq!(w.device(), "sdb");
+    assert_eq!(
+        w.check(),
+        None,
+        "a present stick must not pause the install"
+    );
+    std::fs::remove_dir_all(d.join("sys/class/block/sdb")).unwrap();
+    assert_eq!(w.check(), Some(PauseReason::PutStickBack));
+}
+
+#[test]
 fn stick_policy_follows_spike_a() {
     // toram survives a pull: nothing to do.
     assert_eq!(

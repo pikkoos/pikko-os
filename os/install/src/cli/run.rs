@@ -19,7 +19,7 @@ use crate::checks::{CheckContext, ReadOnly, checks, probe_disk, probe_disks};
 use crate::disk::{CreatePartitions, DiskSetup, Format, MountTarget, PTABLE_DUMP, SavePtable};
 use crate::guard::{
     Guard, Inhibit, LOG_FILE, MediumWatch, PowerWatch, RollbackOutcome, StickPolicy,
-    copy_squashfs_to_ram, failure_report_at, medium_node, mem_available_mb, stick_policy,
+    copy_squashfs_to_ram, failure_report_at, medium_node_in, mem_available_mb, stick_policy,
 };
 use crate::journal::{ESP_JOURNAL, InstallJournal, OriginalFacts};
 use crate::plan::{DiskFacts, Mode, PartKind, plan};
@@ -255,7 +255,7 @@ fn candidate_disks(env: &Env, r: &dyn Runner) -> io::Result<Vec<DiskFacts>> {
 }
 
 fn medium(env: &Env) -> Option<String> {
-    medium_node(&read(&env.p("/proc/mounts")))
+    medium_node_in(&env.root, &read(&env.p("/proc/mounts")))
 }
 
 // ----------------------------------------------------------------- journal

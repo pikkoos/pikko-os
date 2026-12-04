@@ -126,6 +126,11 @@ pub trait Stage {
     fn run(&self, ctx: &mut Ctx, resume_from: u64) -> Result<(), StageError>;
     /// True where the stick may be removed or the power cut without harm.
     fn safe_point(&self) -> bool;
+    /// True for a stage whose work does not survive a restart (mounts): it runs again on Resume
+    /// even when the journal lists it as done. It must be idempotent.
+    fn runs_again_after_a_restart(&self) -> bool {
+        false
+    }
 }
 
 pub struct Engine {
@@ -191,7 +196,7 @@ impl Engine {
         };
         for (idx, st) in stages.iter().enumerate() {
             let id = st.id();
-            if journal.done.contains(&id) {
+            if journal.done.contains(&id) && !st.runs_again_after_a_restart() {
                 continue;
             }
             // Between two stages is always a safe point: the journal is whole.
@@ -238,7 +243,9 @@ impl Engine {
             let units = ctx.journal.current.map_or(resume_from, |c| c.1);
             match result {
                 Ok(()) => {
-                    journal.done.push(id);
+                    if !journal.done.contains(&id) {
+                        journal.done.push(id);
+                    }
                     journal.current = None;
                     save(journal)?;
                 }
