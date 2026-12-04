@@ -642,6 +642,9 @@ impl SheetsModule {
         self.with(win, |s| {
             let data = s.sheet(sheet)?;
             let mut cells = Vec::new();
+            // A start past the grid is an empty window; an inverted range
+            // would panic while the session lock is held.
+            let (row0, col0) = (row0.min(MAX_ROWS), col0.min(MAX_COLS));
             for row in row0..row0.saturating_add(rows).min(MAX_ROWS) {
                 let end = col0.saturating_add(cols).min(MAX_COLS);
                 for (&(r, c), _) in data.cells.range((row, col0)..(row, end)) {
@@ -1051,7 +1054,7 @@ impl SheetsModule {
         cols: u32,
     ) -> Result<(String, bool), String> {
         let data = s.sheet(sheet)?;
-        if rows == 0 || cols == 0 {
+        if rows == 0 || cols == 0 || row0 >= MAX_ROWS || col0 >= MAX_COLS {
             return Err("Select some cells first.".to_owned());
         }
         let row_end = row0.saturating_add(rows).min(MAX_ROWS);

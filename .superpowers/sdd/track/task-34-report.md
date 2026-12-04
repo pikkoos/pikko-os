@@ -18,3 +18,9 @@ Base: 27e54c8. Built under ruling P36 (no tests run or written).
 ## Concerns
 - Undo is page-side (inverse edits via `sheets_apply`), not engine-side; it is cleared on open/new/sheet switch.
 - app-host wrapper unchecked by a compiler here.
+
+## Fix round 1
+
+- SheetsModule::window: row0/col0 clamped to the grid before the range scan, so out-of-range starts give an empty window instead of an inverted BTreeMap range panic under the lock.
+- render_range: row0 or col0 past the grid returns the "Select some cells first." error.
+- cargo check -p pikko-office passes. No tests run (P36).
