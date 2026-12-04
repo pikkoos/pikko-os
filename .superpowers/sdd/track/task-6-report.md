@@ -53,3 +53,26 @@ Finding 1 (Summarise does not work for ordinary notes against the real agentd): 
   B. Amend the plan: Summarise waits for a local model; the button shows an honest "needs the cloud, not available yet" message now.
   C. Accept as is and drop the founder-VM check (not recommended).
 - Once chosen, the follow-up is small: failing router test first, then t_notes.sh switched to an ordinary note.
+
+## Fix round 2 (ruling P35, "Cloud on press")
+Summarise sends that one note to the cloud only when the user presses it; the answer says "in the cloud". Nothing is sent without the press.
+- core/pikko-agent/src/router.rs: new `SUMMARISE_NOTE_MARKER` (`"[pikko:summarise-note]\n"`). `route()` returns `Cloud` (or `Local` when `device_only`) only when the request text starts with exactly that marker (raw text, no trimming, case sensitive). Every other request routes as before.
+- desktop/app-host/src/apps/notes.rs: `SUMMARY_PROMPT` now begins with the marker line (the unit test for the prompt updated). No pikko-ipc change, PROTOCOL_VERSION untouched (P17).
+- desktop/docker/app-tests/t_notes.sh: the test note is ordinary text, "Milk, eggs, bread for Saturday".
+- core/pikko-agent/tests/router.rs: `the_summarise_marker_goes_to_the_cloud` and `similar_text_without_the_exact_marker_is_not_widened` (same prompt without the marker, a marker without the newline, wrong case, leading space or words before it, a cut-off marker: all `Local`).
+
+RED (`cargo test -p pikko-agent --test router`, before the router change):
+```
+---- the_summarise_marker_goes_to_the_cloud stdout ----
+assertion `left == right` failed
+  left: Local
+ right: Cloud
+test result: FAILED. 11 passed; 1 failed
+```
+GREEN (through the slot, jobs "sp5 task 6 fix: ..."):
+- `cargo clippy -p pikko-agent --all-targets -- -D warnings`: clean; `cargo test -p pikko-agent --test router`: 12 passed.
+- `cargo clippy -p pikko-app-host -p pikko-app-bridge -p pikko-apps-core --all-targets -- -D warnings`: clean; `cargo test -p pikko-app-host --features test-hooks`: 40 passed.
+- `ui-run.sh npm run build:test`, then `run.sh t_notes t_calculator t_host t_hidden`: calculator, host, hidden PASS (t_notes first failed on my own typo in the note lookup, `startswith("bread...")`); `run.sh t_notes` alone then: `PASS notes`, `ALL APP TESTS PASSED`. t_notes now proves Summarise on an ordinary note answers "(pretend cloud reply)" "in the cloud" through agentd, and nothing is asked before the press.
+
+Files: core/pikko-agent/src/router.rs, core/pikko-agent/tests/router.rs, desktop/app-host/src/apps/notes.rs, desktop/docker/app-tests/t_notes.sh.
+Concern 1 above is now resolved. The marker and `SUMMARY_PROMPT` are two copies of one literal (app-host does not depend on pikko-agent); the comments say to keep them equal, and t_notes would fail if they drifted.

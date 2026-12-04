@@ -166,13 +166,11 @@ rig_wait 'note_has "Power cut words"' 10 || {
 rig_wait 'shows "I kept your unsaved text."' 15 || rig_assert_eq "no message" "the recovery message" "the first note's recovery is said"
 
 # ---- Summarise under the fake cloud, by the keyboard: Delete and Summarise
-# come just before the editor, so Shift+Tab twice from it. agentd sends a
-# request to the cloud only when its router sees "make/write/draft ... a
-# letter/report/..." in it (the note's own words here), everything else goes to
-# the on-device model, which the rig's agentd has not got.
+# come just before the editor, so Shift+Tab twice from it. The note is ordinary
+# text: Summarise's own fixed marker line sends it to the cloud (pressed only).
 new_note
-rig_type "Draft a letter to the bank about the loan"
-rig_wait 'draft_has "Draft a letter"' 5 || rig_assert_eq "no draft" "a draft" "the letter note is typed"
+rig_type "Milk, eggs, bread for Saturday"
+rig_wait 'draft_has "bread for Saturday"' 5 || rig_assert_eq "no draft" "a draft" "the note is typed"
 rig_assert_eq "$(shows 'pretend cloud reply' && echo yes || echo no)" no "nothing is asked of the assistant until Summarise is pressed"
 rig_key shift+Tab
 rig_key shift+Tab
@@ -200,18 +198,18 @@ for other in calculator files viewer; do
   rig_assert_eq "$(json_get "$reply" 'j["err"]')" "This app can't do that." "$other may not use notes_*"
 done
 reply="$(app_call_as notes '{"id":6,"body":{"call":"notes_list"}}')"
-id="$(json_get "$reply" 'next(n["id"] for n in j["ok"]["notes"] if n["title"].startswith("Draft a letter"))')"
+id="$(json_get "$reply" 'next(n["id"] for n in j["ok"]["notes"] if n["title"].startswith("Milk, eggs"))')"
 reply="$(app_call_as notes '{"id":7,"body":{"call":"notes_summarise","args":{"id":"'"$id"'"}}}')"
 rig_assert_eq "$(json_get "$reply" 'j["ok"]["kind"], j["ok"]["message"], j["ok"]["place"]')" "('done', '(pretend cloud reply)', 'cloud')" "notes_summarise answers with the cloud's reply and its place"
 
 # ---- a note nobody typed into is not kept when Notes closes.
-rig_wait '! draft_has "Draft a letter"' 8 || true
+rig_wait '! draft_has "bread for Saturday"' 8 || true
 new_note
 rig_wait '[ "$(empty_notes)" -ge 1 ]' 10 || rig_assert_eq "$(empty_notes)" "1 or more" "Ctrl+N wrote an empty note file at once"
 reply="$(app_call_as notes '{"id":8,"body":{"call":"app_request_close"}}')"
 rig_wait '! kill -0 "$APP_PID"' 15 || rig_assert_eq "alive" "gone" "closing the only window ends Notes"
 rig_assert_eq "$(empty_notes)" 0 "no empty note file is left after closing"
-rig_assert_eq "$(note_has 'Draft a letter' && echo yes || echo no)" yes "and what was typed is kept"
+rig_assert_eq "$(note_has 'bread for Saturday' && echo yes || echo no)" yes "and what was typed is kept"
 rig_assert_eq "$(ls "$DRAFTS" 2>/dev/null | wc -l)" 0 "no draft is left behind"
 
 echo "notes ok"
