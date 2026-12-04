@@ -58,7 +58,7 @@ use crate::native::wallpaper::{self, MENU_BAR_HEIGHT, WallpaperSurface, Wallpape
 use crate::services::clock::{self, ClockNews};
 use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{
-    a11y, apps, bluez, brightness, idle, lock, logind, nm, sound, status, systemd, upower,
+    a11y, apps, bluez, brightness, idle, lock, logind, nm, sound, status, switchuser, systemd, upower,
 };
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
@@ -3871,7 +3871,41 @@ async fn handle(
                 Ok(json!(true))
             }
             PowerAction::Sleep => Err(NOT_YET.to_owned()),
+            // Switch user: only from the menu bar's own item, only when the
+            // item would show (two or more people).
+            PowerAction::SwitchUser => {
+                if surface != Surface::MenuBar {
+                    return Err(power::NOT_FROM_HERE.to_owned());
+                }
+                if switchuser::menu_item().await.is_none() {
+                    return Err(NOT_YET.to_owned());
+                }
+                if switchuser::fast() {
+                    // Lock, wait for the cover, then the second greetd. No
+                    // app is asked to close.
+                    switchuser::switch()
+                        .await
+                        .map(|()| json!(true))
+                        .map_err(|e| {
+                            eprintln!("pikko-shell: {e}");
+                            e.words().to_owned()
+                        })
+                } else {
+                    // Log out to switch: the Log out flow, with its warning.
+                    let host = host.ok_or(NOT_OPEN)?;
+                    host.power_request(PowerAction::LogOut)
+                }
+            }
         },
+        Call::PowerSwitchItem => {
+            if surface != Surface::MenuBar {
+                return Err(power::NOT_FROM_HERE.to_owned());
+            }
+            Ok(match switchuser::menu_item().await {
+                Some(i) => json!({ "label": i.label, "closes_apps": i.closes_apps }),
+                None => Value::Null,
+            })
+        }
         // The lock screen's own call: pikko-lock answers it, not the shell.
         Call::LockFocusPassword | Call::LockAsk { .. } => Err(NOT_YET.to_owned()),
         // The greeter's own calls: pikko-greeter answers them, not the shell.

@@ -87,3 +87,10 @@ pub fn session_of(sessions: &[LiveSession], uid: u32) -> Option<&LiveSession> {
     }
     Some(mine.find(|s| s.active).unwrap_or(first))
 }
+
+/// Brings the session `id` to the front (logind `ActivateSession`: its VT
+/// becomes the current one). The session's own lock screen, if it has one,
+/// is still up; nothing here unlocks anything.
+pub async fn activate(conn: &Connection, id: &str) -> zbus::Result<()> {
+    ManagerProxy::new(conn).await?.activate_session(id).await
+}

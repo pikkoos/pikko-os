@@ -12,6 +12,7 @@ mod flow;
 mod markers;
 mod power;
 mod status;
+mod switch;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod users;
@@ -51,6 +52,7 @@ use webkit6::prelude::*;
 use flow::{Cmd, Out, Submit};
 
 const NAMESPACE: &str = "pikko-greeter";
+const SWITCH_FAILED: &str = "Pikko couldn't switch to that person. Try again.";
 const NO_USERS: &str = "No one can sign in on this computer yet.";
 const CSS: &str = "window.pikko-layer.pikko-greeter { background-color: #0B1520; border-radius: 0; box-shadow: none; }";
 const STATUS_EVERY: u32 = 30;
@@ -96,6 +98,8 @@ pub struct Greeter {
     orca: RefCell<access::Orca>,
     system: RefCell<Option<zbus::Connection>>,
     exit: Rc<Cell<u8>>,
+    /// `--switch`: the second greeter, beside a locked session.
+    switch: bool,
     /// The input types the page has had (test hooks read them).
     dom_types: RefCell<Vec<String>>,
 }
@@ -203,7 +207,7 @@ impl Greeter {
 
     // ------------------------------------------------------------ people
 
-    fn set_users(&self, list: Vec<LoginUser>, crash: Option<String>) {
+    fn set_users(self: &Rc<Self>, list: Vec<LoginUser>, crash: Option<String>) {
         let tiles: Vec<UserTile> = {
             let mut avatars = self.avatars.borrow_mut();
             list.iter()
@@ -233,7 +237,10 @@ impl Greeter {
         }
     }
 
-    fn select(&self, uid: u32) -> Result<(), String> {
+    fn select(self: &Rc<Self>, uid: u32) -> Result<(), String> {
+        if self.switch && self.model.borrow().users.iter().any(|u| u.uid == uid && u.signed_in) {
+            return self.switch_to(uid);
+        }
         let name = {
             let mut m = self.model.borrow_mut();
             let Some(user) = m.users.iter().find(|u| u.uid == uid) else {
@@ -251,6 +258,42 @@ impl Greeter {
         };
         let _ = self.tx.send(Cmd::Select(name));
         self.refresh();
+        Ok(())
+    }
+
+    /// `--switch`: someone with a live session was chosen. Their session
+    /// comes to the front (its own lock screen asks for the password), then
+    /// this greetd stops. Without a session that can be found, or when
+    /// logind refuses, the greeter stays and says so.
+    fn switch_to(self: &Rc<Self>, uid: u32) -> Result<(), String> {
+        if !self.model.borrow().users.iter().any(|u| u.uid == uid) {
+            return Err("That person isn't listed.".to_owned());
+        }
+        let g = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let conn = g.system.borrow().clone();
+            let outcome = match conn {
+                Some(conn) => {
+                    let live = sessions::live(&conn).await.unwrap_or_default();
+                    match switch::target(&live, uid) {
+                        Some(id) => switch::activate_and_stop(&conn, &id).await,
+                        None => Err("no live session".to_owned()),
+                    }
+                }
+                None => Err("no system bus".to_owned()),
+            };
+            match outcome {
+                Ok(()) => {
+                    g.orca.borrow_mut().stop();
+                    g.exit.set(0);
+                    g.app.quit();
+                }
+                Err(e) => {
+                    eprintln!("pikko-greeter: switch failed: {e}");
+                    g.set_transient(Some(SWITCH_FAILED.to_owned()));
+                }
+            }
+        });
         Ok(())
     }
 
@@ -772,6 +815,7 @@ fn start(app: &gtk4::Application, exit: Rc<Cell<u8>>) -> Option<Rc<Greeter>> {
         orca: RefCell::new(access::Orca::new(&access::orca_path())),
         system: RefCell::default(),
         exit,
+        switch: switch::requested(std::env::args()),
         dom_types: RefCell::default(),
     });
 

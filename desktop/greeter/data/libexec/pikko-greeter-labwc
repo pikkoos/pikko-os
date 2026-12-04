@@ -1,7 +1,9 @@
 #!/bin/sh
 # Starts the greeter's labwc with the keyboard layout from /etc/default/keyboard
 # (XKBLAYOUT and XKBVARIANT, a plain KEY="value" file). Alt+Shift switching comes
-# from the labwc environment file. Fixed argv, nothing from the caller.
+# from the labwc environment file. Fixed argv: the one argument it looks at is
+# exactly "--switch" (the second greetd for Switch user); anything else is
+# ignored and nothing from the caller reaches the command line.
 set -eu
 KB=/etc/default/keyboard
 if [ -r "$KB" ]; then
@@ -10,4 +12,8 @@ if [ -r "$KB" ]; then
   [ -z "$layout" ] || export XKB_DEFAULT_LAYOUT="$layout"
   [ -z "$variant" ] || export XKB_DEFAULT_VARIANT="$variant"
 fi
-exec /usr/bin/labwc -C /usr/share/pikko/greeter/labwc -S /usr/libexec/pikko/pikko-greeter
+greeter=/usr/libexec/pikko/pikko-greeter
+if [ "${1:-}" = "--switch" ]; then
+  greeter="$greeter --switch"
+fi
+exec /usr/bin/labwc -C /usr/share/pikko/greeter/labwc -S "$greeter"

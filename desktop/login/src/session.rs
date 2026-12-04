@@ -12,6 +12,7 @@ use zbus::{Connection, proxy};
 pub(crate) trait Manager {
     fn get_session(&self, id: &str) -> zbus::Result<OwnedObjectPath>;
     fn get_user(&self, uid: u32) -> zbus::Result<OwnedObjectPath>;
+    fn activate_session(&self, id: &str) -> zbus::Result<()>;
     fn list_sessions(&self) -> zbus::Result<Vec<(String, u32, String, String, OwnedObjectPath)>>;
 }
 

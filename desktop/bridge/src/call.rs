@@ -121,6 +121,10 @@ pub enum Call {
     PowerRequest {
         action: PowerAction,
     },
+    /// The Pikko menu asks, each time it opens, whether to show **Switch
+    /// user** (or **Log out to switch**) and in which words. The host
+    /// answers `null` (fewer than two people) or `{ label, closes_apps }`.
+    PowerSwitchItem,
     /// "Shut down anyway" (or "Restart anyway", "Log out anyway") on the
     /// shut-down dialog: once per dialog. The host takes it only from the
     /// dialog it opened for the flow under way.
@@ -481,6 +485,9 @@ pub enum PowerAction {
     ShutDown,
     Lock,
     Sleep,
+    /// Switch user (fast switching): the lock first, then a second sign-in
+    /// screen on the next VT. Never asks an app to close.
+    SwitchUser,
 }
 
 /// The restart toast's answers (design 9.5.2). "Tonight at 1 AM" is not
@@ -513,6 +520,7 @@ impl Call {
             | Call::AgentHistory => Namespace::Agent,
             Call::ShellOpen { .. } => Namespace::Shell,
             Call::PowerRequest { .. }
+            | Call::PowerSwitchItem
             | Call::PowerConfirm
             | Call::PowerCancel
             | Call::PowerUpdateAnd { .. }

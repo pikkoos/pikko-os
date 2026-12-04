@@ -1,0 +1,19 @@
+// Switch user (design 9.1.6). Lets exactly two kinds of caller start or stop
+// exactly one system unit, pikko-greeter-switch.service:
+//   - an interactive user (uid 1000 to 60000 inclusive) in an active local
+//     session: the shell starts it behind the lock;
+//   - the user pikko-greeter: its greeter stops it after activating the
+//     chosen session.
+// Nothing else is decided here; every other request gets no decision from
+// this file. The uid bounds match UID_MIN and UID_MAX in /etc/login.defs.
+polkit.addRule(function (action, subject) {
+  if (action.id !== "org.freedesktop.systemd1.manage-units") return polkit.Result.NOT_HANDLED;
+  if (action.lookup("unit") !== "pikko-greeter-switch.service") return polkit.Result.NOT_HANDLED;
+  var verb = action.lookup("verb");
+  if (verb !== "start" && verb !== "stop") return polkit.Result.NOT_HANDLED;
+  if (!(subject.local && subject.active)) return polkit.Result.NOT_HANDLED;
+  if (subject.user === "pikko-greeter") return polkit.Result.YES;
+  var uid = parseInt(String(polkit.spawn(["/usr/bin/id", "-u", subject.user])).trim(), 10);
+  if (isNaN(uid) || uid < 1000 || uid > 60000) return polkit.Result.NOT_HANDLED;
+  return polkit.Result.YES;
+});

@@ -19,5 +19,6 @@ pub mod screensaver;
 pub mod sleepgate;
 pub mod sound;
 pub mod status;
+pub mod switchuser;
 pub mod systemd;
 pub mod upower;
