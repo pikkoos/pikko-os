@@ -1,0 +1,662 @@
+//! The btrfs backend: prepare an update inside a snapshot of the running root, and the verbs that
+//! manage it (`list`, `status`, `confirm`, `discard`, `rollback`). Everything that changes the
+//! machine goes through a `Runner` (fixed argv, no shell), so the tests record or emulate it.
+//!
+//! Order of a `prepare`, chosen so a kill at any point leaves the running root and the grub
+//! environment as they were: marker `<id>.incomplete`, snapshot, staging copy of this root's
+//! kernel folder, update in the snapshot, kernel folder renamed into place, history and menu file
+//! written, marker removed, and only then `next_root` set (last, as in Spike C).
+use crate::chroot;
+use crate::entries::{self, BASE_ROOT, RootEntry};
+use crate::retention::{self, HistoryRow};
+use crate::state::{Snap, SnapKind};
+use crate::status::{ENABLED_MARKER, Outcome, Safety, UpdateStatus};
+use pikko_os_core::Runner;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub const APT_DROPIN: &str = "etc/apt/apt.conf.d/52pikko-auto-updates";
+pub const WORDS_OFF: &str = "Automatic updates are off. Turn them on with: sudo pikko updates on";
+
+#[derive(Debug)]
+pub struct SnapError(pub String);
+
+impl fmt::Display for SnapError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for SnapError {}
+impl From<io::Error> for SnapError {
+    fn from(e: io::Error) -> Self {
+        SnapError(e.to_string())
+    }
+}
+type Result<T> = std::result::Result<T, SnapError>;
+
+/// Where everything lives. `root` is `/` on a real machine; the tests and the rig point it at a
+/// mounted copy through `PIKKO_ROOT`.
+#[derive(Clone, Debug)]
+pub struct Ctx {
+    pub root: PathBuf,
+    pub var: PathBuf,
+    pub cmdline: PathBuf,
+    pub self_exe: PathBuf,
+    pub now: u64,
+}
+
+impl Ctx {
+    pub fn from_env() -> Ctx {
+        let root = std::env::var_os("PIKKO_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "/".into());
+        let var = std::env::var_os("PIKKO_VAR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join("var/lib/pikko"));
+        let cmdline = std::env::var_os("PIKKO_CMDLINE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "/proc/cmdline".into());
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        Ctx {
+            root,
+            var,
+            cmdline,
+            self_exe: std::env::current_exe().unwrap_or_else(|_| "pikko-snapup".into()),
+            now,
+        }
+    }
+    pub fn roots_dir(&self) -> PathBuf {
+        self.root.join(".pikko-roots")
+    }
+    pub fn snapshot(&self, id: &str) -> PathBuf {
+        self.roots_dir().join(id)
+    }
+    pub fn marker(&self, id: &str) -> PathBuf {
+        self.roots_dir().join(format!("{id}.incomplete"))
+    }
+    pub fn boot(&self) -> PathBuf {
+        self.root.join("boot")
+    }
+    pub fn kernel_dir(&self, name: &str) -> PathBuf {
+        self.boot().join("roots").join(name)
+    }
+    pub fn stage(&self, id: &str) -> PathBuf {
+        self.boot().join("roots").join(format!(".stage-{id}"))
+    }
+    pub fn grubenv(&self) -> PathBuf {
+        self.boot().join("grub/grubenv")
+    }
+    pub fn entries_file(&self) -> PathBuf {
+        self.boot().join("grub/pikko-entries.cfg")
+    }
+    pub fn snapup_dir(&self) -> PathBuf {
+        self.var.join("snapup")
+    }
+    pub fn status_file(&self) -> PathBuf {
+        self.snapup_dir().join("status.json")
+    }
+    pub fn snaps_file(&self) -> PathBuf {
+        self.snapup_dir().join("snaps.json")
+    }
+    pub fn dpkg_status(&self, root: &Path) -> PathBuf {
+        root.join("var/lib/dpkg/status")
+    }
+}
+
+/// Runs a program, failing with its own words when it exits non-zero. Returns stdout.
+pub fn run_ok(r: &dyn Runner, argv: &[&str]) -> Result<String> {
+    let out = r
+        .run(argv)
+        .map_err(|e| SnapError(format!("{}: {e}", argv[0])))?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let tail: Vec<&str> = err.lines().rev().take(5).collect();
+    let tail: Vec<&str> = tail.into_iter().rev().collect();
+    Err(SnapError(format!(
+        "{} failed: {}",
+        argv.join(" "),
+        tail.join(" | ")
+    )))
+}
+
+/// A name that may become a path or a menu word: no slash, no leading dot, no spaces.
+pub fn valid_id(id: &str) -> bool {
+    entries::safe_word(id)
+}
+
+// ---- the grub environment -------------------------------------------------------------------
+
+fn env_list(ctx: &Ctx, r: &dyn Runner) -> Result<BTreeMap<String, String>> {
+    let f = ctx.grubenv();
+    if !f.exists() {
+        return Err(SnapError(
+            "The boot settings file is missing, so no update was prepared.".into(),
+        ));
+    }
+    let out = run_ok(r, &["grub-editenv", &f.to_string_lossy(), "list"])?;
+    Ok(out
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect())
+}
+
+fn env_set(ctx: &Ctx, r: &dyn Runner, pairs: &[(&str, &str)]) -> Result<()> {
+    let f = ctx.grubenv().to_string_lossy().into_owned();
+    let kv: Vec<String> = pairs.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let mut argv = vec!["grub-editenv", f.as_str(), "set"];
+    argv.extend(kv.iter().map(String::as_str));
+    run_ok(r, &argv).map(|_| ())
+}
+
+fn env_unset(ctx: &Ctx, r: &dyn Runner, keys: &[&str]) -> Result<()> {
+    let f = ctx.grubenv().to_string_lossy().into_owned();
+    let mut argv = vec!["grub-editenv", f.as_str(), "unset"];
+    argv.extend(keys.iter().copied());
+    run_ok(r, &argv).map(|_| ())
+}
+
+// ---- small stores ---------------------------------------------------------------------------
+
+fn load_snaps(ctx: &Ctx) -> Vec<Snap> {
+    std::fs::read(ctx.snaps_file())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_snaps(ctx: &Ctx, snaps: &[Snap]) -> Result<()> {
+    write_atomic(
+        &ctx.snaps_file(),
+        &serde_json::to_vec_pretty(snaps).map_err(io::Error::other)?,
+    )
+}
+
+fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension("tmp");
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn sha256_file(p: &Path) -> Result<String> {
+    let bytes = std::fs::read(p)?;
+    Ok(Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// The name of the root this system started from: `pikko.root=` on the kernel command line, or
+/// the install's own root.
+pub fn running_root(ctx: &Ctx) -> String {
+    std::fs::read_to_string(&ctx.cmdline)
+        .ok()
+        .and_then(|c| {
+            c.split_whitespace()
+                .find_map(|w| w.strip_prefix("pikko.root=").map(str::to_string))
+        })
+        .filter(|n| valid_id(n))
+        .unwrap_or_else(|| BASE_ROOT.to_string())
+}
+
+fn last_outcome(ctx: &Ctx) -> Outcome {
+    UpdateStatus::load(&ctx.status_file())
+        .map(|s| s.last_outcome)
+        .unwrap_or(Outcome::None)
+}
+
+fn last_security(ctx: &Ctx) -> Option<u64> {
+    UpdateStatus::load(&ctx.status_file()).and_then(|s| s.last_security_update_unix)
+}
+
+fn save_status(ctx: &Ctx, prepared: Option<Snap>, outcome: Outcome) -> Result<UpdateStatus> {
+    let sha = sha256_file(&ctx.dpkg_status(&ctx.root)).unwrap_or_default();
+    let st = UpdateStatus::new(
+        Safety::detect(&ctx.root.join(ENABLED_MARKER.trim_start_matches('/'))),
+        prepared,
+        &sha,
+        outcome,
+        last_security(ctx),
+        ctx.now,
+    );
+    st.save(&ctx.status_file())?;
+    Ok(st)
+}
+
+fn package_versions(r: &dyn Runner, root: &Path) -> Result<BTreeSet<String>> {
+    let admin = root.join("var/lib/dpkg").to_string_lossy().into_owned();
+    let out = run_ok(
+        r,
+        &[
+            "dpkg-query",
+            "--admindir",
+            &admin,
+            "-W",
+            "-f",
+            "${Package} ${Version}\\n",
+        ],
+    )?;
+    Ok(out.lines().map(str::to_string).collect())
+}
+
+fn delete_snapshot_files(ctx: &Ctx, r: &dyn Runner, id: &str) -> Result<()> {
+    if !valid_id(id) || id == BASE_ROOT {
+        return Err(SnapError(format!("{id:?} is not a snapshot name")));
+    }
+    let snap = ctx.snapshot(id);
+    if snap.exists() {
+        run_ok(
+            r,
+            &["btrfs", "subvolume", "delete", &snap.to_string_lossy()],
+        )?;
+    }
+    for d in [ctx.stage(id), ctx.kernel_dir(id)] {
+        if d.exists() {
+            std::fs::remove_dir_all(d)?;
+        }
+    }
+    Ok(())
+}
+
+/// One prepare at a time. The lock is an `flock`, so a killed run releases it by dying.
+struct Lock(#[allow(dead_code)] std::fs::File);
+fn lock(ctx: &Ctx) -> Result<Lock> {
+    std::fs::create_dir_all(ctx.snapup_dir())?;
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(ctx.snapup_dir().join("lock"))?;
+    // A child process started a moment ago by another thread can hold this descriptor until its
+    // exec, so a busy lock is retried for a second before it is believed.
+    for i in 0..20 {
+        if f.try_lock().is_ok() {
+            return Ok(Lock(f));
+        }
+        if i < 19 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    Err(SnapError(
+        "Another update step is running. Try again in a few minutes.".into(),
+    ))
+}
+
+// ---- menu file ------------------------------------------------------------------------------
+
+fn write_entries(ctx: &Ctx, r: &dyn Runner, snaps: &[Snap]) -> Result<()> {
+    let uuid = run_ok(
+        r,
+        &["findmnt", "-no", "UUID", "-T", &ctx.root.to_string_lossy()],
+    )?;
+    let uuid = uuid.trim();
+    if uuid.is_empty() || !uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return Err(SnapError("could not read the system disk's id".into()));
+    }
+    let mut names = vec![BASE_ROOT.to_string()];
+    names.extend(retention::history(snaps).into_iter().rev().map(|h| h.id));
+    let mut roots = Vec::new();
+    for name in names {
+        let dir = ctx.kernel_dir(&name);
+        if let Ok(versions) = entries::kernel_versions(&dir)
+            && !versions.is_empty()
+        {
+            roots.push(RootEntry { name, versions });
+        }
+    }
+    write_atomic(
+        &ctx.entries_file(),
+        entries::render(&roots, uuid).as_bytes(),
+    )
+}
+
+// ---- cleanup --------------------------------------------------------------------------------
+
+/// Removes everything a run that never finished left behind. Returns how many were found.
+pub fn cleanup_incomplete(ctx: &Ctx, r: &dyn Runner) -> Result<usize> {
+    let mut ids = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(ctx.roots_dir()) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if let Some(id) = n.strip_suffix(".incomplete")
+                && valid_id(id)
+            {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    let mut snaps = load_snaps(ctx);
+    for id in &ids {
+        delete_snapshot_files(ctx, r, id)?;
+        snaps.retain(|s| &s.id != id);
+        let _ = std::fs::remove_file(ctx.marker(id));
+    }
+    if let Ok(rd) = std::fs::read_dir(ctx.boot().join("roots")) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with(".stage-") {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    if !ids.is_empty() {
+        save_snaps(ctx, &snaps)?;
+    }
+    Ok(ids.len())
+}
+
+// ---- prepare --------------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub enum Prepared {
+    /// A new root is ready for the next start.
+    Ready(Snap),
+    /// The update changed nothing; nothing was kept.
+    NothingToDo,
+    /// An earlier prepared root is still good.
+    AlreadyPrepared(String),
+}
+
+pub fn prepare(ctx: &Ctx, r: &dyn Runner) -> Result<Prepared> {
+    if !ctx.root.join(APT_DROPIN).exists() {
+        return Err(SnapError(WORDS_OFF.into()));
+    }
+    let _lock = lock(ctx)?;
+    env_list(ctx, r)?; // refuses before any change when the boot settings are missing
+
+    let cleaned = cleanup_incomplete(ctx, r)?;
+    if cleaned > 0 {
+        save_status(ctx, None, Outcome::DidNotFinish)?;
+    }
+
+    let current_sha = sha256_file(&ctx.dpkg_status(&ctx.root))?;
+    let mut snaps = load_snaps(ctx);
+    let env = env_list(ctx, r)?;
+    if let Some(next) = env.get("next_root").filter(|n| !n.is_empty()) {
+        if env.get("tries").is_some_and(|t| !t.is_empty()) {
+            return Err(SnapError(
+                "An update is waiting for the next restart.".into(),
+            ));
+        }
+        let fresh = snaps
+            .iter()
+            .find(|s| &s.id == next)
+            .is_some_and(|s| !retention::is_stale(s, &current_sha));
+        if fresh {
+            return Ok(Prepared::AlreadyPrepared(next.clone()));
+        }
+        // stale: it would drop packages installed since; replace it
+        env_unset(ctx, r, &["next_root", "tries"])?;
+        delete_snapshot_files(ctx, r, next)?;
+        snaps.retain(|s| &s.id != next);
+        save_snaps(ctx, &snaps)?;
+    }
+
+    let running = running_root(ctx);
+    if !ctx.kernel_dir(&running).is_dir() {
+        return Err(SnapError(
+            "This system has no kernel folder for the running root.".into(),
+        ));
+    }
+    let id = format!("u{}", ctx.now);
+    if ctx.snapshot(&id).exists() {
+        return Err(SnapError(format!("{id} already exists")));
+    }
+
+    std::fs::create_dir_all(ctx.roots_dir())?;
+    std::fs::write(ctx.marker(&id), format!("{}\n", ctx.now))?;
+    match build(ctx, r, &id, &running, &current_sha) {
+        Ok(Some(snap)) => {
+            snaps.push(snap.clone());
+            // The history file and the menu come before the marker goes and `next_root` is set.
+            let keep = retain_after(ctx, r, &mut snaps, &running, &id)?;
+            save_snaps(ctx, &snaps)?;
+            write_entries(ctx, r, &keep)?;
+            std::fs::remove_file(ctx.marker(&id))?;
+            env_set(ctx, r, &[("next_root", &id)])?;
+            save_status(ctx, Some(snap.clone()), last_outcome(ctx))?;
+            Ok(Prepared::Ready(snap))
+        }
+        Ok(None) => {
+            discard_attempt(ctx, r, &id);
+            Ok(Prepared::NothingToDo)
+        }
+        Err(e) => {
+            discard_attempt(ctx, r, &id);
+            let _ = save_status(ctx, None, Outcome::DidNotFinish);
+            Err(e)
+        }
+    }
+}
+
+fn discard_attempt(ctx: &Ctx, r: &dyn Runner, id: &str) {
+    let _ = delete_snapshot_files(ctx, r, id);
+    let _ = std::fs::remove_file(ctx.marker(id));
+}
+
+/// Snapshot, stage, update, and name the new root. `None` when the update changed nothing.
+fn build(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    id: &str,
+    running: &str,
+    before_sha: &str,
+) -> Result<Option<Snap>> {
+    let snap = ctx.snapshot(id);
+    run_ok(
+        r,
+        &[
+            "btrfs",
+            "subvolume",
+            "snapshot",
+            &ctx.root.to_string_lossy(),
+            &snap.to_string_lossy(),
+        ],
+    )?;
+    if !snap.join(APT_DROPIN).exists() {
+        return Err(SnapError(WORDS_OFF.into()));
+    }
+    let stage = ctx.stage(id);
+    run_ok(
+        r,
+        &[
+            "cp",
+            "-a",
+            &ctx.kernel_dir(running).to_string_lossy(),
+            &stage.to_string_lossy(),
+        ],
+    )?;
+    let before = package_versions(r, &snap)?;
+
+    chroot::update(ctx, r, id)?;
+
+    let after_sha = sha256_file(&ctx.dpkg_status(&snap))?;
+    if after_sha == before_sha {
+        return Ok(None);
+    }
+    let after = package_versions(r, &snap)?;
+    let changed = after.difference(&before).count();
+
+    let versions = entries::kernel_versions(&stage)?;
+    let newest = versions
+        .first()
+        .ok_or_else(|| SnapError("The update left no kernel with its start-up files.".into()))?
+        .clone();
+    for (link, target) in [
+        ("vmlinuz", format!("vmlinuz-{newest}")),
+        ("initrd.img", format!("initrd.img-{newest}")),
+    ] {
+        let l = stage.join(link);
+        if std::fs::symlink_metadata(&l).is_err() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(target, l)?;
+        }
+    }
+    run_ok(r, &["sync"])?;
+    let dest = ctx.kernel_dir(id);
+    std::fs::rename(&stage, &dest)?;
+    std::fs::File::open(ctx.boot().join("roots")).and_then(|d| d.sync_all())?;
+
+    Ok(Some(Snap {
+        id: id.to_string(),
+        kind: SnapKind::Update,
+        created_unix: ctx.now,
+        kernel: newest,
+        dpkg_status_sha: before_sha.to_string(),
+        summary: match changed {
+            0 => "Updated".to_string(),
+            1 => "1 package updated".to_string(),
+            n => format!("{n} packages updated"),
+        },
+    }))
+}
+
+/// Applies the retention rule: the snapshots it drops are deleted, with their kernel folders.
+/// The running root, the last good root and the new one are never dropped.
+fn retain_after(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    snaps: &mut Vec<Snap>,
+    running: &str,
+    new_id: &str,
+) -> Result<Vec<Snap>> {
+    let env = env_list(ctx, r)?;
+    let mut pinned: BTreeSet<String> = [running.to_string(), new_id.to_string()].into();
+    for k in ["good_root", "prev_good_root", "next_root"] {
+        if let Some(v) = env.get(k) {
+            pinned.insert(v.clone());
+        }
+    }
+    let plan = retention::retain_with(snaps, ctx.now, &BTreeSet::new(), &pinned);
+    for id in &plan.delete {
+        delete_snapshot_files(ctx, r, id)?;
+    }
+    snaps.retain(|s| !plan.delete.contains(&s.id));
+    Ok(snaps.clone())
+}
+
+// ---- the other verbs ------------------------------------------------------------------------
+
+pub fn list(ctx: &Ctx) -> Vec<HistoryRow> {
+    retention::history(&load_snaps(ctx))
+}
+
+/// What the machine knows now, computed fresh (staleness, a fall-back GRUB recorded).
+pub fn status(ctx: &Ctx, r: &dyn Runner) -> Result<UpdateStatus> {
+    let snaps = load_snaps(ctx);
+    let env = env_list(ctx, r).unwrap_or_default();
+    let prepared = env
+        .get("next_root")
+        .and_then(|n| snaps.iter().find(|s| &s.id == n))
+        .cloned();
+    let outcome = match env.get("fell_back").filter(|v| !v.is_empty()) {
+        Some(id) => Outcome::FellBack { id: id.clone() },
+        None => last_outcome(ctx),
+    };
+    let sha = sha256_file(&ctx.dpkg_status(&ctx.root)).unwrap_or_default();
+    Ok(UpdateStatus::new(
+        Safety::detect(&ctx.root.join(ENABLED_MARKER.trim_start_matches('/'))),
+        prepared,
+        &sha,
+        outcome,
+        last_security(ctx),
+        ctx.now,
+    ))
+}
+
+/// The running root confirms its own start: it becomes the last good root.
+pub fn confirm(ctx: &Ctx, r: &dyn Runner) -> Result<()> {
+    let _lock = lock(ctx)?;
+    let running = running_root(ctx);
+    let env = env_list(ctx, r)?;
+    let was_pending = env.get("next_root").is_some_and(|n| n == &running);
+    let old_good = env
+        .get("good_root")
+        .cloned()
+        .unwrap_or_else(|| BASE_ROOT.to_string());
+    if old_good != running {
+        env_set(
+            ctx,
+            r,
+            &[("good_root", &running), ("prev_good_root", &old_good)],
+        )?;
+    }
+    env_unset(ctx, r, &["next_root", "tries", "fell_back"])?;
+    let outcome = if was_pending {
+        Outcome::Applied {
+            id: running.clone(),
+        }
+    } else {
+        last_outcome(ctx)
+    };
+    let outcome = match outcome {
+        Outcome::FellBack { .. } => Outcome::None,
+        o => o,
+    };
+    save_status(ctx, None, outcome)?;
+    Ok(())
+}
+
+/// Drops the prepared root (it never started). The running root is never deleted.
+pub fn discard(ctx: &Ctx, r: &dyn Runner) -> Result<Option<String>> {
+    let _lock = lock(ctx)?;
+    let env = env_list(ctx, r)?;
+    let Some(next) = env.get("next_root").filter(|n| !n.is_empty()).cloned() else {
+        return Ok(None);
+    };
+    if next == running_root(ctx) {
+        return Err(SnapError(
+            "That version is the one running now; it cannot be discarded.".into(),
+        ));
+    }
+    env_unset(ctx, r, &["next_root", "tries"])?;
+    delete_snapshot_files(ctx, r, &next)?;
+    let mut snaps = load_snaps(ctx);
+    snaps.retain(|s| s.id != next);
+    save_snaps(ctx, &snaps)?;
+    write_entries(ctx, r, &snaps)?;
+    save_status(ctx, None, last_outcome(ctx))?;
+    Ok(Some(next))
+}
+
+/// Goes back: `id` is tried on the next start (once, with the same fall-back as an update).
+pub fn rollback(ctx: &Ctx, r: &dyn Runner, id: &str) -> Result<()> {
+    if !valid_id(id) {
+        return Err(SnapError(format!("{id:?} is not a version name")));
+    }
+    let _lock = lock(ctx)?;
+    let snaps = load_snaps(ctx);
+    if id != BASE_ROOT && !snaps.iter().any(|s| s.id == id) {
+        return Err(SnapError(format!("There is no saved version called {id}.")));
+    }
+    if entries::kernel_versions(&ctx.kernel_dir(id))
+        .map(|v| v.is_empty())
+        .unwrap_or(true)
+    {
+        return Err(SnapError(format!("{id} has no start-up files left.")));
+    }
+    if id == running_root(ctx) {
+        return Err(SnapError("That version is the one running now.".into()));
+    }
+    env_unset(ctx, r, &["tries"])?;
+    env_set(ctx, r, &[("next_root", id)])?;
+    let prepared = snaps.iter().find(|s| s.id == id).cloned();
+    save_status(ctx, prepared, last_outcome(ctx))?;
+    Ok(())
+}

@@ -41,10 +41,14 @@ pub enum BootStep {
 /// What one start does to the slot, before the root has confirmed itself.
 pub fn on_boot(slot: &Slot) -> BootStep {
     match slot {
-        Slot::Prepared { id } => BootStep::Try(Slot::Pending { id: id.clone(), tries: 1 }),
-        Slot::Pending { id, tries } if *tries < MAX_TRIES => {
-            BootStep::Try(Slot::Pending { id: id.clone(), tries: tries + 1 })
-        }
+        Slot::Prepared { id } => BootStep::Try(Slot::Pending {
+            id: id.clone(),
+            tries: 1,
+        }),
+        Slot::Pending { id, tries } if *tries < MAX_TRIES => BootStep::Try(Slot::Pending {
+            id: id.clone(),
+            tries: tries + 1,
+        }),
         Slot::Pending { id, .. } => BootStep::FallBack { failed: id.clone() },
         other => BootStep::Try(other.clone()),
     }

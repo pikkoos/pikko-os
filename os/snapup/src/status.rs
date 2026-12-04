@@ -22,7 +22,11 @@ pub enum Safety {
 impl Safety {
     /// `FullSnapshots` only when Task 27's marker exists.
     pub fn detect(marker: &Path) -> Safety {
-        if marker.exists() { Safety::FullSnapshots } else { Safety::PikkoPackagesOnly }
+        if marker.exists() {
+            Safety::FullSnapshots
+        } else {
+            Safety::PikkoPackagesOnly
+        }
     }
 }
 
@@ -45,8 +49,7 @@ pub fn words_for(o: &Outcome) -> &'static str {
 
 /// True when the last security update is more than 14 days old. No record yet: no warning.
 pub fn warn_security_pause(last_security_update_unix: Option<u64>, now: u64) -> bool {
-    last_security_update_unix
-        .is_some_and(|t| now.saturating_sub(t) > SECURITY_PAUSE_DAYS * 86_400)
+    last_security_update_unix.is_some_and(|t| now.saturating_sub(t) > SECURITY_PAUSE_DAYS * 86_400)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +73,9 @@ impl UpdateStatus {
         last_security_update_unix: Option<u64>,
         now: u64,
     ) -> Self {
-        let stale = prepared.as_ref().is_some_and(|p| is_stale(p, current_dpkg_sha));
+        let stale = prepared
+            .as_ref()
+            .is_some_and(|p| is_stale(p, current_dpkg_sha));
         UpdateStatus {
             safety,
             prepared,
@@ -93,7 +98,10 @@ impl UpdateStatus {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?)?;
+        std::fs::write(
+            &tmp,
+            serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?,
+        )?;
         std::fs::rename(tmp, path)
     }
 }

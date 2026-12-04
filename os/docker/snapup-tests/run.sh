@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Snapshot-update tests (plan Tasks 44+). Build role:
+# Snapshot-update tests (plan Tasks 40, 44). t_prepare needs --privileged. Build role:
 #   os/docker/os-run.sh os/docker/snapup-tests/run.sh [t_note ...]
 # Unit tests of the crate first, then each script. Prints SNAPUP TESTS OK only when all passed.
 set -uo pipefail

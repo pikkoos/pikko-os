@@ -374,8 +374,10 @@ dependencies = [
 name = "pikko-snapup"
 version = "0.1.0"
 dependencies = [
+ "pikko-os-core",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 

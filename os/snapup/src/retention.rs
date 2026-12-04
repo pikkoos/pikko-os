@@ -45,11 +45,21 @@ pub fn retain_with(
     referenced_kernels: &BTreeSet<String>,
     referenced_ids: &BTreeSet<String>,
 ) -> Retention {
-    let mut updates: Vec<&Snap> = snaps.iter().filter(|s| s.kind == SnapKind::Update).collect();
+    let mut updates: Vec<&Snap> = snaps
+        .iter()
+        .filter(|s| s.kind == SnapKind::Update)
+        .collect();
     updates.sort_by(|a, b| b.created_unix.cmp(&a.created_unix).then(b.id.cmp(&a.id)));
-    let newest: BTreeSet<&str> = updates.iter().take(KEEP_UPDATES).map(|s| s.id.as_str()).collect();
+    let newest: BTreeSet<&str> = updates
+        .iter()
+        .take(KEEP_UPDATES)
+        .map(|s| s.id.as_str())
+        .collect();
 
-    let mut out = Retention { keep_kernels: referenced_kernels.clone(), ..Default::default() };
+    let mut out = Retention {
+        keep_kernels: referenced_kernels.clone(),
+        ..Default::default()
+    };
     for s in snaps {
         let keep = referenced_ids.contains(&s.id)
             || match s.kind {

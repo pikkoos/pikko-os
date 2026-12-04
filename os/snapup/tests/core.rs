@@ -24,7 +24,14 @@ fn stale_when_dpkg_status_changes() {
 #[test]
 fn never_deletes_referenced_snapshot_or_kernel() {
     let snaps: Vec<Snap> = (0..6)
-        .map(|i| snap(&format!("u{i}"), SnapKind::Update, 100 + i, &format!("k{i}")))
+        .map(|i| {
+            snap(
+                &format!("u{i}"),
+                SnapKind::Update,
+                100 + i,
+                &format!("k{i}"),
+            )
+        })
         .collect();
     // u0 is the oldest (would be deleted) but LastGood references it; boot entry kernel k1 too.
     let ids: BTreeSet<String> = ["u0".to_string()].into();
@@ -32,7 +39,10 @@ fn never_deletes_referenced_snapshot_or_kernel() {
     let r = retain_with(&snaps, 1000, &kernels, &ids);
     assert!(r.keep.contains(&"u0".to_string()));
     assert!(!r.delete.contains(&"u0".to_string()));
-    assert!(r.keep_kernels.contains("k0"), "kernel of a kept snapshot stays");
+    assert!(
+        r.keep_kernels.contains("k0"),
+        "kernel of a kept snapshot stays"
+    );
     assert!(r.keep_kernels.contains("k1") && r.keep_kernels.contains("k-orphan"));
     assert!(r.delete.contains(&"u1".to_string()));
     for s in &snaps {
@@ -74,7 +84,10 @@ fn history_is_newest_first() {
         snap("c", SnapKind::Update, 20, "k1"),
     ];
     let h = history(&snaps);
-    assert_eq!(h.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["b", "c", "a"]);
+    assert_eq!(
+        h.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["b", "c", "a"]
+    );
     assert_eq!(h[0].summary, "summary b");
 }
 
@@ -130,7 +143,10 @@ fn security_pause_warning_after_14_days() {
     let now = 1000 * DAY;
     assert!(!warn_security_pause(Some(now - 14 * DAY), now));
     assert!(warn_security_pause(Some(now - 14 * DAY - 1), now));
-    assert!(!warn_security_pause(None, now), "never updated yet: nothing to warn about");
+    assert!(
+        !warn_security_pause(None, now),
+        "never updated yet: nothing to warn about"
+    );
     let st = |last| UpdateStatus::new(Safety::FullSnapshots, None, "", Outcome::None, last, now);
     assert!(st(Some(now - 20 * DAY)).warn_security_pause);
     assert!(!st(Some(now - DAY)).warn_security_pause);
@@ -139,10 +155,26 @@ fn security_pause_warning_after_14_days() {
 #[test]
 fn slot_machine_tries_twice_then_falls_back() {
     let p = Slot::Prepared { id: "r".into() };
-    let BootStep::Try(s1) = on_boot(&p) else { panic!() };
-    assert_eq!(s1, Slot::Pending { id: "r".into(), tries: 1 });
-    let BootStep::Try(s2) = on_boot(&s1) else { panic!() };
-    assert_eq!(s2, Slot::Pending { id: "r".into(), tries: 2 });
+    let BootStep::Try(s1) = on_boot(&p) else {
+        panic!()
+    };
+    assert_eq!(
+        s1,
+        Slot::Pending {
+            id: "r".into(),
+            tries: 1
+        }
+    );
+    let BootStep::Try(s2) = on_boot(&s1) else {
+        panic!()
+    };
+    assert_eq!(
+        s2,
+        Slot::Pending {
+            id: "r".into(),
+            tries: 2
+        }
+    );
     assert_eq!(on_boot(&s2), BootStep::FallBack { failed: "r".into() });
     assert_eq!(confirm(&s1), Slot::LastGood { id: "r".into() });
     assert_eq!(on_boot(&Slot::Running), BootStep::Try(Slot::Running));

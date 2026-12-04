@@ -1,5 +1,8 @@
 //! Snapshot-update core: pure state, retention and status. No disk, no btrfs, no GRUB here.
+pub mod backend;
 pub mod bootreport;
+pub mod chroot;
+pub mod entries;
 pub mod retention;
 pub mod state;
 pub mod status;
