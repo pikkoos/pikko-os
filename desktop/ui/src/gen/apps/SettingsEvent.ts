@@ -6,4 +6,4 @@ import type { PrefValue } from "./PrefValue";
 /**
  * What the host tells a Settings page on its own.
  */
-export type SettingsEvent = { "event": "pref", "data": { key: PrefKey, value: PrefValue, } } | { "event": "wifi" } | { "event": "wired" } | { "event": "vpn" } | { "event": "proxy" } | { "event": "displays", "data": { heads: Array<DisplayHeadView>, main: string | null, } };
+export type SettingsEvent = { "event": "pref", "data": { key: PrefKey, value: PrefValue, } } | { "event": "wifi" } | { "event": "wired" } | { "event": "vpn" } | { "event": "proxy" } | { "event": "displays", "data": { heads: Array<DisplayHeadView>, main: string | null, } } | { "event": "mic_level", "data": { percent: number, } };

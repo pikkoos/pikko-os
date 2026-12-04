@@ -21,6 +21,7 @@ pub use backend::EventSink;
 pub use backend::displays::Displays;
 pub use backend::net::{Net, NmPort, ProxyStore};
 pub use backend::prefs::{GSettingsStore, MemStore, PrefStore, Prefs};
+pub use backend::sound::{Sound, SoundPort};
 pub use ports::ShellPort;
 
 /// The system as Settings sees it, one port per kind of thing. Later tasks
@@ -31,6 +32,7 @@ pub struct Ports {
     pub prefs: Rc<dyn PrefStore>,
     pub nm: Rc<dyn NmPort>,
     pub proxy: Rc<dyn ProxyStore>,
+    pub sound: Rc<dyn SoundPort>,
 }
 
 impl Ports {
@@ -41,6 +43,7 @@ impl Ports {
             prefs: Rc::new(GSettingsStore::new()),
             nm: Rc::new(backend::net_sys::ZbusNm::new()),
             proxy: Rc::new(backend::net_sys::GProxy::new()),
+            sound: Rc::new(backend::sound_sys::PipeWire::new()),
         }
     }
 }
@@ -52,6 +55,7 @@ pub struct SettingsBackend {
     prefs: Prefs,
     net: Net,
     displays: Displays,
+    sound: Sound,
 }
 
 impl SettingsBackend {
@@ -59,11 +63,13 @@ impl SettingsBackend {
         let prefs = Prefs::new(ports.prefs.clone());
         let net = Net::new(ports.nm.clone(), ports.proxy.clone());
         let displays = Displays::new(ports.shell.clone(), backend::displays::displays_file());
+        let sound = Sound::new(ports.sound.clone());
         SettingsBackend {
             ports,
             prefs,
             net,
             displays,
+            sound,
         }
     }
 
@@ -72,6 +78,7 @@ impl SettingsBackend {
     pub fn set_sink(&self, sink: Rc<dyn EventSink>) {
         self.net.set_sink(sink.clone());
         self.displays.set_sink(sink.clone());
+        self.sound.set_sink(sink.clone());
         self.prefs.set_sink(sink);
     }
 
@@ -84,6 +91,11 @@ impl SettingsBackend {
     /// Checks a hotspot's name before the host asks for its password.
     pub fn hotspot_check(&self, ssid: &str) -> Result<(), String> {
         self.net.hotspot_check(ssid)
+    }
+
+    /// The Settings page is closing: the microphone test must not go on.
+    pub fn stop_mic(&self) {
+        self.sound.stop_mic();
     }
 
     pub fn ports(&self) -> &Ports {
@@ -126,6 +138,15 @@ impl SettingsBackend {
             AppCall::DisplaysSetScale { head, scale_milli } => {
                 self.displays.set_scale(&head, scale_milli)
             }
+            AppCall::SoundList => self.sound.list().await,
+            AppCall::SoundSetVolume { percent } => self.sound.set_volume(percent).await,
+            AppCall::SoundSetOutput { node } => self.sound.set_output(node).await,
+            AppCall::SoundSetInput { node } => self.sound.set_input(node).await,
+            AppCall::SoundSetAppVolume { node, percent } => {
+                self.sound.set_app_volume(node, percent).await
+            }
+            AppCall::SoundMicTest { on } => self.sound.mic_test(on).await,
+            AppCall::SoundPlayAlert { which } => self.sound.play_alert(which).await,
             _ => Err("That isn't in this preview of Pikko yet.".into()),
         }
     }

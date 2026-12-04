@@ -18,6 +18,7 @@ mod displays;
 mod files;
 mod net;
 pub mod roots;
+mod sound;
 pub mod token;
 
 pub use call::{
@@ -31,6 +32,7 @@ pub use files::{
     OpenReply, OpenWithApp, Place, PlaceKind, Preview, SmartFolder,
 };
 pub use displays::{DisplayHeadView, DisplayModeView, DisplaysReply};
+pub use sound::{AlertSound, SoundAppView, SoundDeviceView, SoundReply};
 pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};
 pub use decode::{
     AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_STATE_BYTES, MAX_TITLE_CHARS, decode,

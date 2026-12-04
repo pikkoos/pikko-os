@@ -13,6 +13,7 @@ use pikko_syscore::prefs::PrefValue as SysValue;
 use crate::displays::DisplayHeadView;
 use crate::files::SmartFolder;
 use crate::net::{HiddenSecurity, ProxyMode};
+use crate::sound::AlertSound;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -365,6 +366,35 @@ pub enum AppCall {
         head: String,
         scale_milli: u32,
     },
+    /// Settings, Sound: the outputs, inputs and apps playing sound (a
+    /// [`SoundReply`]).
+    SoundList,
+    /// The volume of the output in use, 0 to 100.
+    SoundSetVolume {
+        percent: u8,
+    },
+    /// `node` is an output the last `SoundList` gave.
+    SoundSetOutput {
+        node: u32,
+    },
+    /// `node` is an input the last `SoundList` gave.
+    SoundSetInput {
+        node: u32,
+    },
+    /// `node` is an app the last `SoundList` gave.
+    SoundSetAppVolume {
+        node: u32,
+        percent: u8,
+    },
+    /// Starts or stops the microphone level meter. The host sends `mic_level`
+    /// events while it is on, keeps no audio, and stops it after 10 seconds.
+    SoundMicTest {
+        on: bool,
+    },
+    /// Plays one alert sound once.
+    SoundPlayAlert {
+        which: AlertSound,
+    },
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -420,6 +450,8 @@ pub enum SettingsEvent {
         heads: Vec<DisplayHeadView>,
         main: Option<String>,
     },
+    /// How loud the microphone is now, 0 to 100 (while the mic test is on).
+    MicLevel { percent: u8 },
 }
 
 /// One line of Notes' list.
@@ -721,6 +753,13 @@ impl AppCall {
             | AppCall::DisplaysMakeMain { .. }
             | AppCall::DisplaysSetMode { .. }
             | AppCall::DisplaysSetScale { .. } => AppNs::Display,
+            AppCall::SoundList
+            | AppCall::SoundSetVolume { .. }
+            | AppCall::SoundSetOutput { .. }
+            | AppCall::SoundSetInput { .. }
+            | AppCall::SoundSetAppVolume { .. }
+            | AppCall::SoundMicTest { .. }
+            | AppCall::SoundPlayAlert { .. } => AppNs::Sound,
         }
     }
 }

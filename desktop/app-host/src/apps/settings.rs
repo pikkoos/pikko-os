@@ -62,4 +62,9 @@ impl AppBackend for Settings {
         }
         self.inner.handle(call).await
     }
+
+    /// The page is going: the microphone test goes with it.
+    fn flush(&self, _closing_last: bool) {
+        self.inner.stop_mic();
+    }
 }

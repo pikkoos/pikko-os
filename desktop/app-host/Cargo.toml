@@ -11,7 +11,7 @@ publish = false
 default = []
 # Test rig only, never packaged: the org.pikkoos.AppTest1 D-Bus interface
 # (State, CallAs) and the test app page (PIKKO_APP_TEST_PAGE=testapp).
-test-hooks = ["pikko-web-host/test-hooks"]
+test-hooks = ["pikko-web-host/test-hooks", "pikko-settings/test-hooks"]
 
 [[bin]]
 name = "pikko-app"

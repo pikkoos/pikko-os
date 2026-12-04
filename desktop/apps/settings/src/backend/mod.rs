@@ -5,6 +5,8 @@ pub mod displays;
 pub mod net;
 pub mod net_sys;
 pub mod prefs;
+pub mod sound;
+pub mod sound_sys;
 
 /// Where a backend's events go: the window's page. The host implements this
 /// over its tagged emit (the tag is a short, non-secret label that the test

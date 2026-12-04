@@ -3,6 +3,7 @@
 // asked for on the command line, in `launch`) and sends `open_page` events.
 import { startApp } from "../_shell";
 import { Displays } from "./pages/Displays";
+import { Sound } from "./pages/Sound";
 import { Wifi } from "./pages/Wifi";
 
 startApp(() => (
@@ -10,5 +11,6 @@ startApp(() => (
     <h1>Settings</h1>
     <Wifi />
     <Displays />
+    <Sound />
   </div>
 ));
