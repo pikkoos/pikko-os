@@ -16,6 +16,8 @@
 //!   another); a failure shows plain words, never the tool's output.
 //! - Names the devices give are cleaned before they get to the page.
 
+#![allow(deprecated)] // gio signal_subscribe: the replacement needs a newer gio than the rig pins
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsStr;

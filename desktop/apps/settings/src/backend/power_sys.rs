@@ -111,7 +111,7 @@ impl PowerPort for SystemPower {
             return Ok(None);
         };
         let listed = p
-            .get_property::<Vec<std::collections::HashMap<String, OwnedValue>>>("Profiles")
+            .get_property::<Vec<std::collections::HashMap<String, OwnedVariant>>>("Profiles")
             .await
             .map_err(|e| blame("PowerProfiles.Profiles", e))?
             .into_iter()
