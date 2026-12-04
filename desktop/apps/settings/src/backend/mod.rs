@@ -2,6 +2,7 @@
 //! own namespace's calls. Task 10 adds the typed preferences ([`prefs`]).
 
 pub mod access;
+pub mod ai;
 pub mod appearance;
 pub mod displays;
 pub mod net;

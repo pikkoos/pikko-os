@@ -4,15 +4,18 @@
 //! through, and holds the one thing a page may not do for itself, the native
 //! secret dialog, for the calls that need it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::io::Read;
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use futures_util::StreamExt;
 use gtk4::glib;
-use pikko_app_bridge::{AppCall, AppId};
-use pikko_settings::{Appearance, EventSink, Ports, SettingsBackend};
+use pikko_app_bridge::{AiEvent, AppCall, AppId, SettingsEvent};
+use pikko_ipc::{Request, Response};
+use pikko_settings::{AgentPort, Ai, Appearance, EventSink, Ports, SettingsBackend};
+use pikko_shell_core::agent::{AgentClient, AgentSignal};
 use pikko_web_host::scheme::Dynamic;
 use serde_json::Value;
 
@@ -57,15 +60,133 @@ const MAX_PACK_READ: u64 = 16 * 1024 + 1;
 /// Thumbnails kept in memory for the page's photo list.
 const MAX_THUMBS: usize = 24;
 
+/// agentd for the AI & privacy page: the shell's client, run on this app's
+/// own runtime (the client needs one; the window's main loop is GLib's).
+struct HostAgent {
+    client: AgentClient,
+    rt: tokio::runtime::Handle,
+}
+
+#[async_trait(?Send)]
+impl AgentPort for HostAgent {
+    async fn call(&self, req: Request) -> Result<Response, String> {
+        let client = self.client.clone();
+        self.rt
+            .spawn(async move { client.call(req).await })
+            .await
+            .map_err(|_| AGENT_FAILED.to_owned())?
+            .map_err(|e| e.to_string())
+    }
+}
+
+const AGENT_FAILED: &str = "I couldn't reach Pikko's assistant.";
+
 pub struct Settings {
     inner: SettingsBackend,
+    runtime: OnceCell<tokio::runtime::Runtime>,
+    /// The key window is open (or its answer is on its way to agentd): a
+    /// second request waits for the first, so a key is stored once.
+    key_busy: Cell<bool>,
+    /// The page that gets agentd's events: the window of the latest
+    /// `AiOverview`.
+    target: Rc<RefCell<Option<crate::window::WindowHandle>>>,
+    /// The task that follows agentd's events while the page is open.
+    events: RefCell<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl Settings {
     pub fn new() -> Settings {
         Settings {
             inner: SettingsBackend::new(Ports::production()),
+            runtime: OnceCell::new(),
+            key_busy: Cell::new(false),
+            target: Rc::new(RefCell::new(None)),
+            events: RefCell::new(None),
         }
+    }
+
+    fn rt(&self) -> Result<&tokio::runtime::Runtime, String> {
+        if self.runtime.get().is_none() {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("pikko-agent")
+                .enable_all()
+                .build()
+                .map_err(|_| AGENT_FAILED.to_owned())?;
+            let _ = self.runtime.set(rt);
+        }
+        self.runtime.get().ok_or_else(|| AGENT_FAILED.to_owned())
+    }
+
+    fn agent(&self, ctx: &AppCtx) -> Result<HostAgent, String> {
+        Ok(HostAgent {
+            client: ctx.agent.clone(),
+            rt: self.rt()?.handle().clone(),
+        })
+    }
+
+    /// Passes agentd's `DeviceOnly` and `Changed` events on to the page, one
+    /// `ai` event for each, for as long as the page is open (`flush` stops
+    /// it). The window that listens is the one of the latest `AiOverview`.
+    fn follow_agent(&self, ctx: &AppCtx) -> Result<(), String> {
+        *self.target.borrow_mut() = Some(ctx.window.clone());
+        if self.events.borrow().is_some() {
+            return Ok(());
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<AiEvent>();
+        let client = ctx.agent.clone();
+        let task = self.rt()?.spawn(async move {
+            let mut signals = Box::pin(client.signals());
+            while let Some(signal) = signals.next().await {
+                let AgentSignal::Event(event) = signal else {
+                    continue;
+                };
+                let event = match event {
+                    Response::DeviceOnly { on } => AiEvent::DeviceOnly { on },
+                    Response::Changed { .. } => AiEvent::Changed,
+                    _ => continue,
+                };
+                if tx.send(event).is_err() {
+                    break;
+                }
+            }
+        });
+        *self.events.borrow_mut() = Some(task);
+        let target = self.target.clone();
+        glib::MainContext::default().spawn_local(async move {
+            while let Some(event) = rx.recv().await {
+                let Ok(json) = serde_json::to_string(&SettingsEvent::Ai(event)) else {
+                    continue;
+                };
+                if let Some(window) = target.borrow().as_ref() {
+                    window.emit_tagged("ai", &json);
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// The key is typed in the host's own window and goes straight to agentd:
+    /// the page never sees it, and nothing here logs it. Cancel stores
+    /// nothing.
+    async fn set_key(&self, ctx: &AppCtx) -> Result<Value, String> {
+        if self.key_busy.replace(true) {
+            return Err("The key window is already open.".into());
+        }
+        let result = async {
+            let Some(parent) = ctx.window.parent() else {
+                return Err("I couldn't open the key window.".to_owned());
+            };
+            let Some(key) = secret_dialog::ask(&parent, "Cloud AI key", "Cloud AI key").await
+            else {
+                return Ok(Ai::key_cancelled());
+            };
+            let agent = self.agent(ctx)?;
+            self.inner.ai().set_key(&agent, key).await
+        }
+        .await;
+        self.key_busy.set(false);
+        result
     }
 }
 
@@ -93,6 +214,27 @@ impl AppBackend for Settings {
             return self.inner.hotspot_on(ssid, password.expose()).await;
         }
         match call {
+            AppCall::AiSetKey => self.set_key(ctx).await,
+            // The folder is chosen in the host's own dialog; the page never
+            // names a path.
+            AppCall::AiAddCloudFolder => {
+                let Some(path) = pick::pick_folder().await else {
+                    return Ok(Value::Null);
+                };
+                let agent = self.agent(ctx)?;
+                self.inner.ai().add_folder(&agent, &path).await
+            }
+            AppCall::AiOverview => {
+                self.follow_agent(ctx)?;
+                self.inner.handle_ai(call, &self.agent(ctx)?).await
+            }
+            c @ (AppCall::AiSetTier { .. }
+            | AppCall::AiSetDeviceOnly { .. }
+            | AppCall::AiSetPref { .. }
+            | AppCall::AiRemoveCloudFolder { .. }
+            | AppCall::AiNeverShowList
+            | AppCall::AiNeverShowSet { .. }
+            | AppCall::AiPrivacyDashboard) => self.inner.handle_ai(c, &self.agent(ctx)?).await,
             // The picture, the save place and the theme file are chosen in
             // the host's own dialogs; the page never names a path.
             AppCall::WallpaperPickPhoto => {
@@ -157,5 +299,10 @@ impl AppBackend for Settings {
     /// The page is going: the microphone test goes with it.
     fn flush(&self, _closing_last: bool) {
         self.inner.stop_mic();
+        // agentd's events are not followed while the page is closed.
+        if let Some(task) = self.events.borrow_mut().take() {
+            task.abort();
+        }
+        *self.target.borrow_mut() = None;
     }
 }

@@ -1,0 +1,20 @@
+### Task 22: AI & privacy page
+
+Runs in the rig (agentd `--fake-system --fake-cloud`) and the UI image.
+
+**Files:** Create `desktop/apps/settings/src/backend/ai.rs`, `desktop/ui/src/apps/settings/pages/Ai.tsx`; Modify `app-bridge`, `pages.ts`; Test `desktop/apps/settings/tests/ai.rs`, `desktop/ui/tests/settings-ai.spec.ts`, `desktop/docker/settings-tests/t_ai.sh`.
+
+**Interfaces:**
+- **Consumes:** Task 8 requests (`GetPrefs`, `SetPref`, `Spend`), SP1 (`Tiers`, `SetTier`, `SetDeviceOnly`, `SetCloudKey`, `Status`, `History`), Task 9 `secret_dialog`, SP2 (`org.pikkoos.privacy screen-access` from SP2 T24, `~/.config/pikko/never-show.toml` and `load_never_show` from SP2 T4), Task 9 `pick::pick_folder`.
+- **Produces:**
+  - Calls (namespace `Ai`): `AiOverview` → `{ status, prefs, spend, tiers }` in one reply; `AiSetTier { action: String, tier: Tier }` (the UI offers three values; `UserOnly` rows are shown read-only under "Only you"; agentd refuses a move of `UserOnly` and the page shows its words); `AiSetDeviceOnly { on }`; `AiSetKey` (opens `secret_dialog`, then `SetCloudKey`; returns only `{ saved: bool }`); `AiSetPref { pref: AiPref }`; `AiAddCloudFolder` (native folder chooser through Task 9's `pick_folder`; the host sends the chosen absolute path to agentd); `AiRemoveCloudFolder { index: u32 }`; `AiNeverShowList` / `AiNeverShowSet { apps: Vec<String> }` (app ids from installed `.desktop` entries only; written through SP2's file format; the default list is shown and cannot be emptied below SP2's defaults); `AiPrivacyDashboard` → `{ cloud_log: Vec<CloudLogItem>, camera_in_use: Vec<String>, mic_in_use: Vec<String> }` (from `pw-dump` `Stream/Input/Video` and `Stream/Input/Audio` nodes with cleaned `application.name`). Screen access is `PrefsSet ScreenAccess`. Events `Ai { … }` follow agentd `Subscribe` events (`DeviceOnly`, `Changed`).
+  - Rows that agentd cannot do yet are not shown (ruling 4). The key row reads "A key is saved" or "No key yet"; never the key. **On-device model:** the "Where the AI runs" section shows "On-device model: arrives in an update" while `StatusInfo.features` lacks `local_model` (ruling 7), and the window-sorting switch is shown with "Group my windows by app works now; sorting by what's in them needs the on-device model." The switch is kept (on by default) so the choice is already made when the model arrives.
+- [ ] **Step 1: Failing tests:**
+  - `ai.rs`: `key_is_sent_straight_to_agentd_and_reply_has_no_key`; `empty_key_refused_in_plain_words` ("That key is empty."); `user_only_tier_move_shows_agentd_refusal`; `never_show_rejects_unknown_app_id`; `never_show_cannot_drop_default_entries`; `camera_and_mic_names_are_cleaned`.
+  - Playwright: `tiers_offer_three_choices_and_no_always_allow`; `user_only_group_is_read_only`; `key_row_never_shows_key_text`; `spend_line_reads_dollars_of_cap`; `window_sort_switch_explains_local_only`; `on_device_model_line_shown_until_feature_present`; `screen_access_switch_wording`; golden `settings-ai`; axe clean.
+  - `t_ai.sh`: `openrouter_key_never_in_dom_logs_or_replies` (a fake secret string typed in the native dialog: it appears in no bridge log, no `app_state` dump, no web DOM dump, and the agentd socket log shows it only in the one `set_cloud_key` line; `cloud_configured` becomes true); `key_dialog_double_submit_stores_once` (Enter twice → agentd's counter shows one `set_cloud_key`); Cancel stores nothing; device-only switch flips the shell indicator between "AI on device" and "AI: device + cloud" (key set) within 2 s; a tier move in the page appears in `pikko` CLI's `tiers`; turning `window_sort` off makes `GroupWindows` refuse; the page's event counters (Task 9) show exactly one `ai` event per agentd `Changed`.
+- [ ] **Step 2:** Run `rig-run.sh cargo test … -p pikko-settings --test ai`, `ui-run.sh … settings-ai`, `rig-run.sh … run.sh t_ai`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Rerun. Expected: PASS.
+- [ ] **Step 5: Commit** `desktop: Settings AI & privacy page`.
+

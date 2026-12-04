@@ -82,6 +82,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_calc(&env.body)?;
     check_files(&env.body)?;
     check_prefs(&env.body)?;
+    check_ai(&env.body)?;
     Ok(env)
 }
 
@@ -94,6 +95,34 @@ fn check_prefs(call: &AppCall) -> Result<(), AppError> {
         return Err(AppError::Malformed("setting value".into()));
     }
     Ok(())
+}
+
+/// The longest model name, assistant name or action name the AI page sends,
+/// in characters, and the most apps one never-show list may name.
+const MAX_AI_FIELD_CHARS: usize = 100;
+const MAX_AI_NEVER_SHOW: usize = 200;
+
+/// Size limits for the AI & privacy page's text fields.
+fn check_ai(call: &AppCall) -> Result<(), AppError> {
+    use crate::ai::AiPrefChoice;
+    let too_long = |s: &str| s.chars().count() > MAX_AI_FIELD_CHARS;
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::AiSetTier { action, .. } if too_long(action) => bad("action too long"),
+        AppCall::AiSetPref {
+            pref: AiPrefChoice::CloudModel(s) | AiPrefChoice::AssistantName(s),
+        } if too_long(s) => bad("field too long"),
+        AppCall::AiNeverShowSet { apps } => {
+            if apps.len() > MAX_AI_NEVER_SHOW {
+                return bad("too many apps");
+            }
+            if apps.iter().any(|a| a.chars().count() > 255) {
+                return bad("app id too long");
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The most items one Files call may name.

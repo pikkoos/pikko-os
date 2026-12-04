@@ -10,6 +10,7 @@ use pikko_ipc::Where;
 pub use pikko_syscore::prefs::PrefKey;
 use pikko_syscore::prefs::PrefValue as SysValue;
 
+use crate::ai::{AiEvent, AiPrefChoice, AiTierChoice};
 use crate::displays::DisplayHeadView;
 use crate::files::SmartFolder;
 use crate::net::{HiddenSecurity, ProxyMode};
@@ -427,6 +428,43 @@ pub enum AppCall {
     /// Applies a theme pack the person picks in the host's own open dialog.
     /// Replies with the pack's name, or null on cancel.
     ThemeImport,
+    /// Settings, AI & privacy: the assistant's state, saved choices, spend and
+    /// tiers in one answer (an [`AiOverviewReply`](crate::ai::AiOverviewReply)).
+    AiOverview,
+    /// Moves one kind of action to a tier the page offers. agentd refuses a
+    /// move of a user-only action and the page shows its words.
+    AiSetTier {
+        action: String,
+        tier: AiTierChoice,
+    },
+    /// The "This device only" switch.
+    AiSetDeviceOnly {
+        on: bool,
+    },
+    /// Opens the host's own key window and sends what is typed straight to
+    /// agentd. Replies with an [`AiKeyReply`](crate::ai::AiKeyReply) only.
+    AiSetKey,
+    /// Changes one saved choice.
+    AiSetPref {
+        pref: AiPrefChoice,
+    },
+    /// Opens the host's folder chooser; the folder picked is added to the
+    /// folders the assistant may send to the cloud.
+    AiAddCloudFolder,
+    /// Takes the folder at this place in the last list away.
+    AiRemoveCloudFolder {
+        index: u32,
+    },
+    /// The never-show list (an [`AiNeverShowReply`](crate::ai::AiNeverShowReply)).
+    AiNeverShowList,
+    /// Saves the apps to add to the never-show list: ids of installed apps
+    /// only. The built-in apps always stay.
+    AiNeverShowSet {
+        apps: Vec<String>,
+    },
+    /// The cloud log and what is using the camera and microphone now (an
+    /// [`AiPrivacyReply`](crate::ai::AiPrivacyReply)).
+    AiPrivacyDashboard,
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -472,6 +510,8 @@ impl PrefValue {
 pub enum SettingsEvent {
     /// A setting changed somewhere other than this page.
     Pref { key: PrefKey, value: PrefValue },
+    /// agentd told the AI & privacy page something: list again.
+    Ai(AiEvent),
     /// Networks appeared, went, or Wi-Fi changed: list again.
     Wifi,
     Wired,
@@ -800,6 +840,16 @@ impl AppCall {
             | AppCall::WallpaperRemovePhoto { .. }
             | AppCall::ThemeExport
             | AppCall::ThemeImport => AppNs::Wallpaper,
+            AppCall::AiOverview
+            | AppCall::AiSetTier { .. }
+            | AppCall::AiSetDeviceOnly { .. }
+            | AppCall::AiSetKey
+            | AppCall::AiSetPref { .. }
+            | AppCall::AiAddCloudFolder
+            | AppCall::AiRemoveCloudFolder { .. }
+            | AppCall::AiNeverShowList
+            | AppCall::AiNeverShowSet { .. }
+            | AppCall::AiPrivacyDashboard => AppNs::Ai,
         }
     }
 }

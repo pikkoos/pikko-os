@@ -18,6 +18,7 @@ use pikko_app_bridge::{AppCall, PrefValue};
 use serde_json::Value;
 
 pub use backend::EventSink;
+pub use backend::ai::{Ai, AgentPort};
 pub use backend::appearance::Appearance;
 pub use backend::displays::Displays;
 pub use backend::net::{Net, NmPort, ProxyStore};
@@ -63,6 +64,7 @@ pub struct SettingsBackend {
     power: Power,
     appearance: Appearance,
     access: backend::access::Access,
+    ai: Ai,
 }
 
 impl SettingsBackend {
@@ -74,6 +76,7 @@ impl SettingsBackend {
         let power = Power::new(ports.power.clone());
         let appearance = Appearance::production();
         let access = backend::access::Access::production();
+        let ai = Ai::production(ports.sound.clone());
         SettingsBackend {
             ports,
             prefs,
@@ -83,6 +86,7 @@ impl SettingsBackend {
             power,
             appearance,
             access,
+            ai,
         }
     }
 
@@ -131,6 +135,27 @@ impl SettingsBackend {
     pub fn theme_import_json(&self, json: &str) -> Result<Value, String> {
         let name = self.appearance.import_theme(json, &self.prefs)?;
         Ok(Value::String(name))
+    }
+
+    pub fn ai(&self) -> &Ai {
+        &self.ai
+    }
+
+    /// The AI & privacy page's calls, answered through agentd. The two that
+    /// need one of the host's own windows (`AiSetKey`, `AiAddCloudFolder`) are
+    /// answered by the host with [`Ai::set_key`] and [`Ai::add_folder`].
+    pub async fn handle_ai(&self, call: AppCall, agent: &dyn AgentPort) -> Result<Value, String> {
+        match call {
+            AppCall::AiOverview => self.ai.overview(agent).await,
+            AppCall::AiSetTier { action, tier } => self.ai.set_tier(agent, &action, tier).await,
+            AppCall::AiSetDeviceOnly { on } => self.ai.set_device_only(agent, on).await,
+            AppCall::AiSetPref { pref } => self.ai.set_pref(agent, pref).await,
+            AppCall::AiRemoveCloudFolder { index } => self.ai.remove_folder(agent, index).await,
+            AppCall::AiNeverShowList => self.ai.never_show_list(),
+            AppCall::AiNeverShowSet { apps } => self.ai.never_show_set(&apps),
+            AppCall::AiPrivacyDashboard => self.ai.privacy(agent).await,
+            _ => Err("That isn't in this preview of Pikko yet.".into()),
+        }
     }
 
     pub fn ports(&self) -> &Ports {
