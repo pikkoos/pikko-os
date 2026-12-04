@@ -1,0 +1,9 @@
+# Pikko OS update settings. Read by pikko-snapup. A missing or unreadable file means these values.
+#   mode: "automatic" (prepare in the window, restart tonight), "tell-me-first" (prepare, but
+#         nothing restarts until you say so) or "manual" (nothing runs on its own).
+mode = "automatic"
+# The hours (local time, 0-23) in which an update may be prepared: 1 AM to 5 AM.
+window_start_hour = 1
+window_end_hour = 5
+# Big downloads on a metered connection only when you allow it.
+allow_metered = false

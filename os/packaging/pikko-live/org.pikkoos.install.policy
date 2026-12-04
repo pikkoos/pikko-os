@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Pikko OS</vendor>
+  <vendor_url>https://pikkoos.org</vendor_url>
+
+  <!-- Only in the live session (this package is in the image, never on an installed or converted
+       computer). The person at the screen starts the installer from the dock; the installer
+       itself asks for every choice, shows the exact disk, and refuses before any change it
+       cannot undo. The launcher is a shell script, so polkit matches the interpreter and the
+       script path. -->
+  <action id="org.pikkoos.install">
+    <description>Install Pikko OS on this computer</description>
+    <message>Installing Pikko OS needs permission to change this computer's storage</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/bin/sh</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">/usr/libexec/pikko/pikko-installer</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>

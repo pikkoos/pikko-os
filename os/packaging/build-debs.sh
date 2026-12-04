@@ -12,7 +12,7 @@
 # with "Enabled: no" (a development build); the image tests fail on that when
 # IMAGE_REQUIRE_SITE_KEY=1.
 # install.list lines: <built path, relative to os/> <installed path> <mode>; mode
-# "link" makes a symlink to the first column; @NAME@ in the first column is the value
+# "link" makes a symlink to the first column, "tree" copies a whole directory; @NAME@ in the first column is the value
 # of $NAME (the line is left out when it is empty). Files under etc/ are conffiles.
 set -euo pipefail
 
@@ -121,6 +121,13 @@ build_listed() { # PKG ARCH(all|amd64|arm64)
       ln -sfn "$src" "$s/$dst"
       continue
     fi
+    if [ "$mode" = tree ]; then # a whole directory: files 0644, directories 0755
+      [ -d "$src" ] || { echo "build-debs: $pkg: $src is not a directory (build it first)" >&2; exit 1; }
+      mkdir -p "$s/$dst"
+      cp -R "$src"/. "$s/$dst"/
+      find "$s/$dst" -type f -exec chmod 644 {} +
+      continue
+    fi
     [ -e "$src" ] || { echo "build-debs: $pkg: $src does not exist (build it first)" >&2; exit 1; }
     if grep -Iq '@VERSION' "$src" 2>/dev/null; then
       sed -e "s/@VERSION@/$VERSION/g" -e "s/@VERSION_ID@/$VERSION_ID/g" "$src" >"$s/$dst"
@@ -131,7 +138,8 @@ build_listed() { # PKG ARCH(all|amd64|arm64)
   done <"$OS/packaging/$pkg/install.list"
   find "$s" -type d -exec chmod 755 {} +
   shl="$(shlibs_of "$s")"
-  sed -e "s/@VERSION@/$VERSION/g" -e "s/@ARCH@/$arch/g" -e "s/@SHLIBS@/$shl/g" "$OS/packaging/$pkg/control.in" |
+  sed -e "s/@VERSION@/$VERSION/g" -e "s/@ARCH@/$arch/g" -e "s/@SHLIBS@/$shl/g" \
+    -e '/^Depends:/s/, *$//' -e '/^Depends:/s/^Depends: *, */Depends: /' "$OS/packaging/$pkg/control.in" |
     grep -v '^Depends: *$' >"$s/DEBIAN/control"
   echo "Installed-Size: $(du -sk --exclude=DEBIAN "$s" | cut -f1)" >>"$s/DEBIAN/control"
   if [ -d "$s/etc" ]; then (cd "$s" && find etc -type f | sed 's|^|/|' | sort) >"$s/DEBIAN/conffiles"; fi
@@ -162,6 +170,10 @@ fi
 (cd "$OS" && cargo deb -p pikko-convert --no-build --deb-version "$VERSION" -o "$OUT/pikko-convert_${VERSION}_${ARCH}.deb") >/dev/null
 echo "built $OUT/pikko-convert_${VERSION}_${ARCH}.deb"
 build_listed pikko-system "$ARCH"
+# pikko-live: the Calamares configuration is assembled from os/calamares (the list line names the
+# source directory; the assembled copy goes in its place).
+bash "$OS/calamares/assemble.sh" "$T/calamares-config" >/dev/null
+OVERRIDE[usr/share/pikko-live/calamares/config]="$T/calamares-config"
 build_listed pikko-live "$ARCH"
 bash "$OS/packaging/pikko-os/build.sh" "$VERSION" "$OUT"
 build_listed pikko-os-image all

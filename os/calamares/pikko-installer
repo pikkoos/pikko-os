@@ -10,6 +10,8 @@ chmod 700 "$RUN"
 rm -rf "$RUN/choice.ini" "$RUN/done" "$RUN/cfg" "$RUN/users-presets.conf"
 python3 "$SRC/modules/pikko-preflight/prep.py" --out "$RUN"
 cp -R "$SRC/config" "$RUN/cfg"
+# Calamares's own screens (its app-data dir must hold qml/); the package build has no Calamares to copy them from.
+if [ -d /usr/share/calamares/qml ] && [ ! -d "$RUN/cfg/qml" ]; then cp -R /usr/share/calamares/qml "$RUN/cfg/qml"; fi
 # The copy moved, so point the module search at it.
 sed -i "s#^modules-search: .*#modules-search: [ local, $RUN/cfg/mods, /usr/lib/x86_64-linux-gnu/calamares/modules ]#" "$RUN/cfg/settings.conf" "$RUN/cfg/settings-stop.conf" "$RUN/cfg/settings-advanced.conf"
 # On Resume, pre-fill the users view (names only, never the password) from the journal's answers.

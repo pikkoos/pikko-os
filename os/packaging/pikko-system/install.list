@@ -9,3 +9,32 @@ target/release/pikko-recovery usr/bin/pikko-recovery 755
 recovery/data/pikko-recovery.target usr/lib/systemd/system/pikko-recovery.target 644
 recovery/data/pikko-recovery.service usr/lib/systemd/system/pikko-recovery.service 644
 /usr/lib/systemd/system/pikko-recovery.service usr/lib/systemd/system/pikko-recovery.target.wants/pikko-recovery.service link
+# Task 39-42: snapshot updates (pikko-snapup and its narrow "tonight" helper), their polkit
+# actions, the timers and the update settings. Nothing here changes the running desktop.
+target/release/pikko-snapup usr/bin/pikko-snapup 755
+target/release/pikko-snapup-tonight usr/libexec/pikko-snapup-tonight 755
+snapup/data/org.pikkoos.snapup.policy usr/share/polkit-1/actions/org.pikkoos.snapup.policy 644
+packaging/pikko-system/snapup.toml etc/pikko/snapup.toml 644
+snapup/data/pikko-snapup.service usr/lib/systemd/system/pikko-snapup.service 644
+snapup/data/pikko-snapup.timer usr/lib/systemd/system/pikko-snapup.timer 644
+/usr/lib/systemd/system/pikko-snapup.timer usr/lib/systemd/system/timers.target.wants/pikko-snapup.timer link
+snapup/data/pikko-snapup-restart.service usr/lib/systemd/system/pikko-snapup-restart.service 644
+snapup/data/pikko-snapup-restart.timer usr/lib/systemd/system/pikko-snapup-restart.timer 644
+/usr/lib/systemd/system/pikko-snapup-restart.timer usr/lib/systemd/system/timers.target.wants/pikko-snapup-restart.timer link
+# Task 41: boot confirmation and fallback. These units carry
+# ConditionPathExists=/var/lib/pikko/snapup/enabled (made only by the installer), so on a
+# converted machine they do nothing. The GRUB text is the one the installer writes; it is kept
+# here as the reference copy and is never read by a converted machine's boot loader.
+snapup/data/pikko-boot-ok.service usr/lib/systemd/system/pikko-boot-ok.service 644
+/usr/lib/systemd/system/pikko-boot-ok.service usr/lib/systemd/system/graphical.target.wants/pikko-boot-ok.service link
+snapup/data/pikko-boot-guard.service usr/lib/systemd/system/pikko-boot-guard.service 644
+snapup/data/pikko-boot-guard.timer usr/lib/systemd/system/pikko-boot-guard.timer 644
+/usr/lib/systemd/system/pikko-boot-guard.timer usr/lib/systemd/system/timers.target.wants/pikko-boot-guard.timer link
+snapup/data/grub-try-once.cfg usr/share/pikko-system/grub-try-once.cfg 644
+# Task 44: the power-cut and failed-update note.
+snapup/data/pikko-clean-shutdown.service usr/lib/systemd/system/pikko-clean-shutdown.service 644
+/usr/lib/systemd/system/pikko-clean-shutdown.service usr/lib/systemd/system/sysinit.target.wants/pikko-clean-shutdown.service link
+snapup/data/pikko-boot-note.service usr/lib/systemd/user/pikko-boot-note.service 644
+/usr/lib/systemd/user/pikko-boot-note.service usr/lib/systemd/user/pikko-session.target.wants/pikko-boot-note.service link
+# Task 43/45: the first-boot import.
+target/release/pikko-import usr/bin/pikko-import 755

@@ -15,3 +15,6 @@ packaging/pikko-os-image/pikko-live-ready.service usr/lib/systemd/system/pikko-l
 ../brand/pikko-app-icon.svg usr/share/icons/hicolor/scalable/apps/pikko.svg 644
 packaging/pikko-os-image/README usr/share/doc/pikko-os-image/README 644
 ../core/packaging/copyright usr/share/doc/pikko-os-image/copyright 644
+# Task 41: a system that stops running stops petting the hardware watchdog and is reset. Image
+# only: a converted machine keeps its own watchdog settings.
+snapup/data/pikko-watchdog.conf usr/lib/systemd/system.conf.d/pikko-watchdog.conf 644

@@ -24,3 +24,11 @@ live/systemd/pikko-live-hwcheck.service usr/lib/systemd/user/pikko-live-hwcheck.
 /usr/lib/systemd/user/pikko-live-hwcheck.service usr/lib/systemd/user/pikko-session.target.wants/pikko-live-hwcheck.service link
 # Task 21: the hardware check screen's launcher (the screen itself is pikko-app's hwcheck bundle, from pikko-apps).
 live/pikko-hwcheck.desktop usr/share/applications/pikko-hwcheck.desktop 644
+# Task 30: the installer. The launcher (run as root through the polkit action below), the
+# Calamares configuration assembled from os/calamares (build-debs.sh puts the assembled copy in
+# place of the "calamares" source directory), and the two scripts the launcher runs from there.
+calamares/pikko-installer usr/libexec/pikko/pikko-installer 755
+packaging/pikko-live/org.pikkoos.install.policy usr/share/polkit-1/actions/org.pikkoos.install.policy 644
+calamares usr/share/pikko-live/calamares/config tree
+calamares/run-calamares usr/share/pikko-live/calamares/run-calamares 755
+calamares/modules/pikko-preflight/prep.py usr/share/pikko-live/calamares/modules/pikko-preflight/prep.py 644
