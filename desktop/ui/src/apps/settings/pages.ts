@@ -48,7 +48,7 @@ export const PAGES: PageInfo[] = [
   { id: "language", label: "Language & region", icon: "globe", ready: false },
   { id: "accessibility", label: "Accessibility", icon: "access", ready: true },
   { id: "input", label: "Keyboard, mouse & touchpad", icon: "keyboard", ready: true },
-  { id: "apps", label: "Apps", icon: "apps", ready: false },
+  { id: "apps", label: "Apps", icon: "apps", ready: true },
   { id: "storage", label: "Storage & Bin", icon: "drive", ready: false },
   { id: "updates", label: "Updates & recovery", icon: "update", ready: false },
   { id: "security", label: "Security", icon: "lock", ready: false },

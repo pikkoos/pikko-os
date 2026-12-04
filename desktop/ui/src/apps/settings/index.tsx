@@ -4,6 +4,7 @@
 import { startApp } from "../_shell";
 import { Ai } from "./pages/Ai";
 import { Accessibility } from "./pages/Accessibility";
+import { Apps } from "./pages/Apps";
 import { Appearance } from "./pages/Appearance";
 import { Displays } from "./pages/Displays";
 import { Input } from "./pages/Input";
@@ -23,6 +24,7 @@ startApp(() => (
     <Ai />
     <Notifications />
     <Input />
+    <Apps />
     <Accessibility />
   </div>
 ));

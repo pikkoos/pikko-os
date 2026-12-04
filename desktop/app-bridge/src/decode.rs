@@ -85,6 +85,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_ai(&env.body)?;
     check_notify(&env.body)?;
     check_input(&env.body)?;
+    check_apps(&env.body)?;
     Ok(env)
 }
 
@@ -132,6 +133,21 @@ fn check_input(call: &AppCall) -> Result<(), AppError> {
     match call {
         AppCall::InputSetShortcut { key, .. } if key.len() > 64 => {
             Err(AppError::Malformed("shortcut keys too long".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Size limits for the Apps page's ids (a desktop id or a portal app id).
+fn check_apps(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::AppsDefaultSet { desktop_id, .. } | AppCall::AppsStartupSet { desktop_id, .. }
+            if desktop_id.len() > 255 =>
+        {
+            Err(AppError::Malformed("app id too long".into()))
+        }
+        AppCall::AppsRevoke { app_id, .. } if app_id.len() > 255 => {
+            Err(AppError::Malformed("app id too long".into()))
         }
         _ => Ok(()),
     }

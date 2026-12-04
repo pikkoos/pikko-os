@@ -10,6 +10,7 @@ use pikko_ipc::Where;
 pub use pikko_syscore::prefs::PrefKey;
 use pikko_syscore::prefs::PrefValue as SysValue;
 
+use crate::apps::{DefaultKind, PermTable};
 use crate::ai::{AiEvent, AiPrefChoice, AiTierChoice};
 use crate::displays::DisplayHeadView;
 use crate::files::SmartFolder;
@@ -498,6 +499,33 @@ pub enum AppCall {
     },
     /// Puts every shortcut back to its shipped keys. Replies like `InputShortcuts`.
     InputResetAll,
+    /// Settings, Apps: the default app for each kind and the apps that can
+    /// be it (an [`AppsDefaultsReply`](crate::apps::AppsDefaultsReply)).
+    AppsDefaultsList,
+    /// Makes one of the listed apps the default for a kind. Replies like
+    /// `AppsDefaultsList`.
+    AppsDefaultSet {
+        kind: DefaultKind,
+        desktop_id: String,
+    },
+    /// The apps that start at sign-in (an
+    /// [`AppsStartupReply`](crate::apps::AppsStartupReply)).
+    AppsStartupList,
+    /// Turns one installed app's start at sign-in on or off. Replies like
+    /// `AppsStartupList`.
+    AppsStartupSet {
+        desktop_id: String,
+        on: bool,
+    },
+    /// What each app may use: camera, microphone, location, notifications,
+    /// screenshots (an [`AppsPermissionsReply`](crate::apps::AppsPermissionsReply)).
+    AppsPermissions,
+    /// Takes one app's permission away (never grants one). Replies like
+    /// `AppsPermissions`.
+    AppsRevoke {
+        app_id: String,
+        table: PermTable,
+    },
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -889,6 +917,12 @@ impl AppCall {
             | AppCall::AiNeverShowList
             | AppCall::AiNeverShowSet { .. }
             | AppCall::AiPrivacyDashboard => AppNs::Ai,
+            AppCall::AppsDefaultsList
+            | AppCall::AppsDefaultSet { .. }
+            | AppCall::AppsStartupList
+            | AppCall::AppsStartupSet { .. }
+            | AppCall::AppsPermissions
+            | AppCall::AppsRevoke { .. } => AppNs::Apps,
             AppCall::NotifyRulesList
             | AppCall::NotifyRuleSet { .. }
             | AppCall::NotifyAlertPreview => AppNs::Notify,

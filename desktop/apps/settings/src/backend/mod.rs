@@ -3,6 +3,7 @@
 
 pub mod access;
 pub mod ai;
+pub mod apps;
 pub mod appearance;
 pub mod displays;
 pub mod input;
