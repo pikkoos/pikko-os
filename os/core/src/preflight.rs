@@ -157,7 +157,10 @@ fn free_mb(root: &Path) -> io::Result<u64> {
     if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok((s.f_bavail as u64).saturating_mul(s.f_frsize) / (1024 * 1024))
+    // f_bavail is u64 on 64-bit Linux and narrower elsewhere.
+    #[allow(clippy::unnecessary_cast)]
+    let free_blocks = s.f_bavail as u64;
+    Ok(free_blocks.saturating_mul(s.f_frsize) / (1024 * 1024))
 }
 
 /// True when another process holds the lock file. A missing file is not locked.

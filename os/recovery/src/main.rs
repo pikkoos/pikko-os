@@ -120,12 +120,12 @@ fn main() {
                 }
             }
             Action::ResetSettings => {
-                if let Some(chosen) = pick_user(&users, "reset") {
-                    if yes(c.asks) {
-                        let date = plain_date(now());
-                        for u in &chosen {
-                            println!("{}", reset_user(u, &date, &r));
-                        }
+                if let Some(chosen) = pick_user(&users, "reset")
+                    && yes(c.asks)
+                {
+                    let date = plain_date(now());
+                    for u in &chosen {
+                        println!("{}", reset_user(u, &date, &r));
                     }
                 }
             }
@@ -145,11 +145,11 @@ fn main() {
             Action::OpenTerminal => {
                 if let Some(chosen) = pick_user(&users, "open a terminal for") {
                     if let [u] = chosen.as_slice() {
-                        if yes(c.asks) {
-                            if let Some(argv) = terminal_argv(&users, &u.name) {
-                                // The console asks for the password; type exit to come back.
-                                let _ = r.run(&argv);
-                            }
+                        if yes(c.asks)
+                            && let Some(argv) = terminal_argv(&users, &u.name)
+                        {
+                            // The console asks for the password; type exit to come back.
+                            let _ = r.run(&argv);
                         }
                     } else {
                         println!("Choose one person.");
