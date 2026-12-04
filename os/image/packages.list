@@ -8,6 +8,8 @@ pikko-os
 pikko-os-image
 pikko-system
 pikko-live
+dconf-cli # pikko-live-config.service compiles the live dconf default
+pkexec # pikko-install.desktop starts the installer through polkit
 casper
 linux-generic # Task 3 KERNEL: generic, not the HWE meta
 shim-signed

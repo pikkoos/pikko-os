@@ -157,6 +157,8 @@ fi
 
 # Programs. One cargo build for the workspace; cargo-deb only packages.
 (cd "$OS" && cargo build --release --locked --workspace --bins)
+# The Try-mode note needs GTK 4 and gtk4-layer-shell, so it is its own crate outside the workspace.
+(cd "$OS/live/pikko-live-note" && cargo build --release --locked)
 (cd "$OS" && cargo deb -p pikko-convert --no-build --deb-version "$VERSION" -o "$OUT/pikko-convert_${VERSION}_${ARCH}.deb") >/dev/null
 echo "built $OUT/pikko-convert_${VERSION}_${ARCH}.deb"
 build_listed pikko-system "$ARCH"

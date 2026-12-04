@@ -27,5 +27,26 @@ and docker/image-tests/t_live_untouched.sh (QEMU: Windows-like NTFS disk and a d
 disk stay byte-identical through a live boot and the hardware check; with a negative control).
 Task 22 reruns the boot test with the real session and the real UI-run hardware check.
 
-Part B (the Try-mode note, greetd-live.toml, pikko-live-config.service, dconf default) needs
-SP1/SP3 parts and is not here yet.
+Part B (the live session; shipped by pikko-live, live boot only, boot=casper):
+
+  greetd-live.toml, pikko-live-config.service
+      The service runs before greetd.service and bind-mounts greetd-live.toml over
+      /etc/greetd/config.toml (and over the sign-in package's /usr/share/pikko/greeter/greetd.toml,
+      which its greetd.service drop-in names; that step may fail when the file is not there), so
+      greetd's initial_session signs the live user "pikko" straight into /usr/bin/pikko-session.
+      After a log out greetd shows its plain text login. The same service installs and compiles
+      the dconf default below. An installed system never runs it (ConditionKernelCommandLine).
+  dconf/profile-user, dconf/pikko.d/00-live
+      dconf database "pikko": pinned-apps has pikko-install.desktop first. Installed by the
+      service into the live system's writable layer, so the installed system's profile is never
+      changed.
+  pikko-install.desktop
+      "Install Pikko OS", runs the installer launcher through pkexec.
+  pikko-live-note/ (own cargo workspace: GTK 4 + gtk4-layer-shell), systemd/pikko-live-note.service
+      The note "Trying Pikko OS. Nothing on this computer is touched." on a top-layer surface,
+      top centre, with no input region. User unit wanted by pikko-session.target, live only.
+  systemd/pikko-live-hwcheck.service
+      User unit: opens the hardware check (pikko-app hwcheck, Task 21's bundle) once on the first
+      live login; the marker is in the live user's state directory.
+
+Rig test t_live_note.sh was not written (founder ruling P36: no tests on this track).
