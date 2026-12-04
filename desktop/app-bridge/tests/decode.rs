@@ -526,6 +526,8 @@ fn bindings_are_current() {
     pikko_app_bridge::NoteView::export_all(&cfg).unwrap();
     pikko_app_bridge::NotesSummary::export_all(&cfg).unwrap();
     pikko_app_bridge::NotesEvent::export_all(&cfg).unwrap();
+    pikko_app_bridge::ViewerInfoReply::export_all(&cfg).unwrap();
+    pikko_app_bridge::ViewerChunk::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen/apps"));
     let committed = read_dir_files(&committed_gen_dir());

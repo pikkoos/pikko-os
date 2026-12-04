@@ -17,6 +17,7 @@ use pikko_web_host::scheme::Dynamic;
 use crate::apps::calculator::Calculator;
 use crate::apps::files::Files;
 use crate::apps::notes::Notes;
+use crate::apps::viewer::Viewer;
 use crate::window::WindowHandle;
 
 /// Every app's policy unless its backend says otherwise: everything from
@@ -61,6 +62,9 @@ pub struct AppCtx {
     pub shared: Rc<AppShared>,
     pub roots: Roots,
     pub agent: AgentClient,
+    /// What this window was launched with (the Viewer's one file): the user's
+    /// own act, never named by a page.
+    pub launch: Vec<TokenTarget>,
 }
 
 #[async_trait(?Send)]
@@ -87,9 +91,7 @@ pub trait AppBackend {
     fn flush(&self, _closing_last: bool) {}
 }
 
-/// An app with no calls of its own yet (the Viewer gets its own in Task 22,
-/// which replaces this), or one whose backend could not
-/// start: then every call answers with the reason.
+/// An app whose backend could not start: every call answers with the reason.
 pub struct NoCalls(pub AppId, pub Option<String>);
 
 impl NoCalls {
@@ -120,6 +122,6 @@ pub fn backend_for(app: AppId) -> Rc<dyn AppBackend> {
             Err(e) => Rc::<NoCalls>::new(NoCalls::because(AppId::Notes, e)) as Rc<dyn AppBackend>,
         },
         AppId::Files => Rc::new(Files::new()),
-        other => Rc::new(NoCalls(other, None)),
+        AppId::Viewer => Rc::new(Viewer::new()),
     }
 }

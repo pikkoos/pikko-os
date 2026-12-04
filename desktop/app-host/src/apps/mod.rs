@@ -3,3 +3,4 @@
 pub mod calculator;
 pub mod files;
 pub mod notes;
+pub mod viewer;

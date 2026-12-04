@@ -344,6 +344,7 @@ pub async fn handle_message(
                 // Home, plus the drives and network folders that are open now.
                 roots: env.roots.with_drives(env.shared.drives.borrow().clone()),
                 agent: env.agent.clone(),
+                launch: win.launch.targets.clone(),
             };
             match env.backend.handle(other, &ctx).await {
                 Ok(value) => Reply::ok(id, value),

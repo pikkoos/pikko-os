@@ -5,3 +5,4 @@ pub mod drafts;
 pub mod files;
 pub mod notes;
 pub mod term;
+pub mod viewer;

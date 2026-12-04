@@ -3,7 +3,8 @@
 //! Rules for every call added here (and in later tasks), the same as SP1's:
 //! no field names a command, program, path or URL (files are tokens); no field
 //! carries a secret; the variant name starts with its namespace and
-//! `namespace()` maps it; integers only (no f32/f64); no u64 in a call.
+//! `namespace()` maps it; integers only (no f32/f64); a u64 (a file offset)
+//! is a plain number on the wire, never `bigint` (ruling P10).
 
 use pikko_bridge::{AgentCard, WhereTs};
 use pikko_ipc::Where;
@@ -254,6 +255,17 @@ pub enum AppCall {
     FilesConnect {
         address: String,
     },
+    /// Viewer: the file this window was opened on (a [`ViewerInfoReply`]).
+    /// There is no argument: the file came only as a launch argument, and the
+    /// host holds it. The page can never name a path, and no call takes one.
+    ViewerInfo,
+    /// Viewer: one window of the file's text, starting at `offset` bytes (a
+    /// [`ViewerChunk`]); 0 for the first, then the `next` the last one gave.
+    ViewerText {
+        // u64 in Rust (a file may be 200 MB); a plain number on the wire (ruling P10).
+        #[ts(type = "number")]
+        offset: u64,
+    },
 }
 
 /// One line of Notes' list.
@@ -330,6 +342,34 @@ pub enum NotesEvent {
         #[ts(type = "number")]
         at: i64,
     },
+}
+
+/// The reply to `ViewerInfo`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct ViewerInfoReply {
+    /// The file's name, cleaned for showing.
+    pub name: String,
+    /// The encoding the text is read as (empty for a binary file).
+    pub encoding: String,
+    /// The file is not text: nothing is shown and `ViewerText` has no text.
+    pub binary: bool,
+    /// The file's size in bytes.
+    #[ts(type = "number")]
+    pub size: u64,
+}
+
+/// The reply to `ViewerText`: one window of the file's text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct ViewerChunk {
+    /// At most 2 MB of the file, cut on a character boundary; never markup.
+    pub text: String,
+    /// Where the next window starts, or null at the end of the file.
+    #[ts(type = "number | null")]
+    pub next: Option<u64>,
+    /// Some bytes were not valid in the encoding and show as U+FFFD.
+    pub lossy: bool,
 }
 
 /// The Calculator's tabs. There is no currency tab (ruling 6).
@@ -520,6 +560,7 @@ impl AppCall {
             | AppCall::FilesMount { .. }
             | AppCall::FilesEject { .. }
             | AppCall::FilesConnect { .. } => AppNs::Files,
+            AppCall::ViewerInfo | AppCall::ViewerText { .. } => AppNs::Viewer,
         }
     }
 }
