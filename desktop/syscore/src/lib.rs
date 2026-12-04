@@ -6,6 +6,7 @@ pub mod fcitx;
 pub mod formats;
 pub mod labwc_cfg;
 pub mod locales;
+pub mod notify_rules;
 pub mod lowres;
 pub mod prefs;
 pub mod printers;

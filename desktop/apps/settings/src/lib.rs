@@ -22,6 +22,7 @@ pub use backend::ai::{Ai, AgentPort};
 pub use backend::appearance::Appearance;
 pub use backend::displays::Displays;
 pub use backend::net::{Net, NmPort, ProxyStore};
+pub use backend::notifications::{Notifications, RulesStore};
 pub use backend::power::{Power, PowerPort};
 pub use backend::prefs::{GSettingsStore, MemStore, PrefStore, Prefs};
 pub use backend::sound::{Sound, SoundPort};
@@ -65,6 +66,7 @@ pub struct SettingsBackend {
     appearance: Appearance,
     access: backend::access::Access,
     ai: Ai,
+    notifications: Notifications,
 }
 
 impl SettingsBackend {
@@ -77,6 +79,7 @@ impl SettingsBackend {
         let appearance = Appearance::production();
         let access = backend::access::Access::production();
         let ai = Ai::production(ports.sound.clone());
+        let notifications = Notifications::production();
         SettingsBackend {
             ports,
             prefs,
@@ -87,6 +90,7 @@ impl SettingsBackend {
             appearance,
             access,
             ai,
+            notifications,
         }
     }
 
@@ -158,6 +162,23 @@ impl SettingsBackend {
         }
     }
 
+    /// `NotifyAlertPreview`: the alert sound chosen now, once, by the same
+    /// player as the Sound page's previews (nothing for `off`).
+    async fn alert_preview(&self) -> Result<Value, String> {
+        use pikko_app_bridge::AlertSound;
+        use pikko_syscore::prefs::PrefValue as Sys;
+        let which = match self.prefs.get(pikko_syscore::prefs::PrefKey::AlertSound) {
+            Ok(Sys::Str(s)) => match s.as_str() {
+                "message" => AlertSound::Message,
+                "bell" => AlertSound::Bell,
+                "complete" => AlertSound::Complete,
+                _ => return Ok(Value::Null),
+            },
+            _ => return Ok(Value::Null),
+        };
+        self.sound.play_alert(which).await
+    }
+
     pub fn ports(&self) -> &Ports {
         &self.ports
     }
@@ -219,6 +240,11 @@ impl SettingsBackend {
             AppCall::PowerInfo => self.power.info().await,
             AppCall::PowerSetProfile { profile } => self.power.set_profile(profile).await,
             AppCall::PowerRestartIntoWindows => self.power.restart_into_windows().await,
+            AppCall::NotifyRulesList => self.notifications.list(),
+            AppCall::NotifyRuleSet { desktop_id, rule } => {
+                self.notifications.set(&desktop_id, rule)
+            }
+            AppCall::NotifyAlertPreview => self.alert_preview().await,
             AppCall::WallpaperList => {
                 serde_json::to_value(self.appearance.list()).map_err(|_| PREFS_FAILED.to_string())
             }

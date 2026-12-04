@@ -14,6 +14,7 @@ use crate::ai::{AiEvent, AiPrefChoice, AiTierChoice};
 use crate::displays::DisplayHeadView;
 use crate::files::SmartFolder;
 use crate::net::{HiddenSecurity, ProxyMode};
+use crate::notify::NotifyRule;
 use crate::power::Profile;
 use crate::sound::AlertSound;
 use serde::{Deserialize, Serialize};
@@ -465,6 +466,19 @@ pub enum AppCall {
     /// The cloud log and what is using the camera and microphone now (an
     /// [`AiPrivacyReply`](crate::ai::AiPrivacyReply)).
     AiPrivacyDashboard,
+    /// Settings, Notifications & Focus: the apps that can have a rule and
+    /// each one's rule (a [`NotifyRulesReply`](crate::notify::NotifyRulesReply)):
+    /// installed apps that have posted this session, pinned apps, and apps
+    /// that already have a rule.
+    NotifyRulesList,
+    /// Gives one installed app a rule (the id comes from the last
+    /// `NotifyRulesList`). Replies like `NotifyRulesList`.
+    NotifyRuleSet {
+        desktop_id: String,
+        rule: NotifyRule,
+    },
+    /// Plays the alert sound that is chosen now, once.
+    NotifyAlertPreview,
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -850,6 +864,9 @@ impl AppCall {
             | AppCall::AiNeverShowList
             | AppCall::AiNeverShowSet { .. }
             | AppCall::AiPrivacyDashboard => AppNs::Ai,
+            AppCall::NotifyRulesList
+            | AppCall::NotifyRuleSet { .. }
+            | AppCall::NotifyAlertPreview => AppNs::Notify,
         }
     }
 }

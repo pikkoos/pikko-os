@@ -55,6 +55,7 @@ pub fn saved_notification(file_name: &str) -> Incoming {
         expire_timeout: -1,
         replaces_id: 0,
         desktop_entry: None,
+        critical: false,
     }
 }
 
@@ -68,6 +69,7 @@ pub fn failed_notification() -> Incoming {
         expire_timeout: -1,
         replaces_id: 0,
         desktop_entry: None,
+        critical: false,
     }
 }
 

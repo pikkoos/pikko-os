@@ -83,6 +83,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_files(&env.body)?;
     check_prefs(&env.body)?;
     check_ai(&env.body)?;
+    check_notify(&env.body)?;
     Ok(env)
 }
 
@@ -120,6 +121,16 @@ fn check_ai(call: &AppCall) -> Result<(), AppError> {
                 return bad("app id too long");
             }
             Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Size limit for the Notifications page's app id (a desktop id).
+fn check_notify(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::NotifyRuleSet { desktop_id, .. } if desktop_id.len() > 255 => {
+            Err(AppError::Malformed("app id too long".into()))
         }
         _ => Ok(()),
     }

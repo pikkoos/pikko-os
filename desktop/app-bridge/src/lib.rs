@@ -19,6 +19,7 @@ mod decode;
 mod displays;
 mod files;
 mod net;
+mod notify;
 mod power;
 pub mod roots;
 mod sound;
@@ -42,6 +43,7 @@ pub use ai::{
     AiOverviewReply, AiPrefChoice, AiPrefsView, AiPrivacyReply, AiSpendView, AiStatusView, AiTier,
     AiTierChoice, AiTierView, AiTone,
 };
+pub use notify::{NotifyAppView, NotifyRule, NotifyRulesReply};
 pub use power::{Battery, BatteryState, PowerReply, Profile};
 pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};
 pub use decode::{

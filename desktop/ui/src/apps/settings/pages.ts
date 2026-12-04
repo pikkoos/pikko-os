@@ -42,7 +42,7 @@ export const PAGES: PageInfo[] = [
   { id: "power", label: "Power & battery", icon: "battery", ready: true },
   { id: "printers", label: "Printers & scanners", icon: "printer", ready: false },
   { id: "appearance", label: "Appearance", icon: "palette", ready: true },
-  { id: "notifications", label: "Notifications & Focus", icon: "bell", ready: false },
+  { id: "notifications", label: "Notifications & Focus", icon: "bell", ready: true },
   { id: "ai", label: "AI & privacy", icon: "sparkle", ready: true },
   { id: "accounts", label: "Accounts & family", icon: "people", ready: false },
   { id: "language", label: "Language & region", icon: "globe", ready: false },

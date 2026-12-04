@@ -7,6 +7,7 @@ pub mod appearance;
 pub mod displays;
 pub mod net;
 pub mod net_sys;
+pub mod notifications;
 pub mod power;
 pub mod power_sys;
 pub mod prefs;
