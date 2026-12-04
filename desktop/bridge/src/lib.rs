@@ -29,4 +29,5 @@ pub use event::{
     ResultGroup, ResultItem, ResultKind, SnippetView, SoundOutput, TextScale, TierGroup, TierKind,
     WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
 };
+pub use pikko_syscore::canned::CannedAsk;
 pub use surface::{Namespace, Surface, allowed};

@@ -2,6 +2,7 @@
 //! Text in here is shown by the UI as text nodes only, never as markup.
 
 use pikko_ipc::Where;
+use pikko_syscore::canned::CannedAsk;
 
 use crate::call::{PowerAction, Side};
 use serde::{Deserialize, Serialize};
@@ -521,6 +522,13 @@ pub enum Event {
     /// change"), showing `placeholder` until the user types.
     AskBarFocus {
         placeholder: String,
+    },
+    /// Settings asked (through `org.pikkoos.Shell1.CannedAsk`, never through
+    /// a bridge call) for one of the fixed asks. Sent to the dock only; the
+    /// dock puts the kind's fixed text in the ask bar as if typed and sends
+    /// exactly one `agent_ask`. An unknown kind never becomes an event.
+    DockCannedAsk {
+        kind: CannedAsk,
     },
     /// The host took back the keyboard it gave the dock (Esc, a second
     /// Super tap): the page stops holding it.

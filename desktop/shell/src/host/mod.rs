@@ -14,9 +14,9 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use pikko_bridge::{
-    AgentCard, Call, Event, IndicatorKind, OpenWithApp, OsdKind, PlugChoice, PowerAction,
-    ResultAction, ResultKind, SearchMode, ShellTarget, SnippetView, Surface, WindowAction,
-    WindowView,
+    AgentCard, Call, CannedAsk, Event, IndicatorKind, OpenWithApp, OsdKind, PlugChoice,
+    PowerAction, ResultAction, ResultKind, SearchMode, ShellTarget, SnippetView, Surface,
+    WindowAction, WindowView,
 };
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::a11y::{A11yPrefs, web_zoom_level, xft_dpi};
@@ -129,6 +129,9 @@ pub struct Host {
     /// The ask bar's placeholder: "Ask to change {app}" after the menu bar's
     /// "Ask to change". It stays in the shell; agentd never sees it.
     ask_placeholder: RefCell<String>,
+    /// The canned asks relayed to the dock, as wire names (test hooks).
+    #[cfg(feature = "test-hooks")]
+    canned_asks: RefCell<Vec<String>>,
     /// The dock's apps, and its side of agentd (which card is current,
     /// what was answered or undone).
     dock: RefCell<DockState>,
@@ -287,6 +290,8 @@ impl Host {
             indicator: Cell::new(IndicatorKind::Off),
             assistant: RefCell::new(None),
             ask_placeholder: RefCell::new(ask_placeholder(None)),
+            #[cfg(feature = "test-hooks")]
+            canned_asks: RefCell::new(Vec::new()),
             dock: RefCell::new(DockState::default()),
             dock_agent: RefCell::new(DockAgent::new()),
             dock_settings: RefCell::new(None),
@@ -2460,6 +2465,29 @@ impl Host {
             v.grab_focus();
             view::emit(v, &Event::AskBarFocus { placeholder });
         }
+    }
+
+    /// `org.pikkoos.Shell1.CannedAsk`: Settings asked for one of the fixed
+    /// asks. It goes to the dock page only, as `dock_canned_ask`; the dock
+    /// sends the one `agent_ask`. With no dock page ready the ask is refused
+    /// (never kept for later: it would surprise the user when it came).
+    pub fn canned_ask(&self, kind: CannedAsk) -> Result<(), String> {
+        let page = self.dock_page.borrow().clone();
+        let Some(w) = page else {
+            return Err("the dock isn't ready".to_owned());
+        };
+        #[cfg(feature = "test-hooks")]
+        if let Ok(serde_json::Value::String(name)) = serde_json::to_value(kind) {
+            self.canned_asks.borrow_mut().push(name);
+        }
+        self.emit_to_window(&w, &Event::DockCannedAsk { kind });
+        Ok(())
+    }
+
+    /// The canned asks accepted so far, as wire names.
+    #[cfg(feature = "test-hooks")]
+    pub fn canned_asks(&self) -> Vec<String> {
+        self.canned_asks.borrow().clone()
     }
 
     /// Super+D: the keyboard goes to the dock's first app (labwc's own

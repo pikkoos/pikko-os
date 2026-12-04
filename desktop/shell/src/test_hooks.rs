@@ -108,6 +108,7 @@ fn state(host: &Host) -> ShellTestState {
         banners,
         held,
         notifications,
+        canned_asks: host.canned_asks(),
         toplevels: host.toplevels(),
         gamma: host.gamma(),
     }

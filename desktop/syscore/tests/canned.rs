@@ -28,3 +28,16 @@ fn canned_text_is_fixed() {
     );
     assert_eq!(CannedAsk::SetUpDevTools.text(), "Set up developer tools");
 }
+
+#[test]
+fn every_kind_is_listed_once_with_text_and_a_wire_name() {
+    assert_eq!(
+        CannedAsk::ALL,
+        [CannedAsk::FreeUpSpace, CannedAsk::SetUpDevTools]
+    );
+    for a in CannedAsk::ALL {
+        assert!(!a.text().is_empty());
+        let wire = serde_json::to_string(&a).unwrap();
+        assert_eq!(CannedAsk::from_wire(wire.trim_matches('"')), Some(a));
+    }
+}

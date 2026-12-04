@@ -33,8 +33,17 @@ pub const XML: &str = r#"<node>
     <method name="LogOut"/>
     <method name="FocusDesktop"/>
     <method name="FocusCard"/>
+    <method name="CannedAsk">
+      <arg name="kind" type="s" direction="in"/>
+    </method>
   </interface>
 </node>"#;
+
+/// `CannedAsk(kind: s)` is the one method that takes a word. It is not in
+/// [`Shell1`] or [`Verb`] (no key or shellctl verb makes it): Settings'
+/// backend calls it, and the shell accepts only a kind in
+/// [`pikko_bridge::CannedAsk`]; anything else is `InvalidArgs`.
+pub const CANNED_ASK: &str = "CannedAsk";
 
 /// The step of a volume or brightness key, in percentage points.
 pub const KEY_STEP: i32 = 5;
@@ -406,6 +415,18 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn shell1_declares_canned_ask_with_one_string_and_no_verb() {
+        assert!(XML.contains(
+            r#"<method name="CannedAsk">
+      <arg name="kind" type="s" direction="in"/>"#
+        ));
+        // Not a shellctl verb, and not a step or no-argument method.
+        assert!(Verb::from_name("canned-ask").is_none());
+        assert_eq!(Shell1::from_call("CannedAsk", None), None);
+        assert_eq!(Shell1::from_call("CannedAsk", Some(1)), None);
     }
 
     #[test]

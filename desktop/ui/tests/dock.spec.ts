@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import type { CannedAsk } from "../src/gen/CannedAsk";
 import type { Event } from "../src/gen/Event";
 import type { IndicatorKind } from "../src/gen/IndicatorKind";
 import { calls, clearCalls, emit, mount } from "./harness";
@@ -675,4 +677,44 @@ test("a chat approval waits its turn and is never replaced", async ({ page }) =>
   await expect(card(page)).toContainText("I'll free up 22 GB.");
   await expect(card(page).locator('[data-part="asker"]')).toHaveText("You asked in AI chat");
   await expect(page.locator('[data-part="queue-cue"]')).toHaveCount(0);
+});
+
+test("canned_ask_sends_the_fixed_text_only", async ({ page }) => {
+  await open(page);
+  await clearCalls(page);
+  await emit(page, { event: "dock_canned_ask", data: { kind: "free-up-space" } });
+  // It is in the ask bar as if typed, and exactly one ask goes out.
+  await expect.poll(async () => (await named(page, "agent_ask")).length).toBe(1);
+  expect(await named(page, "agent_ask")).toEqual([
+    { call: "agent_ask", args: { text: "Free up space on this computer" } },
+  ]);
+  // Nothing else of the assistant's is called by it.
+  expect((await calls(page)).filter((c) => c.call.startsWith("agent_") && c.call !== "agent_ask")).toEqual([]);
+  // The bar is empty again after it is sent, like a typed ask.
+  await expect(askBar(page)).toHaveValue("");
+});
+
+test("a canned ask that is not in the table sends nothing", async ({ page }) => {
+  await open(page);
+  await clearCalls(page);
+  await emit(page, { event: "dock_canned_ask", data: { kind: "rm -rf /" as CannedAsk } });
+  await page.waitForTimeout(300);
+  expect(await named(page, "agent_ask")).toEqual([]);
+});
+
+test("canned_text_table_matches_rust_enum", async () => {
+  const rust = readFileSync(new URL("../../syscore/src/canned.rs", import.meta.url), "utf8");
+  const wire = new Map<string, string>();
+  for (const m of rust.matchAll(/"([a-z-]+)"\s*=>\s*Some\(CannedAsk::(\w+)\)/g)) wire.set(m[2]!, m[1]!);
+  const text = new Map<string, string>();
+  for (const m of rust.matchAll(/CannedAsk::(\w+)\s*=>\s*"([^"]*)"/g)) text.set(m[1]!, m[2]!);
+  expect(wire.size).toBeGreaterThan(0);
+  expect([...text.keys()].sort()).toEqual([...wire.keys()].sort());
+  const fromRust: Record<string, string> = {};
+  for (const [variant, kind] of wire) fromRust[kind] = text.get(variant)!;
+  const { CANNED_TEXT } = await import("../src/surfaces/dock/canned");
+  expect(CANNED_TEXT).toEqual(fromRust);
+  // The generated type lists the same kinds.
+  const gen = readFileSync(new URL("../src/gen/CannedAsk.ts", import.meta.url), "utf8");
+  expect([...gen.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]).sort()).toEqual(Object.keys(fromRust).sort());
 });

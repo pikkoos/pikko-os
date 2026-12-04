@@ -26,6 +26,7 @@ fn state_json_has_the_documented_fields() {
         banners: 0,
         held: 0,
         notifications: 3,
+        canned_asks: vec!["free-up-space".into()],
         toplevels: vec![Toplevel {
             id: 1,
             app_id: "org.pikkoos.TestApp".into(),
@@ -48,6 +49,7 @@ fn state_json_has_the_documented_fields() {
             "ask_placeholder",
             "banners",
             "bridge_errors",
+            "canned_asks",
             "gamma",
             "held",
             "indicator",

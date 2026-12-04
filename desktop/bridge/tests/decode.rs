@@ -371,6 +371,21 @@ fn dock_events_have_the_documented_shape() {
         .unwrap(),
         serde_json::json!({"event":"ask_bar_focus","data":{"placeholder":"Ask to change Firefox"}})
     );
+    // Settings' canned ask, relayed by the shell to the dock only.
+    assert_eq!(
+        serde_json::to_value(Event::DockCannedAsk {
+            kind: pikko_syscore::canned::CannedAsk::FreeUpSpace
+        })
+        .unwrap(),
+        serde_json::json!({"event":"dock_canned_ask","data":{"kind":"free-up-space"}})
+    );
+    // An unknown kind never decodes into an event.
+    assert!(
+        serde_json::from_value::<Event>(
+            serde_json::json!({"event":"dock_canned_ask","data":{"kind":"rm -rf /"}})
+        )
+        .is_err()
+    );
 }
 
 /// Wi-Fi is the control centre's: it lists networks, turns Wi-Fi on and

@@ -45,6 +45,7 @@ import type { Where } from "../../gen/Where";
 import { Button } from "../../lib/components/Button";
 import { Card } from "../../lib/components/Card";
 import { Chip } from "../../lib/components/Chip";
+import { cannedText } from "./canned";
 
 /** What the dock reserves (pikko_shell_core::dock::DOCK_HEIGHT). */
 const DOCK_HEIGHT = 96;
@@ -238,6 +239,13 @@ function Dock() {
         first?.focus();
       }),
       on("keyboard_released", () => letGo()),
+      // Settings' canned ask, relayed by the shell: its fixed words go in
+      // the ask bar as if typed, then the same path as a typed ask.
+      on("dock_canned_ask", (d) => {
+        const words = cannedText(d.kind);
+        if (words === null) return;
+        askRef.current(words);
+      }),
     ];
     call({ call: "surface_ready" }).catch(() => undefined);
     return () => offs.forEach((off) => off());
@@ -366,6 +374,9 @@ function Dock() {
       setOwn(make({ kind: "error", message: message(e) }, "ask")),
     );
   };
+
+  const askRef = useRef(ask);
+  askRef.current = ask;
 
   /** The page stops holding the keyboard (the host has it back). */
   function letGo() {

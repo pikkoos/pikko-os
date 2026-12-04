@@ -7,7 +7,8 @@
 use std::rc::{Rc, Weak};
 
 use gtk4::{gio, glib};
-use pikko_shell_core::shellctl::{INTERFACE, PATH, Shell1, XML};
+use pikko_bridge::CannedAsk;
+use pikko_shell_core::shellctl::{CANNED_ASK, INTERFACE, PATH, Shell1, XML};
 
 use crate::host::Host;
 use crate::services::lock;
@@ -30,6 +31,28 @@ pub fn register(
                 );
                 return;
             };
+            // The one method that takes a word: only a kind in the fixed
+            // list is an ask; anything else is InvalidArgs and changes
+            // nothing.
+            if method == CANNED_ASK {
+                match params
+                    .try_child_value(0)
+                    .and_then(|v| v.get::<String>())
+                    .and_then(|k| CannedAsk::from_wire(&k))
+                {
+                    None => invocation.return_dbus_error(
+                        "org.freedesktop.DBus.Error.InvalidArgs",
+                        "not one of the canned asks",
+                    ),
+                    Some(kind) => match host.canned_ask(kind) {
+                        Ok(()) => invocation.return_value(None),
+                        Err(why) => {
+                            invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", &why)
+                        }
+                    },
+                }
+                return;
+            }
             let step = params.try_child_value(0).and_then(|v| v.get::<i32>());
             match Shell1::from_call(method, step) {
                 // A second tap while the dock holds the keyboard gives it back.

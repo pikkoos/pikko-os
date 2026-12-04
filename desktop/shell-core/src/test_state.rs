@@ -30,6 +30,10 @@ pub struct ShellTestState {
     /// Notifications in memory (the history panel's), on screen or not.
     #[serde(default)]
     pub notifications: u32,
+    /// The canned asks (`org.pikkoos.Shell1.CannedAsk`) the shell accepted
+    /// and relayed to the dock, as their wire names, in order.
+    #[serde(default)]
+    pub canned_asks: Vec<String>,
     /// App windows the Wayland worker reports, in the order first seen.
     pub toplevels: Vec<Toplevel>,
     /// Night light's gamma controls, one per output the worker knows.

@@ -11,6 +11,9 @@ pub enum CannedAsk {
 }
 
 impl CannedAsk {
+    /// Every kind, in a fixed order.
+    pub const ALL: [CannedAsk; 2] = [CannedAsk::FreeUpSpace, CannedAsk::SetUpDevTools];
+
     pub fn from_wire(s: &str) -> Option<CannedAsk> {
         match s {
             "free-up-space" => Some(CannedAsk::FreeUpSpace),
