@@ -319,10 +319,7 @@ impl Service {
                 }
                 None => Response::MadeApps(Vec::new()),
             },
-            // Page summaries are added with the browser extension's host.
-            Request::SummarisePage { .. } => {
-                Response::Error { message: "I can't summarise pages yet.".into() }
-            }
+            Request::SummarisePage { title, text } => self.summarise(&title, &text).await,
         }
     }
 

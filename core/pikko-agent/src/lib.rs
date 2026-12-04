@@ -14,6 +14,7 @@ pub mod router;
 pub mod secrets;
 pub mod selfrestart;
 pub mod service;
+pub mod summarise;
 pub mod tier;
 pub mod tool;
 pub mod tools;
