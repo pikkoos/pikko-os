@@ -174,7 +174,17 @@ fn state(ctx: &Ctx) -> Value {
         .iter()
         .map(|p| bar_json(p).unwrap_or(Value::Null))
         .collect();
+    let card_json = |p: &crate::pane::Pane| {
+        p.card.info().map(|c| {
+            json!({
+                "state": c.state, "tag": c.tag, "command": c.command, "parts": c.parts,
+                "warning": c.warning, "message": c.message, "buttons": c.buttons,
+            })
+        })
+    };
+    let card = focused.as_ref().and_then(|p| card_json(p)).unwrap_or(Value::Null);
     json!({
+        "card": card,
         "bars": bars,
         "tabs": w.tabs().len(),
         "panes": panes.len(),

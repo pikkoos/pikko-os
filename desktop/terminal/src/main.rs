@@ -6,6 +6,7 @@
 //! `org.pikkoos.Terminal`) and opens another window there.
 
 mod app;
+mod ask;
 mod broadcast;
 mod danger_bar;
 mod integration;
@@ -15,6 +16,7 @@ mod paste;
 mod profile_ui;
 mod scheme;
 mod search;
+mod suggest_card;
 mod tab;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;

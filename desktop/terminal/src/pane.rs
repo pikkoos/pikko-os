@@ -6,15 +6,18 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib, pango};
+use pikko_apps_core::term::ask::{parse_ask, validate_suggestion};
 use pikko_apps_core::term::profiles::Profile;
 use pikko_apps_core::term::spawn;
 use vte4::prelude::*;
 
 use crate::app::{Ctx, resolve_shell};
+use crate::ask::{self, Outcome};
 use crate::danger_bar::{BarAction, BarKind, DangerBar};
 use crate::integration::{Channel, LINE_REPORT_KEYS};
 use crate::marks_ui::{MarkState, Phase};
 use crate::paste::paste_warning;
+use crate::suggest_card::SuggestCard;
 
 /// How long the Enter guard waits for the shell's `line` event.
 const GUARD_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
@@ -46,6 +49,10 @@ pub struct Pane {
     pub marks: MarkState,
     /// The warning bar under the pane (typed lines and held pastes).
     pub bar: Rc<DangerBar>,
+    /// The card under the pane for a `#` ask (suggest only, never run).
+    pub card: Rc<SuggestCard>,
+    /// Which ask the card is waiting for; an older answer is dropped.
+    ask_gen: Cell<u32>,
     /// True while the Enter guard waits for the shell's `line` event.
     guard_waiting: Cell<bool>,
     guard_gen: Cell<u32>,
@@ -122,6 +129,14 @@ impl Pane {
         root.append(&marks.footer);
         let bar = DangerBar::new();
         root.append(&bar.root);
+        let card = SuggestCard::new();
+        root.append(&card.root);
+        {
+            let term = term.clone();
+            card.set_on_close(move || {
+                term.grab_focus();
+            });
+        }
 
         let pane = Rc::new(Pane {
             root,
@@ -133,6 +148,8 @@ impl Pane {
             channel: RefCell::new(None),
             marks,
             bar,
+            card,
+            ask_gen: Cell::new(0),
             guard_waiting: Cell::new(false),
             guard_gen: Cell::new(0),
             peers: RefCell::new(None),
@@ -561,7 +578,18 @@ impl Pane {
             end -= 1;
         }
         let line = &text[..end];
-        // Task 20 adds the `#` ask here, before the Return is fed.
+        // A `#` line is a question: the Return is still fed, so the shell
+        // takes it as a comment and shows a new prompt, and the question goes
+        // to agentd. Nothing else is sent, and nothing is run.
+        if let Some(q) = parse_ask(line) {
+            self.feed_child(b"\r");
+            // With broadcast on, every pane gets the Return, but only the
+            // pane being typed in asks (the question is sent once).
+            if self.peers_now().is_empty() || self.term.has_focus() || self.term.is_focus() {
+                self.start_ask(q);
+            }
+            return;
+        }
         match pikko_apps_core::term::danger::classify(line) {
             None => self.feed_child(b"\r"),
             Some(w) => {
@@ -617,6 +645,44 @@ impl Pane {
                     .show(BarKind::Line, &w.title, &w.plain, None, actions);
             }
         }
+    }
+
+    /// Sends a `#` question to agentd and shows the card. A newer ask or a
+    /// closed card makes an older answer be dropped.
+    fn start_ask(self: &Rc<Self>, question: String) {
+        let gen_ = self.ask_gen.get().wrapping_add(1);
+        self.ask_gen.set(gen_);
+        self.card.show_working();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let outcome = gio::spawn_blocking(move || ask::suggest_blocking(question))
+                .await
+                .unwrap_or_else(|_| Outcome::failed());
+            let Some(p) = weak.upgrade() else { return };
+            if p.ask_gen.get() != gen_ || !p.card.is_shown() {
+                return;
+            }
+            let put_weak = Rc::downgrade(&p);
+            let put: Rc<dyn Fn(&str)> = Rc::new(move |cmd: &str| {
+                if let Some(p) = put_weak.upgrade() {
+                    p.put_at_prompt(cmd);
+                }
+            });
+            p.card.show_outcome(outcome, put);
+        });
+    }
+
+    /// Types a checked suggestion at the prompt: Ctrl+E, Ctrl+U clear what is
+    /// there, then the command's own text. Never a Return, never a newline.
+    fn put_at_prompt(&self, cmd: &str) {
+        // The last check before the bytes: one plain line only.
+        let Ok(cmd) = validate_suggestion(cmd) else {
+            return;
+        };
+        let mut bytes = vec![0x05, 0x15];
+        bytes.extend_from_slice(cmd.as_bytes());
+        self.feed_child(&bytes);
+        self.term.grab_focus();
     }
 
     /// The visible rows as text, one string per row.

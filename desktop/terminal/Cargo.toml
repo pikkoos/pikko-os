@@ -24,6 +24,9 @@ required-features = ["test-hooks"]
 
 [dependencies]
 pikko-apps-core = { path = "../apps-core" }
+pikko-ipc = { path = "../../core/pikko-ipc" }
+pikko-shell-core = { path = "../shell-core" }
+tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time"] }
 gio = "~0.22"
 gtk4.workspace = true
 vte4 = { version = "0.10", features = ["v0_76"] }
