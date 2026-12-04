@@ -87,6 +87,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_input(&env.body)?;
     check_apps(&env.body)?;
     check_lang(&env.body)?;
+    check_time(&env.body)?;
     Ok(env)
 }
 
@@ -184,6 +185,20 @@ fn check_lang(call: &AppCall) -> Result<(), AppError> {
                 return bad("input method too long");
             }
             Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The longest zone name one call may carry (the longest in `zone1970.tab`
+/// is under 40).
+const MAX_ZONE: usize = 64;
+
+/// Size limit for the Date & time page's zone.
+fn check_time(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::TimeSetZone { zone } if zone.len() > MAX_ZONE => {
+            Err(AppError::Malformed("zone too long".into()))
         }
         _ => Ok(()),
     }

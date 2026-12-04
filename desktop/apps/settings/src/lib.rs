@@ -72,6 +72,9 @@ pub struct SettingsBackend {
     input: backend::input::Input,
     apps: Apps,
     language: Language,
+    time: backend::time::Time,
+    about: backend::about::About,
+    developers: backend::developers::Developers,
 }
 
 impl SettingsBackend {
@@ -88,6 +91,9 @@ impl SettingsBackend {
         let input = backend::input::Input::production();
         let apps = Apps::production();
         let language = Language::production();
+        let time = backend::time::Time::production();
+        let about = backend::about::About::production();
+        let developers = backend::developers::Developers::production();
         SettingsBackend {
             ports,
             prefs,
@@ -102,6 +108,9 @@ impl SettingsBackend {
             input,
             apps,
             language,
+            time,
+            about,
+            developers,
         }
     }
 
@@ -169,6 +178,14 @@ impl SettingsBackend {
             AppCall::AiNeverShowList => self.ai.never_show_list(),
             AppCall::AiNeverShowSet { apps } => self.ai.never_show_set(&apps),
             AppCall::AiPrivacyDashboard => self.ai.privacy(agent).await,
+            AppCall::DevInfo => {
+                let show = self.ai.show_me_how(agent).await?;
+                self.developers.info(show).await
+            }
+            AppCall::DevSetSsh { on } => {
+                let show = self.ai.show_me_how(agent).await?;
+                self.developers.set_ssh(on, show).await
+            }
             _ => Err("That isn't in this preview of Pikko yet.".into()),
         }
     }
@@ -273,6 +290,17 @@ impl SettingsBackend {
                 self.language.set_layouts(&self.prefs, &sources).await
             }
             AppCall::LangSetIms { ids } => self.language.set_ims(&self.prefs, &ids).await,
+            AppCall::TimeInfo => self.time.info().await,
+            AppCall::TimeSetAuto { on } => self.time.set_auto(on).await,
+            AppCall::TimeSetZone { zone } => self.time.set_zone(&zone).await,
+            AppCall::AboutInfo => self.about.info(),
+            // A fixed ask: the shell takes only the closed list's wire name.
+            AppCall::DevAskTools => {
+                self.ports
+                    .shell
+                    .canned_ask(pikko_syscore::canned::CannedAsk::SetUpDevTools)?;
+                Ok(Value::Null)
+            }
             AppCall::InputShortcuts => self.input.shortcuts().await,
             AppCall::InputSetShortcut { id, key } => self.input.set(id, key).await,
             AppCall::InputResetShortcut { id } => self.input.reset(id).await,

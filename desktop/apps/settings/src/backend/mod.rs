@@ -1,10 +1,12 @@
 //! The page backends: one module per Settings page group, each answering its
 //! own namespace's calls. Task 10 adds the typed preferences ([`prefs`]).
 
+pub mod about;
 pub mod access;
 pub mod ai;
 pub mod apps;
 pub mod appearance;
+pub mod developers;
 pub mod displays;
 pub mod input;
 pub mod language;
@@ -16,6 +18,7 @@ pub mod power_sys;
 pub mod prefs;
 pub mod sound;
 pub mod sound_sys;
+pub mod time;
 
 /// Where a backend's events go: the window's page. The host implements this
 /// over its tagged emit (the tag is a short, non-secret label that the test

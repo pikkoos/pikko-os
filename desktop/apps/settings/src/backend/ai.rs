@@ -264,6 +264,14 @@ impl Ai {
         serde_json::to_value(reply).map_err(|_| BAD_REPLY.to_owned())
     }
 
+    /// Whether "show me how" is on, as agentd has it (the For developers page).
+    pub async fn show_me_how(&self, agent: &dyn AgentPort) -> Result<bool, String> {
+        match agent.call(Request::GetPrefs).await? {
+            Response::Prefs(p) => Ok(p.show_me_how),
+            other => Err(reply_error(other)),
+        }
+    }
+
     /// Moves an action to one of the three tiers. agentd decides: it refuses
     /// a user-only action, and its words are the answer.
     pub async fn set_tier(

@@ -234,7 +234,9 @@ impl AppBackend for Settings {
             | AppCall::AiRemoveCloudFolder { .. }
             | AppCall::AiNeverShowList
             | AppCall::AiNeverShowSet { .. }
-            | AppCall::AiPrivacyDashboard) => self.inner.handle_ai(c, &self.agent(ctx)?).await,
+            | AppCall::AiPrivacyDashboard
+            | AppCall::DevInfo
+            | AppCall::DevSetSsh { .. }) => self.inner.handle_ai(c, &self.agent(ctx)?).await,
             // The picture, the save place and the theme file are chosen in
             // the host's own dialogs; the page never names a path.
             AppCall::WallpaperPickPhoto => {

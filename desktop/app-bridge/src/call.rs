@@ -550,6 +550,30 @@ pub enum AppCall {
     LangSetIms {
         ids: Vec<String>,
     },
+    /// Settings, Date & time: the page as it stands (a `TimeInfoReply`).
+    TimeInfo,
+    /// Sets the clock from the network or not (polkit asks through the
+    /// session's agent). Replies like `TimeInfo`.
+    TimeSetAuto {
+        on: bool,
+    },
+    /// Sets the time zone (only a zone `zone1970.tab` lists). Replies like
+    /// `TimeInfo`.
+    TimeSetZone {
+        zone: String,
+    },
+    /// Settings, About: an `AboutInfoReply`.
+    AboutInfo,
+    /// Settings, For developers: a `DevInfoReply`.
+    DevInfo,
+    /// Turns remote login (`ssh.service`) on or off; the page asks first.
+    /// Replies like `DevInfo`.
+    DevSetSsh {
+        on: bool,
+    },
+    /// Sends the assistant the fixed ask "set up developer tools" through the
+    /// ask bar. Carries no text.
+    DevAskTools,
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -956,6 +980,13 @@ impl AppCall {
             AppCall::NotifyRulesList
             | AppCall::NotifyRuleSet { .. }
             | AppCall::NotifyAlertPreview => AppNs::Notify,
+            AppCall::TimeInfo
+            | AppCall::TimeSetAuto { .. }
+            | AppCall::TimeSetZone { .. }
+            | AppCall::AboutInfo
+            | AppCall::DevInfo
+            | AppCall::DevSetSsh { .. }
+            | AppCall::DevAskTools => AppNs::Sys,
         }
     }
 }

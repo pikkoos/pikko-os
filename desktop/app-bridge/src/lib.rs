@@ -26,6 +26,7 @@ mod notify;
 mod power;
 pub mod roots;
 mod sound;
+mod system;
 pub mod token;
 
 pub use call::{
@@ -54,6 +55,7 @@ pub use apps::{
 pub use language::{
     ImChoice, LangChoice, LangFormats, LangInfoReply, LangSource, LangSourceKind, LayoutChoice,
 };
+pub use system::{AboutInfoReply, DevInfoReply, SshState, TimeInfoReply};
 pub use notify::{NotifyAppView, NotifyRule, NotifyRulesReply};
 pub use power::{Battery, BatteryState, PowerReply, Profile};
 pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};

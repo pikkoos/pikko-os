@@ -52,7 +52,7 @@ export const PAGES: PageInfo[] = [
   { id: "storage", label: "Storage & Bin", icon: "drive", ready: false },
   { id: "updates", label: "Updates & recovery", icon: "update", ready: false },
   { id: "security", label: "Security", icon: "lock", ready: false },
-  { id: "time", label: "Date & time", icon: "clock", ready: false },
-  { id: "about", label: "About", icon: "info", ready: false },
-  { id: "developers", label: "For developers", icon: "code", ready: false },
+  { id: "time", label: "Date & time", icon: "clock", ready: true },
+  { id: "about", label: "About", icon: "info", ready: true },
+  { id: "developers", label: "For developers", icon: "code", ready: true },
 ];
