@@ -1,4 +1,5 @@
 //! `pikko-snapup`: snapshot updates and the boot-report verbs used by the systemd units.
+//!   pikko-snapup rollback-pikko <version>  root only; Pikko packages only, held 7 days
 //!   pikko-snapup prepare | confirm | discard | rollback <id>   root only (polkit action org.pikkoos.snapup)
 //!   pikko-snapup run | restart-tonight  timer units: prepare in the window; restart tonight when idle and on power
 //!   pikko-snapup tonight [--can]        record "restart tonight" (polkit org.pikkoos.snapup.tonight); --can: exit 0 if offered
@@ -30,7 +31,7 @@ fn main() -> ExitCode {
     let rest: Vec<&str> = args.iter().skip(2).map(String::as_str).collect();
     if matches!(
         verb.as_str(),
-        "prepare" | "confirm" | "discard" | "rollback" | "guard" | "__inner"
+        "prepare" | "confirm" | "discard" | "rollback" | "rollback-pikko" | "guard" | "__inner"
     ) {
         return snap_verb(&verb, &rest);
     }
@@ -170,6 +171,18 @@ fn snap_verb(verb: &str, rest: &[&str]) -> ExitCode {
             println!("The next start uses {id}.");
             ExitCode::SUCCESS
         }),
+        ("rollback-pikko", [version]) => {
+            match pikko_snapup::pikko_only::rollback_pikko(&ctx, &r, version) {
+                Ok(names) => {
+                    println!(
+                        "Pikko's own parts ({}) are back at {version} and held for 7 days.",
+                        names.len()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
+        }
         ("__inner", [id]) => {
             if std::env::var_os("PIKKO_SNAPUP_INNER").is_none() || !backend::valid_id(id) {
                 return fail("internal step: not for direct use");
@@ -177,7 +190,7 @@ fn snap_verb(verb: &str, rest: &[&str]) -> ExitCode {
             pikko_snapup::chroot::inner(&ctx, &r, id).map_or_else(fail, |_| ExitCode::SUCCESS)
         }
         _ => {
-            eprintln!("usage: pikko-snapup prepare | confirm | discard | rollback <id>");
+            eprintln!("usage: pikko-snapup prepare | confirm | discard | rollback <id> | rollback-pikko <version>");
             ExitCode::from(2)
         }
     }
@@ -320,6 +333,8 @@ fn sched_verb(verb: &str, rest: &[&str]) -> ExitCode {
             if !is_root() {
                 return fail("this needs administrator rights");
             }
+            // A finished 7-day rollback hold ends here.
+            let _ = pikko_snapup::pikko_only::release_if_expired(&Ctx::from_env(), &pikko_os_core::SystemRunner);
             let now = chrono::Local::now().time();
             let facts = schedule::RunFacts {
                 on_power: pikko_os_core::on_power(&power()),

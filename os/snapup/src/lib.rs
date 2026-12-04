@@ -4,6 +4,7 @@ pub mod bootreport;
 pub mod chroot;
 pub mod entries;
 pub mod modes;
+pub mod pikko_only;
 pub mod retention;
 pub mod schedule;
 pub mod state;
