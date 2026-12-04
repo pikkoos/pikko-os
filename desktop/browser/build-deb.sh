@@ -20,8 +20,14 @@ install -d "$STAGE/DEBIAN" "$STAGE/usr/share/pikko/firefox" "$STAGE/etc/firefox/
   "$STAGE/usr/share/doc/pikko-browser"
 
 # An add-on is a zip with its manifest at the top.
-(cd desktop/browser/extension && zip -q -X -r "$STAGE/usr/share/pikko/firefox/pikko-browser.xpi" .)
-(cd desktop/browser/theme && zip -q -X -r "$STAGE/usr/share/pikko/firefox/pikko-theme.xpi" .)
+# With PIKKO_XPI_DIR set (desktop/browser/sign.sh's output folder) its xpis,
+# signed or not, are shipped as they are.
+if [ -n "${PIKKO_XPI_DIR:-}" ] && [ -f "$PIKKO_XPI_DIR/pikko-browser.xpi" ] && [ -f "$PIKKO_XPI_DIR/pikko-theme.xpi" ]; then
+  install -m 0644 "$PIKKO_XPI_DIR/pikko-browser.xpi" "$PIKKO_XPI_DIR/pikko-theme.xpi" "$STAGE/usr/share/pikko/firefox/"
+else
+  (cd desktop/browser/extension && zip -q -X -r "$STAGE/usr/share/pikko/firefox/pikko-browser.xpi" .)
+  (cd desktop/browser/theme && zip -q -X -r "$STAGE/usr/share/pikko/firefox/pikko-theme.xpi" .)
+fi
 install -m 0644 desktop/browser/policies.json "$STAGE/etc/firefox/policies/policies.json"
 install -m 0644 desktop/browser/org.pikkoos.browser_host.json \
   "$STAGE/usr/lib/mozilla/native-messaging-hosts/org.pikkoos.browser_host.json"
