@@ -22,3 +22,5 @@ live/systemd/pikko-live-note.service usr/lib/systemd/user/pikko-live-note.servic
 /usr/lib/systemd/user/pikko-live-note.service usr/lib/systemd/user/pikko-session.target.wants/pikko-live-note.service link
 live/systemd/pikko-live-hwcheck.service usr/lib/systemd/user/pikko-live-hwcheck.service 644
 /usr/lib/systemd/user/pikko-live-hwcheck.service usr/lib/systemd/user/pikko-session.target.wants/pikko-live-hwcheck.service link
+# Task 21: the hardware check screen's launcher (the screen itself is pikko-app's hwcheck bundle, from pikko-apps).
+live/pikko-hwcheck.desktop usr/share/applications/pikko-hwcheck.desktop 644

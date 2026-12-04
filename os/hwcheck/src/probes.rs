@@ -387,7 +387,7 @@ fn firmware(s: &dyn Sys) -> PartResult {
     }
 }
 
-fn verdict_label(v: Verdict) -> &'static str {
+pub(crate) fn verdict_label(v: Verdict) -> &'static str {
     match v {
         Verdict::Works => "Works",
         Verdict::WorksAfterFix(_) => "Works after a fix",

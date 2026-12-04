@@ -17,6 +17,7 @@ use pikko_web_host::scheme::Dynamic;
 use crate::apps::calculator::Calculator;
 use crate::apps::convert::Convert;
 use crate::apps::files::Files;
+use crate::apps::hwcheck::HwCheck;
 use crate::apps::notes::Notes;
 use crate::window::WindowHandle;
 
@@ -122,6 +123,7 @@ pub fn backend_for(app: AppId) -> Rc<dyn AppBackend> {
         },
         AppId::Files => Rc::new(Files::new()),
         AppId::Convert => Rc::new(Convert),
+        AppId::HwCheck => Rc::new(HwCheck::new()),
         other => Rc::new(NoCalls(other, None)),
     }
 }

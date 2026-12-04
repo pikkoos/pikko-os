@@ -200,6 +200,7 @@ fn title_of(app: AppId) -> &'static str {
         AppId::Files => "Files",
         AppId::Viewer => "Viewer",
         AppId::Convert => "Make Pikko your desktop",
+        AppId::HwCheck => "Hardware check",
     }
 }
 
@@ -207,6 +208,7 @@ fn default_size(app: AppId) -> (i32, i32) {
     match app {
         AppId::Calculator => (380, 600),
         AppId::Convert => (720, 560),
+        AppId::HwCheck => (760, 680),
         _ => (960, 640),
     }
 }

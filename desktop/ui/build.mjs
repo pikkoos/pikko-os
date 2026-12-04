@@ -36,6 +36,7 @@ const TITLES = {
   testapp: "Pikko test app",
   viewer: "Viewer",
   convert: "Make Pikko your desktop",
+  hwcheck: "Hardware check",
 };
 
 const withTestPage = process.env.PIKKO_UI_TESTPAGE === "1";
@@ -54,8 +55,12 @@ const apps = folders(
 );
 
 // Apps whose page lives with their feature, outside src/apps (read by
-// inputsHash too): "Make Pikko your desktop", built into dist/apps/convert.
-const EXTERNAL_APPS = [{ name: "convert", dir: "../apps/convert/ui" }].filter((a) => existsSync(`${a.dir}/index.tsx`));
+// inputsHash too): "Make Pikko your desktop" (dist/apps/convert) and the hardware
+// check (dist/apps/hwcheck).
+const EXTERNAL_APPS = [
+  { name: "convert", dir: "../apps/convert/ui" },
+  { name: "hwcheck", dir: "../apps/hwcheck/ui" },
+].filter((a) => existsSync(`${a.dir}/index.tsx`));
 
 rmSync("dist", { recursive: true, force: true });
 
@@ -103,8 +108,8 @@ writeFileSync("dist/inputs.sha256", `${inputsHash()}\n`);
 console.log(`built ${surfaces.length} surface(s): ${surfaces.join(", ")}; ${apps.length + EXTERNAL_APPS.length} app(s): ${[...apps, ...EXTERNAL_APPS.map((a) => a.name)].join(", ")}`);
 
 // sha256 of `sha256sum` over the inputs in C-locale path order, the same as
-// `find src ../apps/convert/ui build.mjs package-lock.json tsconfig.json -type f
-//  | LC_ALL=C sort | xargs sha256sum | sha256sum` (the convert folder only when it exists).
+// `find src ../apps/convert/ui ../apps/hwcheck/ui build.mjs package-lock.json tsconfig.json -type f
+//  | LC_ALL=C sort | xargs sha256sum | sha256sum` (those folders only when they exist).
 function inputsHash() {
   const files = [];
   const walk = (dir) => {

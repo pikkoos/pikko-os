@@ -3,4 +3,5 @@
 pub mod calculator;
 pub mod convert;
 pub mod files;
+pub mod hwcheck;
 pub mod notes;

@@ -1,6 +1,6 @@
 [package]
 name = "pikko-app-host"
-description = "pikko-app: the host that runs Pikko's built-in web apps (Calculator, Notes, Files, Viewer, Make Pikko your desktop), one process and one web process each."
+description = "pikko-app: the host that runs Pikko's built-in web apps (Calculator, Notes, Files, Viewer, Make Pikko your desktop, Hardware check), one process and one web process each."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,6 +21,7 @@ path = "src/main.rs"
 pikko-app-bridge = { path = "../app-bridge" }
 pikko-apps-core = { path = "../apps-core" }
 pikko-convert = { path = "../../os/convert" }
+pikko-hwcheck = { path = "../../os/hwcheck" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-os-core = { path = "../../os/core" }
 pikko-shell-core = { path = "../shell-core" }

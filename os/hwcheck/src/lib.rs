@@ -4,6 +4,7 @@
 
 pub mod probes;
 pub mod tools;
+pub mod ui_backend;
 pub mod verdict;
 
 pub use probes::{check, check_with_sleep, results_text};

@@ -947,6 +947,7 @@ dependencies = [
  "pikko-apps-core",
  "pikko-bridge",
  "pikko-convert",
+ "pikko-hwcheck",
  "pikko-ipc",
  "pikko-os-core",
  "pikko-shell-core",
@@ -990,6 +991,14 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "pikko-os-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pikko-hwcheck"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
 ]

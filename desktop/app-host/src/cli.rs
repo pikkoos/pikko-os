@@ -1,5 +1,5 @@
 //! The command line, fixed (5.3.2):
-//! `pikko-app <calculator|notes|files|viewer|convert> [--place <home|recent|bin>] [FILE_OR_URI…]`.
+//! `pikko-app <calculator|notes|files|viewer|convert|hwcheck> [--place <home|recent|bin>] [FILE_OR_URI…]`.
 //! Anything else is refused, and the process exits 2 before any toolkit starts.
 //! The file and URI arguments are the user's own act (the OS or Files hands
 //! them over); the host turns each into a token before any page sees it.
@@ -33,7 +33,7 @@ pub struct Args {
 }
 
 pub const USAGE: &str =
-    "usage: pikko-app <calculator|notes|files|viewer|convert> [--place <home|recent|bin>] [FILE_OR_URI…]";
+    "usage: pikko-app <calculator|notes|files|viewer|convert|hwcheck> [--place <home|recent|bin>] [FILE_OR_URI…]";
 
 /// The page folder and command-line word of an app.
 pub fn app_name(app: AppId) -> &'static str {
@@ -43,6 +43,7 @@ pub fn app_name(app: AppId) -> &'static str {
         AppId::Files => "files",
         AppId::Viewer => "viewer",
         AppId::Convert => "convert",
+        AppId::HwCheck => "hwcheck",
     }
 }
 
@@ -53,6 +54,7 @@ pub fn app_of(name: &str) -> Option<AppId> {
         AppId::Files,
         AppId::Viewer,
         AppId::Convert,
+        AppId::HwCheck,
     ]
     .into_iter()
     .find(|a| app_name(*a) == name)

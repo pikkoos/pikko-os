@@ -24,6 +24,9 @@ pub enum AppId {
     /// "Make Pikko your desktop" (`pikko-app convert`, started by
     /// `pikko-convert`). Its only permission is the `convert` namespace.
     Convert,
+    /// The hardware check (`pikko-app hwcheck`, opened once on the first live
+    /// login). Its only permission is the `hw_check` namespace.
+    HwCheck,
 }
 
 impl AppId {
@@ -35,6 +38,7 @@ impl AppId {
             AppId::Files => "org.pikkoos.Files",
             AppId::Viewer => "org.pikkoos.Viewer",
             AppId::Convert => "org.pikkoos.Convert",
+            AppId::HwCheck => "org.pikkoos.HwCheck",
         }
     }
 }
@@ -118,6 +122,11 @@ pub enum AppCall {
     /// [`ConvertCall`]s. None carries a path, a command or a package name.
     Convert {
         call: ConvertCall,
+    },
+    /// The hardware check (the HwCheck app only): one of the fixed
+    /// [`HwCall`]s. None carries a path, a command or any text.
+    HwCheck {
+        call: HwCall,
     },
     /// Notes: every note's title, pinned first (a [`NotesListReply`]). The
     /// first one after the app starts also says what start-up recovery kept.
@@ -478,6 +487,8 @@ pub enum AppNs {
     Agent,
     /// Only the Convert app's.
     Convert,
+    /// Only the hardware check's.
+    HwCheck,
 }
 
 /// What the Convert app's page may ask for: a fixed list, mirroring
@@ -493,6 +504,20 @@ pub enum ConvertCall {
     Undo,
     RemoveOldDesktop,
     Restart,
+}
+
+/// What the hardware check page may ask for: a fixed list, mirroring
+/// `pikko_hwcheck::ui_backend::HwCall` one for one (the host maps each to
+/// it). `SaveResults` carries nothing: the host saves what the last check
+/// found, where the person chooses in its own window, so no path, URL or text
+/// crosses from the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum HwCall {
+    Run,
+    RunSleepTest,
+    SaveResults,
 }
 
 impl AppCall {
@@ -512,6 +537,7 @@ impl AppCall {
             | AppCall::CalcSaveState { .. }
             | AppCall::CalcGrouping => AppNs::Calc,
             AppCall::Convert { .. } => AppNs::Convert,
+            AppCall::HwCheck { .. } => AppNs::HwCheck,
             AppCall::NotesList
             | AppCall::NotesGet { .. }
             | AppCall::NotesNew
@@ -561,6 +587,9 @@ pub fn allowed(a: AppId, ns: AppNs) -> bool {
         // The convert bundle may make a ConvertCall and the host's own calls,
         // nothing else: no Files, Agent, Notes, Calc or Viewer call.
         AppId::Convert => matches!(ns, AppNs::App | AppNs::Convert),
+        // The hardware check may make an HwCall and the host's own calls,
+        // nothing else: no Files, Agent, Notes, Calc, Viewer or Convert call.
+        AppId::HwCheck => matches!(ns, AppNs::App | AppNs::HwCheck),
     }
 }
 

@@ -48,5 +48,7 @@ Part B (the live session; shipped by pikko-live, live boot only, boot=casper):
   systemd/pikko-live-hwcheck.service
       User unit: opens the hardware check (pikko-app hwcheck, Task 21's bundle) once on the first
       live login; the marker is in the live user's state directory.
+  pikko-hwcheck.desktop
+      Launcher for the same screen, so it can be opened again from the app list.
 
 Rig test t_live_note.sh was not written (founder ruling P36: no tests on this track).
