@@ -55,6 +55,7 @@ mod overview;
 mod cc;
 mod power;
 mod shotbar;
+mod sharedot;
 
 use crate::assistant::{self, Assistant};
 use crate::native::icons::DesktopIcons;

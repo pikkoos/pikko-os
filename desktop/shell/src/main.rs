@@ -51,6 +51,7 @@ fn main() -> glib::ExitCode {
                     eprintln!("pikko-shell: ComputerControl1 not registered: {e}");
                 }
                 shell.start_notifications(&conn);
+                shell.start_share_dot();
             }
             None => eprintln!("pikko-shell: no D-Bus connection for org.pikkoos.Shell1"),
         }

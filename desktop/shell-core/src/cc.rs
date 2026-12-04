@@ -267,30 +267,7 @@ fn plain(text: &str) -> String {
 /// `own_pid`. Best effort (R12): unreadable output says false, and says so
 /// on stderr.
 pub fn share_probe(pw_dump_json: &str, own_pid: u32) -> bool {
-    let parsed: serde_json::Value = match serde_json::from_str(pw_dump_json) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("pikko-shell: pw-dump output unreadable ({e}); not counting a share");
-            return false;
-        }
-    };
-    let Some(objects) = parsed.as_array() else {
-        eprintln!("pikko-shell: pw-dump output is not a list; not counting a share");
-        return false;
-    };
-    objects.iter().any(|o| {
-        let info = &o["info"];
-        let props = &info["props"];
-        let class = props["media.class"].as_str().unwrap_or("");
-        let video = class == "Video/Source" || class.starts_with("Video/Source/");
-        let running = info["state"].as_str() == Some("running");
-        let pid = match &props["application.process.id"] {
-            serde_json::Value::Number(n) => n.as_u64(),
-            serde_json::Value::String(s) => s.parse().ok(),
-            _ => None,
-        };
-        video && running && pid != Some(u64::from(own_pid))
-    })
+    crate::sharing::probe(pw_dump_json, Some(own_pid))
 }
 
 /// The desktop id of the app called `name` (exact, case-insensitive,

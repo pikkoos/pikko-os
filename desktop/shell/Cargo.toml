@@ -74,6 +74,7 @@ assets = [
   ["target/release/pikko-session-start", "usr/libexec/pikko/", "755"],
   ["target/release/pikko-lock-stopgap", "usr/libexec/pikko/", "755"],
   ["target/release/pikko-safe", "usr/libexec/pikko/", "755"],
+  ["target/release/pikko-share-picker", "usr/libexec/pikko/", "755"],
   ["../session/data/libexec/pikko-not-in-pikko", "usr/libexec/pikko/", "755"],
   ["../session/data/wayland-sessions/pikko-preview.desktop", "usr/share/wayland-sessions/", "644"],
   ["../session/data/labwc/environment", "usr/share/pikko/labwc/", "644"],
@@ -93,5 +94,6 @@ assets = [
   ["../session/data/units/skip/evolution-addressbook-factory.service.d/pikko-skip.conf", "usr/lib/systemd/user/evolution-addressbook-factory.service.d/", "644"],
   ["../session/data/schemas/org.pikkoos.shell.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
   ["../session/data/schemas/org.pikkoos.privacy.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
+  ["../session/data/xdpw/Pikko", "etc/xdg/xdg-desktop-portal-wlr/", "644"],
   ["../session/data/portals/pikko-portals.conf", "usr/share/xdg-desktop-portal/", "644"],
 ]

@@ -71,6 +71,8 @@ pub struct MenuBarState {
     looking: bool,
     /// The screen is being recorded (shows the same dot).
     recording: bool,
+    /// Another program is sharing the screen (reason `Shared`); same dot.
+    shared: bool,
 }
 
 impl MenuBarState {
@@ -83,7 +85,7 @@ impl MenuBarState {
             wifi: self.wifi.clone(),
             network: self.network,
             battery: self.battery,
-            looking: self.looking || self.recording,
+            looking: self.looking || self.recording || self.shared,
         }
     }
 
@@ -134,6 +136,14 @@ impl MenuBarState {
     pub fn set_recording(&mut self, recording: bool) -> bool {
         let changed = recording != self.recording;
         self.recording = recording;
+        changed
+    }
+
+    /// Another program is sharing the screen (or no longer is); true when
+    /// that changed. The dot stays on while any reason holds.
+    pub fn set_shared(&mut self, shared: bool) -> bool {
+        let changed = shared != self.shared;
+        self.shared = shared;
         changed
     }
 
