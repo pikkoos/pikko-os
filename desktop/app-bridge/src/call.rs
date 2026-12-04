@@ -574,6 +574,38 @@ pub enum AppCall {
     /// Sends the assistant the fixed ask "set up developer tools" through the
     /// ask bar. Carries no text.
     DevAskTools,
+    /// Settings, Printers & scanners: the printers with their state and ink
+    /// (a `PrintListReply`).
+    PrintList,
+    /// Makes a printer from the latest list the default. Replies like
+    /// `PrintList`.
+    PrintSetDefault {
+        name: String,
+    },
+    /// Sets a printer from the latest list to A4 paper. Replies like
+    /// `PrintList`.
+    PrintSetA4 {
+        name: String,
+    },
+    /// Looks for printers on the network (a `PrintDiscoverReply`).
+    PrintDiscover,
+    /// Adds a printer from the latest discovery (the page asks first).
+    /// Replies like `PrintList`.
+    PrintAdd {
+        token: String,
+    },
+    /// Removes a printer from the latest list (the page asks first). Replies
+    /// like `PrintList`.
+    PrintRemove {
+        name: String,
+    },
+    /// The scanners the computer can reach (a `ScanListReply`).
+    ScanList,
+    /// Scans one page from a scanner of the latest list and saves it as a PDF
+    /// in Documents (a `ScanDoneReply`).
+    ScanToPdf {
+        token: String,
+    },
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -987,6 +1019,14 @@ impl AppCall {
             | AppCall::DevInfo
             | AppCall::DevSetSsh { .. }
             | AppCall::DevAskTools => AppNs::Sys,
+            AppCall::PrintList
+            | AppCall::PrintSetDefault { .. }
+            | AppCall::PrintSetA4 { .. }
+            | AppCall::PrintDiscover
+            | AppCall::PrintAdd { .. }
+            | AppCall::PrintRemove { .. }
+            | AppCall::ScanList
+            | AppCall::ScanToPdf { .. } => AppNs::Print,
         }
     }
 }

@@ -83,3 +83,19 @@
   min-height: 2.25rem;
   padding: 0.25rem 0.75rem;
 }
+.small-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.small-item {
+  margin-bottom: 0.5rem;
+}
+.small-item .small-buttons {
+  margin: 0 0.75rem 0.25rem;
+  flex-wrap: wrap;
+}
+/* Low ink is also said in words ("(low)"); the colour only backs it up. */
+.small-low {
+  color: var(--peach);
+}

@@ -24,6 +24,7 @@ mod input;
 mod net;
 mod notify;
 mod power;
+mod print;
 pub mod roots;
 mod sound;
 mod system;
@@ -58,6 +59,10 @@ pub use language::{
 pub use system::{AboutInfoReply, DevInfoReply, SshState, TimeInfoReply};
 pub use notify::{NotifyAppView, NotifyRule, NotifyRulesReply};
 pub use power::{Battery, BatteryState, PowerReply, Profile};
+pub use print::{
+    FoundPrinterView, InkView, PrintDiscoverReply, PrintListReply, PrinterStateView, PrinterView,
+    ScanDoneReply, ScanListReply, ScannerView,
+};
 pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};
 pub use decode::{
     AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_STATE_BYTES, MAX_TITLE_CHARS, decode,

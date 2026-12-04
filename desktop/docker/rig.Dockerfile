@@ -83,7 +83,7 @@ RUN apt-get update \
 # Printers and scanners (sub-project 4 Task 5): CUPS client tools, ipptool and
 # ippfind, and a CUPS daemon whose output the parser fixtures are recorded from.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends cups cups-client cups-ipp-utils \
+ && apt-get install -y --no-install-recommends cups cups-client cups-ipp-utils sane-utils poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 
 # Built-in apps (sub-project 5): VTE for the Terminal, zsh for its shell

@@ -15,6 +15,7 @@ pub mod net_sys;
 pub mod notifications;
 pub mod power;
 pub mod power_sys;
+pub mod print;
 pub mod prefs;
 pub mod sound;
 pub mod sound_sys;

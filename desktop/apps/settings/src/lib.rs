@@ -75,6 +75,7 @@ pub struct SettingsBackend {
     time: backend::time::Time,
     about: backend::about::About,
     developers: backend::developers::Developers,
+    print: backend::print::Print,
 }
 
 impl SettingsBackend {
@@ -94,6 +95,7 @@ impl SettingsBackend {
         let time = backend::time::Time::production();
         let about = backend::about::About::production();
         let developers = backend::developers::Developers::production();
+        let print = backend::print::Print::new();
         SettingsBackend {
             ports,
             prefs,
@@ -111,6 +113,7 @@ impl SettingsBackend {
             time,
             about,
             developers,
+            print,
         }
     }
 
@@ -294,6 +297,14 @@ impl SettingsBackend {
             AppCall::TimeSetAuto { on } => self.time.set_auto(on).await,
             AppCall::TimeSetZone { zone } => self.time.set_zone(&zone).await,
             AppCall::AboutInfo => self.about.info(),
+            AppCall::PrintList => self.print.list().await,
+            AppCall::PrintSetDefault { name } => self.print.set_default(&name).await,
+            AppCall::PrintSetA4 { name } => self.print.set_a4(&name).await,
+            AppCall::PrintDiscover => self.print.discover().await,
+            AppCall::PrintAdd { token } => self.print.add(&token).await,
+            AppCall::PrintRemove { name } => self.print.remove(&name).await,
+            AppCall::ScanList => self.print.scan_list().await,
+            AppCall::ScanToPdf { token } => self.print.scan_to_pdf(&token).await,
             // A fixed ask: the shell takes only the closed list's wire name.
             AppCall::DevAskTools => {
                 self.ports

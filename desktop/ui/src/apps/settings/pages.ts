@@ -40,7 +40,7 @@ export const PAGES: PageInfo[] = [
   { id: "displays", label: "Displays", icon: "display", ready: true },
   { id: "sound", label: "Sound", icon: "sound", ready: true },
   { id: "power", label: "Power & battery", icon: "battery", ready: true },
-  { id: "printers", label: "Printers & scanners", icon: "printer", ready: false },
+  { id: "printers", label: "Printers & scanners", icon: "printer", ready: true },
   { id: "appearance", label: "Appearance", icon: "palette", ready: true },
   { id: "notifications", label: "Notifications & Focus", icon: "bell", ready: true },
   { id: "ai", label: "AI & privacy", icon: "sparkle", ready: true },

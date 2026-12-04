@@ -88,6 +88,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_apps(&env.body)?;
     check_lang(&env.body)?;
     check_time(&env.body)?;
+    check_print(&env.body)?;
     Ok(env)
 }
 
@@ -199,6 +200,26 @@ fn check_time(call: &AppCall) -> Result<(), AppError> {
     match call {
         AppCall::TimeSetZone { zone } if zone.len() > MAX_ZONE => {
             Err(AppError::Malformed("zone too long".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The longest queue name CUPS allows, and the longest token (32 characters).
+const MAX_PRINT_FIELD: usize = 127;
+
+/// Size limit for the Printers page's names and tokens.
+fn check_print(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::PrintSetDefault { name }
+        | AppCall::PrintSetA4 { name }
+        | AppCall::PrintRemove { name }
+            if name.len() > MAX_PRINT_FIELD =>
+        {
+            Err(AppError::Malformed("printer name too long".into()))
+        }
+        AppCall::PrintAdd { token } | AppCall::ScanToPdf { token } if token.len() > 64 => {
+            Err(AppError::Malformed("token too long".into()))
         }
         _ => Ok(()),
     }

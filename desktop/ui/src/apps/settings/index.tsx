@@ -13,6 +13,7 @@ import { Input } from "./pages/Input";
 import { Language } from "./pages/Language";
 import { Notifications } from "./pages/Notifications";
 import { Power } from "./pages/Power";
+import { Printers } from "./pages/Printers";
 import { Sound } from "./pages/Sound";
 import { Time } from "./pages/Time";
 import { Wifi } from "./pages/Wifi";
@@ -24,6 +25,7 @@ startApp(() => (
     <Displays />
     <Sound />
     <Power />
+    <Printers />
     <Appearance />
     <Ai />
     <Notifications />
