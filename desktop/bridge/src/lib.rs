@@ -18,13 +18,16 @@ mod event;
 mod surface;
 
 pub use call::{
-    AccessSetting, Call, Envelope, GreeterPowerAction, NativeSlot, PowerAction, Rect, ShellTarget,
-    WindowAction,
+    AccessSetting, Call, Envelope, GreeterPowerAction, NativeSlot, PlugChoice, PowerAction, Rect,
+    ResultAction, SearchMode, ShellTarget, Side, ToastChoice, WindowAction,
 };
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
 pub use event::{
-    AccessView, AgentCard, BatteryView, DEFAULT_APPROVE_LABEL, DockApp, Event, GreeterAuth,
-    GreeterState, IndicatorKind, IndicatorView, LockAuthState, LockCard, NetworkKind, Reply,
-    SleptCardView, SleptKind, TextScale, UserTile, WhereTs, WifiView,
+    AccessView, AgentCard, AppGroup, BatteryView, BinEmptyAsk, BinItem, ClipKind, ClipView,
+    DEFAULT_APPROVE_LABEL, DockApp, Event, FirstPlugView, GreeterAuth, GreeterState, IndicatorKind,
+    IndicatorView, LockAuthState, LockCard, MovedItem, NetworkKind, NotificationAction,
+    NotificationView, OpenWithApp, OsdKind, PowerView, Reply, ResultGroup, ResultItem, ResultKind,
+    SleptCardView, SleptKind, SnippetView, SoundOutput, TextScale, TierGroup, TierKind, UserTile,
+    WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
 };
 pub use surface::{Namespace, Surface, allowed};

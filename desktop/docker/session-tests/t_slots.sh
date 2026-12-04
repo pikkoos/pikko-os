@@ -66,11 +66,10 @@ if ! grep -qx 'password text:Password' <<<"$atspi"; then
 fi
 
 # The page never has a password input.
-types="$(shell_test DomInputTypes test_page)"
-echo "DomInputTypes: $types"
-if grep -qi 'password' <<<"$types"; then
-  rig_assert_eq "$types" "no password" "the page's DOM has no password input"
-fi
+dom="$(shell_test DomInputTypes)"
+echo "DomInputTypes: $dom"
+rig_assert_eq "$(json_get "$dom" 'j["errors"]')" "[]" "every web view's inputs were read"
+rig_assert_eq "$(json_get "$dom" '"password" in j["types"]')" False "the page's DOM has no password input"
 
 # A lock page may call only its own namespace (the agent is the host's business).
 reply="$(shell_call_as lock '{"id":4,"body":{"call":"agent_ask","args":{"text":"hi"}}}')"

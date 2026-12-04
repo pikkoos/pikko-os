@@ -11,6 +11,11 @@ use pikko_shell_core::layout::{XkbLayout, xkb_from_gnome_sources};
 /// The systemd user target `pikko-session-start` starts and stops.
 pub const SESSION_TARGET: &str = "pikko-session.target";
 
+/// The compositor `pikko-session` starts, by absolute path (no PATH
+/// lookup). Its name stays `labwc`: pikko-labwc (SP2) keeps it (ruling
+/// P12), and the shell's LABWC_PID check reads it.
+pub const LABWC_BIN: &str = "/usr/bin/labwc";
+
 /// Where labwc's config lives, and the startup command labwc runs.
 /// Where `pikko-session` leaves a `started-<uid>` marker while a session runs
 /// (a tmpfs, so a power cut clears it). The greeter reads it to show the crash

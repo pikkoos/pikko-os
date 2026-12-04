@@ -1,8 +1,10 @@
 //! What a web surface may ask the host to do.
 //!
 //! Rules for every call added here (and in later tasks):
-//! - no field names a command, program, path or URL; files and apps are
-//!   referred to only by tokens or desktop ids the host issued;
+//! - no field names a command, program, path or URL; files, apps and
+//!   Wi-Fi networks are referred to only by tokens or desktop ids the host
+//!   issued (a token is scoped to the surface it was issued to and valid
+//!   for that surface's latest list only);
 //! - no field carries a secret (passwords and keys are typed into native
 //!   fields that never touch web code);
 //! - the variant name starts with its namespace, and `namespace()` maps it;
@@ -71,6 +73,16 @@ pub enum Call {
         slot: NativeSlot,
         rect: Rect,
     },
+    /// The page opened (or closed) a menu of its own, such as the command
+    /// bar's Actions menu or snippet editor. While one is open the host lets
+    /// Esc reach the page to close it; if the page doesn't say it closed
+    /// soon after, or Esc comes again within a second, the host closes the
+    /// surface itself (a page can never keep the keyboard). Only the
+    /// command bar's menus are followed: from any other surface the host
+    /// answers with an error.
+    SurfaceMenu {
+        open: bool,
+    },
 
     /// Ask the assistant. agentd decides whether it runs, asks first or refuses.
     AgentAsk {
@@ -108,6 +120,26 @@ pub enum Call {
     /// (confirmations, apps asked to close); the page only names the action.
     PowerRequest {
         action: PowerAction,
+    },
+    /// "Shut down anyway" (or "Restart anyway", "Log out anyway") on the
+    /// shut-down dialog: once per dialog. The host takes it only from the
+    /// dialog it opened for the flow under way.
+    PowerConfirm,
+    /// Cancel (or Esc) on the shut-down dialog: the flow stops; nothing
+    /// more is asked to close.
+    PowerCancel,
+    /// "Update and shut down" / "Update and restart" on the shut-down
+    /// dialog, when an update is ready: PackageKit installs it on the way
+    /// (`Offline.Trigger`), then the computer restarts into it. Only the
+    /// action the dialog is about is taken.
+    PowerUpdateAnd {
+        action: PowerAction,
+    },
+    /// The restart toast's buttons ("Restart to finish updating"): Now
+    /// starts the Restart flow (apps asked to close first); Remind me hides
+    /// it for 4 hours. Nothing restarts by itself.
+    PowerRestartToast {
+        choice: ToastChoice,
     },
 
     /// The apps the dock may open: `[{desktop_id, name}]`, from the host's
@@ -161,6 +193,177 @@ pub enum Call {
     /// Put the keyboard back in the native password field (after a click on
     /// the page). Names no field and carries no text.
     GreeterFocusPassword,
+    /// The app windows open now, as an `Event::Windows` (also the reply):
+    /// the command bar's Windows mode. Titles stay in the shell.
+    WindowsList,
+
+    /// The Wi-Fi networks in range, as an `Event::Wifi` (also the reply).
+    /// Each network comes with a token the host issued for this surface;
+    /// a new list makes the old tokens invalid.
+    NetWifiList,
+    /// Turns Wi-Fi on or off (NetworkManager's `WirelessEnabled`).
+    NetWifiSetEnabled {
+        on: bool,
+    },
+    /// Joins the network the token names (one from this surface's latest
+    /// list). The call never carries a password: when the network needs
+    /// one, NetworkManager asks the shell, whose native prompt (above the
+    /// web view, outside web code) hands it straight back.
+    NetWifiConnect {
+        ap_token: String,
+    },
+
+    /// Bluetooth on or off (BlueZ's `Adapter1.Powered`). The control
+    /// centre's own switches and sliders are the user acting directly:
+    /// none of them goes to agentd.
+    BtSetPowered {
+        on: bool,
+    },
+    /// The volume of the sound output in use, 0 to 100 (more is taken as 100).
+    SoundSetVolume {
+        percent: u8,
+    },
+    /// Makes `node` the sound output in use. Only an id from the host's
+    /// latest list of outputs (the `control` event) is accepted.
+    SoundSetOutput {
+        node: u32,
+    },
+    /// The screen's brightness, 0 to 100 (more is taken as 100).
+    DisplaySetBrightness {
+        percent: u8,
+    },
+    /// Night light on or off (a warmer screen, at the temperature set in
+    /// Pikko's settings).
+    DisplayNightLight {
+        on: bool,
+    },
+    /// Focus on or off (notifications held).
+    FocusSet {
+        on: bool,
+    },
+
+    /// Dismisses one notification (a banner's close button, or one in the
+    /// history panel), by the id the host gave it.
+    NotifyDismiss {
+        id: u32,
+    },
+    /// Picks one of a notification's actions: a button's `action` as the
+    /// host listed it, or `default` for a click on the notification itself.
+    /// The host sends it back to the app only if that notification has it.
+    NotifyAction {
+        id: u32,
+        action: String,
+    },
+    /// The history panel's "Clear all".
+    NotifyClearAll,
+
+    /// The command bar's search field: what was typed and the mode it is
+    /// in. The host answers with `Event::Results` (also the reply); typed
+    /// text never leaves the shell (only AI chat mode talks to agentd).
+    SearchQuery {
+        text: String,
+        mode: SearchMode,
+    },
+    /// Opens the result `token` names (one from the latest results): an
+    /// app starts, a file opens in its default app, a setting opens the
+    /// control centre, a command runs, an answer is copied.
+    SearchOpen {
+        token: String,
+    },
+    /// One of the Actions menu's entries for the result `token` names.
+    SearchAction {
+        token: String,
+        action: ResultAction,
+    },
+
+    /// The clipboard history (newest first, pinned ones on top), as an
+    /// `Event::Clip` (also the reply). Its contents stay in the shell:
+    /// never sent to agentd, logged or put on the network.
+    ClipList,
+    /// Pins (or unpins) one item of the latest list, by the id the host
+    /// gave it. Pinned text is kept across sessions; nothing else is.
+    ClipPin {
+        id: u32,
+        on: bool,
+    },
+    /// Puts one item of the latest list back on the clipboard. The call
+    /// names the item only; its contents never come from the page.
+    ClipCopy {
+        id: u32,
+    },
+
+    /// The user's snippets, as an `Event::Snippets` (also the reply).
+    SnippetList,
+    /// Saves a snippet the user typed: a new one (`id` null or left out)
+    /// or one of the latest list. The reply is its id.
+    SnippetSave {
+        id: Option<u32>,
+        short: String,
+        text: String,
+    },
+    SnippetDelete {
+        id: u32,
+    },
+    /// "Paste": the snippet goes to the clipboard (typing into apps needs
+    /// the input-method design, which comes later).
+    SnippetCopy {
+        id: u32,
+    },
+
+    /// The first-plug card's answer for the monitor `head` (its connector
+    /// name, as the card was given it): extend, mirror or use only the
+    /// monitor. The host takes only a head plugged in now, and remembers
+    /// the choice for that set of screens.
+    DisplaysChoose {
+        head: String,
+        choice: PlugChoice,
+    },
+    /// "Make monitor the main display": the dock (and the desktop icons)
+    /// move to `head`.
+    DisplaysMakeMain {
+        head: String,
+    },
+    /// "Monitor is on the left/right": `head` goes to that side of the
+    /// other screens.
+    DisplaysSide {
+        head: String,
+        side: Side,
+    },
+
+    /// The menu bar's "Present" item (while two screens extend the
+    /// desktop): on, the screen the bar is on (else the first other one)
+    /// extends and notifications are held; off, they show again. The host
+    /// knows which bar asked; the call names no screen.
+    PresentSet {
+        on: bool,
+    },
+
+    /// The wallpaper picker's choice: `name` is one of the bundled
+    /// wallpapers (the host refuses any other), for the screen `output`
+    /// names (a connector plugged in now), or, with no screen named, the
+    /// default for every screen (those plugged in now drop a choice of
+    /// their own). Never a file: own photos come with Settings.
+    WallpaperSet {
+        name: String,
+        output: Option<String>,
+    },
+
+    /// What is in the Bin and what Pikko moved, as an `Event::Bin` (also
+    /// the reply). Each item comes with a token the host issued for the
+    /// Bin window's latest list.
+    BinList,
+    /// Puts the item `token` names (one of the latest list) back where it
+    /// came from. Never over something already there.
+    BinRestore {
+        token: String,
+    },
+    /// Empty Bin's question: the host counts what is in the Bin now (the
+    /// reply, a `BinEmptyAsk`) and keeps exactly those items. Nothing is
+    /// deleted.
+    BinEmptyRequest,
+    /// "Delete forever" on that question: once per question, and only a
+    /// moment after it was asked. Exactly the items it counted go.
+    BinEmptyConfirm,
 }
 
 /// What [`Call::GreeterPower`] may ask for: a closed list.
@@ -190,6 +393,56 @@ pub enum AccessSetting {
 pub enum NativeSlot {
     Password,
     Key,
+}
+
+/// The first-plug card's three answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum PlugChoice {
+    /// The monitor is a screen of its own, beside the main display.
+    Extend,
+    /// The monitor shows the main display.
+    Mirror,
+    /// The monitor is the only screen; the others are turned off.
+    OnlyMonitor,
+}
+
+/// Which side of the other screens a monitor is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// The command bar's modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum SearchMode {
+    /// Apps, files, settings, commands and the calculator.
+    All,
+    Clipboard,
+    Snippets,
+    Windows,
+    AiChat,
+}
+
+/// What [`Call::SearchAction`] does to a result. `OpenWith` names an app
+/// from the list the host gave with that result, never any other.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum ResultAction {
+    Open,
+    OpenWith {
+        desktop_id: String,
+    },
+    /// The file's path, as text, to the clipboard.
+    CopyPath,
+    PinToDock,
 }
 
 /// What [`Call::WindowsAct`] may do to a window.
@@ -230,6 +483,16 @@ pub enum PowerAction {
     Sleep,
 }
 
+/// The restart toast's answers (design 9.5.2). "Tonight at 1 AM" is not
+/// here: it waits for scheduling (sub-project 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum ToastChoice {
+    Now,
+    RemindMe,
+}
+
 impl Call {
     pub fn namespace(&self) -> Namespace {
         match self {
@@ -238,7 +501,8 @@ impl Call {
             | Call::SurfaceRequestHeight { .. }
             | Call::SurfaceClose
             | Call::SurfaceReleaseKeyboard
-            | Call::SurfaceSetNativeSlot { .. } => Namespace::Surface,
+            | Call::SurfaceSetNativeSlot { .. }
+            | Call::SurfaceMenu { .. } => Namespace::Surface,
             Call::AgentAsk { .. }
             | Call::AgentApprove { .. }
             | Call::AgentDecline { .. }
@@ -248,9 +512,13 @@ impl Call {
             | Call::AgentTiers
             | Call::AgentHistory => Namespace::Agent,
             Call::ShellOpen { .. } => Namespace::Shell,
-            Call::PowerRequest { .. } => Namespace::Power,
+            Call::PowerRequest { .. }
+            | Call::PowerConfirm
+            | Call::PowerCancel
+            | Call::PowerUpdateAnd { .. }
+            | Call::PowerRestartToast { .. } => Namespace::Power,
             Call::AppsList | Call::AppsLaunch { .. } => Namespace::Apps,
-            Call::WindowsAct { .. } => Namespace::Windows,
+            Call::WindowsAct { .. } | Call::WindowsList => Namespace::Windows,
             Call::LockFocusPassword | Call::LockAsk { .. } => Namespace::Lock,
             Call::GreeterSelect { .. }
             | Call::GreeterBack
@@ -258,6 +526,35 @@ impl Call {
             | Call::GreeterAccess { .. }
             | Call::GreeterForgot { .. }
             | Call::GreeterFocusPassword => Namespace::Greeter,
+            Call::NetWifiList | Call::NetWifiSetEnabled { .. } | Call::NetWifiConnect { .. } => {
+                Namespace::Net
+            }
+            Call::BtSetPowered { .. } => Namespace::Bt,
+            Call::SoundSetVolume { .. } | Call::SoundSetOutput { .. } => Namespace::Sound,
+            Call::DisplaySetBrightness { .. } | Call::DisplayNightLight { .. } => {
+                Namespace::Display
+            }
+            Call::FocusSet { .. } => Namespace::Focus,
+            Call::NotifyDismiss { .. } | Call::NotifyAction { .. } | Call::NotifyClearAll => {
+                Namespace::Notify
+            }
+            Call::SearchQuery { .. } | Call::SearchOpen { .. } | Call::SearchAction { .. } => {
+                Namespace::Search
+            }
+            Call::ClipList | Call::ClipPin { .. } | Call::ClipCopy { .. } => Namespace::Clip,
+            Call::SnippetList
+            | Call::SnippetSave { .. }
+            | Call::SnippetDelete { .. }
+            | Call::SnippetCopy { .. } => Namespace::Snippets,
+            Call::DisplaysChoose { .. }
+            | Call::DisplaysMakeMain { .. }
+            | Call::DisplaysSide { .. } => Namespace::Displays,
+            Call::PresentSet { .. } => Namespace::Present,
+            Call::WallpaperSet { .. } => Namespace::Wallpaper,
+            Call::BinList
+            | Call::BinRestore { .. }
+            | Call::BinEmptyRequest
+            | Call::BinEmptyConfirm => Namespace::Bin,
         }
     }
 }

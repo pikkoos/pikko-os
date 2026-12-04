@@ -2,11 +2,17 @@
    scroll bars, no text selection on controls, a transparent page (no white
    flash), and Pikko's focus ring. */
 @import "./tokens.css";
+@import "./hc.css";
 
 *,
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+/* The text scale (a11y.ts): every font size is in rem. */
+html {
+  font-size: calc(16px * var(--text-scale, 1));
 }
 
 html,

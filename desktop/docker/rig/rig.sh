@@ -19,12 +19,16 @@
 #                                              plug / unplug HEADLESS-1..4 (default HEADLESS-2)
 # rig_require_hotplug_locked                   prints "SKIP: no way to plug an output while locked" and
 #                                              exits 0 when RIG_HOTPLUG_LOCKED (rig.env) is none (R17)
+# rig_window_to NAME                           move the focused window to HEADLESS-1..4
 # rig_mem PID…                                 summed PSS in kB (vanished PIDs count 0)
 # rig_atspi_dump                               AT-SPI tree as JSON on stdout
 # rig_mock_start TEMPLATE…                     python3-dbusmock templates on a private system bus
 # rig_mock_start_file PATH BUS_NAME            a python3-dbusmock template file on the private system bus;
 #                                              calls go to $RIG_OUT/mock-<basename without _mock>.calls
 # rig_mock_systemd                             session-bus systemd1 mock; calls go to $RIG_SYSTEMD_CALLS
+# rig_mock_systemd_units                       (after rig_mock_systemd) StartTransientUnit: logged; a
+#                                              .service unit's ExecStart then runs from the mock (never
+#                                              the caller) with exactly the unit's Environment
 # rig_assert_eq A B MSG                        exit 1 with MSG unless A = B
 # rig_real_display                             absolute path of the real (trusted) compositor
 #                                              socket in either layout: $RIG_REAL_DISPLAY when
@@ -48,11 +52,20 @@ rig_spawn() {
   RIG_PIDS+=("$RIG_LAST_PID")
 }
 
+# Seconds since boot (/proc/uptime): a clock that never steps. The wall clock
+# can: Docker Desktop's VM steps it forward by minutes when it catches up,
+# which would end a wait at once.
+rig_uptime() {
+  local up
+  read -r up _ </proc/uptime
+  echo "${up%.*}"
+}
+
 rig_wait() {
   local cmd="$1" timeout_s="$2" deadline
-  deadline=$(($(date +%s) + timeout_s))
+  deadline=$(($(rig_uptime) + timeout_s))
   until eval "$cmd" >/dev/null 2>&1; do
-    if [ "$(date +%s)" -ge "$deadline" ]; then
+    if [ "$(rig_uptime)" -ge "$deadline" ]; then
       return 1
     fi
     sleep 0.1
@@ -161,10 +174,16 @@ rig_up() {
 }
 
 # Every output 1440x900, left to right in name order (HEADLESS-1 at 0,0).
+# A change made meanwhile by someone else (the shell applying a remembered
+# layout) cancels wlr-randr's; it is tried again.
 rig_output_place() {
-  local name x=0
+  local name x=0 try
   for name in $(rig_output_names | sort -V); do
-    wlr-randr --output "$name" --custom-mode 1440x900 --pos "$x,0"
+    for try in 1 2 3 4 5; do
+      wlr-randr --output "$name" --custom-mode 1440x900 --pos "$x,0" && break
+      [ "$try" = 5 ] && return 1
+      sleep 0.2
+    done
     x=$((x + 1440))
   done
 }
@@ -285,6 +304,13 @@ rig_require_hotplug_locked() {
   fi
 }
 
+# Moves the focused window to NAME with W-C-F<n> (labwc's MoveToOutput).
+rig_window_to() {
+  local n
+  n="$(rig_output_index "$1")" || return 2
+  rig_key "super+ctrl+F$n"
+}
+
 rig_mem() {
   local pid total=0 kb
   for pid in "$@"; do
@@ -385,4 +411,24 @@ rig_mock_systemd() {
   gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
     -m org.freedesktop.DBus.Mock.AddMethods org.freedesktop.systemd1.Manager \
     "[('StartUnit', 'ss', 'o', 'ret = \"/org/freedesktop/systemd1/job/1\"'), ('ResetFailedUnit', 's', '', '')]" >/dev/null
+}
+
+rig_mock_systemd_units() {
+  python3 - <<'PY'
+import dbus
+
+code = """
+import subprocess
+props = dict(args[2])
+if str(args[0]).endswith('.service'):
+    path, argv, _ = props['ExecStart'][0]
+    env = dict(str(e).split('=', 1) for e in props.get('Environment', []))
+    subprocess.Popen([str(a) for a in argv], executable=str(path), env=env, start_new_session=True)
+ret = '/org/freedesktop/systemd1/job/2'
+"""
+bus = dbus.SessionBus()
+mock = dbus.Interface(bus.get_object("org.freedesktop.systemd1", "/org/freedesktop/systemd1"),
+                      "org.freedesktop.DBus.Mock")
+mock.AddMethod("org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", "o", code)
+PY
 }

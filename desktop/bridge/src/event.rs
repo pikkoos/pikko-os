@@ -2,6 +2,8 @@
 //! Text in here is shown by the UI as text nodes only, never as markup.
 
 use pikko_ipc::Where;
+
+use crate::call::{PowerAction, Side};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -225,6 +227,58 @@ pub struct WifiView {
     pub strength: u8,
 }
 
+/// One Wi-Fi network in range, for the control centre's list. `token` is
+/// the host's name for it, valid for this surface's latest list only;
+/// `ssid` is outside text, made plain and short by the host (shown as a
+/// text node only, never sent to agentd).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct WifiNet {
+    pub token: String,
+    pub ssid: String,
+    /// Signal strength, 0 to 100.
+    pub strength: u8,
+    /// It needs a password (or another secret) to join.
+    pub secure: bool,
+    /// The shell's computer is connected to it now.
+    pub active: bool,
+}
+
+/// One sound output (a PipeWire sink), for the control centre. `node` is
+/// PipeWire's id for it, valid as long as it is in the host's latest list;
+/// `name` is outside text (what the device calls itself), made plain and
+/// short by the host and shown as a text node only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct SoundOutput {
+    pub node: u32,
+    pub name: String,
+    /// The output in use now.
+    pub default: bool,
+}
+
+/// A group in "What the AI does without asking", as on the Control board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum TierKind {
+    JustDoesIt,
+    AsksFirst,
+    /// Never done by the assistant.
+    OnlyYou,
+}
+
+/// One group of the read-only tier summary (the reply to `agent_tiers`):
+/// its words as shown ("Just does it") and the kinds of action in it, in
+/// plain words. Edited in Settings, never here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct TierGroup {
+    pub kind: TierKind,
+    pub label: String,
+    pub actions: Vec<String>,
+}
+
 /// The connection in use, for the menu bar (NetworkManager's primary one).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -270,6 +324,149 @@ pub struct DockApp {
     pub active_window: Option<u32>,
 }
 
+/// One of a notification's buttons: `action` is the app's name for it (sent
+/// back with `NotifyAction`), `label` its words, made plain by the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct NotificationAction {
+    pub action: String,
+    pub label: String,
+}
+
+/// A notification as a banner or the history panel shows it. `app`,
+/// `summary`, `body` and the labels are outside text, made plain and short
+/// by the host (the body keeps at most 8 lines); the UI shows them as text
+/// nodes only, and none of it is ever sent to agentd. `clickable`: a click
+/// on the notification itself is its app's `default` action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct NotificationView {
+    pub id: u32,
+    pub app: String,
+    pub summary: String,
+    pub body: String,
+    pub actions: Vec<NotificationAction>,
+    pub clickable: bool,
+}
+
+/// One app's notifications in the history panel, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct AppGroup {
+    pub app: String,
+    pub notifications: Vec<NotificationView>,
+}
+
+/// What the on-screen display shows the level of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum OsdKind {
+    Volume,
+    /// The sound is muted (the level is what it comes back to).
+    Muted,
+    Brightness,
+}
+
+/// A group of the command bar's results, in the order shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum ResultKind {
+    Apps,
+    Files,
+    /// The control centre's settings (opening one opens the panel).
+    Settings,
+    /// Lock, Sleep, Log out, Restart, Shut down, Empty Bin.
+    Commands,
+    /// The calculator's answer (opening it copies it).
+    Calculator,
+}
+
+/// An app a result may be opened with, from the host's own list for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct OpenWithApp {
+    pub desktop_id: String,
+    pub name: String,
+}
+
+/// One result. `token` is the host's name for it, valid for the latest
+/// results only; `title` and `detail` are outside text (app and file
+/// names, folders), made plain and short by the host and shown as text
+/// nodes only. `copyable`: its path may be copied; `pinnable`: it may be
+/// pinned to the dock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct ResultItem {
+    pub token: String,
+    pub title: String,
+    pub detail: String,
+    pub open_with: Vec<OpenWithApp>,
+    pub copyable: bool,
+    pub pinnable: bool,
+}
+
+/// One group of results (at most eight).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct ResultGroup {
+    pub kind: ResultKind,
+    pub items: Vec<ResultItem>,
+}
+
+/// What a clipboard item holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum ClipKind {
+    Text,
+    /// A PNG image. Only its size is described (`detail`); the image
+    /// itself never goes to the page, as data or as a link to a file.
+    Image,
+}
+
+/// One clipboard item, for the command bar's Clipboard mode. `id` is the
+/// host's counter for it, valid while it is in the history. `title` (one
+/// line), `body` (the start of the text, line breaks kept) and `detail`
+/// are made plain and short by the host and shown as text nodes only. The
+/// clipboard's contents never go to agentd, a log or the network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct ClipView {
+    pub id: u32,
+    pub kind: ClipKind,
+    pub title: String,
+    pub body: String,
+    pub detail: String,
+    pub pinned: bool,
+}
+
+/// One snippet: its short name and the text it pastes (the user's own
+/// words, shown as text nodes only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct SnippetView {
+    pub id: u32,
+    pub short: String,
+    pub text: String,
+}
+
+/// One app window, for the command bar's Windows mode. `title` and `app`
+/// are outside text, made plain and short by the host, shown as text
+/// nodes only and never sent to agentd.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct WindowView {
+    pub id: u32,
+    pub title: String,
+    pub app: String,
+    /// It has the keyboard.
+    pub active: bool,
+    pub minimised: bool,
+    pub maximised: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
 #[ts(export, export_to = "../../ui/src/gen/")]
@@ -283,6 +480,11 @@ pub enum Event {
     /// control), safe mode, or an agentd too old. The dock queues these, so
     /// they never replace the answer to the user's ask, nor it them.
     AgentCardPushed(AgentCard),
+    /// The answer to an ask from the command bar's AI chat that the dock
+    /// must show: an approval (approvals are answered on the dock only).
+    /// The dock queues it like agentd's own cards, so it never replaces the
+    /// card shown, nor is replaced by a later answer.
+    AgentCardQueued(AgentCard),
     A11y {
         high_contrast: bool,
         reduce_motion: bool,
@@ -348,6 +550,106 @@ pub enum Event {
     /// greeter's own accessibility switches and the "Forgot password?" steps.
     /// Never any password or why one was wrong.
     Greeter(GreeterState),
+    /// The host gave this surface the keyboard (Super+M: the menu bar;
+    /// Super+D: the dock): the page puts it on its first control, and gives
+    /// it back (`surface_release_keyboard`) on Esc, a click elsewhere or
+    /// once something is chosen. The host takes it back itself on Esc or a
+    /// second press (`keyboard_released`).
+    KeyboardFocus,
+    /// Wi-Fi on or off, and the networks in range (strongest first, the
+    /// one in use at the top). Joined with `NetWifiConnect` by token.
+    Wifi {
+        enabled: bool,
+        networks: Vec<WifiNet>,
+    },
+    /// What the control centre shows besides Wi-Fi. `None` where there is
+    /// no such thing: no Bluetooth adapter, no backlight (the brightness
+    /// slider is hidden), no sound output known, agentd not running (the
+    /// "Where the AI may run" choice can't be changed). `opened` is set
+    /// when the panel has just been opened: the page fetches its pull-only
+    /// lists (Wi-Fi, the tier summary) again.
+    Control {
+        opened: bool,
+        bluetooth: Option<bool>,
+        focus: bool,
+        night_light: bool,
+        brightness: Option<u8>,
+        volume: Option<u8>,
+        outputs: Vec<SoundOutput>,
+        device_only: Option<bool>,
+    },
+    /// The notification banners on screen, oldest first (at most 3; none:
+    /// the banners surface closes).
+    Banners(Vec<NotificationView>),
+    /// Every notification in memory, grouped by app: the app with the
+    /// newest one first.
+    History(Vec<AppGroup>),
+    /// A volume or brightness key changed `kind` to `percent` (0 to 100).
+    Osd {
+        kind: OsdKind,
+        percent: u8,
+    },
+    /// The command bar's results, replacing any shown before (their tokens
+    /// stop working). `query_id` grows with each search; 0 means the bar
+    /// was closed: the field empties (and the menu closes) so it opens
+    /// empty, and nothing typed after it opens is ever cleared.
+    Results {
+        query_id: u32,
+        groups: Vec<ResultGroup>,
+    },
+    /// The command bar's Clipboard mode: the items that match what is
+    /// typed, pinned ones first, then newest first. Sent again when the
+    /// history changes while that mode is shown.
+    Clip {
+        items: Vec<ClipView>,
+    },
+    /// The command bar's Snippets mode: the snippets that match.
+    Snippets {
+        items: Vec<SnippetView>,
+    },
+    /// The command bar's Windows mode: the app windows that match, in the
+    /// order they opened. Sent again when windows change while that mode
+    /// is shown.
+    Windows {
+        windows: Vec<WindowView>,
+    },
+    /// The first-plug card's monitor (sent when the card's page is ready,
+    /// and again after each change it makes).
+    FirstPlug(FirstPlugView),
+    /// The menu bar's "Present" item: `available` while two screens or
+    /// more extend the desktop (or while presenting); `on` while
+    /// presenting (the item turns it off: "Stop presenting").
+    Present {
+        available: bool,
+        on: bool,
+    },
+    /// The unplug toast's words ("3 windows moved to the laptop screen"),
+    /// made by the host; a monitor's model in them is outside text, made
+    /// plain and short. The toast has Dismiss only.
+    Toast {
+        text: String,
+    },
+    /// What the wallpaper picker shows: the bundled wallpapers by name, in
+    /// order, and every screen plugged in now with the one it shows. Sent
+    /// when the picker opens (`opened`: the keyboard starts again on the
+    /// first screen's wallpaper, even when the picker was only hidden) and
+    /// whenever the choice or the screens change.
+    Wallpaper {
+        opened: bool,
+        choices: Vec<String>,
+        screens: Vec<WallpaperScreen>,
+    },
+    /// What the Bin window shows: what is in the Bin (newest first) and
+    /// "Moved by Pikko", the changes to files agentd can still undo
+    /// (newest first, at most 7 days old). Sent when the window's page is
+    /// ready and after anything changes the Bin.
+    Bin {
+        items: Vec<BinItem>,
+        moved: Vec<MovedItem>,
+    },
+    /// What the shut-down dialog shows (sent when its page is ready and
+    /// whenever it changes, such as an app closing meanwhile).
+    Power(PowerView),
 }
 
 /// The password check on the greeter: the same states as the lock screen.
@@ -439,4 +741,82 @@ pub enum LockAuthState {
     TooManyTries,
     NeedsNewPassword,
     Unavailable,
+}
+
+/// The shut-down dialog (design 9.5.3) for `action` (shut down, restart
+/// or log out). `ask`: the question asked first ("Shut down now?"), before
+/// any app is asked to close. Otherwise: `apps`, the apps still open 10
+/// seconds after they were asked to close (at most 8; `more` says how many
+/// others); `busy`, what holds the computer up, as "{who} is {why}"
+/// (logind's inhibitors). Both are outside text, made plain and short by
+/// the host, and shown as text nodes only. `update`: an update is ready to
+/// install, so "Update and shut down" (or "Update and restart") is offered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct PowerView {
+    pub action: PowerAction,
+    pub ask: bool,
+    pub apps: Vec<String>,
+    pub more: u32,
+    pub busy: Vec<String>,
+    pub update: bool,
+}
+
+/// One item in the Bin. `token` names it for `bin_restore` (the latest
+/// list only); `name` and `place` (the folder it came from, from `~`
+/// inside home) are outside text, made plain and short by the host;
+/// `deleted` says when it was binned; `goes_in_days` is how long until it
+/// is deleted for good, only for items binned since Pikko first started
+/// (`None`: kept until the Bin is emptied).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct BinItem {
+    pub token: String,
+    pub name: String,
+    pub place: String,
+    pub deleted: String,
+    pub goes_in_days: Option<u32>,
+}
+
+/// One change "Moved by Pikko": agentd's change id (what Put back sends
+/// with `agent_undo`), its summary (agentd's words, made plain and short)
+/// and when ("Today", "3 days ago").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct MovedItem {
+    pub change_id: Uuid,
+    pub summary: String,
+    pub when: String,
+}
+
+/// The reply to `bin_empty_request`: how many items the question is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct BinEmptyAsk {
+    pub count: u32,
+}
+
+/// One screen in the wallpaper picker. `output` is its connector (what
+/// `wallpaper_set` names); `label` its name for people (the model, outside
+/// text made plain and short by the host, or "laptop screen"); `current`
+/// the wallpaper it shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct WallpaperScreen {
+    pub output: String,
+    pub label: String,
+    pub current: String,
+}
+
+/// The monitor a first-plug card asks about. `head` is its connector name
+/// (what the card's calls name); `label` is its model, outside text made
+/// plain and short by the host. `side`: where it is beside the other
+/// screens; `main`: it is the main display (the dock's).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct FirstPlugView {
+    pub head: String,
+    pub label: String,
+    pub side: Side,
+    pub main: bool,
 }
