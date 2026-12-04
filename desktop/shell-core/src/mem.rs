@@ -86,6 +86,9 @@ const NAME_OTHER_ABOVE_KB: u64 = 100 * 1024;
 /// The one gate `pikko-mem --gate` knows: `shell+compositor=<MB>`.
 pub const GATE_NAME: &str = "shell+compositor";
 
+/// The whole-system gate: `system=<MB>`.
+pub const SYSTEM_GATE_NAME: &str = "system";
+
 /// The kernel keeps 15 bytes of a process name.
 const WEB_PROCESS: &str = "WebKitWebProces";
 const NETWORK_PROCESS: &str = "WebKitNetworkPr";
@@ -208,6 +211,64 @@ pub fn parse_gate(arg: &str) -> Result<u64, String> {
         return Err(bad());
     }
     limit.parse().map_err(|_| bad())
+}
+
+/// A gate asked for on the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateSpec {
+    /// `shell+compositor=<MB>`.
+    Desktop(u64),
+    /// `system=<MB>`.
+    System(u64),
+}
+
+/// `shell+compositor=<MB>` or `system=<MB>`.
+pub fn parse_gate_spec(arg: &str) -> Result<GateSpec, String> {
+    if let Some(limit) = arg.strip_prefix("system=") {
+        if limit.is_empty() || !limit.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("--gate takes {SYSTEM_GATE_NAME}=<MB>, not {arg:?}"));
+        }
+        return limit
+            .parse()
+            .map(GateSpec::System)
+            .map_err(|_| format!("--gate takes {SYSTEM_GATE_NAME}=<MB>, not {arg:?}"));
+    }
+    parse_gate(arg).map(GateSpec::Desktop).map_err(|_| {
+        format!("--gate takes {GATE_NAME}=<MB> or {SYSTEM_GATE_NAME}=<MB>, not {arg:?}")
+    })
+}
+
+/// Memory in use across the whole machine, in MB: `MemTotal - MemAvailable`
+/// from `/proc/meminfo` (the kernel's own view, which leaves out cache it can
+/// give back). `None` when either line is missing or unreadable, never 0, so
+/// a gate cannot pass on nothing.
+pub fn system_used_mb(meminfo: &str) -> Option<u64> {
+    let field = |k: &str| -> Option<u64> {
+        meminfo
+            .lines()
+            .find_map(|l| l.strip_prefix(k))
+            .and_then(|v| v.split_whitespace().next())
+            .and_then(|v| v.parse().ok())
+    };
+    let total = field("MemTotal:")?;
+    let available = field("MemAvailable:")?;
+    Some(mb(total.saturating_sub(available)))
+}
+
+/// Whole system at or under `limit_mb`. `used_mb` is `None` when meminfo
+/// could not be read, which fails (a gate must not pass on nothing).
+pub fn gate_system(used_mb: Option<u64>, limit_mb: u64) -> Result<(), String> {
+    let Some(x) = used_mb else {
+        return Err(
+            "Could not read the system's memory use, so there is nothing to measure.".into(),
+        );
+    };
+    if x > limit_mb {
+        return Err(format!(
+            "Over the limit: whole system {x} MB > {limit_mb} MB"
+        ));
+    }
+    Ok(())
 }
 
 /// Shell + compositor at or under `limit_mb`. With no shell or no compositor
