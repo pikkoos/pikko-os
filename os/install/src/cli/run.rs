@@ -668,6 +668,37 @@ fn stage_for(
 
 // ------------------------------------------------------------------- stage
 
+/// What the journal becomes after a failure's rollback. Put back: this attempt
+/// can never carry on as it was, so a new one starts from the beginning (the
+/// journal is set aside, never deleted). Begun but not finished: the journal
+/// STAYS, marked, so the next check still finds the attempt, says how to remove
+/// what it left (Disk Management, or Replace) and Install beside is not offered
+/// until that is done; it is set aside by a new start only when nothing of it is
+/// left on the drive.
+pub fn settle_after_rollback(j: &mut InstallJournal, path: &Path, rollback: &RollbackOutcome) {
+    match rollback {
+        RollbackOutcome::RolledBack => set_aside(path, "rolled-back"),
+        RollbackOutcome::Incomplete(_) => {
+            j.rollback_incomplete = true;
+            let _ = j.save(path);
+        }
+        _ => {}
+    }
+}
+
+/// The words for an unfinished journal where the new one would go that this
+/// request did not check (`is_checked` false): it stops the install, nothing is
+/// set aside silently (R13). `None` when there is no such journal.
+pub fn unchecked_open_install(
+    found: Option<&InstallJournal>,
+    is_checked: bool,
+) -> Option<&'static str> {
+    (found.is_some_and(|j| !j.is_complete()) && !is_checked).then_some(
+        "An earlier install that did not finish is still open in this session, so nothing \
+         was changed. Restart the computer from the stick, then start the installer again.",
+    )
+}
+
 /// Checks, plan and a new journal. Only `Checks` gets here.
 fn start(
     env: &Env,
@@ -745,13 +776,8 @@ fn start(
             (path.clone(), load(&path), is_old)
         }
     };
-    if dest.is_some_and(|j2| !j2.is_complete()) && !dest_is_old {
-        return Err(refused(
-            id,
-            "An earlier install that did not finish is still open in this session, so nothing \
-             was changed. Restart the computer from the stick, then start the installer again.",
-            None,
-        ));
+    if let Some(why) = unchecked_open_install(dest.as_ref(), dest_is_old) {
+        return Err(refused(id, why, None));
     }
     // Accepted. Only from here on is anything changed.
     // A new start: nothing of an earlier attempt in this boot stays mounted
@@ -808,10 +834,11 @@ fn start(
     // Install beside keeps the journal on Windows' ESP from the start (R2).
     let path = dest_path;
     if let Some(node) = &p.layout.reuse_esp {
-        let opened = if is_mounted(r, &esp) {
-            writable(env, r)
-        } else {
+        let mounted_here = !is_mounted(r, &esp);
+        let opened = if mounted_here {
             mount_esp(r, node, &esp, false)
+        } else {
+            writable(env, r)
         };
         if !opened {
             return Err(failed(
@@ -819,6 +846,15 @@ fn start(
                  changed."
                     .into(),
             ));
+        }
+        // The read-only look above can fail (a busy partition) and then saw no
+        // journal at all. Read again now that it is open: an unfinished journal
+        // that was not checked is never set aside silently.
+        if let Some(why) = unchecked_open_install(load(&path).as_ref(), dest_is_old) {
+            if mounted_here {
+                umount(r, &esp);
+            }
+            return Err(refused(id, why, None));
         }
     }
     set_aside(&path, "old");
@@ -1051,20 +1087,7 @@ fn cmd_stage(
                     engine.log(),
                     on_drive,
                 );
-                if matches!(
-                    rep.rollback,
-                    RollbackOutcome::RolledBack | RollbackOutcome::Incomplete(_)
-                ) {
-                    // Put back (or begun to be): this attempt can never carry on
-                    // as it was, so a new one starts from the beginning instead of
-                    // failing the same way again. Never deleted.
-                    let why = if rep.rollback == RollbackOutcome::RolledBack {
-                        "rolled-back"
-                    } else {
-                        "rollback-incomplete"
-                    };
-                    set_aside(&home.path, why);
-                }
+                settle_after_rollback(&mut home.journal, &home.path, &rep.rollback);
                 words = rep.words;
             }
             Outcome {

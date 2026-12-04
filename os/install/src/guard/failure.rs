@@ -167,7 +167,9 @@ pub fn failure_report_at(
             .to_string(),
         RollbackOutcome::Incomplete(_) => "The install stopped. Pikko began to put the drive back \
             but could not finish it, so some partitions Pikko made may still be on the drive. \
-            Pikko never removes Windows' own partitions."
+            Pikko never removes Windows' own partitions. Next: start the installer again. It \
+            shows which partitions to remove in Windows' Disk Management, or you can choose \
+            Replace to use the whole drive, which erases everything on it."
             .to_string(),
     };
     let second = match &log_on_esp {

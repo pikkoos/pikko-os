@@ -311,6 +311,12 @@ pub(crate) fn stage_started(j: &InstallJournal, id: StageId) -> bool {
 /// here; the caller re-checks only power and that the stick is in.
 pub fn resume_verdict(j: &InstallJournal, now: &DiskFacts) -> Resume {
     let no = |w: &str| Resume::Refuse(w.to_string());
+    if j.rollback_incomplete {
+        return no(
+            "The install stopped and Pikko could not finish putting the drive back, so it \
+            won't carry on from where it was.",
+        );
+    }
     // 1. The same disk.
     if now.id != j.original.disk_id || now.size_mb != j.original.disk_size_mb {
         return no(

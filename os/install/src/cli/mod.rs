@@ -23,4 +23,4 @@ pub use payload::{
     mode_for, old_attempt_leftovers, parse_payload, payload_matches, payload_matches_on,
     planner_refusals, rename_node,
 };
-pub use run::{Env, Finish, SIDE_FILE, main};
+pub use run::{Env, Finish, SIDE_FILE, main, settle_after_rollback, unchecked_open_install};

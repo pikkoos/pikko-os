@@ -1020,3 +1020,122 @@ fn advanced_moves_the_journal_only_onto_its_own_disks_esp() {
         "only a /dev path from findmnt"
     );
 }
+
+// ---- Task 31 carry-ins: no silent set-aside after a busy probe, and an
+// incomplete rollback stays visible to the next check.
+
+#[test]
+fn an_unfinished_journal_found_after_the_read_write_mount_is_never_set_aside_silently() {
+    use pikko_install::cli::unchecked_open_install;
+    let open = journal(Mode::Advanced, "sda"); // unfinished: no Finish
+    let mut done = journal(Mode::Advanced, "sda");
+    done.done.push(StageId::Finish);
+    // The read-only look failed (busy) and saw nothing; the read-write reload sees it.
+    assert!(
+        unchecked_open_install(Some(&open), false).is_some(),
+        "an unchecked unfinished journal stops the install"
+    );
+    assert!(
+        unchecked_open_install(Some(&open), true).is_none(),
+        "the checked one"
+    );
+    assert!(
+        unchecked_open_install(Some(&done), false).is_none(),
+        "a finished one"
+    );
+    assert!(unchecked_open_install(None, false).is_none(), "none at all");
+}
+
+#[test]
+fn an_incomplete_rollback_keeps_its_journal_and_the_next_check_refuses_to_resume_it() {
+    use pikko_install::cli::settle_after_rollback;
+    let tmp = std::env::temp_dir().join(format!("pikko-31-incomplete-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let jpath = tmp.join(ESP_JOURNAL);
+    let mut j = journal(Mode::Advanced, "sda");
+    j.save(&jpath).unwrap();
+    let now = disk("sda", 200_000, false, false);
+    assert_eq!(
+        resume_verdict(&j, &now),
+        Resume::Continue,
+        "control: it could carry on"
+    );
+
+    settle_after_rollback(&mut j, &jpath, &RollbackOutcome::Incomplete("x".into()));
+    // Not set aside: the journal is still where the next check looks.
+    let back = InstallJournal::load(&jpath)
+        .unwrap()
+        .expect("journal stays");
+    assert!(back.rollback_incomplete, "marked on disk");
+    assert!(
+        !jpath
+            .with_file_name("journal.json.rollback-incomplete")
+            .exists()
+    );
+    assert!(
+        matches!(resume_verdict(&back, &now), Resume::Refuse(_)),
+        "never carries on"
+    );
+    // Journals written before the field existed still load.
+    let text = std::fs::read_to_string(&jpath).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    v.as_object_mut().unwrap().remove("rollback_incomplete");
+    std::fs::write(&jpath, v.to_string()).unwrap();
+    assert!(
+        !InstallJournal::load(&jpath)
+            .unwrap()
+            .unwrap()
+            .rollback_incomplete
+    );
+
+    // A completed rollback is the one that is set aside.
+    let mut j2 = journal(Mode::Advanced, "sda");
+    j2.save(&jpath).unwrap();
+    settle_after_rollback(&mut j2, &jpath, &RollbackOutcome::RolledBack);
+    assert!(!jpath.exists());
+    assert!(jpath.with_file_name("journal.json.rolled-back").exists());
+    // Nothing to undo / not allowed: untouched.
+    let mut j3 = journal(Mode::Advanced, "sda");
+    j3.save(&jpath).unwrap();
+    settle_after_rollback(&mut j3, &jpath, &RollbackOutcome::NotAllowed("x".into()));
+    assert!(jpath.exists());
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn incomplete_rollback_words_give_a_next_step() {
+    let (j, jpath) = after_create("incomplete-words");
+    let fake = FakeDisk {
+        now: "loop1".into(),
+        entries: vec![
+            (1, 2048, 204800),
+            (2, 206848, 409600),
+            (3, 86599680, 204800),
+            (4, 616448, 2097152),
+        ],
+        dump_after: saved_under("loop1").replace("size=409600", "size=409599"),
+        stdins: Default::default(),
+        calls: Default::default(),
+    };
+    let err = StageError::Failed("copy failed".into());
+    let rep = failure_report(&beside_setup("/dev/loop1"), &fake, &jpath, &j, &err, &[]);
+    assert!(matches!(rep.rollback, RollbackOutcome::Incomplete(_)));
+    assert!(rep.words.contains("Disk Management"), "{}", rep.words);
+    assert!(rep.words.contains("Replace"), "{}", rep.words);
+    assert!(
+        rep.words.contains("start the installer again"),
+        "{}",
+        rep.words
+    );
+    for jargon in [
+        "GPT",
+        "ESP",
+        "LUKS",
+        "subvolume",
+        "initramfs",
+        "grub",
+        "fsck",
+    ] {
+        assert!(!rep.words.contains(jargon), "{jargon}: {}", rep.words);
+    }
+}

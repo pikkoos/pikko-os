@@ -48,6 +48,11 @@ pub struct InstallJournal {
     /// The stage that is running (or was when we stopped) and the units it had finished.
     pub current: Option<(StageId, u64)>,
     pub started_unix: u64,
+    /// Going back after a failure began but could not be finished or checked:
+    /// some partitions of this attempt may still be on the drive, so it never
+    /// carries on (the next check tells the person how to remove them).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rollback_incomplete: bool,
 }
 
 /// R13: sha256 of the canonical JSON of `{version, mode, original, layout_version}`.
@@ -83,6 +88,7 @@ impl InstallJournal {
             done: Vec::new(),
             current: None,
             started_unix,
+            rollback_incomplete: false,
         }
     }
 
