@@ -17,7 +17,7 @@ RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.s
       build-essential ca-certificates curl pkg-config file gnupg dpkg-dev \
       quilt devscripts fakeroot \
       grub-common fonts-inter fonts-sora \
-      libgtk-4-dev libgtk4-layer-shell-dev libwebkitgtk-6.0-dev libvte-2.91-gtk4-dev libflatpak-dev \
+      libgtk-4-dev libgtk4-layer-shell-dev libwebkitgtk-6.0-dev libvte-2.91-gtk4-dev libflatpak-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libheif-dev \
       libpam0g-dev libclang-dev \
       nodejs npm \
  && apt-get build-dep -y labwc \
