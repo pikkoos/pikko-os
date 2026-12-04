@@ -15,6 +15,7 @@ test-hooks = []
 
 [dependencies]
 pikko-shell-core = { path = "../shell-core" }
+pikko-syscore = { path = "../syscore" }
 libc = "0.2"
 serde = "1"
 signal-hook = "0.3"

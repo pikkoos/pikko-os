@@ -1,5 +1,9 @@
 //! `pikko-session`: what the "Pikko (preview)" login-screen entry runs.
 //!
+//! Before starting labwc it merges the package's labwc config with the
+//! user's overrides into `$XDG_RUNTIME_DIR/pikko/labwc` (see
+//! `pikko_session::compose`) and starts labwc on that folder.
+//!
 //! Sets the session's environment (desktop names, toolkit hints, keyboard
 //! layout from GNOME's setting, `PIKKO_WL_DIR`), then supervises labwc: it
 //! starts labwc as a child (which dies with it, PR_SET_PDEATHSIG), forwards
@@ -123,7 +127,11 @@ fn main() {
     let marker = greeter_marker(&marker_dir(), unsafe { libc::getuid() });
     write_marker(&marker);
 
-    let (labwc, config, start) = launch_paths();
+    let (labwc, pkg_config, start) = launch_paths();
+    // labwc reads its -C folder only at startup, so the package's files and
+    // the user's choices are merged before it runs. A failure falls back to
+    // the package folder (one log line).
+    let config = pikko_session::compose::labwc_config_for_session(&pkg_config, &runtime);
     // SAFETY: getpid has no preconditions.
     let supervisor = unsafe { libc::getpid() };
     let mut cmd = Command::new(&labwc);

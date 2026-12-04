@@ -1313,6 +1313,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "pikko-shell-core",
+ "pikko-syscore",
  "serde",
  "signal-hook",
  "wayland-client",
