@@ -29,6 +29,7 @@ const DEFAULTS: &[(&str, Tier)] = &[
     ("text.size", Tier::JustDoesIt),
     ("printers.*", Tier::JustDoesIt),
     ("media.*", Tier::JustDoesIt),
+    ("music.play_mix", Tier::JustDoesIt),
     ("docs.create", Tier::JustDoesIt),
     ("docs.rewrite", Tier::JustDoesIt),
     ("docs.export", Tier::JustDoesIt),
