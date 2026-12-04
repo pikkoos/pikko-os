@@ -32,6 +32,7 @@ const XML: &str = r#"<node>
       <arg name="uri" type="s" direction="out"/>
     </method>
     <method name="Search"><arg name="json" type="s" direction="out"/></method>
+    <method name="Integration"><arg name="json" type="s" direction="out"/></method>
   </interface>
 </node>"#;
 
@@ -74,6 +75,10 @@ pub fn register(
                 let json = search(&ctx).to_string();
                 invocation.return_value(Some(&(json,).to_variant()));
             }
+            "Integration" => {
+                let json = integration(&ctx).to_string();
+                invocation.return_value(Some(&(json,).to_variant()));
+            }
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
                 &format!("no method {method}"),
@@ -103,12 +108,40 @@ fn search(ctx: &Ctx) -> Value {
     json!({"open": open, "query": query, "found": found, "wrapped": wrapped, "selected": selected})
 }
 
+/// What `State` has no field for: each finished command's exit code and time,
+/// and whether the last typed line came back cut.
+fn integration(ctx: &Ctx) -> Value {
+    let Some(p) = ctx
+        .active_window()
+        .and_then(|w| w.current_tab())
+        .and_then(|t| t.focused_pane())
+    else {
+        return json!({"records": []});
+    };
+    let records: Vec<Value> = p
+        .marks
+        .records
+        .borrow()
+        .iter()
+        .map(|r| json!({"prompt": r.prompt, "exit": r.exit, "millis": r.millis}))
+        .collect();
+    json!({"records": records, "last_line_truncated": p.marks.last_truncated.get()})
+}
+
 fn state(ctx: &Ctx) -> Value {
     let Some(w) = ctx.active_window() else {
         return json!({"tabs": 0, "panes": 0});
     };
     let panes = w.all_panes();
     let focused = w.current_tab().and_then(|t| t.focused_pane());
+    let (marks, last_line, commands_run) = match &focused {
+        Some(p) => (
+            p.mark_lines(),
+            p.marks.last_line.borrow().clone(),
+            p.marks.commands_run.get(),
+        ),
+        None => (Vec::new(), String::new(), 0),
+    };
     let (rows, cols) = match &focused {
         Some(p) => (p.rows(), p.term.column_count()),
         None => (Vec::new(), 0),
@@ -121,11 +154,11 @@ fn state(ctx: &Ctx) -> Value {
         "last_title": ctx.last_title.borrow().clone(),
         "pids": panes.iter().map(|p| p.pid()).collect::<Vec<_>>(),
         "decorated": w.win.is_decorated(),
-        // Task 18 fills these three; Tasks 19 and 20 the rest.
+        // Task 18 fills these four; Tasks 19 and 20 the rest.
         "integration": panes.iter().map(|p| p.integration_active()).collect::<Vec<_>>(),
-        "marks": Vec::<i64>::new(),
-        "last_line": "",
-        "commands_run": 0,
+        "marks": marks,
+        "last_line": last_line,
+        "commands_run": commands_run,
         "pty_bytes_fed": ctx.pty_bytes_fed.get(),
         "guard_timeouts": 0,
         "bar": Value::Null,

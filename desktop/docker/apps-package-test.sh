@@ -47,7 +47,8 @@ for a in $ENTRIES; do
   [ -z "$out" ] || fail "desktop-file-validate $f is not silent: $out"
 done
 for f in /usr/share/applications/pikko-mimeapps.list /usr/share/pikko/terminal/bashrc \
-  /usr/share/pikko/terminal/zdotdir/.zshrc /usr/share/pikko/terminal/zdotdir/.zshenv; do
+  /usr/share/pikko/terminal/zdotdir/.zshrc /usr/share/pikko/terminal/zdotdir/.zshenv /usr/share/pikko/terminal/integration.bash \
+  /usr/share/pikko/terminal/integration.zsh; do
   [ -f "$f" ] || fail "$f is missing"
 done
 # The default handlers (ruling 16).
@@ -73,7 +74,7 @@ done
 
 # No test hook in any shipped binary (AppTest1 and TerminalTest1 are the
 # test interfaces; the others are switches that only a test build reads).
-HOOKS='AppTest1|TerminalTest1|PIKKO_APP_TEST|PIKKO_TERMINAL_DATA|PIKKO_TEST|PIKKO_HIDE_AFTER_S|PIKKO_UI_TESTPAGE|Pikko test app'
+HOOKS='AppTest1|TerminalTest1|PIKKO_APP_TEST|PIKKO_TERMINAL_DATA|PIKKO_NOTIFY_AFTER_S|PIKKO_TEST|PIKKO_HIDE_AFTER_S|PIKKO_UI_TESTPAGE|Pikko test app'
 for b in /usr/bin/pikko-app /usr/bin/pikko-terminal; do
   n="$(strings "$b" | grep -cE -- "$HOOKS" || true)"
   [ "$n" = 0 ] || fail "$b contains $n test hook strings: $(strings "$b" | grep -oE -- "$HOOKS" | sort -u | tr '\n' ' ')"

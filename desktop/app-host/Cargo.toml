@@ -65,7 +65,9 @@ assets = [
   ["../apps/data/org.pikkoos.Terminal.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Viewer.desktop", "usr/share/applications/", "644"],
   ["../apps/data/pikko-mimeapps.list", "usr/share/applications/", "644"],
-  ["../terminal/data/bashrc", "usr/share/pikko/terminal/", "644"],
-  ["../terminal/data/zdotdir/.zshrc", "usr/share/pikko/terminal/zdotdir/", "644"],
-  ["../terminal/data/zdotdir/.zshenv", "usr/share/pikko/terminal/zdotdir/", "644"],
+  ["../apps/data/terminal/bashrc", "usr/share/pikko/terminal/", "644"],
+  ["../apps/data/terminal/zdotdir/.zshrc", "usr/share/pikko/terminal/zdotdir/", "644"],
+  ["../apps/data/terminal/zdotdir/.zshenv", "usr/share/pikko/terminal/zdotdir/", "644"],
+  ["../apps/data/terminal/integration.bash", "usr/share/pikko/terminal/", "644"],
+  ["../apps/data/terminal/integration.zsh", "usr/share/pikko/terminal/", "644"],
 ]

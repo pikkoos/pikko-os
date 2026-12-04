@@ -11,6 +11,8 @@ use pikko_apps_core::term::spawn;
 use vte4::prelude::*;
 
 use crate::app::{Ctx, resolve_shell};
+use crate::integration::Channel;
+use crate::marks_ui::MarkState;
 
 const SCROLLBACK_LINES: i64 = 10_000;
 pub const ZOOM_MIN: f64 = 0.5;
@@ -33,6 +35,10 @@ pub struct Pane {
     profile_id: String,
     pid: Cell<i32>,
     integration: Cell<bool>,
+    /// The FIFO the shell integration reports through (dropped with the pane).
+    channel: RefCell<Option<Channel>>,
+    /// Prompt marks, the gutter and the integration's other state.
+    pub marks: MarkState,
     url_tag: Cell<i32>,
     zoom: Cell<f64>,
     // Kept so a pane never outlives what it must tell: set by the tab.
@@ -94,7 +100,14 @@ impl Pane {
         let root = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         root.set_hexpand(true);
         root.set_vexpand(true);
-        root.append(&term);
+        let marks = MarkState::new();
+        let body = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        body.set_hexpand(true);
+        body.set_vexpand(true);
+        body.append(&marks.gutter);
+        body.append(&term);
+        root.append(&body);
+        root.append(&marks.footer);
 
         let pane = Rc::new(Pane {
             root,
@@ -103,6 +116,8 @@ impl Pane {
             profile_id: profile.id.clone(),
             pid: Cell::new(0),
             integration: Cell::new(false),
+            channel: RefCell::new(None),
+            marks,
             url_tag: Cell::new(-1),
             zoom: Cell::new(zoom.clamp(ZOOM_MIN, ZOOM_MAX)),
             on_exit: RefCell::new(None),
@@ -112,6 +127,7 @@ impl Pane {
         pane.wire_copy_on_select();
         pane.wire_exit();
         pane.spawn(profile, cwd);
+        pane.wire_marks(pane.integration.get());
         pane
     }
 
@@ -151,10 +167,12 @@ impl Pane {
     fn wire_exit(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.term.connect_child_exited(move |_, _| {
-            if let Some(p) = weak.upgrade()
-                && let Some(f) = p.on_exit.borrow().as_ref()
-            {
-                f();
+            if let Some(p) = weak.upgrade() {
+                // The shell is gone: so is its FIFO.
+                p.channel.borrow_mut().take();
+                if let Some(f) = p.on_exit.borrow().as_ref() {
+                    f();
+                }
             }
         });
     }
@@ -224,12 +242,33 @@ impl Pane {
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
             .collect();
         let plan = spawn::plan(&shell, &self.ctx.data_dir, &home, &base);
-        self.integration.set(plan.integration);
+        // Events arrive only over this pane's own FIFO. Without one (no
+        // runtime folder) the shell starts with no integration.
+        let weak = Rc::downgrade(self);
+        let channel = plan.integration.then(|| {
+            Channel::open(move |ev| {
+                if let Some(p) = weak.upgrade() {
+                    p.on_shell_event(ev);
+                }
+            })
+        });
+        let channel = channel.flatten();
+        self.integration.set(channel.is_some());
         let mut env: Vec<(String, String)> = base
             .into_iter()
+            // A terminal started from a terminal never passes its parent's values on.
+            .filter(|(k, _)| k != "PIKKO_TERMINAL_FIFO" && k != "PIKKO_TERMINAL_NONCE")
             .filter(|(k, _)| !plan.env.iter().any(|(pk, _)| pk == k))
             .collect();
         env.extend(plan.env.iter().cloned());
+        if let Some(ch) = &channel {
+            env.push((
+                "PIKKO_TERMINAL_FIFO".into(),
+                ch.path().to_string_lossy().into_owned(),
+            ));
+            env.push(("PIKKO_TERMINAL_NONCE".into(), ch.nonce.clone()));
+        }
+        *self.channel.borrow_mut() = channel;
         let envv: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
         let envr: Vec<&str> = envv.iter().map(String::as_str).collect();
         let argv: Vec<&str> = plan.argv.iter().map(String::as_str).collect();
@@ -273,22 +312,25 @@ impl Pane {
         self.pid.get()
     }
 
-    /// Whether the shell integration (Task 18) is running in this pane. The
-    /// plan says it could; nothing reports it until Task 18 ships the files.
-    #[allow(dead_code)]
-    pub fn integration_planned(&self) -> bool {
-        self.integration.get()
-    }
-
-    /// False until Task 18 ships the integration files and the shell proves it.
+    /// True once the shell has really reported a prompt over the FIFO.
     #[cfg(feature = "test-hooks")]
     pub fn integration_active(&self) -> bool {
-        false
+        self.marks.active.get()
     }
 
     /// The folder this pane is in: the OSC 7 URI when the shell sent one,
     /// else what the process itself says.
     pub fn cwd(&self) -> Option<String> {
+        // The shell's own report over the FIFO beats a sequence in the output.
+        if let Some(dir) = self
+            .marks
+            .shell_cwd
+            .borrow()
+            .as_deref()
+            .filter(|d| Path::new(d).is_dir())
+        {
+            return Some(dir.to_string());
+        }
         let from_uri = self
             .term
             .current_directory_uri()

@@ -235,6 +235,12 @@ impl Window {
                 if let Some(t) = w.current_tab() {
                     t.open_search();
                 }
+            } else if mods == cs && k == Key::Up {
+                w.jump(-1);
+            } else if mods == cs && k == Key::Down {
+                w.jump(1);
+            } else if mods == cs && k == Key::y {
+                w.copy_last_output();
             } else if mods == cs && k == Key::p {
                 crate::profile_ui::show(&w);
             } else if mods == ctrl && k == Key::Page_Down {
@@ -284,6 +290,20 @@ impl Window {
         let cur = self.notebook.current_page().unwrap_or(0) as i32;
         self.notebook
             .set_current_page(Some(((cur + by).rem_euclid(n)) as u32));
+    }
+
+    /// Ctrl+Shift+Up/Down: the previous or next prompt.
+    fn jump(&self, dir: i32) {
+        if let Some(p) = self.current_tab().and_then(|t| t.focused_pane()) {
+            p.jump(dir);
+        }
+    }
+
+    /// Ctrl+Shift+Y: the last command's output to the clipboard.
+    fn copy_last_output(&self) {
+        if let Some(p) = self.current_tab().and_then(|t| t.focused_pane()) {
+            p.copy_last_output();
+        }
     }
 
     fn focus_dir(&self, d: Dir) {
