@@ -57,7 +57,7 @@ diff --git a/src/input/keyboard.c b/src/input/keyboard.c
 index 60e603b..76dbe36 100644
 --- a/src/input/keyboard.c
 +++ b/src/input/keyboard.c
-@@ -313,6 +313,104 @@ is_modifier(struct wlr_keyboard *wlr_keyboard, uint32_t evdev_keycode)
+@@ -313,6 +313,111 @@ is_modifier(struct wlr_keyboard *wlr_keyboard, uint32_t evdev_keycode)
  	return false;
  }
  
@@ -72,6 +72,7 @@ index 60e603b..76dbe36 100644
 +static xkb_mod_mask_t sticky_latched;
 +static int sticky_held;
 +static bool sticky_chord;
++static bool sticky_used;
 +
 +void
 +keyboard_sticky_reset(void)
@@ -79,6 +80,7 @@ index 60e603b..76dbe36 100644
 +	sticky_latched = 0;
 +	sticky_held = 0;
 +	sticky_chord = false;
++	sticky_used = false;
 +}
 +
 +static xkb_mod_mask_t
@@ -139,17 +141,22 @@ index 60e603b..76dbe36 100644
 +			if (sticky_held > 0) {
 +				sticky_held--;
 +			}
-+			if (!sticky_chord) {
++			if (!sticky_chord && !sticky_used) {
 +				sticky_latched |= mask;
 +			}
 +			if (sticky_held == 0) {
 +				sticky_chord = false;
++				sticky_used = false;
 +			}
 +		}
 +		return 0;
 +	}
 +	if (is_modifier(wlr_keyboard, event->keycode)) {
 +		return 0;
++	}
++	if (pressed && sticky_held > 0) {
++		/* a held modifier is being used as a chord: do not latch it */
++		sticky_used = true;
 +	}
 +	if (pressed && sticky_latched) {
 +		xkb_mod_mask_t extra = sticky_latched;
