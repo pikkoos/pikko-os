@@ -11,6 +11,8 @@
 
 pub mod docs;
 pub mod sheets;
+pub mod slides;
 
 pub use docs::{DocsModule, MakeStart, Waiter};
 pub use sheets::SheetsModule;
+pub use slides::{PresentingHold, SlidesModule};

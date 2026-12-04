@@ -36,6 +36,9 @@ pub const XML: &str = r#"<node>
     <method name="ShowApproval">
       <arg name="json" type="s" direction="in"/>
     </method>
+    <method name="SetPresenting">
+      <arg name="on" type="b" direction="in"/>
+    </method>
   </interface>
 </node>"#;
 
@@ -43,6 +46,12 @@ pub const XML: &str = r#"<node>
 /// dock card. Not a [`Shell1`] value (those carry no text); the shell routes
 /// it by name to [`parse_show_approval`].
 pub const SHOW_APPROVAL: &str = "ShowApproval";
+
+/// The method the Slides module calls with `true` when a slideshow starts and
+/// `false` when it ends. The shell holds banners (`HoldReason::SlideShow`)
+/// while it is on, and drops the hold if the caller's bus name disappears.
+/// Not a [`Shell1`] value (it takes a boolean and needs the caller's name).
+pub const SET_PRESENTING: &str = "SetPresenting";
 
 /// The most a `ShowApproval` payload may be, in bytes.
 pub const MAX_APPROVAL_JSON: usize = 16 * 1024;

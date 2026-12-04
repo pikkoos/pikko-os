@@ -6,4 +6,5 @@ pub mod files;
 pub mod madeapp;
 pub mod notes;
 pub mod sheets;
+pub mod slides;
 pub mod store;

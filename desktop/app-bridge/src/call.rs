@@ -490,6 +490,68 @@ pub enum AppCall {
         values: String,
         labels: Option<String>,
     },
+    /// Slides: open the deck a host token names (launch argument, the open
+    /// dialog or the Files hand-off, never a path). The body comes back at
+    /// `pikko://app/slides/body/<token>` (at most 5 MiB), with the deck's
+    /// pictures as `pikko://app/slides/asset/<sha256>`. A PowerPoint or other
+    /// Office file is not imported: the reply names the OnlyOffice hand-off.
+    SlidesOpen {
+        token: String,
+    },
+    /// Slides: a new, blank, unsaved deck (the same reply as `SlidesOpen`).
+    SlidesNew,
+    /// Slides: start sending the editor's `Deck` JSON up in chunks (a chunk is
+    /// at most 48 KB). `total` is the exact byte length of the whole text. The
+    /// reply is `{ upload }`; over 5 MiB is refused in plain words.
+    SlidesSaveBegin {
+        total: u32,
+    },
+    /// Slides: chunk number `seq` (the first is 0) of an upload.
+    SlidesSaveChunk {
+        upload: u32,
+        seq: u32,
+        text: String,
+    },
+    /// Slides: the upload is whole. The module assembles, parses, validates
+    /// and writes the file the window's deck lives in (chosen with
+    /// `SlidesSaveAs` the first time). The saved deck is also what a
+    /// slideshow shows.
+    SlidesSaveEnd {
+        upload: u32,
+    },
+    /// Slides: the native Save As dialog; `{ name }` or `{ cancelled }`.
+    SlidesSaveAs,
+    /// Slides: the native open dialog for a deck; `{ token, name }` or
+    /// `{ cancelled }`.
+    SlidesPickOpen,
+    /// Slides: the native open dialog for a picture (PNG or JPEG); the module
+    /// keeps it and answers `{ asset, url }`.
+    SlidesAddImage,
+    /// Slides: the native open dialog for the document a deck is made from;
+    /// the reply is `{ token, name }` for `SlidesFromDocument`.
+    SlidesPickDocument,
+    /// Slides: write a PowerPoint or PDF copy beside the saved deck (never
+    /// over another file). No assistant is involved.
+    SlidesExport {
+        format: SlideExportFormat,
+    },
+    /// Slides: make a new deck from a document, named by a host token. The
+    /// module resolves the token to a path only inside the one request to the
+    /// assistant (`docs.create { kind: "deck" }`). Sending the document to the
+    /// cloud asks first, on the shell's dock; with no model the template deck
+    /// with placeholders is made on this device. The reply is `{ state }`:
+    /// `done` with `{ token, name }`, or `waiting`, and a `made` event later.
+    SlidesFromDocument {
+        token: String,
+    },
+    /// Slides: start the slideshow at slide `from` (0-based) of the saved
+    /// deck. The module tells the shell (`Shell1.SetPresenting(true)`) so
+    /// notifications are held; the reply says how many slides there are.
+    SlidesPresent {
+        from: u32,
+    },
+    /// Slides: the slideshow is over (the shell is told `SetPresenting(false)`).
+    SlidesEndPresent,
     /// Made app: the value kept under `key` (`{"value": <json or null>}`).
     /// `key` is `^[a-z0-9_-]{1,40}$`; the host checks it.
     MadeDataGet {
@@ -516,6 +578,15 @@ pub enum AppCall {
 #[ts(export, export_to = "../../ui/src/gen/apps/")]
 pub enum ExportFormat {
     Docx,
+    Pdf,
+}
+
+/// The copies Slides can write beside a deck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum SlideExportFormat {
+    Pptx,
     Pdf,
 }
 
@@ -878,6 +949,19 @@ impl AppCall {
             | AppCall::SheetsApply { .. }
             | AppCall::SheetsCharts { .. }
             | AppCall::SheetsChartAdd { .. } => AppNs::Sheets,
+            AppCall::SlidesOpen { .. }
+            | AppCall::SlidesNew
+            | AppCall::SlidesSaveBegin { .. }
+            | AppCall::SlidesSaveChunk { .. }
+            | AppCall::SlidesSaveEnd { .. }
+            | AppCall::SlidesSaveAs
+            | AppCall::SlidesPickOpen
+            | AppCall::SlidesAddImage
+            | AppCall::SlidesPickDocument
+            | AppCall::SlidesExport { .. }
+            | AppCall::SlidesFromDocument { .. }
+            | AppCall::SlidesPresent { .. }
+            | AppCall::SlidesEndPresent => AppNs::Slides,
             AppCall::MadeDataGet { .. }
             | AppCall::MadeDataSet { .. }
             | AppCall::MadeDataList

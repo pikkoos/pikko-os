@@ -8,7 +8,7 @@ use std::rc::{Rc, Weak};
 
 use gtk4::{gio, glib};
 use pikko_shell_core::shellctl::{
-    INTERFACE, PATH, SHOW_APPROVAL, Shell1, XML, parse_show_approval,
+    INTERFACE, PATH, SET_PRESENTING, SHOW_APPROVAL, Shell1, XML, parse_show_approval,
 };
 
 use crate::host::Host;
@@ -24,7 +24,7 @@ pub fn register(
         .expect("the interface is in XML");
     let host: Weak<Host> = Rc::downgrade(host);
     conn.register_object(PATH, &iface)
-        .method_call(move |_, _, _, _, method, params, invocation| {
+        .method_call(move |conn, sender, _, _, method, params, invocation| {
             let Some(host) = host.upgrade() else {
                 invocation.return_dbus_error(
                     "org.freedesktop.DBus.Error.Failed",
@@ -49,6 +49,22 @@ pub fn register(
                     Err(why) => {
                         invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", why)
                     }
+                }
+                return;
+            }
+            // A slideshow starts or ends: banners are held while it runs, and
+            // only the caller that started it (or its vanishing) ends it.
+            if method == SET_PRESENTING {
+                let on = params.try_child_value(0).and_then(|v| v.get::<bool>());
+                match (on, sender) {
+                    (Some(on), Some(sender)) => {
+                        host.set_slide_show(&conn, sender, on);
+                        invocation.return_value(None);
+                    }
+                    _ => invocation.return_dbus_error(
+                        "org.freedesktop.DBus.Error.InvalidArgs",
+                        "SetPresenting takes true or false",
+                    ),
                 }
                 return;
             }

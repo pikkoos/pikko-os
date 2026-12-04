@@ -16,5 +16,6 @@ pikko-doc = { path = "../../../core/pikko-doc" }
 pikko-ipc = { path = "../../../core/pikko-ipc" }
 pikko-shell-core = { path = "../../shell-core" }
 serde_json = "1"
+zbus.workspace = true
 tokio = { workspace = true, features = ["process", "time", "sync", "rt"] }
 uuid = { version = "~1.29", features = ["v4"] }

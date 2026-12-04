@@ -125,6 +125,10 @@ pub struct Host {
     panel_lost: RefCell<Option<(Surface, Option<gdk::Monitor>)>>,
     /// Notifications are held for presenting.
     presenting_held: Cell<bool>,
+    /// The Slides app's slideshow hold (`Shell1.SetPresenting`): the bus name
+    /// of the caller that turned it on, watched so the hold ends if that
+    /// name disappears (a crash).
+    slide_show: RefCell<Option<(String, gio::WatcherId)>>,
     /// What every menu bar shows, and the AI indicator.
     menubar: RefCell<MenuBarState>,
     indicator: Cell<IndicatorKind>,
@@ -287,6 +291,7 @@ impl Host {
             window_moves: RefCell::new(WindowMoves::default()),
             panel_lost: RefCell::new(None),
             presenting_held: Cell::new(false),
+            slide_show: RefCell::new(None),
             menubar: RefCell::new(MenuBarState::default()),
             indicator: Cell::new(IndicatorKind::Off),
             assistant: RefCell::new(None),
@@ -2288,6 +2293,62 @@ impl Host {
     /// of agentd's own pushed approvals, queued behind the card in front.
     pub fn show_pushed_approval(&self, approval: Response) {
         self.on_agent_signal(&AgentSignal::Event(approval));
+    }
+
+    /// `Shell1.SetPresenting` from `sender` (its unique bus name). On: banners
+    /// are held (`HoldReason::SlideShow`) and the sender's name is watched, so
+    /// the hold also ends if it vanishes. Off: only the caller that turned it
+    /// on can turn it off.
+    pub fn set_slide_show(self: &Rc<Self>, conn: &gio::DBusConnection, sender: &str, on: bool) {
+        if on {
+            let (same, old) = {
+                let mut slot = self.slide_show.borrow_mut();
+                let same = slot.as_ref().is_some_and(|(name, _)| name == sender);
+                (same, if same { None } else { slot.take() })
+            };
+            if same {
+                return;
+            }
+            if let Some((_, id)) = old {
+                gio::bus_unwatch_name(id);
+            }
+            let host: Weak<Host> = Rc::downgrade(self);
+            let watched = sender.to_owned();
+            let name = watched.clone();
+            // No borrow is held here: the vanished handler borrows the slot.
+            let id = gio::bus_watch_name_on_connection(
+                conn,
+                sender,
+                gio::BusNameWatcherFlags::NONE,
+                |_, _, _| {},
+                move |_, _| {
+                    if let Some(host) = host.upgrade() {
+                        host.end_slide_show(Some(&watched));
+                    }
+                },
+            );
+            *self.slide_show.borrow_mut() = Some((name, id));
+            self.notifications.set_hold(HoldReason::SlideShow, true);
+        } else {
+            self.end_slide_show(Some(sender));
+        }
+    }
+
+    /// Ends the slideshow hold, when `only_for` is the holder (or `None`).
+    fn end_slide_show(&self, only_for: Option<&str>) {
+        let mut slot = self.slide_show.borrow_mut();
+        let holder_matches = slot
+            .as_ref()
+            .is_some_and(|(name, _)| only_for.is_none_or(|n| n == name));
+        if !holder_matches {
+            return;
+        }
+        let taken = slot.take();
+        drop(slot);
+        if let Some((_, id)) = taken {
+            gio::bus_unwatch_name(id);
+        }
+        self.notifications.set_hold(HoldReason::SlideShow, false);
     }
 
     pub fn show_card(&self, card: AgentCard) {
