@@ -430,10 +430,68 @@ fn fake_local_groups_answer_window_grouping_and_list_local_model() {
     let mut c = Conn::open(&socket);
     c.send(r#"{"type":"status"}"#);
     let s = c.line();
-    assert_eq!(s["data"]["features"], serde_json::json!(["prefs", "spend", "window_groups", "local_model"]));
+    assert_eq!(s["data"]["features"], serde_json::json!(["prefs", "spend", "window_groups", "suggest", "file_results", "local_model"]));
     c.send(r#"{"type":"group_windows","windows":[{"id":1,"app":"Files","title":"Home"},{"id":2,"app":"Web","title":"News"}]}"#);
     let g = c.line();
     assert_eq!(g["type"], "window_groups", "{g}");
     assert_eq!(g["data"][0]["name"], "Browsing");
     assert_eq!(g["data"][1]["name"], "Other");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn socket_answers_suggest_with_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn_with(&socket, &["--fake-system", "--fake-cloud"]));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    c.send(r##"{"type":"suggest_command","text":"# find big files"}"##);
+    let s = c.line();
+    assert_eq!(s["type"], "suggestion", "{s}");
+    assert_eq!(s["data"]["command"], "du -ah ~/Downloads | sort -rh | head -n 10", "{s}");
+    assert_eq!(s["data"]["where"], "cloud");
+    assert!(s["data"]["parts"].as_array().is_some_and(|p| !p.is_empty()), "{s}");
+    // Without the pretend cloud the same canned answer is tagged as this device.
+    let dir2 = tempfile::tempdir().unwrap();
+    let socket2 = dir2.path().join("agentd.sock");
+    let _d2 = Guard(spawn_with(&socket2, &["--fake-system"]));
+    wait_for(&socket2);
+    let mut c2 = Conn::open(&socket2);
+    c2.send(r#"{"type":"suggest_command","text":"find big files"}"#);
+    let s2 = c2.line();
+    assert_eq!(s2["type"], "suggestion", "{s2}");
+    assert_eq!(s2["data"]["where"], "device");
+}
+
+#[test]
+fn socket_answers_file_results_when_accepted_and_text_when_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn_with(&socket, &["--fake-system"]));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    c.send(r#"{"type":"ask","text":"find my pdfs","accept":["file_results"]}"#);
+    let r = c.line();
+    assert_eq!(r["type"], "file_results", "{r}");
+    let files = r["data"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "{r}");
+    let home = dir.path().join("fake-home");
+    for f in files {
+        let p = std::path::PathBuf::from(f["path"].as_str().unwrap());
+        assert!(p.starts_with(&home) && p.extension().is_some_and(|e| e == "pdf"), "{f}");
+        assert!(f["size"].is_u64() && f["modified"].is_i64(), "{f}");
+    }
+    assert_eq!(r["data"]["where"], "device");
+    // A 0.3.0 style ask gets today's plain answer.
+    c.send(r#"{"type":"ask","text":"find my pdfs"}"#);
+    let d = c.line();
+    assert_eq!(d["type"], "done", "{d}");
+    assert!(d["data"]["message"].as_str().unwrap().contains(".pdf"), "{d}");
+    assert!(d["data"]["change_id"].is_null(), "{d}");
+    // Status lists the new features.
+    c.send(r#"{"type":"status"}"#);
+    let s = c.line();
+    let feats: Vec<_> = s["data"]["features"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(feats.contains(&"suggest") && feats.contains(&"file_results"), "{s}");
 }

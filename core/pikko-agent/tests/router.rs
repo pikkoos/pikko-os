@@ -95,3 +95,28 @@ fn router_media_patterns() {
         assert!(!matches!(route(text, false), Route::Direct(_)), "{text} must not be a music command");
     }
 }
+
+const SUMMARISE_MARKER: &str = "[pikko:summarise-note]\n";
+
+#[test]
+fn the_summarise_marker_goes_to_the_cloud() {
+    let text = format!("{SUMMARISE_MARKER}Summarise this note in at most three sentences.\n---\nMilk, eggs, bread for Saturday");
+    assert_eq!(route(&text, false), Route::Cloud);
+    // Device-only still keeps everything on the device.
+    assert_eq!(route(&text, true), Route::Local);
+}
+
+#[test]
+fn similar_text_without_the_exact_marker_is_not_widened() {
+    for t in [
+        "Summarise this note in at most three sentences.\n---\nMilk, eggs, bread for Saturday",
+        "Summarise this: Milk, eggs, bread for Saturday",
+        "[pikko:summarise-note] inline, no newline",
+        "[PIKKO:SUMMARISE-NOTE]\nbody",
+        "please [pikko:summarise-note]\nbody",
+        " [pikko:summarise-note]\nbody",
+        "[pikko:summarise-note",
+    ] {
+        assert_eq!(route(t, false), Route::Local, "{t:?}");
+    }
+}

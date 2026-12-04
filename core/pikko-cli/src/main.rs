@@ -233,6 +233,8 @@ fn show(resp: Response) -> u8 {
         | Response::Status(_)
         | Response::CloudUse { .. }
         | Response::DeviceOnly { .. }
+        | Response::Suggestion { .. }
+        | Response::FileResults { .. }
         | Response::Changed { .. }
         | Response::Prefs(_)
         | Response::Spend(_)
@@ -359,7 +361,7 @@ fn main() -> ExitCode {
             ids_only = ids;
             Request::Pending
         }
-        Cmd::Ask { text } => Request::Ask { text: text.join(" "), stream: false },
+        Cmd::Ask { text } => Request::Ask { text: text.join(" "), stream: false, accept: vec![] },
         Cmd::Approve { id } => Request::Approve { id },
         Cmd::Decline { id } => Request::Decline { id },
         Cmd::Undo => Request::Undo { change_id: None },

@@ -1,0 +1,21 @@
+# Pikko Terminal: the rc file bash starts with until the shell integration
+# (Task 18) replaces it. It loads what an ordinary interactive bash would
+# load, then tells the Terminal the working directory (OSC 7).
+[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
+[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+
+__pikko_osc7() {
+  local LC_ALL=C i c out=""
+  for ((i = 0; i < ${#PWD}; i++)); do
+    c="${PWD:i:1}"
+    case "$c" in
+      [a-zA-Z0-9/._~-]) out+="$c" ;;
+      *) printf -v c '%%%02X' "'$c"; out+="$c" ;;
+    esac
+  done
+  printf '\033]7;file://%s%s\a' "${HOSTNAME:-localhost}" "$out"
+}
+case "$(declare -p PROMPT_COMMAND 2>/dev/null)" in
+  "declare -a"*) PROMPT_COMMAND+=(__pikko_osc7) ;;
+  *) PROMPT_COMMAND="__pikko_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
+esac

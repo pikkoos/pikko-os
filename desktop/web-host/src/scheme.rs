@@ -2,9 +2,12 @@
 //!
 //! `pikko://shell/<surface>/<path>` serves the asset `<surface>/<path>`
 //! (`<surface>/index.html` for the folder itself), or else whatever the
-//! `dynamic` callback returns for that key. Every response carries
-//! `Content-Security-Policy: default-src pikko:; connect-src 'none'` and
-//! `Cache-Control: no-store`; anything else is a 404.
+//! `dynamic` callback returns for that key. `pikko://app/<app>/<path>` is the
+//! same for a built-in app's page (key `<app>/<path>`); a process embeds only
+//! its own assets, so the shell serves no app and an app host no surface.
+//! Every response carries `Content-Security-Policy` (by default
+//! `default-src pikko:; connect-src 'none'`) and `Cache-Control: no-store`;
+//! anything else is a 404.
 
 use std::rc::Rc;
 
@@ -16,6 +19,8 @@ use webkit6::soup;
 pub const SCHEME: &str = "pikko";
 /// Every page and asset lives under this prefix.
 pub const SHELL_PREFIX: &str = "pikko://shell/";
+/// The built-in apps' pages live under this prefix.
+pub const APP_PREFIX: &str = "pikko://app/";
 /// The policy every response carries: everything from `pikko:` only, and no
 /// fetch, XHR, WebSocket or EventSource at all.
 pub const CSP: &str = "default-src pikko:; connect-src 'none'";
@@ -31,7 +36,6 @@ pub fn surface_dir(s: Surface) -> &'static str {
         Surface::Banners => "banners",
         Surface::Osd => "osd",
         Surface::CommandBar => "cmdbar",
-        Surface::BinWindow => "bin",
         Surface::Dialog => "dialog",
         Surface::WallpaperPicker => "wallpaper",
         Surface::Overview => "overview",
@@ -59,7 +63,9 @@ pub type Dynamic = Rc<dyn Fn(&str) -> Option<(glib::Bytes, String)>>;
 /// `.` or `..` segments, percent escapes and backslashes are all refused, so
 /// no key ever climbs out of its surface. Query and fragment are ignored.
 pub fn asset_key(uri: &str) -> Option<String> {
-    let rest = uri.strip_prefix(SHELL_PREFIX)?;
+    let rest = uri
+        .strip_prefix(SHELL_PREFIX)
+        .or_else(|| uri.strip_prefix(APP_PREFIX))?;
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
     let (surface, path) = rest.split_once('/')?;
     let plain_name = |s: &str| {
@@ -80,10 +86,20 @@ pub fn asset_key(uri: &str) -> Option<String> {
     Some(format!("{surface}/{path}"))
 }
 
+/// `pikko://app/<app>/`: the only place an app's view may navigate.
+pub fn app_prefix(app: &str) -> String {
+    format!("{APP_PREFIX}{app}/")
+}
+
 /// The headers every `pikko://` response carries, 404s included.
 pub fn response_headers() -> [(&'static str, &'static str); 3] {
+    headers_with_csp(CSP)
+}
+
+/// [`response_headers`] with another policy.
+pub fn headers_with_csp(csp: &'static str) -> [(&'static str, &'static str); 3] {
     [
-        ("Content-Security-Policy", CSP),
+        ("Content-Security-Policy", csp),
         ("Cache-Control", "no-store"),
         ("X-Content-Type-Options", "nosniff"),
     ]
@@ -100,6 +116,17 @@ pub fn find(assets: &[Asset], key: &str) -> Option<(&'static [u8], &'static str)
 /// Registers `pikko://` on `ctx`. `pikko` is a secure scheme (pages are
 /// secure contexts); it is not local, so its pages can't reach `file://`.
 pub fn register(ctx: &webkit6::WebContext, assets: &'static [Asset], dynamic: Dynamic) {
+    register_with_csp(ctx, assets, dynamic, CSP);
+}
+
+/// [`register`] with the policy `csp` on every response (an app that needs
+/// more than [`CSP`], such as the Viewer's PDF view, says so here).
+pub fn register_with_csp(
+    ctx: &webkit6::WebContext,
+    assets: &'static [Asset],
+    dynamic: Dynamic,
+    csp: &'static str,
+) {
     if let Some(security) = ctx.security_manager() {
         security.register_uri_scheme_as_secure(SCHEME);
     }
@@ -127,7 +154,7 @@ pub fn register(ctx: &webkit6::WebContext, assets: &'static [Asset], dynamic: Dy
         // The header set replaces WebKit's own, so it names the type too
         // (with nosniff, a script without one would not run).
         headers.append("Content-Type", &mime);
-        for (name, value) in response_headers() {
+        for (name, value) in headers_with_csp(csp) {
             headers.append(name, value);
         }
         response.set_http_headers(headers);
@@ -188,7 +215,6 @@ mod tests {
             Surface::Banners,
             Surface::Osd,
             Surface::CommandBar,
-            Surface::BinWindow,
             Surface::Dialog,
             Surface::WallpaperPicker,
             Surface::Overview,
@@ -221,6 +247,44 @@ mod tests {
             "default-src pikko:; connect-src 'none'"
         )));
         assert!(h.contains(&("Cache-Control", "no-store")));
+    }
+
+    #[test]
+    fn app_pages_have_keys_in_their_own_folder() {
+        assert_eq!(
+            asset_key("pikko://app/calculator/index.html").as_deref(),
+            Some("calculator/index.html")
+        );
+        assert_eq!(
+            asset_key("pikko://app/testapp/").as_deref(),
+            Some("testapp/index.html")
+        );
+        assert_eq!(
+            asset_key("pikko://app/_shell/app.css").as_deref(),
+            Some("_shell/app.css")
+        );
+        for uri in [
+            "pikko://app/calculator",
+            "pikko://app/",
+            "pikko://app/calculator/../notes/index.html",
+            "pikko://apps/calculator/index.html",
+            "pikko://app.evil/calculator/index.html",
+        ] {
+            assert_eq!(asset_key(uri), None, "{uri}");
+        }
+        assert_eq!(app_prefix("notes"), "pikko://app/notes/");
+        assert!(!app_prefix("notes").starts_with(&app_prefix("note")));
+    }
+
+    #[test]
+    fn another_policy_replaces_only_the_csp() {
+        let h = headers_with_csp("default-src pikko:; img-src pikko: data:");
+        assert!(h.contains(&(
+            "Content-Security-Policy",
+            "default-src pikko:; img-src pikko: data:"
+        )));
+        assert!(h.contains(&("Cache-Control", "no-store")));
+        assert!(h.contains(&("X-Content-Type-Options", "nosniff")));
     }
 
     #[test]

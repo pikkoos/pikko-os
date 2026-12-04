@@ -103,7 +103,7 @@ fn cloud_uses(events: &[Response]) -> Vec<bool> {
 }
 
 fn ask(text: &str) -> Request {
-    Request::Ask { text: text.into(), stream: false }
+    Request::Ask { text: text.into(), stream: false, accept: vec![] }
 }
 
 #[tokio::test]
@@ -121,7 +121,7 @@ async fn status_reports_protocol_2_and_no_key() {
             safe_mode: None,
             locked: false,
             cloud_in_use: false,
-            features: vec!["prefs".into(), "spend".into(), "window_groups".into()],
+            features: vec!["prefs".into(), "spend".into(), "window_groups".into(), "suggest".into(), "file_results".into()],
         }
     );
     assert_eq!(s.protocol, 3);

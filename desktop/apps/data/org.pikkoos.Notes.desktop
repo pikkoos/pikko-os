@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Notes
+Comment=Write things down
+Exec=pikko-app notes
+Icon=accessories-text-editor
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=note;notes;list;checklist;write;
+StartupNotify=true
+StartupWMClass=org.pikkoos.Notes
+DBusActivatable=false

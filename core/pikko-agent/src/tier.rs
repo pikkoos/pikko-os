@@ -29,6 +29,7 @@ const DEFAULTS: &[(&str, Tier)] = &[
     ("text.size", Tier::JustDoesIt),
     ("printers.*", Tier::JustDoesIt),
     ("media.*", Tier::JustDoesIt),
+    ("files.find", Tier::JustDoesIt),
     // Asks first.
     ("storage.delete", Tier::AsksFirst),
     ("storage.purge", Tier::AsksFirst),

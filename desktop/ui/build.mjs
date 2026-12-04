@@ -1,9 +1,13 @@
 // Bundles each surface in src/surfaces/<name>/index.tsx into
-// dist/<name>/{index.html,index.js,index.css}. The HTML has no inline script
+// dist/<name>/{index.html,index.js,index.css}, and each built-in app in
+// src/apps/<name>/index.tsx into dist/apps/<name>/{…} (pikko-app embeds only
+// dist/apps, pikko-shell only the surfaces; src/apps/_shell is the apps'
+// shared frame, imported, never an entry point). The HTML has no inline script
 // or style (the CSP forbids them): it links index.css and index.js only.
 // dist/inputs.sha256 records what the build was made from (see inputsHash),
 // so the rig, which has no npm, can tell a stale dist/ (session-tests/shell.sh).
-// The test page (src/surfaces/testpage) is built only for tests, with
+// The test page (src/surfaces/testpage) and the test app (src/apps/testapp)
+// are built only for tests, with
 // PIKKO_UI_TESTPAGE=1 (`npm run build:test`, the Playwright setup, the rig):
 // a release dist/ (pikko-shell's build.rs runs plain `node build.mjs`) has
 // none, so it can't be embedded even by mistake.
@@ -16,7 +20,6 @@ const TITLES = {
   banners: "Notifications",
   appsgrid: "Apps",
   ccbar: "Computer control",
-  bin: "Bin",
   cmdbar: "Command bar",
   control: "Control centre",
   dialog: "Screens",
@@ -28,22 +31,40 @@ const TITLES = {
   overview: "Overview",
   testpage: "Pikko test page",
   wallpaper: "Wallpaper",
+  // The apps' (dist/apps/<name>).
+  calculator: "Calculator",
+  files: "Files",
+  notes: "Notes",
+  testapp: "Pikko test app",
+  viewer: "Viewer",
 };
 
 const withTestPage = process.env.PIKKO_UI_TESTPAGE === "1";
-const surfaces = readdirSync("src/surfaces", { withFileTypes: true })
-  .filter((d) => d.isDirectory())
-  .map((d) => d.name)
-  .filter((name) => withTestPage || name !== "testpage")
-  .sort();
+const folders = (dir, keep) =>
+  existsSync(dir)
+    ? readdirSync(dir, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && keep(d.name))
+        .map((d) => d.name)
+        .sort()
+    : [];
+const surfaces = folders("src/surfaces", (name) => withTestPage || name !== "testpage");
+// An app is a folder with an index.tsx; _shell (the frame) is not one.
+const apps = folders(
+  "src/apps",
+  (name) => !name.startsWith("_") && (withTestPage || name !== "testapp") && existsSync(`src/apps/${name}/index.tsx`),
+);
 
 rmSync("dist", { recursive: true, force: true });
 
-for (const name of surfaces) {
-  const outdir = `dist/${name}`;
+const pages = [
+  ...surfaces.map((name) => ({ name, entry: `src/surfaces/${name}/index.tsx`, outdir: `dist/${name}` })),
+  ...apps.map((name) => ({ name, entry: `src/apps/${name}/index.tsx`, outdir: `dist/apps/${name}` })),
+];
+
+for (const { name, entry, outdir } of pages) {
   mkdirSync(outdir, { recursive: true });
   await esbuild.build({
-    entryPoints: { index: `src/surfaces/${name}/index.tsx` },
+    entryPoints: { index: entry },
     outdir,
     bundle: true,
     format: "iife",
@@ -72,7 +93,7 @@ for (const name of surfaces) {
   writeFileSync(`${outdir}/index.html`, html);
 }
 writeFileSync("dist/inputs.sha256", `${inputsHash()}\n`);
-console.log(`built ${surfaces.length} surface(s): ${surfaces.join(", ")}`);
+console.log(`built ${surfaces.length} surface(s): ${surfaces.join(", ")}; ${apps.length} app(s): ${apps.join(", ")}`);
 
 // sha256 of `sha256sum` over the inputs in C-locale path order, the same as
 // `find src build.mjs package-lock.json tsconfig.json -type f | LC_ALL=C sort

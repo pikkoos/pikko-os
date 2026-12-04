@@ -279,6 +279,13 @@ impl Executor {
             Ok(p) => p,
             Err(e) => return Submit::Refused(e.to_string()),
         };
+        // A read-only tool changes nothing: no yes, no snapshot, no change record.
+        if tool.read_only() {
+            return match tool.apply(&plan, &call.args).await {
+                Ok(outcome) => Submit::Done { outcome, change_id: None },
+                Err(e) => Submit::Refused(e.to_string()),
+            };
+        }
         // Whatever the policy says, a change that needs an undo path is never silent.
         if tier == Tier::JustDoesIt && (plan.needs_undo || tool.irreversible()) {
             tier = Tier::AsksFirst;

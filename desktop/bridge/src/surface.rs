@@ -16,7 +16,6 @@ pub enum Surface {
     Banners,
     Osd,
     CommandBar,
-    BinWindow,
     Dialog,
     WallpaperPicker,
     /// The full-screen overview of spaces and the go-back-in-time strip
@@ -54,7 +53,6 @@ pub enum Namespace {
     Clip,
     Snippets,
     Power,
-    Bin,
     Displays,
     Wallpaper,
     /// Pause, resume or stop a computer-control session (the bar's buttons).
@@ -91,9 +89,7 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
                 | N::Clip
                 | N::Snippets
                 | N::Power
-                | N::Bin
         ),
-        Surface::BinWindow => matches!(ns, N::Surface | N::Bin | N::Agent),
         Surface::Dialog => matches!(ns, N::Surface | N::Power | N::Displays),
         Surface::WallpaperPicker => matches!(ns, N::Surface | N::Wallpaper),
         Surface::Overview => matches!(ns, N::Surface | N::Spaces | N::Windows | N::Agent),

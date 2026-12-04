@@ -12,7 +12,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { AppGroup } from "../src/gen/AppGroup";
-import type { BinItem } from "../src/gen/BinItem";
 import type { Call } from "../src/gen/Call";
 import type { Event } from "../src/gen/Event";
 import type { NotificationView } from "../src/gen/NotificationView";
@@ -142,15 +141,6 @@ const GROUPS: ResultGroup[] = [
 ];
 const results = (groups: ResultGroup[], query_id: number): Event => ({ event: "results", data: { query_id, groups } });
 
-const BIN_ITEMS: BinItem[] = [
-  { token: "t-plan", name: "plan.txt", place: "~/Documents", deleted: "Binned today", goes_in_days: 30 },
-  { token: "t-iso", name: "ubuntu.iso", place: "~/Downloads", deleted: "Binned 12 days ago", goes_in_days: 18 },
-];
-const BIN: Event = {
-  event: "bin",
-  data: { items: BIN_ITEMS, moved: [{ change_id: CHANGE, summary: "Moved setup.deb out of Downloads", when: "Today" }] },
-};
-
 const ASK_SHUT_DOWN: PowerView = { action: "shut_down", ask: true, apps: [], more: 0, busy: [], update: false };
 const STILL_OPEN: PowerView = {
   action: "shut_down",
@@ -234,18 +224,6 @@ const FIXTURES: Fixture[] = [
       await page.getByRole("combobox", { name: "Search" }).fill("te");
       await emit(page, results(GROUPS, 3));
       await expect(page.getByRole("option")).toHaveCount(3);
-    },
-  },
-  { name: "bin", surface: "bin", events: [BIN] },
-  {
-    name: "bin, empty question",
-    surface: "bin",
-    events: [BIN],
-    opts: { replies: { bin_empty_request: { ok: { count: 2 } } } },
-    settle: async (page) => {
-      await page.getByRole("button", { name: "Empty Bin" }).click();
-      await expect(page.getByRole("alertdialog")).toBeVisible();
-      await armed(page);
     },
   },
   {
@@ -599,23 +577,6 @@ test("keyboard only: the command bar opens a result, and focus back after Esc", 
   await clearCalls(page);
   await page.keyboard.press("Escape");
   await expect.poll(() => made(page, "surface_close")).toEqual([{ call: "surface_close" }]);
-});
-
-test("keyboard only: the Bin restores, and focus back after Esc", async ({ page }) => {
-  await mount(page, "bin", [BIN], { replies: { bin_empty_request: { ok: { count: 2 } } } });
-  const restore = page.getByRole("listitem").filter({ hasText: "ubuntu.iso" }).getByRole("button", { name: "Restore" });
-  await tabTo(page, restore);
-  await clearCalls(page);
-  await page.keyboard.press("Enter");
-  expect(await made(page, "bin_restore")).toEqual([{ call: "bin_restore", args: { token: "t-iso" } }]);
-  const empty = page.getByRole("button", { name: "Empty Bin" });
-  await tabTo(page, empty);
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "Keep them" })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("alertdialog")).toHaveCount(0);
-  await expect(empty).toBeFocused();
-  expect(await made(page, "bin_empty_confirm")).toEqual([]);
 });
 
 // The still-open list takes the keyboard only when the question was

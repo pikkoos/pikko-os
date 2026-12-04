@@ -32,7 +32,7 @@
 //! - **The question** for Delete is the one native confirm: an overlay card
 //!   over its screen. Esc, Cancel or a click outside the card cancel; it
 //!   never keeps the keyboard.
-//! - **The Bin's count** is the number of items the Bin window lists (the
+//! - **The Bin's count** is the number of items Files lists in the Bin (the
 //!   home trash and drives' `.Trash-$UID`), so the two always agree.
 
 use std::cell::{Cell, RefCell};
@@ -51,7 +51,7 @@ use pikko_shell_core::icons::{
 use crate::host::layer::{self, Edges, LayerSpec};
 use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface};
 use crate::services::apps;
-use crate::surfaces::binwin;
+
 use pikko_bridge::Rect;
 
 /// The Bin question's layer-shell namespace.
@@ -946,7 +946,7 @@ fn has_trash_vfs() -> bool {
 /// and drives' `.Trash-$UID`), so the two always agree. Only names and
 /// `.trashinfo` files are read.
 async fn trash_items() -> u64 {
-    binwin::item_count().await
+    crate::host::bin::item_count().await
 }
 
 /// Calls `changed` whenever `dir`'s entries change (it may not exist yet).

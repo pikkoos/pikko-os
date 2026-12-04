@@ -50,7 +50,8 @@ use webkit6::prelude::*;
 pub use pikko_web_host::{layer, scheme, view};
 
 mod appsgrid;
-mod bin;
+pub mod bin;
+mod hidden;
 mod overview;
 mod cc;
 mod power;
@@ -94,6 +95,9 @@ pub struct Host {
     wallpaper_settings: RefCell<Option<gio::Settings>>,
     /// App windows, as the Wayland worker reports them.
     windows: RefCell<Toplevels>,
+    /// Built-in apps minimised long enough to release their web process.
+    hidden: RefCell<pikko_shell_core::hidden::HiddenTracker>,
+    hidden_ticking: Cell<bool>,
     wl: RefCell<Option<WorkerHandle>>,
     /// Which kinds of per-screen surface [`Host::watch_outputs`] keeps.
     wallpapers_on: Cell<bool>,
@@ -235,8 +239,6 @@ pub struct Host {
     /// The helper's bus name being watched, and the watchdog timer (Task 36).
     cc_watch: RefCell<Option<(String, gio::WatcherId)>>,
     cc_dog: RefCell<Option<glib::SourceId>>,
-    /// The Bin window's list, its Put back and Empty Bin's question.
-    bin: RefCell<bin::BinState>,
     /// Shut down, Restart and Log out under way, the restart toast, and
     /// "Pikko was updated".
     power: RefCell<power::PowerState>,
@@ -296,6 +298,8 @@ impl Host {
             icons: RefCell::new(None),
             wallpaper_settings: RefCell::new(None),
             windows: RefCell::new(Toplevels::default()),
+            hidden: RefCell::new(hidden::tracker()),
+            hidden_ticking: Cell::new(false),
             wl: RefCell::new(None),
             wallpapers_on: Cell::new(false),
             menubars_on: Cell::new(false),
@@ -363,7 +367,6 @@ impl Host {
             cc_share: RefCell::new(None),
             cc_watch: RefCell::new(None),
             cc_dog: RefCell::new(None),
-            bin: RefCell::new(bin::BinState::default()),
             power: RefCell::new(power::PowerState::default()),
             a11y: Cell::new(A11yPrefs::default()),
             a11y_watch: RefCell::new(None),
@@ -1886,7 +1889,7 @@ impl Host {
         let host = Rc::downgrade(self);
         let open_bin: Rc<dyn Fn()> = Rc::new(move || {
             if let Some(host) = host.upgrade() {
-                host.open_bin_window(false);
+                host.open_bin_window();
             }
         });
         *icons = Some(DesktopIcons::attach(&target, open_picker, open_bin));
@@ -3032,8 +3035,8 @@ impl Host {
                     Command::LogOut => return self.power_request(PowerAction::LogOut),
                     Command::Restart => return self.power_request(PowerAction::Restart),
                     Command::ShutDown => return self.power_request(PowerAction::ShutDown),
-                    // The Bin window opens and asks first.
-                    Command::EmptyBin => self.open_bin_window(true),
+                    // Files opens at the Bin, where Empty Bin asks first.
+                    Command::EmptyBin => self.open_bin_window(),
                     // The grid opens on the bar's screen (the bar closed).
                     Command::Apps => self.open_panel(Surface::AppsGrid, None),
                 }
@@ -3411,6 +3414,7 @@ impl Host {
                         host.windows.borrow_mut().apply(ev);
                         // After the list has it, so the overview shows it.
                         host.spaces_track(&tracked);
+                        host.hidden_windows_changed();
                         host.front_changed();
                         host.cmdbar_list_changed(SearchMode::Windows);
                         if let Some(id) = closed {
@@ -3793,12 +3797,6 @@ async fn handle(
                 (Some(host), Some(_), Surface::Osd) => host.osd_page_ready(),
                 (Some(host), Some(_), Surface::ComputerControlBar) => host.cc_bar_ready(),
                 (Some(host), Some(w), Surface::Dialog) => host.dialog_ready(w),
-                (Some(host), Some(_), Surface::BinWindow) => {
-                    let host = host.clone();
-                    glib::MainContext::default().spawn_local(async move {
-                        let _ = host.bin_refresh().await;
-                    });
-                }
                 _ => {}
             }
             Ok(json!(true))
@@ -3845,26 +3843,6 @@ async fn handle(
                 _ => {}
             }
             Ok(json!(true))
-        }
-        // The Bin window: Put back (only a change it was shown) and the
-        // list; nothing else of the assistant's.
-        Call::AgentUndo { change_id } if surface == Surface::BinWindow => {
-            let host = host.ok_or(NOT_OPEN)?;
-            host.bin_put_back(change_id).await
-        }
-        Call::AgentHistory if surface == Surface::BinWindow => {
-            let host = host.ok_or(NOT_OPEN)?;
-            host.bin_refresh().await
-        }
-        Call::AgentAsk { .. }
-        | Call::AgentApprove { .. }
-        | Call::AgentDecline { .. }
-        | Call::AgentStartAssistant
-        | Call::AgentSetDeviceOnly { .. }
-        | Call::AgentTiers
-            if surface == Surface::BinWindow =>
-        {
-            Err(Host::bin_agent_refused())
         }
         // The overview: Put back for a change its timeline listed (the
         // list is its history); nothing else of the assistant's.
@@ -3937,15 +3915,8 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.agent_tiers().await
         }
-        // Only the Bin window shows agentd's history so far (Moved by Pikko).
+        // Nothing of the shell's shows agentd's history (Files' Bin has it).
         Call::AgentHistory => Err(NOT_YET.to_owned()),
-        c @ (Call::BinList
-        | Call::BinRestore { .. }
-        | Call::BinEmptyRequest
-        | Call::BinEmptyConfirm) => {
-            let host = host.ok_or(NOT_OPEN)?;
-            host.bin_call(surface, c).await
-        }
         c @ (Call::SpacesList
         | Call::SpacesGo { .. }
         | Call::SpacesMove { .. }
@@ -4346,7 +4317,7 @@ fn shell_open(
         }
         ShellTarget::BinWindow => {
             let host = host.ok_or(NOT_OPEN)?;
-            host.open_bin_window(false);
+            host.open_bin_window();
             Ok(json!(true))
         }
         // The dock's Overview button: on the screen in use.

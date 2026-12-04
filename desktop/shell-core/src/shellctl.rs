@@ -290,8 +290,10 @@ impl Verb {
 /// with the shell dead, so the tool itself starts the terminal (ruling P13).
 pub const OPEN_TERMINAL: &str = "open-terminal";
 
-/// The terminals `open-terminal` tries, in order, by desktop id.
-pub const TERMINALS: [&str; 3] = [
+/// The terminals `open-terminal` tries, in order, by desktop id: Pikko's
+/// own first, then the ones an Ubuntu install may have.
+pub const TERMINALS: [&str; 4] = [
+    "org.pikkoos.Terminal.desktop",
     "org.gnome.Ptyxis.desktop",
     "org.gnome.Terminal.desktop",
     "foot.desktop",
@@ -592,9 +594,14 @@ mod tests {
 
     #[test]
     fn first_installed_terminal_wins_in_preference_order() {
-        assert_eq!(first_terminal(|_| true), Some("org.gnome.Ptyxis.desktop"));
+        assert_eq!(first_terminal(|_| true), Some("org.pikkoos.Terminal.desktop"));
         assert_eq!(
-            first_terminal(|id| id != "org.gnome.Ptyxis.desktop"),
+            first_terminal(|id| id != "org.pikkoos.Terminal.desktop"),
+            Some("org.gnome.Ptyxis.desktop")
+        );
+        assert_eq!(
+            first_terminal(|id| id != "org.pikkoos.Terminal.desktop"
+                && id != "org.gnome.Ptyxis.desktop"),
             Some("org.gnome.Terminal.desktop")
         );
         assert_eq!(

@@ -79,6 +79,10 @@ pub enum Request {
         text: String,
         #[serde(default, skip_serializing_if = "is_false")]
         stream: bool,
+        /// Structured reply kinds this client can show (`"file_results"`).
+        /// A 0.3.0 client never sends it, so its bytes are unchanged.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        accept: Vec<String>,
     },
     Approve { id: Uuid },
     Decline { id: Uuid },
@@ -126,6 +130,10 @@ pub enum Request {
     Stop,
     /// List the questions still waiting for an answer.
     Pending,
+    /// Ask for one single-line shell command and what each part means. The
+    /// model is offered no tools and nothing is run. An older agentd answers
+    /// `Error` to this unknown type.
+    SuggestCommand { text: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,9 +281,28 @@ pub struct StatusInfo {
     /// reconnects) mid-request shows the cloud from the start.
     #[serde(default, skip_serializing_if = "is_false")]
     pub cloud_in_use: bool,
-    /// Extra things this daemon can do, so a newer client can tell. Left out when empty.
+    /// Optional things this agentd can do (`suggest`, `file_results`), so a
+    /// client can detect them. Left out when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
+}
+
+/// One piece of a suggested command and what it means, in plain words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestionPart {
+    pub bit: String,
+    pub means: String,
+}
+
+/// One file found by the read-only file search.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileHit {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// Seconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -302,6 +329,21 @@ pub enum Response {
     },
     Refused {
         message: String,
+        #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+        place: Option<Where>,
+    },
+    /// The answer to `SuggestCommand`. Never run by agentd.
+    Suggestion {
+        command: String,
+        parts: Vec<SuggestionPart>,
+        #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+        place: Option<Where>,
+    },
+    /// The answer to an `Ask` that accepted `"file_results"`, when the answer
+    /// is a list of files found by the read-only file search.
+    FileResults {
+        message: String,
+        files: Vec<FileHit>,
         #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
         place: Option<Where>,
     },

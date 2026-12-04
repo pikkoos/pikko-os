@@ -70,7 +70,16 @@ fn adjust_call(what: &str, dir: &str) -> ToolCall {
     ToolCall { tool: tool.into(), args: json!({ "delta": delta }) }
 }
 
+/// The fixed first line the Notes app puts on its Summarise request. Only this
+/// exact text, at the very start, sends a request to the cloud: the user pressed
+/// Summarise on that one note. (desktop/app-host/src/apps/notes.rs has the same
+/// text; keep them equal.)
+pub const SUMMARISE_NOTE_MARKER: &str = "[pikko:summarise-note]\n";
+
 pub fn route(text: &str, device_only: bool) -> Route {
+    if text.starts_with(SUMMARISE_NOTE_MARKER) {
+        return if device_only { Route::Local } else { Route::Cloud };
+    }
     let p = patterns();
     let t = text.trim().trim_end_matches(['.', '!']).trim();
 

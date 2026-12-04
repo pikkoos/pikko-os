@@ -2,7 +2,6 @@
 
 pub mod appsgrid;
 pub mod banners;
-pub mod binwin;
 pub mod ccbar;
 pub mod cmdbar;
 pub mod dialog;
