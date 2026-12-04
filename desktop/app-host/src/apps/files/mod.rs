@@ -279,6 +279,49 @@ pub fn resolve(ctx: &AppCtx, token: &str, via: Via) -> Result<PathBuf, String> {
     check(&ctx.roots, &raw, via)
 }
 
+/// What the page is told about how its window was asked for (`app_ready`):
+/// the place (`--place`), the folder a launch argument names (as a token) and
+/// a notice when that argument is outside home and drives (ruling 8: Files
+/// then shows Home). Only the first argument is used.
+pub fn launch_view(
+    launch: &crate::window::Launch,
+    roots: &Roots,
+    tokens: &Rc<RefCell<pikko_app_bridge::token::TokenTable<TokenTarget>>>,
+) -> Value {
+    let mut folder: Option<String> = None;
+    let mut notice: Option<&str> = None;
+    if let Some(first) = launch.targets.first() {
+        let raw = match first {
+            TokenTarget::Path(p) => Some(p.clone()),
+            TokenTarget::Uri(u) => gio::File::for_uri(u).path(),
+            TokenTarget::Place(_) => None,
+        };
+        match raw.map(|p| check(roots, &p, Via::Target)) {
+            Some(Ok(canon)) => {
+                // A file opens its folder.
+                let dir = if canon.is_dir() {
+                    Some(canon)
+                } else {
+                    canon.parent().map(Path::to_path_buf)
+                };
+                match dir.filter(|d| roots.contains(d)) {
+                    Some(d) => folder = Some(tokens.borrow_mut().issue(TokenTarget::Path(d))),
+                    None => notice = Some(NOT_A_FOLDER_HERE),
+                }
+            }
+            _ => notice = Some(NOT_A_FOLDER_HERE),
+        }
+    }
+    serde_json::json!({
+        "place": launch.place.map(|p| p.name()),
+        "folder": folder,
+        "notice": notice,
+    })
+}
+
+/// Shown when a launch argument is not a folder Files can show.
+pub const NOT_A_FOLDER_HERE: &str = "That folder isn't in your files or drives.";
+
 /// The folder a named place is, when it is one.
 fn place_path(roots: &Roots, name: &str) -> Result<PathBuf, String> {
     match name {

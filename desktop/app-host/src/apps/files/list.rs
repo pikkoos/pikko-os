@@ -198,9 +198,16 @@ pub async fn list(
         }
         _ => {}
     }
-    let dir = resolve(ctx, token, Via::Target)?;
+    let mut dir = resolve(ctx, token, Via::Target)?;
     if !dir.is_dir() {
-        return Err(NOT_A_FOLDER.to_owned());
+        // A file's token (an Ask Files result) shows the folder it is in;
+        // the page selects the file by its name. Only when that folder is
+        // inside home or a drive too.
+        dir = dir
+            .parent()
+            .map(Path::to_path_buf)
+            .filter(|d| ctx.roots.contains(d))
+            .ok_or_else(|| NOT_A_FOLDER.to_owned())?;
     }
     let cur = files
         .list

@@ -314,7 +314,16 @@ pub async fn handle_message(
         }
     };
     match body {
-        AppCall::AppReady => Reply::ok(id, json!({ "state": win.state.borrow().clone() })),
+        AppCall::AppReady => {
+            let mut reply = json!({ "state": win.state.borrow().clone() });
+            // Files also learns how its window was asked for (--place, a
+            // folder argument), as tokens and words, never paths.
+            if env.app == AppId::Files {
+                let roots = env.roots.with_drives(env.shared.drives.borrow().clone());
+                reply["launch"] = crate::apps::files::launch_view(&win.launch, &roots, &win.tokens);
+            }
+            Reply::ok(id, reply)
+        }
         AppCall::AppSetTitle { title } => {
             win.window.set_title(Some(&title));
             Reply::ok(id, Value::Null)

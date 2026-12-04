@@ -16,6 +16,9 @@ import { appCall } from "../../lib/appbridge";
 export interface AppApi {
   /** The state kept by the last app_save_state, or null. */
   restored: string | null;
+  /** How the window was asked for (Files: place, folder token, notice), or
+   * null for an app that is told nothing. Words and tokens, never paths. */
+  launch: unknown;
   /** Keeps `state` (at most 32 KB) with the window, for the next start. */
   saveState(state: string): void;
   /** Sets the window title (at most 120 characters). */
@@ -28,8 +31,9 @@ function report(what: string, e: unknown): void {
   console.log(`app: ${what} failed: ${e instanceof Error ? e.message : String(e)}`);
 }
 
-const api = (restored: string | null): AppApi => ({
+const api = (restored: string | null, launch: unknown): AppApi => ({
   restored,
+  launch,
   saveState(state) {
     appCall({ call: "app_save_state", args: { state } }).catch((e: unknown) => report("app_save_state", e));
   },
@@ -42,21 +46,21 @@ const api = (restored: string | null): AppApi => ({
 });
 
 function Frame({ body }: { body: (api: AppApi) => ComponentChildren }) {
-  const [ready, setReady] = useState<{ restored: string | null } | null>(null);
+  const [ready, setReady] = useState<{ restored: string | null; launch: unknown } | null>(null);
   useEffect(() => {
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         appCall({ call: "app_ready" }).then(
           (reply) => {
-            const state = (reply as { state?: unknown } | null)?.state;
-            setReady({ restored: typeof state === "string" ? state : null });
+            const r = reply as { state?: unknown; launch?: unknown } | null;
+            setReady({ restored: typeof r?.state === "string" ? r.state : null, launch: r?.launch ?? null });
           },
           (e: unknown) => report("app_ready", e),
         );
       }),
     );
   }, []);
-  return <div class="app-frame">{ready ? body(api(ready.restored)) : null}</div>;
+  return <div class="app-frame">{ready ? body(api(ready.restored, ready.launch)) : null}</div>;
 }
 
 /** Draws the frame in the page's root and starts the handshake. */
