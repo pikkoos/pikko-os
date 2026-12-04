@@ -67,7 +67,10 @@ pub struct MenuBarState {
     wifi: Option<WifiView>,
     network: NetworkKind,
     battery: Option<BatteryView>,
+    /// Computer control is looking at the screen.
     looking: bool,
+    /// The screen is being recorded (shows the same dot).
+    recording: bool,
 }
 
 impl MenuBarState {
@@ -80,7 +83,7 @@ impl MenuBarState {
             wifi: self.wifi.clone(),
             network: self.network,
             battery: self.battery,
-            looking: self.looking,
+            looking: self.looking || self.recording,
         }
     }
 
@@ -123,6 +126,14 @@ impl MenuBarState {
     pub fn set_looking(&mut self, looking: bool) -> bool {
         let changed = looking != self.looking;
         self.looking = looking;
+        changed
+    }
+
+    /// The screen is being recorded (or stopped); true when that changed.
+    /// The dot stays on while either this or computer control is on.
+    pub fn set_recording(&mut self, recording: bool) -> bool {
+        let changed = recording != self.recording;
+        self.recording = recording;
         changed
     }
 

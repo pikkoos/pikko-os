@@ -28,3 +28,7 @@ Finding 1 (MenuBar `looking` dot, reason `Recording`): NOT fixed, needs a founde
 - Today the only sign of a recording is the one-off notification in desktop/shell/src/host/shotbar.rs (start_recording), plus Stop in the shot bar. A recording can run up to 2 hours with no always-visible indicator. Privacy-relevant.
 - Options: (a) hold Task 32 until SP2 T20 is merged into this track, then wire the dot (recommended); (b) land now and accept the gap until SP2 merges; (c) pull SP2 T20 onto sp4-track.
 - Concern stays open: wire `MenuBar.looking = Recording` on start_recording and clear it on stop/timeout/screen loss when SP2 merges.
+
+## Fix round 2 (after the sp2/sp5 merge)
+
+The `looking` dot is now on while recording. `MenuBarState` has a separate `recording` flag (`set_recording`); the `menu_bar` event sends `looking = computer-control looking OR recording`, so neither source clears the other. `Host::sync_recording_dot` (host/shotbar.rs) runs after start, after stop (user, lock, screen gone, 2 h cap) and when the recorder ends by itself. The wire shape is unchanged (a bool, no reason field exists in SP2's API); the dot's label stays "Pikko is looking at your screen". Linux-only shell code, read but not compiled.

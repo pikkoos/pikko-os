@@ -159,6 +159,14 @@ impl Host {
         })
     }
 
+    /// The menu bar's "looking" dot follows whether a recording is running.
+    fn sync_recording_dot(&self) {
+        let on = self.recorder.borrow().is_recording();
+        if self.menubar.borrow_mut().set_recording(on) {
+            self.menubar_changed();
+        }
+    }
+
     fn start_recording(self: &Rc<Self>) -> Result<(), String> {
         if self.recorder.borrow().is_recording() {
             return Err(ALREADY_RECORDING.to_owned());
@@ -181,6 +189,7 @@ impl Host {
                 why.to_owned()
             })?;
         self.emit_to(Surface::ScreenshotBar, &self.shotbar_event());
+        self.sync_recording_dot();
         self.watch_recording();
         self.notifications
             .notify(recorder::plain_notification(
@@ -213,6 +222,7 @@ impl Host {
             if let Some(run) = ended {
                 // The recorder ended by itself (its screen went, or it
                 // failed): the file is finalised as far as it got.
+                host.sync_recording_dot();
                 host.report_end(Some(run), Why::ScreenGone);
                 host.emit_to(Surface::ScreenshotBar, &host.shotbar_event());
                 return glib::ControlFlow::Break;
@@ -242,6 +252,7 @@ impl Host {
             return;
         }
         self.emit_to(Surface::ScreenshotBar, &self.shotbar_event());
+        self.sync_recording_dot();
         self.report_end(run, why);
     }
 
