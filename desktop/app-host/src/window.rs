@@ -8,7 +8,7 @@
 //! `app_save_state`, which the page's next `app_ready` gets back.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use futures_util::FutureExt;
 use gtk4::glib;
@@ -84,6 +84,9 @@ pub struct AppEnv {
     pub agent: AgentClient,
     pub windows: RefCell<Vec<Rc<AppWindow>>>,
     pub hidden: Cell<bool>,
+    /// The window that was active last: the menu bar holds the keyboard
+    /// while an item is chosen, so no window is active then.
+    last_active: RefCell<Weak<AppWindow>>,
     next_id: Cell<u32>,
 }
 
@@ -107,6 +110,7 @@ impl AppEnv {
             agent,
             windows: RefCell::new(Vec::new()),
             hidden: Cell::new(false),
+            last_active: RefCell::new(Weak::new()),
             next_id: Cell::new(1),
         })
     }
@@ -147,10 +151,14 @@ impl AppEnv {
         // The page owns the keyboard: whenever the window becomes active (or
         // Esc has moved focus off the page) focus goes back to the view.
         let weak = Rc::downgrade(&win);
+        let env_weak = Rc::downgrade(self);
         win.window.connect_is_active_notify(move |w| {
             if w.is_active()
                 && let Some(win) = weak.upgrade()
             {
+                if let Some(env) = env_weak.upgrade() {
+                    *env.last_active.borrow_mut() = Rc::downgrade(&win);
+                }
                 win.focus_page();
             }
         });
@@ -171,6 +179,41 @@ impl AppEnv {
             win.attach_view(self);
         }
         win
+    }
+
+    /// The window an item chosen in the menu bar is for: the one that was
+    /// active last, else the newest.
+    fn menu_target(&self) -> Option<Rc<AppWindow>> {
+        self.last_active
+            .borrow()
+            .upgrade()
+            .filter(|w| self.windows.borrow().iter().any(|x| Rc::ptr_eq(x, w)))
+            .or_else(|| self.windows.borrow().last().cloned())
+    }
+
+    /// An item of this app's menu was chosen in the menu bar. "New window" and
+    /// the close items are the host's own; every other item goes to the page
+    /// of the window it is for, as `{"event":"menu","data":{"item":…}}`,
+    /// and the page does what the same key would do.
+    pub fn menu_activate(self: &Rc<Self>, app: &gtk4::Application, item: &str) {
+        match item {
+            "file.new_window" => {
+                self.set_hidden(false);
+                self.open_window(app, Launch::default());
+            }
+            "file.close" | "file.close_window" => {
+                if let Some(w) = self.menu_target() {
+                    w.handle().close();
+                }
+            }
+            _ => {
+                if let Some(w) = self.menu_target() {
+                    w.window.present();
+                    w.handle()
+                        .emit(&json!({"event": "menu", "data": {"item": item}}).to_string());
+                }
+            }
+        }
     }
 
     /// The app is hidden (`true`): each window's view is destroyed, so the

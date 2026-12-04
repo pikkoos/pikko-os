@@ -108,6 +108,12 @@ pub enum Call {
     ShellOpen {
         target: ShellTarget,
     },
+    /// An item of the front app's menu was chosen (menu bar only). `item`
+    /// is an id from the `AppMenu` event the page was given; the host
+    /// passes it to the app that published that menu, and only to it.
+    ShellAppMenuActivate {
+        item: String,
+    },
 
     /// Log out, lock, restart, shut down or sleep. The host decides how
     /// (confirmations, apps asked to close); the page only names the action.
@@ -420,7 +426,7 @@ impl Call {
             | Call::AgentSetDeviceOnly { .. }
             | Call::AgentTiers
             | Call::AgentHistory => Namespace::Agent,
-            Call::ShellOpen { .. } => Namespace::Shell,
+            Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } => Namespace::Shell,
             Call::PowerRequest { .. }
             | Call::PowerConfirm
             | Call::PowerCancel

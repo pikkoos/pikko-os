@@ -977,10 +977,12 @@ dependencies = [
 name = "pikko-app-host"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "async-trait",
  "futures-util",
  "gtk4",
  "pikko-app-bridge",
+ "pikko-appmenu",
  "pikko-apps-core",
  "pikko-bridge",
  "pikko-ipc",
@@ -992,6 +994,17 @@ dependencies = [
  "tokio",
  "uuid",
  "webkit6",
+]
+
+[[package]]
+name = "pikko-appmenu"
+version = "0.1.0"
+dependencies = [
+ "futures-channel",
+ "futures-util",
+ "pikko-apps-core",
+ "serde_json",
+ "zbus",
 ]
 
 [[package]]
@@ -1061,6 +1074,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "libc",
+ "pikko-appmenu",
  "pikko-bridge",
  "pikko-ipc",
  "pikko-shell-core",
@@ -1101,10 +1115,12 @@ version = "0.1.0"
 name = "pikko-terminal"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "gio",
  "gtk4",
  "libc",
  "percent-encoding",
+ "pikko-appmenu",
  "pikko-apps-core",
  "pikko-ipc",
  "pikko-shell-core",

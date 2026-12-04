@@ -61,3 +61,14 @@ window.__pikko = {
     for (const cb of [...hostListeners]) cb(event);
   },
 };
+
+/** Calls `cb` with the id of each item chosen from this app's menu in the
+ * menu bar (`{"event":"menu","data":{"item":…}}`). The id is one the app's
+ * own menu model has; the page does what the same key would do, and ignores
+ * any id it doesn't know. Returns a function that stops it. */
+export function onAppMenu(cb: (item: string) => void): () => void {
+  return onHostEvent((e) => {
+    const ev = e as { event?: unknown; data?: { item?: unknown } } | null;
+    if (ev?.event === "menu" && typeof ev.data?.item === "string") cb(ev.data.item);
+  });
+}

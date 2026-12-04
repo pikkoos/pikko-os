@@ -17,7 +17,7 @@ import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ViewerPdfInfoReply } from "../../../gen/apps/ViewerPdfInfoReply";
-import { appCall } from "../../../lib/appbridge";
+import { appCall, onAppMenu } from "../../../lib/appbridge";
 import { type AppApi, startApp } from "../../_shell";
 import "./pdf.css";
 
@@ -410,6 +410,18 @@ function Pdf({ app }: { app: AppApi }) {
   const step = (by: number): void => {
     if (matches.length > 0) setAt((i) => (i + by + matches.length) % matches.length);
   };
+
+  // The menu bar's View items: what Ctrl plus, minus and 0 do. (Close is the
+  // host's own.)
+  useEffect(
+    () =>
+      onAppMenu((item) => {
+        if (item === "view.zoom_in") zoomTo(stepZoom(percent, 1));
+        else if (item === "view.zoom_out") zoomTo(stepZoom(percent, -1));
+        else if (item === "view.fit_width") zoomTo("fit");
+      }),
+    [percent, current],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {

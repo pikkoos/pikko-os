@@ -30,10 +30,16 @@ import { INDICATOR_OFF, Indicator } from "../../lib/components/Indicator";
 import { Icon, PikkoMark, WifiIcon } from "../../lib/components/Icon";
 import { Menu } from "../../lib/components/Menu";
 import { MenuButton } from "../../lib/components/MenuButton";
+import type { MenuGroup } from "../../gen/MenuGroup";
+import type { MenuItem } from "../../gen/MenuItem";
+import { AppMenuList } from "./AppMenuList";
 
 type BarState = Extract<Event, { event: "menu_bar" }>["data"];
 type Popup =
   | { kind: "menu"; start: "first" | "last" }
+  /** One of the front app's menus (`index` into its groups), dropped from
+   * its name in the bar, at `left` px. */
+  | { kind: "appmenu"; index: number; start: "first" | "last"; left: number }
   | { kind: "about"; name: string; version: string }
   /** The host's refusal, in its own plain words. */
   | { kind: "notice"; text: string };
@@ -45,6 +51,13 @@ const ALL_THE_ROOM = 4096;
 /** How long a refusal stays on screen. */
 const NOTICE_MS = 5000;
 const MENU_ID = "pikko-menu";
+
+/** The front app's published menus (none: the bar shows its name only). */
+interface AppMenus {
+  appId: string;
+  groups: MenuGroup[];
+}
+const NO_MENUS: AppMenus = { appId: "", groups: [] };
 
 const EMPTY: BarState = {
   front_app: null,
@@ -78,6 +91,8 @@ function MenuBar() {
   const [bar, setBar] = useState<BarState>(EMPTY);
   const [indicator, setIndicator] = useState<IndicatorView>(INDICATOR_OFF);
   const [popup, setPopup] = useState<Popup | null>(null);
+  const [appMenus, setAppMenus] = useState<AppMenus>(NO_MENUS);
+  const groupRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [glassVersion, setGlassVersion] = useState(0);
   const [present, setPresent] = useState({ available: false, on: false });
   const markRef = useRef<HTMLButtonElement>(null);
@@ -93,6 +108,7 @@ function MenuBar() {
     const offs = [
       on("menu_bar", setBar),
       on("indicator", (d) => setIndicator(d.state)),
+      on("app_menu", (d) => setAppMenus({ appId: d.app_id, groups: d.groups })),
       on("glass", (d) => setGlassVersion(d.version)),
       on("present", setPresent),
       on("keyboard_focus", () => {
@@ -111,6 +127,14 @@ function MenuBar() {
     call({ call: "surface_ready" }).catch(() => undefined);
     return () => offs.forEach((off) => off());
   }, []);
+
+  // A menu that is open when the app in front changes, or when its menus
+  // change under it, closes (the page never keeps an item the app has taken
+  // back).
+  useLayoutEffect(() => {
+    setPopup((p) => (p?.kind === "appmenu" ? null : p));
+    if (engagedRef.current && appMenus.groups.length === 0) markRef.current?.focus();
+  }, [appMenus]);
 
   // Any change away from the menu ends what the menu started (About).
   const menuToken = useRef(0);
@@ -162,7 +186,10 @@ function MenuBar() {
     if (!popup) return;
     const outside = (e: PointerEvent) => {
       const t = e.target as Node;
-      if (!popupRef.current?.contains(t) && !markRef.current?.contains(t)) setPopup(null);
+      // The app's menu names toggle their own menu (a click on the open one
+      // closes it).
+      const onName = t instanceof Element && t.closest(".appmenus") !== null;
+      if (!popupRef.current?.contains(t) && !markRef.current?.contains(t) && !onName) setPopup(null);
     };
     const blur = () => setPopup(null);
     // Escape closes it wherever focus is (a click on a button may leave
@@ -292,7 +319,63 @@ function MenuBar() {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       setPopup({ kind: "menu", start: e.key === "ArrowDown" ? "first" : "last" });
+    } else if (e.key === "ArrowRight" && appMenus.groups.length > 0) {
+      e.preventDefault();
+      groupRefs.current[0]?.focus();
     }
+  };
+
+  /** Drops group `index` of the front app's menu from its name. */
+  const openGroup = (index: number, start: "first" | "last") => {
+    const el = groupRefs.current[index];
+    if (!el) return;
+    setPopup({ kind: "appmenu", index, start, left: Math.max(6, Math.floor(el.getBoundingClientRect().left)) });
+  };
+
+  /** Focus on a group's name in the bar, `by` places along (wrapping off
+   * the ends onto the Pikko menu's mark at the left end). */
+  const onGroupKey = (e: KeyboardEvent, index: number) => {
+    const n = appMenus.groups.length;
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      groupRefs.current[(index + 1) % n]?.focus();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (index === 0) markRef.current?.focus();
+      else groupRefs.current[index - 1]?.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      openGroup(index, e.key === "ArrowDown" ? "first" : "last");
+    }
+  };
+
+  /** An item of the app's menu was chosen: only its id goes to the host,
+   * which hands it to the app that published the menu. The keyboard goes
+   * back to the app's window either way. */
+  const chooseItem = async (item: MenuItem) => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "shell_app_menu_activate", args: { item: item.id } }));
+    if ("err" in r) notice(r.err);
+  };
+
+  /** The open app menu closes; Esc while the host holds the keyboard gives
+   * it back (focus returns to the app's window), else focus returns to the
+   * name it dropped from. */
+  const closeAppMenu = (key: "Escape" | "Tab") => {
+    const index = popup?.kind === "appmenu" ? popup.index : 0;
+    setPopup(null);
+    if (engagedRef.current && key === "Escape") release();
+    else groupRefs.current[index]?.focus();
+  };
+
+  /** Left or Right inside an open menu: the next one along, opened. */
+  const sideGroup = (from: number, by: -1 | 1) => {
+    const n = appMenus.groups.length;
+    if (n === 0) return;
+    const to = (((from + by) % n) + n) % n;
+    openGroup(to, "first");
+    groupRefs.current[to]?.focus();
   };
 
   const menuOpen = popup?.kind === "menu";
@@ -365,6 +448,28 @@ function MenuBar() {
           <h1 class="front" data-part="front-app" dir="auto" title={bar.front_detail ?? undefined}>
             {front}
           </h1>
+          {appMenus.groups.length > 0 && (
+            <nav class="appmenus" data-part="app-menus" aria-label={`${front} menus`}>
+              {appMenus.groups.map((g, i) => {
+                const isOpen = popup?.kind === "appmenu" && popup.index === i;
+                return (
+                  <MenuButton
+                    key={g.label}
+                    btnRef={(el) => {
+                      groupRefs.current[i] = el;
+                    }}
+                    aria-haspopup="menu"
+                    aria-expanded={isOpen ? "true" : "false"}
+                    aria-controls={isOpen ? `app-menu-${i}` : undefined}
+                    onClick={() => (isOpen ? closeAppMenu("Escape") : openGroup(i, "first"))}
+                    onKeyDown={(e: KeyboardEvent) => onGroupKey(e, i)}
+                  >
+                    <span dir="auto">{g.label}</span>
+                  </MenuButton>
+                );
+              })}
+            </nav>
+          )}
           <MenuButton onClick={() => void open("ask_bar")}>Ask to change</MenuButton>
         </div>
         <div class="side right">
@@ -390,11 +495,27 @@ function MenuBar() {
         </div>
       </header>
       {popup && (
-        <div class={popup.kind === "notice" ? "popup end" : "popup"} ref={popupRef}>
+        <div
+          class={popup.kind === "notice" ? "popup end" : "popup"}
+          ref={popupRef}
+          style={popup.kind === "appmenu" ? { left: `${popup.left}px` } : undefined}
+        >
           {popup.kind === "notice" ? (
             <p class="notice" role="alert">
               {popup.text}
             </p>
+          ) : popup.kind === "appmenu" ? (
+            appMenus.groups[popup.index] ? (
+              <AppMenuList
+                key={popup.index}
+                id={`app-menu-${popup.index}`}
+                group={appMenus.groups[popup.index] as MenuGroup}
+                start={popup.start}
+                onChoose={(item) => void chooseItem(item)}
+                onSide={(by) => sideGroup(popup.index, by)}
+                onClose={closeAppMenu}
+              />
+            ) : null
           ) : popup.kind === "menu" ? (
             <Menu
               id={MENU_ID}

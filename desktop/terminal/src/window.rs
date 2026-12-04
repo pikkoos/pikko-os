@@ -273,6 +273,45 @@ impl Window {
         self.win.add_controller(keys);
     }
 
+    /// An item chosen from the Terminal's menu in the menu bar: the same
+    /// action as its key. Nothing here takes text from anywhere: Paste goes
+    /// through the same guard as Ctrl+Shift+V, and Copy sends the selection
+    /// to the clipboard only when there is one.
+    pub fn menu_item(self: &Rc<Self>, item: &str) {
+        self.win.present();
+        match item {
+            "file.new_tab" => self.new_tab_here(None),
+            "file.close" => self.close_current(),
+            "edit.copy" => {
+                if let Some(p) = self.current_tab().and_then(|t| t.focused_pane())
+                    && p.term.has_selection()
+                {
+                    p.term.copy_clipboard_format(vte4::Format::Text);
+                }
+            }
+            "edit.paste" => {
+                if let Some(p) = self.current_tab().and_then(|t| t.focused_pane()) {
+                    p.request_paste(false);
+                }
+            }
+            "edit.find" => {
+                if let Some(t) = self.current_tab() {
+                    t.open_search();
+                }
+            }
+            "view.split_right" => self.split(gtk4::Orientation::Horizontal),
+            "view.split_down" => self.split(gtk4::Orientation::Vertical),
+            "view.zoom" => self.set_zoom(self.zoom() * ZOOM_STEP),
+            "terminal.copy_last_output" => self.copy_last_output(),
+            "terminal.broadcast" => {
+                if let Some(t) = self.current_tab() {
+                    t.toggle_broadcast();
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn split(self: &Rc<Self>, o: gtk4::Orientation) {
         if let Some(t) = self.current_tab() {
             t.split(o);

@@ -16,7 +16,7 @@ import type { NoteRow } from "../../gen/apps/NoteRow";
 import type { NotesSummary } from "../../gen/apps/NotesSummary";
 import type { NoteView } from "../../gen/apps/NoteView";
 import type { Recovered } from "../../gen/apps/Recovered";
-import { appCall, onHostEvent } from "../../lib/appbridge";
+import { appCall, onAppMenu, onHostEvent } from "../../lib/appbridge";
 import { WHERE_TAG } from "../../lib/components/Card";
 import { type AppApi, startApp } from "../_shell";
 import "./notes.css";
@@ -345,6 +345,52 @@ function Notes({ boot, app }: { boot: Boot; app: AppApi }) {
       }),
     [],
   );
+
+  // The menu bar's items: the buttons' own actions, and the editor's edit
+  // commands (as the keys give them) on the note's text.
+  const onMenu = (item: string) => {
+    const editor = (command: "undo" | "cut" | "copy" | "paste") => {
+      const el = field.current;
+      if (!el) return;
+      el.focus();
+      document.execCommand(command);
+    };
+    // What the buttons are drawn for: a note open for writing (not an
+    // earlier version, read only).
+    const writing = open?.kind === "note";
+    if (item !== "file.new_note" && !writing) return;
+    switch (item) {
+      case "file.new_note":
+        void newNote();
+        break;
+      case "file.delete_note":
+        void deleteNote();
+        break;
+      case "edit.undo":
+        editor("undo");
+        break;
+      case "edit.cut":
+        editor("cut");
+        break;
+      case "edit.copy":
+        editor("copy");
+        break;
+      case "edit.paste":
+        editor("paste");
+        break;
+      case "note.pin":
+        void togglePin();
+        break;
+      case "note.summarise":
+        // The same press as the Summarise button: the only way the note's
+        // text goes anywhere, and only because it was asked for.
+        void summarise();
+        break;
+    }
+  };
+  const menuRef = useRef(onMenu);
+  menuRef.current = onMenu;
+  useEffect(() => onAppMenu((item) => menuRef.current(item)), []);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {

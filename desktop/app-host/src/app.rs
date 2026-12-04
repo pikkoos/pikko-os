@@ -14,6 +14,8 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use pikko_app_bridge::AppId;
+use pikko_appmenu::client::AppMenuClient;
+use pikko_apps_core::appmenu;
 use pikko_app_bridge::roots::Roots;
 use pikko_shell_core::agent::AgentClient;
 use pikko_web_host::scheme::{self, Dynamic};
@@ -54,6 +56,40 @@ fn targets_of(args: &[String], cwd: Option<&Path>) -> Vec<TokenTarget> {
             }
         })
         .collect()
+}
+
+/// Publishes this app's menu to the menu bar and hears which item was
+/// chosen. The menu is the app's fixed one; an app run where the shell isn't
+/// (a bare session) simply has no menu bar to show it.
+fn start_menu(app: &gtk4::Application, app_id: AppId, env: &Rc<AppEnv>) {
+    let Some(groups) = appmenu::builtin(app_id.app_id()) else {
+        return;
+    };
+    let client = match AppMenuClient::connect(app_id.app_id()) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("pikko-app: no app menu: {e}");
+            return;
+        }
+    };
+    let (tx, rx) = async_channel::unbounded::<String>();
+    client.on_activate(move |item| {
+        let _ = tx.try_send(item);
+    });
+    if let Err(e) = client.publish(&groups) {
+        eprintln!("pikko-app: app menu refused: {e}");
+        return;
+    }
+    let (app, env) = (app.downgrade(), Rc::downgrade(env));
+    glib::MainContext::default().spawn_local(async move {
+        // The client lives as long as this loop: the process.
+        let _client = client;
+        while let Ok(item) = rx.recv().await {
+            if let (Some(app), Some(env)) = (app.upgrade(), env.upgrade()) {
+                env.menu_activate(&app, &item);
+            }
+        }
+    });
 }
 
 pub fn build(app_id: AppId) -> gtk4::Application {
@@ -106,6 +142,7 @@ pub fn build(app_id: AppId) -> gtk4::Application {
         {
             eprintln!("pikko-app: test hooks: {e}");
         }
+        start_menu(app, app_id, &env);
         let _ = cell.set(env);
     });
 

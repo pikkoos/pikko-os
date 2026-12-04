@@ -19,7 +19,7 @@ import type { CalcTab } from "../../gen/apps/CalcTab";
 import type { ConvCategory } from "../../gen/apps/ConvCategory";
 import type { HistoryRow } from "../../gen/apps/HistoryRow";
 import type { UnitGroup } from "../../gen/apps/UnitGroup";
-import { appCall } from "../../lib/appbridge";
+import { appCall, onAppMenu } from "../../lib/appbridge";
 import { Segmented } from "../../lib/components/Segmented";
 import { type AppApi, startApp } from "../_shell";
 import "./calc.css";
@@ -265,6 +265,27 @@ function Calculator({ boot }: { boot: Boot }) {
       press(KEYBOARD_TOKENS[ev.key] as string);
     }
   };
+  // The menu bar's View and Edit items: the same actions as the tabs, the
+  // copy key and the History panel's Clear history.
+  const onMenu = (item: string) => {
+    switch (item) {
+      case "view.standard":
+      case "view.scientific":
+      case "view.convert":
+        setTab(item.slice("view.".length) as CalcTab);
+        setShowHistory(false);
+        break;
+      case "edit.copy_result":
+        copy();
+        break;
+      case "edit.clear_history":
+        setHistory([]);
+        break;
+    }
+  };
+  const menuRef = useRef(onMenu);
+  menuRef.current = onMenu;
+  useEffect(() => onAppMenu((item) => menuRef.current(item)), []);
   const keyRef = useRef(onKey);
   keyRef.current = onKey;
   useEffect(() => {

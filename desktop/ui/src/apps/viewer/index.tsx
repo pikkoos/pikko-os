@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ViewerChunk } from "../../gen/apps/ViewerChunk";
 import type { ViewerInfoReply } from "../../gen/apps/ViewerInfoReply";
-import { appCall } from "../../lib/appbridge";
+import { appCall, onAppMenu } from "../../lib/appbridge";
 import { type AppApi, startApp } from "../_shell";
 import "./viewer.css";
 
@@ -182,6 +182,19 @@ function Viewer({ app }: { app: AppApi }) {
   const step = (by: number): void => {
     if (matches.length > 0) setAt((i) => (i + by + matches.length) % matches.length);
   };
+
+  // The menu bar's View items: what Ctrl plus, minus and 0 do. (Close is the
+  // host's own.) Text has no "fit": its width is the window's, so Fit width
+  // is the plain size.
+  useEffect(
+    () =>
+      onAppMenu((item) => {
+        if (item === "view.zoom_in") zoomTo(zoom + ZOOM_STEP);
+        else if (item === "view.zoom_out") zoomTo(zoom - ZOOM_STEP);
+        else if (item === "view.fit_width") zoomTo(100);
+      }),
+    [zoom],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {

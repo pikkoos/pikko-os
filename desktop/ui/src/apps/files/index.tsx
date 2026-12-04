@@ -26,7 +26,7 @@ import type { Place } from "../../gen/apps/Place";
 import type { Preview } from "../../gen/apps/Preview";
 import type { SmartFolder } from "../../gen/apps/SmartFolder";
 import type { Where } from "../../gen/Where";
-import { appCall } from "../../lib/appbridge";
+import { appCall, onAppMenu } from "../../lib/appbridge";
 import { Button } from "../../lib/components/Button";
 import { Card } from "../../lib/components/Card";
 import { Menu } from "../../lib/components/Menu";
@@ -195,6 +195,7 @@ function Files({ app }: { app: AppApi }) {
   const [layout, setLayout] = useState<"grid" | "list">("grid");
   const [filter, setFilter] = useState("");
   const [showHidden, setShowHidden] = useState(false);
+  const [showPreview, setShowPreview] = useState(true);
   const [sortOpen, setSortOpen] = useState(false);
   const [renaming, setRenaming] = useState<{ token: string; value: string } | null>(null);
   const [card, setCard] = useState<CardState | null>(null);
@@ -855,6 +856,66 @@ function Files({ app }: { app: AppApi }) {
     }
   };
 
+  // The menu bar's items (New window and Close window are the host's own):
+  // each does what its key, button or place does.
+  const onMenu = (item: string) => {
+    const inBinNow = latest.current.view.kind === "bin";
+    const place = (id: string) => {
+      const p = placesRef.current.find((x) => x.id === id);
+      if (p) void nav(p.token, { placeId: p.id });
+    };
+    switch (item) {
+      case "file.new_folder":
+        if (!inBinNow) void newFolder();
+        break;
+      case "edit.cut":
+        void clipboard("move");
+        break;
+      case "edit.copy":
+        void clipboard("copy");
+        break;
+      case "edit.paste":
+        void paste();
+        break;
+      case "edit.rename":
+        startRename();
+        break;
+      case "edit.move_to_bin":
+        void trash();
+        break;
+      case "edit.select_all":
+        setSelected(latest.current.rows.map((r) => r.token));
+        break;
+      case "view.grid":
+        setLayout("grid");
+        break;
+      case "view.list":
+        setLayout("list");
+        break;
+      case "view.show_hidden":
+        setShowHidden((s) => !s);
+        break;
+      case "view.preview":
+        setShowPreview((s) => !s);
+        break;
+      case "go.home":
+        place("home");
+        break;
+      case "go.recent":
+        place("recent");
+        break;
+      case "go.bin":
+        void loadBin(true);
+        break;
+      case "go.up":
+        goUp();
+        break;
+    }
+  };
+  const menuRef = useRef(onMenu);
+  menuRef.current = onMenu;
+  useEffect(() => onAppMenu((item) => menuRef.current(item)), []);
+
   // The page owns the keyboard (Esc, Ctrl+F and the rest work from any control).
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -1451,7 +1512,7 @@ function Files({ app }: { app: AppApi }) {
           </div>
         )}
 
-        <div class="body">
+        <div class={showPreview ? "body" : "body no-preview"}>
           <div class="listwrap">
             <div
               ref={listRef}
@@ -1494,6 +1555,7 @@ function Files({ app }: { app: AppApi }) {
             )}
           </div>
 
+          {showPreview && (
           <aside class="preview" aria-label="Preview">
             {only === null ? (
               <p class="soft">{selectedRows.length > 1 ? `${selectedRows.length} items selected` : "Select a file to see it here."}</p>
@@ -1511,6 +1573,7 @@ function Files({ app }: { app: AppApi }) {
               </>
             )}
           </aside>
+          )}
         </div>
 
         {status !== null && (

@@ -23,7 +23,9 @@ path = "src/bin/gtk-empty.rs"
 required-features = ["test-hooks"]
 
 [dependencies]
+pikko-appmenu = { path = "../appmenu" }
 pikko-apps-core = { path = "../apps-core" }
+async-channel = "2"
 pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-shell-core = { path = "../shell-core" }
 tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time"] }

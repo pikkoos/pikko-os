@@ -3,10 +3,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
+use pikko_appmenu::client::AppMenuClient;
+use pikko_apps_core::appmenu;
 use pikko_apps_core::term::profiles::{Config, Profile, Scheme, available_shells};
 
 use crate::scheme::System;
@@ -64,6 +66,9 @@ pub struct Ctx {
     pub last_title: RefCell<String>,
     /// Returns fed because no `line` event came in time.
     pub guard_timeouts: Cell<u64>,
+    /// The window that was active last: the menu bar holds the keyboard
+    /// while an item is chosen, so no window is active then.
+    pub last_active: RefCell<Weak<Window>>,
 }
 
 pub fn default_profile(shell: &str) -> Profile {
@@ -129,6 +134,7 @@ impl Ctx {
             pty_bytes_fed: Cell::new(0),
             last_title: RefCell::new(String::new()),
             guard_timeouts: Cell::new(0),
+            last_active: RefCell::new(Weak::new()),
         })
     }
 
@@ -181,9 +187,58 @@ fn open_window(ctx: &Rc<Ctx>, app: &gtk4::Application, args: &Args, cwd: Option<
         .map(|d| d.to_string_lossy().into_owned());
     let profile = ctx.profile(args.profile.as_deref());
     let w = Window::new(ctx, app);
+    let (ctx_weak, win_weak) = (Rc::downgrade(ctx), Rc::downgrade(&w));
+    w.win.connect_is_active_notify(move |win| {
+        if win.is_active()
+            && let (Some(ctx), Some(w)) = (ctx_weak.upgrade(), win_weak.upgrade())
+        {
+            *ctx.last_active.borrow_mut() = Rc::downgrade(&w);
+        }
+    });
     w.add_tab(&profile, dir.as_deref());
     ctx.windows.borrow_mut().push(w.clone());
     w.win.present();
+}
+
+/// Publishes the Terminal's menu to the menu bar and hears which item was
+/// chosen (the same bus service the other apps use).
+fn start_menu(ctx: &Rc<Ctx>, app: &gtk4::Application) {
+    let Some(groups) = appmenu::builtin(APP_ID) else {
+        return;
+    };
+    let client = match AppMenuClient::connect(APP_ID) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("pikko-terminal: no app menu: {e}");
+            return;
+        }
+    };
+    let (tx, rx) = async_channel::unbounded::<String>();
+    client.on_activate(move |item| {
+        let _ = tx.try_send(item);
+    });
+    if let Err(e) = client.publish(&groups) {
+        eprintln!("pikko-terminal: app menu refused: {e}");
+        return;
+    }
+    let (ctx, app) = (Rc::downgrade(ctx), app.downgrade());
+    glib::MainContext::default().spawn_local(async move {
+        // The client lives as long as this loop: the process.
+        let _client = client;
+        while let Ok(item) = rx.recv().await {
+            let (Some(ctx), Some(app)) = (ctx.upgrade(), app.upgrade()) else {
+                return;
+            };
+            if item == "file.new_window" {
+                open_window(&ctx, &app, &Args::default(), None);
+                continue;
+            }
+            let target = ctx.last_active.borrow().upgrade().or_else(|| ctx.active_window());
+            if let Some(w) = target {
+                w.menu_item(&item);
+            }
+        }
+    });
 }
 
 pub fn build() -> gtk4::Application {
@@ -196,6 +251,11 @@ pub fn build() -> gtk4::Application {
     {
         let ctx = ctx.clone();
         ctx.clone().system.watch(move || ctx.refresh_all());
+    }
+
+    {
+        let ctx = ctx.clone();
+        app.connect_startup(move |app| start_menu(&ctx, app));
     }
 
     #[cfg(feature = "test-hooks")]

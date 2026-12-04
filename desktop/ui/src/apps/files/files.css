@@ -278,6 +278,9 @@ button:disabled {
   display: grid;
   grid-template-columns: 1fr 240px;
 }
+.body.no-preview {
+  grid-template-columns: 1fr;
+}
 .listwrap {
   min-width: 0;
   min-height: 0;
