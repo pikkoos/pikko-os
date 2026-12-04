@@ -29,6 +29,7 @@ const TITLES = {
   wallpaper: "Wallpaper",
   // The apps' (dist/apps/<name>).
   calculator: "Calculator",
+  camera: "Camera",
   docs: "Docs",
   files: "Files",
   music: "Music",

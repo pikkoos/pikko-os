@@ -657,6 +657,25 @@ pub enum AppCall {
     },
     /// Music: look through the Music folder again.
     MusicRescan,
+    /// Camera: open the camera and show the preview. The camera is held only
+    /// while the window is visible and the mode needs it.
+    CameraStart,
+    /// Camera: let the camera go (a video being recorded is finished first).
+    CameraStop,
+    /// Camera: switch between photo, video, scan and the call check.
+    CameraMode {
+        mode: CamMode,
+    },
+    /// Camera: take a photo, or start (and stop) a video.
+    CameraShutter,
+    /// Camera: grab a frame as the next page of a scan (`{ found: bool }`).
+    CameraScanAdd,
+    /// Camera: straighten and enhance the pages and save one PDF in Documents.
+    CameraScanFinish {
+        mode: ScanEnhance,
+    },
+    /// Camera: throw the pages grabbed so far away.
+    CameraScanDiscard,
     /// Made app: the value kept under `key` (`{"value": <json or null>}`).
     /// `key` is `^[a-z0-9_-]{1,40}$`; the host checks it.
     MadeDataGet {
@@ -732,6 +751,27 @@ pub enum Repeat {
     Off,
     All,
     One,
+}
+
+/// What the Camera is for just now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum CamMode {
+    Photo,
+    Video,
+    Scan,
+    Call,
+}
+
+/// How a scanned page is cleaned up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum ScanEnhance {
+    Colour,
+    Grey,
+    Bw,
 }
 
 /// How Photos groups the library.
@@ -1166,6 +1206,13 @@ impl AppCall {
             | AppCall::MusicShuffle { .. }
             | AppCall::MusicRepeat { .. }
             | AppCall::MusicRescan => AppNs::Music,
+            AppCall::CameraStart
+            | AppCall::CameraStop
+            | AppCall::CameraMode { .. }
+            | AppCall::CameraShutter
+            | AppCall::CameraScanAdd
+            | AppCall::CameraScanFinish { .. }
+            | AppCall::CameraScanDiscard => AppNs::Camera,
             AppCall::MadeDataGet { .. }
             | AppCall::MadeDataSet { .. }
             | AppCall::MadeDataList

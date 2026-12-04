@@ -190,8 +190,9 @@ impl Capture {
         self.rx.clone()
     }
 
-    /// Save the current frame as `Photo YYYY-MM-DD HH.MM.SS.jpg` in `dir`.
-    pub fn photo(&self, dir: &Path) -> Result<PathBuf> {
+    /// The newest frame as RGB, kept in memory only (a scan page, or a
+    /// brightness check). Nothing is written.
+    pub fn snapshot(&self) -> Result<image::RgbImage> {
         let sample = self
             .inner
             .snap
@@ -212,8 +213,12 @@ impl Capture {
         for row in 0..h {
             rgb.extend_from_slice(&map[row * stride..row * stride + w * 3]);
         }
-        let img = image::RgbImage::from_raw(w as u32, h as u32, rgb)
-            .ok_or_else(|| other("the picture is the wrong size"))?;
+        image::RgbImage::from_raw(w as u32, h as u32, rgb).ok_or_else(|| other("the picture is the wrong size"))
+    }
+
+    /// Save the current frame as `Photo YYYY-MM-DD HH.MM.SS.jpg` in `dir`.
+    pub fn photo(&self, dir: &Path) -> Result<PathBuf> {
+        let img = self.snapshot()?;
 
         let path = unique_path(dir, "Photo", "jpg");
         let part = path.with_extension("jpg.part");
@@ -233,15 +238,16 @@ impl Capture {
     }
 
     /// Start recording WebM (VP8, plus Opus when a microphone is in use).
-    pub fn start_video(&self, dir: &Path) -> Result<()> {
+    /// Returns the clip's path, so the app can name it if the camera is lost.
+    pub fn start_video(&self, dir: &Path) -> Result<PathBuf> {
         let mut slot = self.inner.rec.lock().unwrap();
         if slot.is_some() {
             return Err(other("already recording"));
         }
         let path = unique_path(dir, "Video", "webm");
-        let rec = build_recording(&self.inner, path)?;
+        let rec = build_recording(&self.inner, path.clone())?;
         *slot = Some(rec);
-        Ok(())
+        Ok(path)
     }
 
     /// Finish the clip and return its path.
