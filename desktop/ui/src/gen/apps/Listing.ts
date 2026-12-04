@@ -2,4 +2,11 @@
 import type { Crumb } from "./Crumb";
 import type { Entry } from "./Entry";
 
-export type Listing = { crumbs: Array<Crumb>, entries: Array<Entry>, next_offset: number | null, };
+/**
+ * One page of a folder (500 entries), or the matches of a search.
+ */
+export type Listing = { crumbs: Array<Crumb>, entries: Array<Entry>, 
+/**
+ * The `offset` to ask for the next page with, when there is one.
+ */
+next_offset: number | null, };
