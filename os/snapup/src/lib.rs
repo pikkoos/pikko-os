@@ -11,6 +11,7 @@ pub mod state;
 pub mod status;
 
 pub use bootreport::{BootReport, Note, collect, mark_clean_shutdown, note_for};
+pub use pikko_only::WORDS_PIKKO_ONLY;
 pub use retention::{HistoryRow, Retention, history, is_stale, retain, retain_with};
 pub use state::{BootStep, Slot, Snap, SnapKind, confirm, on_boot};
 pub use status::{

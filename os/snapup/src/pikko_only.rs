@@ -27,8 +27,7 @@ pub fn valid_version(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 100
         && v.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && v
-            .chars()
+        && v.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '~' | ':'))
 }
 
@@ -112,10 +111,7 @@ pub fn rollback_pikko(ctx: &Ctx, r: &dyn Runner, version: &str) -> Result<Vec<St
     }
     run_ok(
         r,
-        &argv(
-            &["apt-get", "-y", "--allow-downgrades", "install"],
-            &pins,
-        ),
+        &argv(&["apt-get", "-y", "--allow-downgrades", "install"], &pins),
     )?;
     run_ok(r, &argv(&["apt-mark", "hold"], &names))?;
     let until = ctx.now + HOLD_SECS;

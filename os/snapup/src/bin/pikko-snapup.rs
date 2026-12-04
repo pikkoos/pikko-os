@@ -190,7 +190,9 @@ fn snap_verb(verb: &str, rest: &[&str]) -> ExitCode {
             pikko_snapup::chroot::inner(&ctx, &r, id).map_or_else(fail, |_| ExitCode::SUCCESS)
         }
         _ => {
-            eprintln!("usage: pikko-snapup prepare | confirm | discard | rollback <id> | rollback-pikko <version>");
+            eprintln!(
+                "usage: pikko-snapup prepare | confirm | discard | rollback <id> | rollback-pikko <version>"
+            );
             ExitCode::from(2)
         }
     }
@@ -271,7 +273,10 @@ fn metered() -> bool {
         "org.freedesktop.NetworkManager",
         "Metered",
     )
-    .and_then(|v| v.strip_prefix("u ").and_then(|n| n.trim().parse::<u32>().ok()))
+    .and_then(|v| {
+        v.strip_prefix("u ")
+            .and_then(|n| n.trim().parse::<u32>().ok())
+    })
     .is_some_and(schedule::metered_from_nm)
 }
 
@@ -334,7 +339,10 @@ fn sched_verb(verb: &str, rest: &[&str]) -> ExitCode {
                 return fail("this needs administrator rights");
             }
             // A finished 7-day rollback hold ends here.
-            let _ = pikko_snapup::pikko_only::release_if_expired(&Ctx::from_env(), &pikko_os_core::SystemRunner);
+            let _ = pikko_snapup::pikko_only::release_if_expired(
+                &Ctx::from_env(),
+                &pikko_os_core::SystemRunner,
+            );
             let now = chrono::Local::now().time();
             let facts = schedule::RunFacts {
                 on_power: pikko_os_core::on_power(&power()),
@@ -359,7 +367,9 @@ fn sched_verb(verb: &str, rest: &[&str]) -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             if !schedule::restart_tonight_ok(idle_hint(), pikko_os_core::on_power(&power())) {
-                println!("Not tonight: the computer is in use or on battery. I'll try the next night.");
+                println!(
+                    "Not tonight: the computer is in use or on battery. I'll try the next night."
+                );
                 return ExitCode::SUCCESS;
             }
             modes::clear_tonight(&var);
@@ -385,7 +395,9 @@ fn sched_verb(verb: &str, rest: &[&str]) -> ExitCode {
             }
         }
         _ => {
-            eprintln!("usage: pikko-snapup run | restart-tonight | tonight [--can] | firmware-apply");
+            eprintln!(
+                "usage: pikko-snapup run | restart-tonight | tonight [--can] | firmware-apply"
+            );
             ExitCode::from(2)
         }
     }

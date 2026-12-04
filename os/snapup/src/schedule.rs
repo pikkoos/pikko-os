@@ -83,7 +83,11 @@ pub fn restart_tonight_ok(idle_hint: bool, on_power: bool) -> bool {
 
 /// Firmware updates must not start on battery.
 pub fn firmware_ok(p: &PowerFacts) -> Result<(), &'static str> {
-    if on_power(p) { Ok(()) } else { Err(WORDS_PLUG_IN) }
+    if on_power(p) {
+        Ok(())
+    } else {
+        Err(WORDS_PLUG_IN)
+    }
 }
 
 /// NetworkManager `Metered`: 1 yes, 3 guess-yes.
