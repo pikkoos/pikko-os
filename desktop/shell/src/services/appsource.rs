@@ -64,7 +64,7 @@ impl AppSource for Installed {
                 let desktop = gio_unix::DesktopAppInfo::new(&id)?;
                 is_builtin_flag(desktop.string(BUILTIN_KEY).as_deref()).then(|| AppItem {
                     name: clean_name(a.name().as_str(), &id),
-                    pinned: self.pinned.iter().any(|p| *p == id),
+                    pinned: self.pinned.contains(&id),
                     desktop_id: id,
                     kind: AppKind::Builtin,
                 })

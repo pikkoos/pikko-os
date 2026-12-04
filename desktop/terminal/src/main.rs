@@ -5,6 +5,7 @@
 //! launch hands its arguments to the running instance (GApplication
 //! `org.pikkoos.Terminal`) and opens another window there.
 
+#![allow(dead_code)] // helpers kept for the tests and the next terminal features
 mod app;
 mod pane;
 mod profile_ui;

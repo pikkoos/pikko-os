@@ -24,7 +24,7 @@ use futures_util::StreamExt;
 use gtk4::gio::{self, prelude::*};
 use gtk4::glib;
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::OwnedFd;
+use zbus::OwnedFd;
 use zbus::{Connection, Proxy};
 
 use super::status::{self, Follow, changes, system_bus_loop};
@@ -335,7 +335,7 @@ async fn follow(conn: Connection, lid: &std::rc::Weak<Lid>) -> Follow {
         };
         lid.on_battery.set(on_battery);
         lid.percent.set(percent);
-        if lid.on_ac.replace(!on_battery) != !on_battery {
+        if lid.on_ac.replace(!on_battery) == on_battery {
             lid.refresh();
         }
         lid.saver_kick();

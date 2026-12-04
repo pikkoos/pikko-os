@@ -216,7 +216,7 @@ impl ZbusAccounts {
     async fn mine(conn: &Connection) -> Result<Proxy<'static>, String> {
         let manager = Self::proxy(conn, ACCOUNTS_PATH, ACCOUNTS).await?;
         let uid = i64::from(rustix::process::getuid().as_raw());
-        let path: zbus::zvariant::OwnedObjectPath = manager
+        let path: zbus::OwnedObjectPath = manager
             .call("FindUserById", &(uid,))
             .await
             .map_err(|_| NO_ACCOUNTS.to_owned())?;
@@ -231,7 +231,7 @@ impl AccountsPort for ZbusAccounts {
             .await
             .map_err(|_| NO_ACCOUNTS.to_owned())?;
         let manager = Self::proxy(&conn, ACCOUNTS_PATH, ACCOUNTS).await?;
-        let paths: Vec<zbus::zvariant::OwnedObjectPath> = manager
+        let paths: Vec<zbus::OwnedObjectPath> = manager
             .call("ListCachedUsers", &())
             .await
             .map_err(|_| NO_ACCOUNTS.to_owned())?;

@@ -76,7 +76,7 @@ use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::surfaces::panel::{self, PanelHost};
 use crate::surfaces::{banners, cmdbar, dialog, osd};
-use crate::wl::{GammaInfo, Toplevel, WlCommand, WlEvent, Worker, WorkerHandle, capture};
+use crate::wl::{GammaInfo, Toplevel, WlCommand, WlEvent, Worker, WorkerHandle};
 use layer::LayerSpec;
 use view::{Handler, ShellViews};
 

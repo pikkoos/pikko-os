@@ -240,7 +240,7 @@ impl PermPort for PortalStore {
             let Ok((perms, _data)) = p
                 .call::<_, _, (
                     std::collections::HashMap<String, Vec<String>>,
-                    zbus::zvariant::OwnedValue,
+                    zbus::OwnedVariant,
                 )>("Lookup", &(table, resource.as_str()))
                 .await
             else {

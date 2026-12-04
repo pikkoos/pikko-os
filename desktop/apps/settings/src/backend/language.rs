@@ -236,7 +236,7 @@ async fn accounts_user(conn: &Connection) -> Result<Proxy<'static>, String> {
     let manager = Proxy::new(conn, ACCOUNTS, ACCOUNTS_PATH, ACCOUNTS)
         .await
         .map_err(|_| NO_ACCOUNTS.to_owned())?;
-    let path: zbus::zvariant::OwnedObjectPath = manager
+    let path: zbus::OwnedObjectPath = manager
         .call("FindUserById", &(uid,))
         .await
         .map_err(|_| NO_ACCOUNTS.to_owned())?;

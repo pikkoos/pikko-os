@@ -238,7 +238,6 @@ fn show(resp: Response) -> u8 {
         | Response::ApprovalSettled { .. }
         | Response::Suggestion { .. }
         | Response::FileResults { .. }
-        | Response::Changed { .. }
         | Response::Prefs(_)
         | Response::Spend(_)
         | Response::WindowGroups(_) => {

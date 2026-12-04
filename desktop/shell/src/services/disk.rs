@@ -46,7 +46,7 @@ fn stat(path: &Path) -> (u64, u64) {
 }
 
 fn device(path: &Path) -> Option<u64> {
-    rustix::fs::stat(path).ok().map(|s| s.st_dev as u64)
+    rustix::fs::stat(path).ok().map(|s| s.st_dev)
 }
 
 pub struct Monitor {

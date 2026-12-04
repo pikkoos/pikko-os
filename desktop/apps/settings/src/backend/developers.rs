@@ -11,7 +11,7 @@
 use pikko_app_bridge::{DevInfoReply, SshState};
 use serde_json::Value;
 use zbus::proxy::{CacheProperties, MethodFlags};
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 use zbus::{Connection, Proxy};
 
 const FAILED: &str = "That didn't work. Try again.";

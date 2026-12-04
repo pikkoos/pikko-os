@@ -5,7 +5,7 @@
 
 use async_trait::async_trait;
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 use zbus::{Connection, Proxy};
 
 use super::power::{PowerPort, RawBattery, RawProfiles};
