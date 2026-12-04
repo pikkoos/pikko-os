@@ -1,0 +1,95 @@
+//! Turning an app page's raw message into a checked [`AppEnvelope`].
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::call::{AppCall, AppEnvelope, AppId, AppNs, allowed};
+use pikko_bridge::MAX_MESSAGE_BYTES;
+
+/// The longest window title, in characters.
+pub const MAX_TITLE_CHARS: usize = 120;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppError {
+    /// Over [`MAX_MESSAGE_BYTES`]; refused before any parsing.
+    TooLarge,
+    /// Not exactly one known call with exactly its fields (the text is for logs).
+    Malformed(String),
+    /// A real call, but not one this app may make.
+    NotAllowed(AppNs),
+}
+
+impl AppError {
+    /// Plain English for the failed `Reply` the host sends back.
+    pub fn words(&self) -> String {
+        match self {
+            AppError::TooLarge => "That was too much to send at once.".into(),
+            AppError::Malformed(_) => "I didn't understand that request.".into(),
+            AppError::NotAllowed(_) => "This app can't do that.".into(),
+        }
+    }
+}
+
+impl std::fmt::Display for AppError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AppError::TooLarge => f.write_str("message too large"),
+            AppError::Malformed(why) => write!(f, "malformed message: {why}"),
+            AppError::NotAllowed(ns) => write!(f, "not allowed: {ns:?}"),
+        }
+    }
+}
+
+impl std::error::Error for AppError {}
+
+/// Decodes one message from app `a`: size first, then the exact shape, then
+/// the app's permission for the call's namespace.
+///
+/// "Exact shape" is as in the shell's bridge: after a strict decode the value
+/// is written back out and must equal the message as parsed, except that a
+/// key whose value is `null` may be left out (JSON.stringify drops
+/// `undefined`).
+pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
+    if raw.len() > MAX_MESSAGE_BYTES {
+        return Err(AppError::TooLarge);
+    }
+    let env: AppEnvelope = parse_exact(raw)?;
+    let ns = env.body.namespace();
+    if !allowed(a, ns) {
+        return Err(AppError::NotAllowed(ns));
+    }
+    if let AppCall::AppSetTitle { title } = &env.body
+        && title.chars().count() > MAX_TITLE_CHARS
+    {
+        return Err(AppError::Malformed("title too long".into()));
+    }
+    Ok(env)
+}
+
+fn parse_exact<T: DeserializeOwned + Serialize>(raw: &str) -> Result<T, AppError> {
+    let bad = |e: serde_json::Error| AppError::Malformed(e.to_string());
+    let value: T = serde_json::from_str(raw).map_err(bad)?;
+    let as_sent: Value = serde_json::from_str(raw).map_err(bad)?;
+    let canonical = serde_json::to_value(&value).map_err(bad)?;
+    if !same_shape(&canonical, &as_sent) {
+        return Err(AppError::Malformed("not the canonical form".into()));
+    }
+    Ok(value)
+}
+
+fn same_shape(canonical: &Value, sent: &Value) -> bool {
+    match (canonical, sent) {
+        (Value::Object(c), Value::Object(s)) => {
+            s.keys().all(|k| c.contains_key(k))
+                && c.iter().all(|(k, cv)| match s.get(k) {
+                    Some(sv) => same_shape(cv, sv),
+                    None => cv.is_null(),
+                })
+        }
+        (Value::Array(c), Value::Array(s)) => {
+            c.len() == s.len() && c.iter().zip(s).all(|(cv, sv)| same_shape(cv, sv))
+        }
+        _ => canonical == sent,
+    }
+}

@@ -924,6 +924,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-app-bridge"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "pikko-bridge",
+ "pikko-ipc",
+ "serde",
+ "serde_json",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
 name = "pikko-apps-core"
 version = "0.1.0"
 dependencies = [

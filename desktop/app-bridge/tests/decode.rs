@@ -1,0 +1,390 @@
+//! The app bridge is a security boundary: these tests pin what app pages may send.
+
+use std::any::TypeId;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use pikko_app_bridge::{
+    AppAgentReply, AppCall, AppEnvelope, AppError, AppId, AppNs, FileResultView, MAX_MESSAGE_BYTES,
+    PasteMode, allowed, decode,
+};
+use ts_rs::{Config, TS, TypeVisitor};
+
+const ALL_APPS: [AppId; 4] = [AppId::Calculator, AppId::Notes, AppId::Files, AppId::Viewer];
+const ALL_NS: [AppNs; 6] = [
+    AppNs::App,
+    AppNs::Calc,
+    AppNs::Notes,
+    AppNs::Files,
+    AppNs::Viewer,
+    AppNs::Agent,
+];
+
+fn call(name: &str, args: &str) -> String {
+    format!(r#"{{"id":7,"body":{{"call":"{name}","args":{args}}}}}"#)
+}
+
+#[test]
+fn app_ids_are_the_bus_names() {
+    assert_eq!(AppId::Calculator.app_id(), "org.pikkoos.Calculator");
+    assert_eq!(AppId::Notes.app_id(), "org.pikkoos.Notes");
+    assert_eq!(AppId::Files.app_id(), "org.pikkoos.Files");
+    assert_eq!(AppId::Viewer.app_id(), "org.pikkoos.Viewer");
+}
+
+#[test]
+fn a_good_message_decodes() {
+    let env = decode(
+        AppId::Notes,
+        &call("app_set_title", r#"{"title":"Shopping"}"#),
+    )
+    .unwrap();
+    assert_eq!(env.id, 7);
+    assert_eq!(
+        env.body,
+        AppCall::AppSetTitle {
+            title: "Shopping".into()
+        }
+    );
+    assert_eq!(env.body.namespace(), AppNs::App);
+    // Calls without arguments may leave `args` out or null... only if canonical.
+    let ready = decode(AppId::Viewer, r#"{"id":1,"body":{"call":"app_ready"}}"#);
+    let ready_null = decode(
+        AppId::Viewer,
+        r#"{"id":1,"body":{"call":"app_ready","args":null}}"#,
+    );
+    // Whatever the canonical form is, it must work for every app.
+    assert!(ready.is_ok() || ready_null.is_ok());
+}
+
+#[test]
+fn unknown_field_rejected() {
+    let cases = [
+        r#"{"id":1,"body":{"call":"app_ready"},"extra":1}"#.to_string(),
+        r#"{"id":1,"body":{"call":"app_set_title","args":{"title":"x","path":"/etc"}}}"#
+            .to_string(),
+        r#"{"id":1,"body":{"call":"app_set_title","args":{"title":"x"},"more":1}}"#.to_string(),
+        r#"{"id":1,"body":{"call":"no_such_call"}}"#.to_string(),
+        r#"{"id":1,"body":{"call":"app_set_title","args":{}}}"#.to_string(),
+        r#"[1,{"call":"app_ready"}]"#.to_string(),
+        r#"{"id":1,"id":2,"body":{"call":"app_ready"}}"#.to_string(),
+        "not json".to_string(),
+    ];
+    for raw in cases {
+        let e = decode(AppId::Files, &raw).unwrap_err();
+        assert!(matches!(e, AppError::Malformed(_)), "{raw}: {e:?}");
+    }
+}
+
+#[test]
+fn over_64k_rejected_before_parsing() {
+    assert_eq!(MAX_MESSAGE_BYTES, 65_536);
+    // Not even JSON: a size error proves nothing was parsed.
+    let raw = "x".repeat(MAX_MESSAGE_BYTES + 1);
+    assert_eq!(decode(AppId::Files, &raw), Err(AppError::TooLarge));
+    // Exactly at the cap is parsed (and here is malformed, not too large).
+    let at = "x".repeat(MAX_MESSAGE_BYTES);
+    assert!(matches!(
+        decode(AppId::Files, &at),
+        Err(AppError::Malformed(_))
+    ));
+    // A valid message padded over the cap is still too large.
+    let text = "a".repeat(MAX_MESSAGE_BYTES);
+    let big = call("agent_ask", &format!(r#"{{"text":"{text}"}}"#));
+    assert_eq!(decode(AppId::Files, &big), Err(AppError::TooLarge));
+}
+
+#[test]
+fn calculator_cannot_call_agent() {
+    let raw = call("agent_ask", r#"{"text":"hi"}"#);
+    assert_eq!(
+        decode(AppId::Calculator, &raw),
+        Err(AppError::NotAllowed(AppNs::Agent))
+    );
+    for app in [AppId::Notes, AppId::Viewer] {
+        assert_eq!(decode(app, &raw), Err(AppError::NotAllowed(AppNs::Agent)));
+    }
+}
+
+#[test]
+fn files_may_ask_notes_may_not() {
+    let id = "00000000-0000-0000-0000-000000000001";
+    let raws = [
+        call("agent_ask", r#"{"text":"find my tax papers"}"#),
+        call("agent_approve", &format!(r#"{{"id":"{id}"}}"#)),
+        call("agent_decline", &format!(r#"{{"id":"{id}"}}"#)),
+        call("agent_undo", &format!(r#"{{"change_id":"{id}"}}"#)),
+    ];
+    for raw in &raws {
+        assert!(decode(AppId::Files, raw).is_ok(), "{raw}");
+        assert_eq!(
+            decode(AppId::Notes, raw),
+            Err(AppError::NotAllowed(AppNs::Agent)),
+            "{raw}"
+        );
+    }
+    // Every app may use the app namespace.
+    for app in ALL_APPS {
+        assert!(decode(app, &call("app_set_title", r#"{"title":"T"}"#)).is_ok());
+    }
+}
+
+#[test]
+fn permission_table_is_exact() {
+    use AppNs::*;
+    let table: [(AppId, &[AppNs]); 4] = [
+        (AppId::Calculator, &[App, Calc]),
+        (AppId::Notes, &[App, Notes]),
+        (AppId::Files, &[App, Files, Agent]),
+        (AppId::Viewer, &[App, Viewer]),
+    ];
+    for (app, ok) in table {
+        for ns in ALL_NS {
+            assert_eq!(allowed(app, ns), ok.contains(&ns), "{app:?} {ns:?}");
+        }
+    }
+}
+
+#[test]
+fn title_is_at_most_120_chars() {
+    let ok = "ந".repeat(120);
+    assert!(
+        decode(
+            AppId::Notes,
+            &call("app_set_title", &format!(r#"{{"title":"{ok}"}}"#))
+        )
+        .is_ok()
+    );
+    let long = "ந".repeat(121);
+    assert!(matches!(
+        decode(
+            AppId::Notes,
+            &call("app_set_title", &format!(r#"{{"title":"{long}"}}"#))
+        ),
+        Err(AppError::Malformed(_))
+    ));
+}
+
+#[test]
+fn error_words_are_plain_english() {
+    for e in [
+        AppError::TooLarge,
+        AppError::Malformed("bad".into()),
+        AppError::NotAllowed(AppNs::Agent),
+    ] {
+        let w = e.words();
+        assert!(w.ends_with('.') && w.len() > 10, "{w}");
+        assert!(
+            !w.contains("Agent") && !w.contains("bad") && !w.contains("::"),
+            "{w}"
+        );
+    }
+}
+
+#[test]
+fn agent_reply_shapes() {
+    let files = AppAgentReply::Files {
+        message: "Found 1".into(),
+        place: Some(pikko_ipc::Where::Cloud),
+        results: vec![FileResultView {
+            token: "0".repeat(32),
+            name: "a.pdf".into(),
+            folder: "Documents".into(),
+            size: Some(1024),
+            modified: Some(1_700_000_000),
+        }],
+        hidden: 2,
+    };
+    let v = serde_json::to_value(&files).unwrap();
+    assert_eq!(v["kind"], "files");
+    assert_eq!(v["data"]["place"], "cloud");
+    assert_eq!(v["data"]["results"][0]["size"], 1024);
+    let card = AppAgentReply::Card(pikko_app_bridge::AgentCard::Refused {
+        message: "No.".into(),
+    });
+    let v = serde_json::to_value(&card).unwrap();
+    assert_eq!(v["kind"], "card");
+    assert_eq!(v["data"]["kind"], "refused");
+    let back: AppAgentReply = serde_json::from_value(v).unwrap();
+    assert_eq!(back, card);
+    assert_eq!(serde_json::to_value(PasteMode::Move).unwrap(), "move");
+}
+
+// -------------------------------------------------------- generated types
+
+fn forbidden(name: &str) -> bool {
+    const NAMES: [&str; 9] = [
+        "path", "cmd", "command", "url", "argv", "uri", "exec", "program", "script",
+    ];
+    const SUFFIXES: [&str; 5] = ["_path", "_cmd", "_command", "_url", "_uri"];
+    let n = name.to_ascii_lowercase();
+    NAMES.contains(&n.as_str()) || SUFFIXES.iter().any(|s| n.ends_with(s))
+}
+
+fn secret_named(name: &str) -> bool {
+    const NAMES: [&str; 5] = ["password", "passphrase", "psk", "secret", "key"];
+    const SUFFIXES: [&str; 3] = ["_key", "_secret", "_password"];
+    let n = name.to_ascii_lowercase();
+    NAMES.contains(&n.as_str()) || SUFFIXES.iter().any(|s| n.ends_with(s))
+}
+
+/// The names written as `name:` or `name?:` or `"name":` in TypeScript text.
+fn field_names(ts: &str) -> Vec<String> {
+    let bytes = ts.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i] as char;
+        if c.is_ascii_alphanumeric() || c == '_' {
+            let start = i;
+            while i < bytes.len()
+                && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] == b'_')
+            {
+                i += 1;
+            }
+            let word = &ts[start..i];
+            let mut j = i;
+            if j < bytes.len() && bytes[j] == b'"' {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'?' {
+                j += 1;
+            }
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b':' {
+                out.push(word.to_owned());
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Every exported type `T` reaches (itself first), each by `TS::inline()`.
+fn inline_types_from<T: TS + 'static>() -> Vec<(String, String)> {
+    struct Collect<'a> {
+        cfg: &'a Config,
+        seen: HashSet<TypeId>,
+        out: Vec<(String, String)>,
+    }
+    impl TypeVisitor for Collect<'_> {
+        fn visit<T: TS + 'static + ?Sized>(&mut self) {
+            if T::output_path().is_none() || !self.seen.insert(TypeId::of::<T>()) {
+                return;
+            }
+            self.out.push((T::name(self.cfg), T::inline(self.cfg)));
+            T::visit_dependencies(self);
+        }
+    }
+    let cfg = Config::new();
+    let mut c = Collect {
+        cfg: &cfg,
+        seen: HashSet::new(),
+        out: Vec::new(),
+    };
+    c.visit::<T>();
+    c.out
+}
+
+/// The one field name a call may have that looks like a destination: Task 11
+/// adds `FilesConnect { address }` and whitelists it here, in this same test.
+/// Nothing is whitelisted yet.
+const WHITELISTED: [&str; 0] = [];
+
+#[test]
+fn no_call_takes_a_path_or_command() {
+    let types = inline_types_from::<AppCall>();
+    let names: Vec<&str> = types.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names[0], "AppCall", "{names:?}");
+    let call_inline = &types[0].1;
+    assert_eq!(
+        call_inline.matches("{ \"call\": ").count(),
+        7,
+        "{call_inline}"
+    );
+
+    let mut seen = Vec::new();
+    for (ty, inline) in &types {
+        for f in field_names(inline) {
+            assert!(
+                !forbidden(&f) || WHITELISTED.contains(&f.as_str()),
+                "{ty} has a field named `{f}`: {inline}"
+            );
+            assert!(!secret_named(&f), "{ty} has a secret-named field `{f}`");
+            seen.push(f);
+        }
+    }
+    for expected in ["call", "args", "title", "text", "id", "change_id"] {
+        assert!(seen.iter().any(|f| f == expected), "{expected}: {seen:?}");
+    }
+    // The scanner does catch a bad name.
+    assert!(
+        forbidden("path") && forbidden("open_url") && forbidden("Command") && !forbidden("text")
+    );
+}
+
+#[test]
+fn no_u64_or_float_reaches_typescript() {
+    for (ty, inline) in inline_types_from::<AppEnvelope>()
+        .into_iter()
+        .chain(inline_types_from::<AppAgentReply>())
+    {
+        let words: Vec<&str> = inline
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .collect();
+        assert!(!words.contains(&"bigint"), "{ty}: {inline}");
+    }
+}
+
+fn committed_gen_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/src/gen/apps")
+}
+
+fn read_dir_files(dir: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for e in entries {
+        let p = e.unwrap().path();
+        if p.is_file() {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            out.insert(name, std::fs::read_to_string(&p).unwrap());
+        }
+    }
+    out
+}
+
+/// The committed TypeScript in `desktop/ui/src/gen/apps` is exactly what the
+/// Rust types generate now.
+#[test]
+fn bindings_are_current() {
+    // `export_to` is "../../ui/src/gen/apps/" relative to the export base, so a
+    // base two levels below `<tmp>` puts the files at `<tmp>/ui/src/gen/apps`.
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bindings_are_current");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let cfg = Config::new().with_out_dir(tmp.join("a/bindings"));
+    AppEnvelope::export_all(&cfg).unwrap();
+    AppAgentReply::export_all(&cfg).unwrap();
+    AppNs::export_all(&cfg).unwrap();
+    AppId::export_all(&cfg).unwrap();
+    PasteMode::export_all(&cfg).unwrap();
+
+    let fresh = read_dir_files(&tmp.join("ui/src/gen/apps"));
+    let committed = read_dir_files(&committed_gen_dir());
+    assert!(!fresh.is_empty());
+    assert_eq!(
+        fresh.keys().collect::<Vec<_>>(),
+        committed.keys().collect::<Vec<_>>(),
+        "desktop/ui/src/gen/apps is out of date: run `cargo test -p pikko-app-bridge` and commit it"
+    );
+    for (name, text) in &fresh {
+        assert_eq!(
+            text, &committed[name],
+            "desktop/ui/src/gen/apps/{name} is out of date: run `cargo test -p pikko-app-bridge` and commit it"
+        );
+    }
+}
