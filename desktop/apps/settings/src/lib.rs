@@ -18,6 +18,7 @@ use pikko_app_bridge::{AppCall, PrefValue};
 use serde_json::Value;
 
 pub use backend::EventSink;
+pub use backend::net::{Net, NmPort, ProxyStore};
 pub use backend::prefs::{GSettingsStore, MemStore, PrefStore, Prefs};
 pub use ports::ShellPort;
 
@@ -27,6 +28,8 @@ pub use ports::ShellPort;
 pub struct Ports {
     pub shell: Rc<dyn ShellPort>,
     pub prefs: Rc<dyn PrefStore>,
+    pub nm: Rc<dyn NmPort>,
+    pub proxy: Rc<dyn ProxyStore>,
 }
 
 impl Ports {
@@ -35,6 +38,8 @@ impl Ports {
         Ports {
             shell: Rc::new(shellport::ZbusShell::new()),
             prefs: Rc::new(GSettingsStore::new()),
+            nm: Rc::new(backend::net_sys::ZbusNm::new()),
+            proxy: Rc::new(backend::net_sys::GProxy::new()),
         }
     }
 }
@@ -44,18 +49,32 @@ const PREFS_FAILED: &str = "I couldn't read that setting.";
 pub struct SettingsBackend {
     ports: Ports,
     prefs: Prefs,
+    net: Net,
 }
 
 impl SettingsBackend {
     pub fn new(ports: Ports) -> SettingsBackend {
         let prefs = Prefs::new(ports.prefs.clone());
-        SettingsBackend { ports, prefs }
+        let net = Net::new(ports.nm.clone(), ports.proxy.clone());
+        SettingsBackend { ports, prefs, net }
     }
 
     /// Where this backend's events (`Pref`) go: the current window's page.
     /// The host sets it before it passes a call on.
     pub fn set_sink(&self, sink: Rc<dyn EventSink>) {
+        self.net.set_sink(sink.clone());
         self.prefs.set_sink(sink);
+    }
+
+    /// Turns the hotspot on with the password the host's own secret window
+    /// got. The page's `NetHotspotSet` never carries it.
+    pub async fn hotspot_on(&self, ssid: &str, password: &str) -> Result<Value, String> {
+        self.net.hotspot_on(ssid, password).await
+    }
+
+    /// Checks a hotspot's name before the host asks for its password.
+    pub fn hotspot_check(&self, ssid: &str) -> Result<(), String> {
+        self.net.hotspot_check(ssid)
     }
 
     pub fn ports(&self) -> &Ports {
@@ -77,6 +96,20 @@ impl SettingsBackend {
                     .map_err(|e| e.to_string())?;
                 Ok(Value::Null)
             }
+            AppCall::NetWifiList => self.net.wifi_list().await,
+            AppCall::NetWifiSetEnabled { on } => self.net.wifi_set_enabled(on).await,
+            AppCall::NetWifiConnect { token } => self.net.wifi_connect(&token).await,
+            AppCall::NetWifiForget { token } => self.net.wifi_forget(&token).await,
+            AppCall::NetWifiHidden { ssid, security } => {
+                self.net.wifi_hidden(&ssid, security).await
+            }
+            AppCall::NetWiredList => self.net.wired_list().await,
+            AppCall::NetHotspotSet { on, .. } => self.net.hotspot_call(on).await,
+            AppCall::NetVpnList => self.net.vpn_list().await,
+            AppCall::NetVpnSet { token, on } => self.net.vpn_set(&token, on).await,
+            AppCall::NetProxyGet => self.net.proxy_get(),
+            AppCall::NetProxySet { mode } => self.net.proxy_set(&mode),
+            AppCall::NetMeteredSet { token, on } => self.net.metered_set(&token, on).await,
             _ => Err("That isn't in this preview of Pikko yet.".into()),
         }
     }

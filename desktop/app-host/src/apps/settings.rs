@@ -12,6 +12,7 @@ use pikko_settings::{EventSink, Ports, SettingsBackend};
 use serde_json::Value;
 
 use crate::backend::{AppBackend, AppCtx};
+use crate::secret_dialog;
 use crate::window::WindowHandle;
 
 /// The window's page, as the library's events see it: every event goes out
@@ -44,6 +45,21 @@ impl AppBackend for Settings {
 
     async fn handle(&self, call: AppCall, ctx: &AppCtx) -> Result<Value, String> {
         self.inner.set_sink(Rc::new(PageSink(ctx.window.clone())));
+        // The hotspot's password is asked here, in the host's own window,
+        // and goes straight into NetworkManager: never through the page.
+        if let AppCall::NetHotspotSet { on: true, ssid } = &call {
+            self.inner.hotspot_check(ssid)?;
+            let Some(parent) = ctx.window.parent() else {
+                return Err("I couldn't open the password window.".into());
+            };
+            // Cancel changes nothing.
+            let Some(password) =
+                secret_dialog::ask(&parent, "Hotspot password", "Hotspot password").await
+            else {
+                return Ok(Value::Null);
+            };
+            return self.inner.hotspot_on(ssid, password.expose()).await;
+        }
         self.inner.handle(call).await
     }
 }

@@ -1,6 +1,8 @@
 //! The page backends: one module per Settings page group, each answering its
 //! own namespace's calls. Task 10 adds the typed preferences ([`prefs`]).
 
+pub mod net;
+pub mod net_sys;
 pub mod prefs;
 
 /// Where a backend's events go: the window's page. The host implements this

@@ -11,6 +11,7 @@ pub use pikko_syscore::prefs::PrefKey;
 use pikko_syscore::prefs::PrefValue as SysValue;
 
 use crate::files::SmartFolder;
+use crate::net::{HiddenSecurity, ProxyMode};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -297,6 +298,49 @@ pub enum AppCall {
         pref: PrefKey,
         value: PrefValue,
     },
+    /// Settings, Wi-Fi: Wi-Fi on or off, the networks in range (a
+    /// [`WifiListReply`]).
+    NetWifiList,
+    NetWifiSetEnabled {
+        on: bool,
+    },
+    /// Join a network from the latest list. A password, if one is needed,
+    /// is asked by the desktop's own prompt, never by the page.
+    NetWifiConnect {
+        token: String,
+    },
+    NetWifiForget {
+        token: String,
+    },
+    /// Join a network that does not announce its name.
+    NetWifiHidden {
+        ssid: String,
+        security: HiddenSecurity,
+    },
+    /// Wired links (a `Vec<LinkView>`).
+    NetWiredList,
+    /// Share this computer's connection. Turning it on asks for the
+    /// password in the host's own window (8 characters or more).
+    NetHotspotSet {
+        on: bool,
+        ssid: String,
+    },
+    /// VPN connections (a `Vec<LinkView>`).
+    NetVpnList,
+    NetVpnSet {
+        token: String,
+        on: bool,
+    },
+    /// The proxy setting now (a [`ProxyMode`]).
+    NetProxyGet,
+    NetProxySet {
+        mode: ProxyMode,
+    },
+    /// Mark a saved network or a wired link as metered (or not).
+    NetMeteredSet {
+        token: String,
+        on: bool,
+    },
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -342,6 +386,11 @@ impl PrefValue {
 pub enum SettingsEvent {
     /// A setting changed somewhere other than this page.
     Pref { key: PrefKey, value: PrefValue },
+    /// Networks appeared, went, or Wi-Fi changed: list again.
+    Wifi,
+    Wired,
+    Vpn,
+    Proxy,
 }
 
 /// One line of Notes' list.
@@ -626,6 +675,18 @@ impl AppCall {
             | AppCall::FilesEject { .. }
             | AppCall::FilesConnect { .. } => AppNs::Files,
             AppCall::PrefsGet { .. } | AppCall::PrefsSet { .. } => AppNs::Prefs,
+            AppCall::NetWifiList
+            | AppCall::NetWifiSetEnabled { .. }
+            | AppCall::NetWifiConnect { .. }
+            | AppCall::NetWifiForget { .. }
+            | AppCall::NetWifiHidden { .. }
+            | AppCall::NetWiredList
+            | AppCall::NetHotspotSet { .. }
+            | AppCall::NetVpnList
+            | AppCall::NetVpnSet { .. }
+            | AppCall::NetProxyGet
+            | AppCall::NetProxySet { .. }
+            | AppCall::NetMeteredSet { .. } => AppNs::Net,
         }
     }
 }

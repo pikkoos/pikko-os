@@ -45,7 +45,7 @@ export function toWire(kind: Kind, v: PrefJs): PrefValue {
   }
 }
 
-function isPrefEvent(e: unknown): e is SettingsEvent {
+function isPrefEvent(e: unknown): e is Extract<SettingsEvent, { event: "pref" }> {
   return typeof e === "object" && e !== null && (e as { event?: unknown }).event === "pref";
 }
 

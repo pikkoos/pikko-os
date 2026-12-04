@@ -10,6 +10,7 @@ publish = false
 # Never depends on gtk4, webkit6 or gtk4-layer-shell: the pages' logic is
 # plain Rust over ports, and only `pikko-app` (the host) draws anything.
 [dependencies]
+async-trait.workspace = true
 gio = "~0.22"
 pikko-app-bridge = { path = "../../app-bridge" }
 pikko-shell-core = { path = "../../shell-core" }
