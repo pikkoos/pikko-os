@@ -35,7 +35,7 @@ export const PAGES: PageInfo[] = [
   { id: "bluetooth", label: "Bluetooth", icon: "bluetooth", ready: false },
   { id: "displays", label: "Displays", icon: "display", ready: true },
   { id: "sound", label: "Sound", icon: "sound", ready: true },
-  { id: "power", label: "Power & battery", icon: "battery", ready: false },
+  { id: "power", label: "Power & battery", icon: "battery", ready: true },
   { id: "printers", label: "Printers & scanners", icon: "printer", ready: false },
   { id: "appearance", label: "Appearance", icon: "palette", ready: false },
   { id: "notifications", label: "Notifications & Focus", icon: "bell", ready: false },

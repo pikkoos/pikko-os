@@ -8,6 +8,7 @@ pub mod bluez;
 pub mod brightness;
 pub mod clock;
 pub mod computer_control;
+pub mod lid;
 pub mod lock;
 pub mod logind;
 pub mod night_light;

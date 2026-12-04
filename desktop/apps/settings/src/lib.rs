@@ -20,6 +20,7 @@ use serde_json::Value;
 pub use backend::EventSink;
 pub use backend::displays::Displays;
 pub use backend::net::{Net, NmPort, ProxyStore};
+pub use backend::power::{Power, PowerPort};
 pub use backend::prefs::{GSettingsStore, MemStore, PrefStore, Prefs};
 pub use backend::sound::{Sound, SoundPort};
 pub use ports::ShellPort;
@@ -33,6 +34,7 @@ pub struct Ports {
     pub nm: Rc<dyn NmPort>,
     pub proxy: Rc<dyn ProxyStore>,
     pub sound: Rc<dyn SoundPort>,
+    pub power: Rc<dyn PowerPort>,
 }
 
 impl Ports {
@@ -44,6 +46,7 @@ impl Ports {
             nm: Rc::new(backend::net_sys::ZbusNm::new()),
             proxy: Rc::new(backend::net_sys::GProxy::new()),
             sound: Rc::new(backend::sound_sys::PipeWire::new()),
+            power: Rc::new(backend::power_sys::SystemPower::new()),
         }
     }
 }
@@ -56,6 +59,7 @@ pub struct SettingsBackend {
     net: Net,
     displays: Displays,
     sound: Sound,
+    power: Power,
 }
 
 impl SettingsBackend {
@@ -64,12 +68,14 @@ impl SettingsBackend {
         let net = Net::new(ports.nm.clone(), ports.proxy.clone());
         let displays = Displays::new(ports.shell.clone(), backend::displays::displays_file());
         let sound = Sound::new(ports.sound.clone());
+        let power = Power::new(ports.power.clone());
         SettingsBackend {
             ports,
             prefs,
             net,
             displays,
             sound,
+            power,
         }
     }
 
@@ -147,6 +153,9 @@ impl SettingsBackend {
             }
             AppCall::SoundMicTest { on } => self.sound.mic_test(on).await,
             AppCall::SoundPlayAlert { which } => self.sound.play_alert(which).await,
+            AppCall::PowerInfo => self.power.info().await,
+            AppCall::PowerSetProfile { profile } => self.power.set_profile(profile).await,
+            AppCall::PowerRestartIntoWindows => self.power.restart_into_windows().await,
             _ => Err("That isn't in this preview of Pikko yet.".into()),
         }
     }

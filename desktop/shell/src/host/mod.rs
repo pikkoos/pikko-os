@@ -67,7 +67,8 @@ use crate::services::clock::{self, ClockNews};
 use crate::services::recorder::Recorder;
 use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{
-    a11y, apps, bluez, brightness, lock, logind, nm, night_light, sound, status, systemd, upower,
+    a11y, apps, bluez, brightness, lid, lock, logind, nm, night_light, sound, status, systemd,
+    upower,
 };
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
@@ -93,6 +94,8 @@ pub struct Host {
     icons: RefCell<Option<DesktopIcons>>,
     /// Kept: the wallpaper picker follows the choice while it lives.
     wallpaper_settings: RefCell<Option<gio::Settings>>,
+    /// The lid inhibitor and Battery saver (started with the lid watch).
+    lid_policy: RefCell<Option<Rc<lid::Lid>>>,
     /// App windows, as the Wayland worker reports them.
     windows: RefCell<Toplevels>,
     /// Built-in apps minimised long enough to release their web process.
@@ -299,6 +302,7 @@ impl Host {
             wallpapers: RefCell::new(Vec::new()),
             icons: RefCell::new(None),
             wallpaper_settings: RefCell::new(None),
+            lid_policy: RefCell::new(None),
             windows: RefCell::new(Toplevels::default()),
             hidden: RefCell::new(hidden::tracker()),
             hidden_ticking: Cell::new(false),
@@ -1424,6 +1428,9 @@ impl Host {
     /// unplugged screen are told in a toast, and mirroring follows the
     /// layout.
     fn heads_changed(self: &Rc<Self>, heads: Vec<Head>) {
+        if let Some(policy) = self.lid_policy.borrow().as_ref() {
+            policy.set_external_head(heads.iter().any(|h| !h.internal));
+        }
         let before = self.main_name();
         let step = {
             let mut screens = self.screens.borrow_mut();
@@ -1672,6 +1679,16 @@ impl Host {
     /// The lid closed or opened: with another screen on, the laptop's own
     /// screen goes off (or comes back).
     pub fn start_lid_watch(self: &Rc<Self>) {
+        // What closing the lid does, and Battery saver (Settings, Power).
+        let policy = lid::Lid::new();
+        policy.set_external_head(
+            self.screens
+                .borrow()
+                .as_ref()
+                .is_some_and(|s| s.heads().iter().any(|h| !h.internal)),
+        );
+        policy.start();
+        *self.lid_policy.borrow_mut() = Some(policy);
         let host = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             upower::watch_lid(|closed| {

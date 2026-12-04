@@ -17,6 +17,7 @@ mod decode;
 mod displays;
 mod files;
 mod net;
+mod power;
 pub mod roots;
 mod sound;
 pub mod token;
@@ -33,6 +34,7 @@ pub use files::{
 };
 pub use displays::{DisplayHeadView, DisplayModeView, DisplaysReply};
 pub use sound::{AlertSound, SoundAppView, SoundDeviceView, SoundReply};
+pub use power::{Battery, BatteryState, PowerReply, Profile};
 pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};
 pub use decode::{
     AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_STATE_BYTES, MAX_TITLE_CHARS, decode,

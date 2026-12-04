@@ -4,6 +4,8 @@
 pub mod displays;
 pub mod net;
 pub mod net_sys;
+pub mod power;
+pub mod power_sys;
 pub mod prefs;
 pub mod sound;
 pub mod sound_sys;

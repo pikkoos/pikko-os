@@ -13,6 +13,7 @@ use pikko_syscore::prefs::PrefValue as SysValue;
 use crate::displays::DisplayHeadView;
 use crate::files::SmartFolder;
 use crate::net::{HiddenSecurity, ProxyMode};
+use crate::power::Profile;
 use crate::sound::AlertSound;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -395,6 +396,16 @@ pub enum AppCall {
     SoundPlayAlert {
         which: AlertSound,
     },
+    /// Settings, Power: the battery, the power profiles and whether
+    /// "Restart into Windows" is offered (a [`PowerReply`]).
+    PowerInfo,
+    /// Switches to one of the profiles the last `PowerInfo` listed.
+    PowerSetProfile {
+        profile: Profile,
+    },
+    /// Restarts the computer into Windows. The page asks first; the host
+    /// refuses when the boot loader has no Windows entry.
+    PowerRestartIntoWindows,
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -760,6 +771,9 @@ impl AppCall {
             | AppCall::SoundSetAppVolume { .. }
             | AppCall::SoundMicTest { .. }
             | AppCall::SoundPlayAlert { .. } => AppNs::Sound,
+            AppCall::PowerInfo
+            | AppCall::PowerSetProfile { .. }
+            | AppCall::PowerRestartIntoWindows => AppNs::Power,
         }
     }
 }
