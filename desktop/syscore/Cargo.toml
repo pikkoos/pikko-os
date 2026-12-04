@@ -8,6 +8,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+pikko-ipc = { path = "../../core/pikko-ipc" }
+uuid = "~1.29"
 unicode-segmentation = "1"
 chrono = { workspace = true }
 chrono-tz = "0.10"

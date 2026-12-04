@@ -17,6 +17,7 @@ test-hooks = ["pikko-web-host/test-hooks"]
 pikko-bridge = { path = "../bridge" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-shell-core = { path = "../shell-core" }
+pikko-syscore = { path = "../syscore" }
 pikko-web-host = { path = "../web-host" }
 async-channel = "2"
 clap = { version = "4.6", features = ["derive"] }

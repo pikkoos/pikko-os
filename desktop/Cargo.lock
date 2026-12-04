@@ -970,6 +970,7 @@ dependencies = [
  "pikko-bridge",
  "pikko-ipc",
  "pikko-shell-core",
+ "pikko-syscore",
  "pikko-web-host",
  "rustix",
  "serde_json",
@@ -1009,6 +1010,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",
+ "pikko-ipc",
  "roxmltree",
  "serde",
  "serde_json",
@@ -1016,6 +1018,7 @@ dependencies = [
  "tempfile",
  "ts-rs",
  "unicode-segmentation",
+ "uuid",
 ]
 
 [[package]]
