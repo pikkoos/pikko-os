@@ -45,6 +45,10 @@ pub struct ClipEntry {
 pub struct AppShared {
     pub clipboard: RefCell<Option<ClipEntry>>,
     pub drag: RefCell<Option<ClipEntry>>,
+    /// The mounted drives and network folders Files may look in (added to
+    /// the home folder to make each call's `Roots`). Kept by Files' drive
+    /// code; empty until it has looked.
+    pub drives: RefCell<Vec<PathBuf>>,
 }
 
 /// What a backend answers in.

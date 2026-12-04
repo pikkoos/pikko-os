@@ -13,9 +13,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use gtk4::gio::{self, prelude::*};
+use gtk4::glib;
 use pikko_apps_core::files::UndoStack;
 use pikko_app_bridge::roots::Roots;
-use pikko_app_bridge::{AppAgentReply, AppCall, AppId, FileResultView};
+use pikko_app_bridge::{AppAgentReply, AppCall, AppId, FileResultView, FilesDone};
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::dock::{MAX_CARD_MESSAGE, card_text};
 use pikko_web_host::scheme::Dynamic;
@@ -26,11 +28,15 @@ use crate::agentcard::card_from_response;
 use crate::backend::{AppBackend, AppCtx, TokenTarget};
 
 mod bin;
+pub mod drives;
 mod list;
+pub mod network;
 mod ops;
+pub mod passwd;
 mod preview;
 pub mod trash;
 
+use drives::{DriveSource, GioDrives, Hub, MediaDirs};
 use trash::{GioTrash, TrashStore};
 
 /// The words for each way a token can fail.
@@ -65,6 +71,11 @@ pub struct Files {
     thumbs: Rc<RefCell<preview::Thumbs>>,
     /// agentd's client runs here; made at the first use.
     runtime: OnceCell<Runtime>,
+    drive_source: Rc<dyn DriveSource>,
+    media_dirs: MediaDirs,
+    /// Drives and network folders; made at the first call, when the
+    /// process's shared state is at hand.
+    hub: OnceCell<Rc<Hub>>,
 }
 
 impl Files {
@@ -73,6 +84,16 @@ impl Files {
     }
 
     pub fn with_trash(trash: Rc<dyn TrashStore>) -> Files {
+        let user = glib::user_name().to_string_lossy().into_owned();
+        Files::with_parts(trash, Rc::new(GioDrives), MediaDirs::for_user(&user))
+    }
+
+    /// Another source of drives and another place they are mounted (tests).
+    pub fn with_parts(
+        trash: Rc<dyn TrashStore>,
+        drive_source: Rc<dyn DriveSource>,
+        media_dirs: MediaDirs,
+    ) -> Files {
         Files {
             trash,
             undo: RefCell::new(UndoStack::default()),
@@ -80,7 +101,24 @@ impl Files {
             empty_ask: RefCell::new(None),
             thumbs: Rc::new(RefCell::new(preview::Thumbs::default())),
             runtime: OnceCell::new(),
+            drive_source,
+            media_dirs,
+            hub: OnceCell::new(),
         }
+    }
+
+    /// The drive code, started at the first call. Every call also tells it
+    /// about its window's tokens, so an unplugged drive's can be dropped.
+    pub(crate) fn hub(&self, ctx: &AppCtx) -> &Rc<Hub> {
+        let hub = self.hub.get_or_init(|| {
+            Hub::new(
+                self.drive_source.clone(),
+                self.media_dirs.clone(),
+                ctx.shared.clone(),
+            )
+        });
+        hub.register(&ctx.tokens);
+        hub
     }
 
     fn rt(&self) -> Result<&Runtime, String> {
@@ -126,6 +164,27 @@ impl Files {
                 }
             }
             Ok(other) => card_from_response(&other, false),
+        })
+    }
+
+    /// Ejects a drive, or disconnects a network folder.
+    async fn eject(&self, hub: &Rc<Hub>, ctx: &AppCtx, token: &str) -> Result<FilesDone, String> {
+        let target = ctx.tokens.borrow().get(token).cloned();
+        let message = match target {
+            Some(TokenTarget::Uri(uri)) => {
+                network::disconnect(self, ctx, &uri).await?;
+                "Disconnected."
+            }
+            _ => {
+                hub.eject(ctx, token).await?;
+                "You can unplug it now."
+            }
+        };
+        Ok(FilesDone {
+            message: message.to_owned(),
+            count: 1,
+            failed: 0,
+            undoable: false,
         })
     }
 
@@ -212,7 +271,10 @@ pub fn resolve(ctx: &AppCtx, token: &str, via: Via) -> Result<PathBuf, String> {
     let raw = match target {
         TokenTarget::Path(p) => p,
         TokenTarget::Place(name) => place_path(&ctx.roots, &name)?,
-        TokenTarget::Uri(_) => return Err("That isn't available here.".into()),
+        // A network folder: gvfs shows it as a folder of its own, and the
+        // person asked for it, so it is not held to home and drives by
+        // path (it is a root once connected, `Hub::add_remote`).
+        TokenTarget::Uri(u) => gio::File::for_uri(&u).path().ok_or_else(|| NOT_THERE.to_owned())?,
     };
     check(&ctx.roots, &raw, via)
 }
@@ -281,7 +343,15 @@ impl AppBackend for Files {
     }
 
     async fn handle(&self, call: AppCall, ctx: &AppCtx) -> Result<Value, String> {
+        // Looks at the drives first (the first call starts the watch).
+        let hub = self.hub(ctx).clone();
         match call {
+            AppCall::FilesDrives => to_value(&hub.views(ctx)),
+            AppCall::FilesMount { token } => to_value(&hub.mount(ctx, &token).await?),
+            AppCall::FilesEject { token } => to_value(&self.eject(&hub, ctx, &token).await?),
+            AppCall::FilesConnect { address } => {
+                to_value(&network::connect(self, ctx, &address).await?)
+            }
             AppCall::AgentAsk { text } => to_value(&self.ask(text, ctx).await?),
             AppCall::AgentApprove { id } => {
                 to_value(&self.agent_request(Request::Approve { id }, ctx).await?)

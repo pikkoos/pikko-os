@@ -91,6 +91,8 @@ pub const MAX_FILES_ITEMS: usize = 5_000;
 const MAX_FILES_FIELD_CHARS: usize = 255;
 /// The longest search text, in characters.
 pub const MAX_FILES_SEARCH_CHARS: usize = 200;
+/// The most bytes of a network address a call may carry.
+const MAX_FILES_ADDRESS_BYTES: usize = 1_024;
 
 /// Files' size limits: a page can't make the host resolve or hold more than
 /// a fixed amount.
@@ -120,11 +122,18 @@ fn check_files(call: &AppCall) -> Result<(), AppError> {
         | AppCall::FilesOpen { token }
         | AppCall::FilesOpenWithList { token }
         | AppCall::FilesBinRestore { token }
-        | AppCall::FilesPreview { token } => {
+        | AppCall::FilesPreview { token }
+        | AppCall::FilesMount { token }
+        | AppCall::FilesEject { token } => {
             if too_long(token) {
                 return bad("token too long");
             }
             Ok(())
+        }
+        // The host's parser holds the real limit (300 characters); this only
+        // keeps a page from making it look at a huge string.
+        AppCall::FilesConnect { address } if address.len() > MAX_FILES_ADDRESS_BYTES => {
+            bad("address too long")
         }
         AppCall::FilesPaste { dest } | AppCall::FilesDrop { dest, .. } if too_long(dest) => {
             bad("token too long")

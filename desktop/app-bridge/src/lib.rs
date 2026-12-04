@@ -3,8 +3,8 @@
 //! Like the shell's bridge it is a security boundary: a message is at most
 //! [`MAX_MESSAGE_BYTES`], decodes into a Rust enum with unknown fields
 //! rejected, and is checked against the sending app's permission list. No call
-//! takes a path, command, URL or argv (the one named exception, `address` on
-//! `FilesConnect`, arrives with Files' network folders); files are referred to
+//! takes a path, command, URL or argv (the one named exception is `address` on
+//! `FilesConnect`, Files' network folders); files are referred to
 //! only by tokens the host issued ([`token::TokenTable`]), and Files may touch
 //! only the home folder and drives ([`roots::Roots`]).
 //!
@@ -25,7 +25,7 @@ pub use call::{
     PasteMode, Recovered, UnitGroup, UnitView, allowed,
 };
 pub use files::{
-    BinEmptyAsk, BinItem, BinListReply, Crumb, Entry, FileKind, FilesDone, Listing, MovedItem,
+    BinEmptyAsk, BinItem, BinListReply, Crumb, DriveView, Entry, FileKind, FilesDone, Listing, MovedItem,
     OpenReply, OpenWithApp, Place, PlaceKind, Preview, SmartFolder,
 };
 pub use decode::{

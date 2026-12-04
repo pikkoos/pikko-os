@@ -48,6 +48,12 @@ impl WindowHandle {
         });
     }
 
+    /// The window itself, for a dialog that must sit above it (the native
+    /// password prompt).
+    pub fn parent(&self) -> Option<gtk4::Window> {
+        self.window.upgrade().map(|w| w.upcast())
+    }
+
     /// An event for the page (JSON text, see `view::emit_json`); nothing when
     /// the page is not loaded (the app is hidden).
     #[allow(dead_code)] // the apps' backends push events (Tasks 6, 10, 22)
@@ -326,7 +332,8 @@ pub async fn handle_message(
                 window: win.handle(),
                 tokens: win.tokens.clone(),
                 shared: env.shared.clone(),
-                roots: env.roots.clone(),
+                // Home, plus the drives and network folders that are open now.
+                roots: env.roots.with_drives(env.shared.drives.borrow().clone()),
                 agent: env.agent.clone(),
             };
             match env.backend.handle(other, &ctx).await {

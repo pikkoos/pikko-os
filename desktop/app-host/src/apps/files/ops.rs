@@ -301,6 +301,9 @@ async fn transfer(
     if !dest.is_dir() {
         return Err(NOT_A_FOLDER.into());
     }
+    // A drive can't be ejected while this runs.
+    let hub = files.hub(ctx).clone();
+    let _busy = hub.begin();
     let mut steps = Vec::new();
     let (mut ok, mut failed) = (0u32, 0u32);
     let mut why: Option<String> = None;
@@ -325,6 +328,14 @@ async fn transfer(
             }
             Err(e) => {
                 failed += 1;
+                // A copy that stopped because a stick was pulled out says so
+                // (the `.pikko-part` file is already removed by `copy_any`;
+                // on a drive that is gone there is nothing left to remove).
+                let e = if hub.is_gone(&src) || hub.is_gone(&dest) {
+                    super::drives::DRIVE_REMOVED.to_owned()
+                } else {
+                    e
+                };
                 why.get_or_insert(e);
             }
         }

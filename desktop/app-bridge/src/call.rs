@@ -236,6 +236,24 @@ pub enum AppCall {
     FilesSmart {
         which: SmartFolder,
     },
+    /// Files: the drives and network folders (a `Vec<DriveView>`).
+    FilesDrives,
+    /// Files: mount a drive that is plugged in but not open yet (a
+    /// [`DriveView`]). `token` is the one `FilesDrives` gave.
+    FilesMount {
+        token: String,
+    },
+    /// Files: eject a drive, or disconnect a network folder (a [`FilesDone`]).
+    FilesEject {
+        token: String,
+    },
+    /// Files: connect to a network folder (a [`DriveView`]). The one call
+    /// that takes text the person typed: an `smb://`, `sftp://` or `davs://`
+    /// address, without a password (the host asks for that in its own
+    /// window, never in the page).
+    FilesConnect {
+        address: String,
+    },
 }
 
 /// One line of Notes' list.
@@ -497,7 +515,11 @@ impl AppCall {
             | AppCall::FilesBinEmptyConfirm
             | AppCall::FilesPreview { .. }
             | AppCall::FilesSearch { .. }
-            | AppCall::FilesSmart { .. } => AppNs::Files,
+            | AppCall::FilesSmart { .. }
+            | AppCall::FilesDrives
+            | AppCall::FilesMount { .. }
+            | AppCall::FilesEject { .. }
+            | AppCall::FilesConnect { .. } => AppNs::Files,
         }
     }
 }

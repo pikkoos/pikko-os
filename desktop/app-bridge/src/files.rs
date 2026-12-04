@@ -181,3 +181,18 @@ pub enum SmartFolder {
     Documents,
     LargeFiles,
 }
+
+/// One drive or network folder in Files' sidebar. Never a path or an address:
+/// `token` is the host's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct DriveView {
+    pub label: String,
+    /// To browse it when `mounted`; to hand to `FilesMount` when not.
+    pub token: String,
+    pub mounted: bool,
+    /// A stick or card that can be pulled out (the page shows Eject).
+    pub removable: bool,
+    /// A network folder (the page shows Disconnect, not Eject).
+    pub network: bool,
+}
