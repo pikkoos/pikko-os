@@ -647,6 +647,44 @@ pub fn apt_set(dir: &Path, on: bool) -> Result<(), AptError> {
     Ok(())
 }
 
+// ------------------------------------------------------------ snapshot updates
+
+/// Where the snapshot updater (`pikko-snapup`) writes its status.
+pub const SNAPUP_STATUS_PATH: &str = "/var/lib/pikko/snapup/status.json";
+
+/// How safe an update is: the same names `pikko-snapup` writes into `status.json`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum SnapupSafety {
+    FullSnapshots,
+    PikkoPackagesOnly,
+}
+
+/// The part of the snapshot updater's `status.json` that `pikko updates status` reads.
+/// Unknown fields are ignored so the updater can grow without breaking this.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct SnapupStatus {
+    pub safety: SnapupSafety,
+    #[serde(default)]
+    pub words: String,
+    #[serde(default)]
+    pub warn_security_pause: bool,
+}
+
+impl SnapupStatus {
+    /// The plain line `pikko updates status` prints.
+    pub fn safety_line(&self) -> &'static str {
+        match self.safety {
+            SnapupSafety::FullSnapshots => "Safety: full-system snapshots",
+            SnapupSafety::PikkoPackagesOnly => "Safety: Pikko packages only",
+        }
+    }
+}
+
+/// None when the file is missing or unreadable (the computer isn't using snapshot updates).
+pub fn snapup_status(path: &Path) -> Option<SnapupStatus> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
 /// The value of `APT::Periodic::Unattended-Upgrade` in `apt-config dump`
 /// output: "1" means unattended-upgrades runs daily; "0" or missing means never.
 pub fn unattended_upgrade_period(dump: &str) -> Option<String> {

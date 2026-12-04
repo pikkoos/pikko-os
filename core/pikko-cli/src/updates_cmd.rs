@@ -52,6 +52,22 @@ fn ubuntu(on: Option<bool>) -> u8 {
     };
     println!("Automatic updates: {state}");
     println!("Version: {VERSION}");
+    let snapup = if cfg!(debug_assertions)
+        && let Some(p) = std::env::var_os("PIKKO_SNAPUP_STATUS").filter(|p| !p.is_empty())
+    {
+        PathBuf::from(p)
+    } else {
+        PathBuf::from(updates::SNAPUP_STATUS_PATH)
+    };
+    match updates::snapup_status(&snapup) {
+        Some(s) => {
+            println!("{}", s.safety_line());
+            if s.warn_security_pause {
+                println!("No security update has been installed for over 14 days.");
+            }
+        }
+        None => println!("Safety: Pikko packages only"),
+    }
     let stamp = std::fs::metadata("/var/lib/apt/periodic/unattended-upgrades-stamp").and_then(|m| m.modified());
     match stamp.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
         Some(t) => println!("Last automatic update run: {}", ago(t.as_secs())),

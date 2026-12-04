@@ -1,5 +1,8 @@
 //! `pikko-snapup`: snapshot updates and the boot-report verbs used by the systemd units.
 //!   pikko-snapup prepare | confirm | discard | rollback <id>   root only (polkit action org.pikkoos.snapup)
+//!   pikko-snapup run | restart-tonight  timer units: prepare in the window; restart tonight when idle and on power
+//!   pikko-snapup tonight [--can]        record "restart tonight" (polkit org.pikkoos.snapup.tonight); --can: exit 0 if offered
+//!   pikko-snapup firmware-apply         root only; refuses on battery
 //!   pikko-snapup guard                 timer: restart a pending root that never confirmed
 //!   pikko-snapup list [--json] | status [--json]
 //!   pikko-snapup mark-clean-shutdown   system unit ExecStop: write the clean-shutdown marker
@@ -9,6 +12,7 @@
 use pikko_os_core::SystemRunner;
 use pikko_snapup::backend::{self, Ctx, Prepared};
 use pikko_snapup::bootreport::{self, Paths};
+use pikko_snapup::{modes, schedule};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
@@ -30,6 +34,12 @@ fn main() -> ExitCode {
     ) {
         return snap_verb(&verb, &rest);
     }
+    if matches!(
+        verb.as_str(),
+        "run" | "restart-tonight" | "tonight" | "firmware-apply"
+    ) {
+        return sched_verb(&verb, &rest);
+    }
     if matches!(verb.as_str(), "list" | "status") {
         return read_verb(&verb, &rest);
     }
@@ -41,7 +51,7 @@ fn main() -> ExitCode {
         "boot-note" => boot_note(&report_path),
         _ => {
             eprintln!(
-                "usage: pikko-snapup prepare | list [--json] | status [--json] | confirm | discard | rollback <id>"
+                "usage: pikko-snapup prepare | run | tonight [--can] | firmware-apply | list [--json] | status [--json] | confirm | discard | rollback <id>"
             );
             return ExitCode::from(2);
         }
@@ -216,5 +226,152 @@ fn read_verb(verb: &str, rest: &[&str]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => fail(e),
+    }
+}
+
+fn busctl_get(dest: &str, path: &str, iface: &str, prop: &str) -> Option<String> {
+    let out = Command::new("busctl")
+        .args(["get-property", dest, path, iface, prop])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// logind IdleHint: true only when it says so. Unknown counts as not idle (never forced).
+fn idle_hint() -> bool {
+    busctl_get(
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+        "IdleHint",
+    )
+    .is_some_and(|v| v == "b true")
+}
+
+/// NetworkManager `Metered`. Unknown counts as not metered only when NetworkManager is absent.
+fn metered() -> bool {
+    busctl_get(
+        "org.freedesktop.NetworkManager",
+        "/org/freedesktop/NetworkManager",
+        "org.freedesktop.NetworkManager",
+        "Metered",
+    )
+    .and_then(|v| v.strip_prefix("u ").and_then(|n| n.trim().parse::<u32>().ok()))
+    .is_some_and(schedule::metered_from_nm)
+}
+
+fn apt_busy() -> bool {
+    Command::new("pgrep")
+        .args(["-x", "apt|apt-get|dpkg|unattended-upgr"])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn power() -> pikko_os_core::PowerFacts {
+    pikko_os_core::power_facts_from(std::path::Path::new("/"))
+}
+
+fn var_dir() -> PathBuf {
+    std::env::var_os("PIKKO_VAR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "/var/lib/pikko".into())
+}
+
+fn sched_verb(verb: &str, rest: &[&str]) -> ExitCode {
+    let cfg = modes::Config::load(std::path::Path::new(modes::CONFIG_PATH));
+    let on = modes::updates_on(std::path::Path::new(modes::APT_DROPIN));
+    match (verb, rest) {
+        ("tonight", ["--can"]) => {
+            if modes::tonight_can(on, cfg.mode) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        ("tonight", []) => {
+            if !modes::tonight_can(on, cfg.mode) {
+                return fail("updates are off or set to manual, so nothing will restart tonight");
+            }
+            let st = if is_root() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                modes::record_tonight(&var_dir(), now).map(|_| true)
+            } else {
+                Command::new("pkexec")
+                    .arg("/usr/libexec/pikko-snapup-tonight")
+                    .status()
+                    .map(|s| s.success())
+            };
+            match st {
+                Ok(true) => {
+                    println!("Okay, I'll restart tonight if the computer is idle and plugged in.");
+                    ExitCode::SUCCESS
+                }
+                Ok(false) => fail("I couldn't save that choice"),
+                Err(e) => fail(e),
+            }
+        }
+        ("run", []) => {
+            if !is_root() {
+                return fail("this needs administrator rights");
+            }
+            let now = chrono::Local::now().time();
+            let facts = schedule::RunFacts {
+                on_power: pikko_os_core::on_power(&power()),
+                metered: metered(),
+                idle: idle_hint(),
+                apt_busy: apt_busy(),
+            };
+            match schedule::due(now, cfg.mode, cfg.window(), &facts) {
+                schedule::Decision::Skip(why) => {
+                    println!("Not now: {why:?}.");
+                    ExitCode::SUCCESS
+                }
+                schedule::Decision::Run => snap_verb("prepare", &[]),
+            }
+        }
+        ("restart-tonight", []) => {
+            if !is_root() {
+                return fail("this needs administrator rights");
+            }
+            let var = var_dir();
+            if !on || cfg.mode == modes::Mode::Manual || !modes::tonight_recorded(&var) {
+                return ExitCode::SUCCESS;
+            }
+            if !schedule::restart_tonight_ok(idle_hint(), pikko_os_core::on_power(&power())) {
+                println!("Not tonight: the computer is in use or on battery. I'll try the next night.");
+                return ExitCode::SUCCESS;
+            }
+            modes::clear_tonight(&var);
+            Command::new("systemctl")
+                .arg("reboot")
+                .status()
+                .map_or_else(fail, |_| ExitCode::SUCCESS)
+        }
+        ("firmware-apply", []) => {
+            if !is_root() {
+                return fail("this needs administrator rights");
+            }
+            if let Err(words) = schedule::firmware_ok(&power()) {
+                return fail(words);
+            }
+            match Command::new("fwupdmgr")
+                .args(["update", "--no-reboot-check", "-y"])
+                .status()
+            {
+                Ok(s) if s.success() => ExitCode::SUCCESS,
+                Ok(_) => fail("the firmware update didn't finish"),
+                Err(e) => fail(e),
+            }
+        }
+        _ => {
+            eprintln!("usage: pikko-snapup run | restart-tonight | tonight [--can] | firmware-apply");
+            ExitCode::from(2)
+        }
     }
 }

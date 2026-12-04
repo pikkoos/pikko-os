@@ -3,7 +3,9 @@ pub mod backend;
 pub mod bootreport;
 pub mod chroot;
 pub mod entries;
+pub mod modes;
 pub mod retention;
+pub mod schedule;
 pub mod state;
 pub mod status;
 
