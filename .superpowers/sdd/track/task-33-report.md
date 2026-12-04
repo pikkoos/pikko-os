@@ -26,3 +26,11 @@ Base: 83112db (sp7-track). No tests written or run (ruling P36).
 - Paste: unknown nodes and marks are dropped by the schema; links must be https or mailto (the format's rule); pictures only when this window holds them; `<script>`/`<style>` are ignored by ProseMirror's parser. Not exercised in a browser.
 - Rewriting a selection that spans blocks inserts one paragraph per line (formatting inside the selection is not kept); within one block the first character's marks are kept.
 - Real Pikko behaviours not exercised: IME composition for Tamil, WebKit rendering, the dock flow, `pikko-export` end to end.
+
+## Fix round 1
+
+Finding 1 (data loss on hide/show): fixed with the draft route.
+- `DraftStore::read` (apps-core) reads this process's own draft for a key.
+- `recover_find(win)` now answers `{ found: false, own: true }` when this window's own draft exists; `recover_take` serves that draft first via `resume_own`, which keeps the session (target, Save As choice, pictures) and the draft until a save clears it. Pictures no longer in the session become a text line.
+- The page's start effect asks first; if `own`, it restores and marks the document changed, and skips `docs_new` and the launch token. No new AppCall, so no generated type change.
+- Checked: `cargo check -p pikko-office`, `npx tsc --noEmit` clean. No tests run (P36).

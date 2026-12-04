@@ -453,10 +453,27 @@ function Docs({ app }: { app: AppApi }) {
   useEffect(() => {
     void (async () => {
       try {
-        const launch = app.launch as { open?: string[] } | null;
-        const token = launch?.open?.[0];
-        if (token) await openToken(token);
-        else await show((await appCall({ call: "docs_new" })) as OpenReply);
+        // A page that started again after being hidden: this window's own
+        // unsaved text is still kept, so put it back instead of starting over.
+        let resumed = false;
+        try {
+          const own = (await appCall({ call: "docs_recover_find" })) as { own?: boolean };
+          if (own.own) {
+            const r = (await appCall({ call: "docs_recover_take" })) as OpenReply;
+            if (await show(r)) {
+              markChanged();
+              resumed = true;
+            }
+          }
+        } catch (e) {
+          report("docs_resume", e);
+        }
+        if (!resumed) {
+          const launch = app.launch as { open?: string[] } | null;
+          const token = launch?.open?.[0];
+          if (token) await openToken(token);
+          else await show((await appCall({ call: "docs_new" })) as OpenReply);
+        }
       } catch (e) {
         setNotice({ text: words(e), bad: true });
       }

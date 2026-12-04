@@ -559,8 +559,18 @@ impl DocsModule {
             .max_by_key(|d| d.saved_at)
     }
 
-    /// Whether text from an earlier run was kept (`{ found, message }`).
-    pub fn recover_find(&self) -> Value {
+    /// This window's own autosave draft, when this process still holds it
+    /// (the page was released while hidden and has started again).
+    fn own_draft(&self, win: u32) -> Option<pikko_apps_core::drafts::Draft> {
+        self.drafts.read(&self.draft_key(win))
+    }
+
+    /// Whether text from an earlier run was kept (`{ found, message }`), or
+    /// whether this window already holds unsaved text of its own (`{ own }`).
+    pub fn recover_find(&self, win: u32) -> Value {
+        if self.own_draft(win).is_some() {
+            return json!({ "found": false, "own": true });
+        }
         match self.newest_orphan() {
             Some(_) => json!({ "found": true, "message": KEPT_TEXT }),
             None => json!({ "found": false }),
@@ -571,6 +581,9 @@ impl DocsModule {
     /// once the text is open; pictures were never in a draft and are replaced
     /// by a line saying so.
     pub fn recover_take(&self, win: u32) -> Result<Value, String> {
+        if let Some(draft) = self.own_draft(win) {
+            return self.resume_own(win, &draft.text);
+        }
         let Some(draft) = self.newest_orphan() else {
             return Err("There's no kept text to open.".to_owned());
         };
@@ -588,6 +601,30 @@ impl DocsModule {
         })?;
         let _ = self.drafts.clear(&draft.doc);
         Ok(reply)
+    }
+
+    /// Puts back this window's own unsaved text. The session (file, Save As
+    /// choice, pictures) is kept, and so is the draft until a save clears it.
+    fn resume_own(&self, win: u32, text: &str) -> Result<Value, String> {
+        let unreadable = || "Your unsaved text couldn't be read, so I left it where it is.".to_owned();
+        let mut doc: Document = serde_json::from_str(text).map_err(|_| unreadable())?;
+        self.with(win, |s| {
+            let lost = drop_missing_pictures(&mut doc, &s.assets);
+            let c = Container {
+                kind: Kind::Doc,
+                body: Body::Doc(doc.clone()),
+                assets: s.assets.clone(),
+            };
+            validate(&c).map_err(|_| unreadable())?;
+            let (name, has_file) = match &s.target {
+                Some(p) => (stem(p), true),
+                None => ("Untitled".to_owned(), false),
+            };
+            let mut r = Self::hand_over(s, &doc, &name, has_file)?;
+            r["pictures_lost"] = json!(lost);
+            r["resumed"] = json!(true);
+            Ok(r)
+        })
     }
 
     /// Throws away the kept text (the person said so).

@@ -141,6 +141,13 @@ impl DraftStore {
         }
     }
 
+    /// The draft kept under `doc` by this process, if it is there and readable.
+    pub fn read(&self, doc: &str) -> Option<Draft> {
+        let bytes = fs::read(self.path(doc).ok()?).ok()?;
+        let d: Draft = serde_json::from_slice(&bytes).ok()?;
+        (d.pid == self.pid && d.pid_start == self.pid_start).then_some(d)
+    }
+
     pub fn clear(&self, doc: &str) -> io::Result<()> {
         match fs::remove_file(self.path(doc)?) {
             Ok(()) => sync_dir(&self.dir),

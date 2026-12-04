@@ -204,7 +204,7 @@ impl AppBackend for DocsApp {
                 self.blocking(move |m| m.draft_end(win, upload)).await
             }
             AppCall::DocsDraftClear => self.module.draft_clear(win),
-            AppCall::DocsRecoverFind => self.blocking(|m| Ok(m.recover_find())).await,
+            AppCall::DocsRecoverFind => self.blocking(move |m| Ok(m.recover_find(win))).await,
             AppCall::DocsRecoverTake => self.blocking(move |m| m.recover_take(win)).await,
             AppCall::DocsRecoverDrop => self.blocking(|m| Ok(m.recover_drop())).await,
             AppCall::DocsSaveAs => {
