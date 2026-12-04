@@ -19,3 +19,12 @@ Built to the brief, no tests written or run (P36). Checked natively: `cargo chec
 - Area selection is pointer-only; Screen is the keyboard route to a picture.
 - Recording and capture are of the main screen only; Area is on the main screen (the bar opens there).
 - Shell code uncompiled on this Mac: first Linux build may need small fixes (clippy -D warnings in CI).
+
+## Fix round 1
+
+Finding 1 (MenuBar `looking` dot, reason `Recording`): NOT fixed, needs a founder ruling.
+
+- Checked this branch: no `looking` field or dot exists anywhere in desktop/ (only an unrelated mention in desktop/ui/tests/power.spec.ts). SP2 T20 lives only on sp2-track. Wiring the dot here would mean inventing the MenuBar API that SP2 owns, and would conflict at merge.
+- Today the only sign of a recording is the one-off notification in desktop/shell/src/host/shotbar.rs (start_recording), plus Stop in the shot bar. A recording can run up to 2 hours with no always-visible indicator. Privacy-relevant.
+- Options: (a) hold Task 32 until SP2 T20 is merged into this track, then wire the dot (recommended); (b) land now and accept the gap until SP2 merges; (c) pull SP2 T20 onto sp4-track.
+- Concern stays open: wire `MenuBar.looking = Recording` on start_recording and clear it on stop/timeout/screen loss when SP2 merges.
