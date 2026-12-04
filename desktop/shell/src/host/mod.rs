@@ -237,8 +237,6 @@ pub struct Host {
     /// The helper's bus name being watched, and the watchdog timer (Task 36).
     cc_watch: RefCell<Option<(String, gio::WatcherId)>>,
     cc_dog: RefCell<Option<glib::SourceId>>,
-    /// The Bin window's list, its Put back and Empty Bin's question.
-    bin: RefCell<bin::BinState>,
     /// Shut down, Restart and Log out under way, the restart toast, and
     /// "Pikko was updated".
     power: RefCell<power::PowerState>,
@@ -363,7 +361,6 @@ impl Host {
             cc_share: RefCell::new(None),
             cc_watch: RefCell::new(None),
             cc_dog: RefCell::new(None),
-            bin: RefCell::new(bin::BinState::default()),
             power: RefCell::new(power::PowerState::default()),
             a11y: Cell::new(A11yPrefs::default()),
             a11y_watch: RefCell::new(None),

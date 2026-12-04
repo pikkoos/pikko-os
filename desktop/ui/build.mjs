@@ -20,7 +20,6 @@ import * as esbuild from "esbuild";
 const TITLES = {
   banners: "Notifications",
   ccbar: "Computer control",
-  bin: "Bin",
   cmdbar: "Command bar",
   control: "Control centre",
   dialog: "Screens",

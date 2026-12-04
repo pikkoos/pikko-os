@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AccessSetting, AccessView, AgentCard, AppGroup, BatteryView, BinEmptyAsk, BinItem, BridgeError,
+    AccessSetting, AccessView, AgentCard, AppGroup, BatteryView, BinItem, BridgeError,
     Call, ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event, FirstPlugView,
     GreeterPowerAction, GreeterState, IndicatorKind, IndicatorView, LockAuthState, LockCard,
     MAX_MESSAGE_BYTES, MovedItem, Namespace, NativeSlot, NetworkKind, NotificationAction,
