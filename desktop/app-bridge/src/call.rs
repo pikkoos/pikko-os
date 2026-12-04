@@ -15,6 +15,7 @@ use crate::displays::DisplayHeadView;
 use crate::files::SmartFolder;
 use crate::net::{HiddenSecurity, ProxyMode};
 use crate::notify::NotifyRule;
+use pikko_syscore::shortcuts::ShortcutId;
 use crate::power::Profile;
 use crate::sound::AlertSound;
 use serde::{Deserialize, Serialize};
@@ -479,6 +480,24 @@ pub enum AppCall {
     },
     /// Plays the alert sound that is chosen now, once.
     NotifyAlertPreview,
+    /// Settings, Keyboard: the shortcuts that can be changed and their keys
+    /// (an [`InputShortcutsReply`](crate::input::InputShortcutsReply)).
+    InputShortcuts,
+    /// Gives one shortcut new keys, in display form ("Super+Shift+L").
+    /// Refused in plain words when another shortcut already uses them.
+    /// Replies like `InputShortcuts`.
+    InputSetShortcut {
+        #[ts(type = "string")]
+        id: ShortcutId,
+        key: String,
+    },
+    /// Puts one shortcut back to its shipped keys. Replies like `InputShortcuts`.
+    InputResetShortcut {
+        #[ts(type = "string")]
+        id: ShortcutId,
+    },
+    /// Puts every shortcut back to its shipped keys. Replies like `InputShortcuts`.
+    InputResetAll,
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -821,7 +840,13 @@ impl AppCall {
             | AppCall::FilesMount { .. }
             | AppCall::FilesEject { .. }
             | AppCall::FilesConnect { .. } => AppNs::Files,
-            AppCall::PrefsGet { .. } | AppCall::PrefsSet { .. } | AppCall::AccessInfo => AppNs::Prefs,
+            AppCall::PrefsGet { .. }
+            | AppCall::PrefsSet { .. }
+            | AppCall::AccessInfo
+            | AppCall::InputShortcuts
+            | AppCall::InputSetShortcut { .. }
+            | AppCall::InputResetShortcut { .. }
+            | AppCall::InputResetAll => AppNs::Prefs,
             AppCall::NetWifiList
             | AppCall::NetWifiSetEnabled { .. }
             | AppCall::NetWifiConnect { .. }

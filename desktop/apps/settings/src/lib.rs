@@ -67,6 +67,7 @@ pub struct SettingsBackend {
     access: backend::access::Access,
     ai: Ai,
     notifications: Notifications,
+    input: backend::input::Input,
 }
 
 impl SettingsBackend {
@@ -80,6 +81,7 @@ impl SettingsBackend {
         let access = backend::access::Access::production();
         let ai = Ai::production(ports.sound.clone());
         let notifications = Notifications::production();
+        let input = backend::input::Input::production();
         SettingsBackend {
             ports,
             prefs,
@@ -91,6 +93,7 @@ impl SettingsBackend {
             access,
             ai,
             notifications,
+            input,
         }
     }
 
@@ -245,6 +248,10 @@ impl SettingsBackend {
                 self.notifications.set(&desktop_id, rule)
             }
             AppCall::NotifyAlertPreview => self.alert_preview().await,
+            AppCall::InputShortcuts => self.input.shortcuts().await,
+            AppCall::InputSetShortcut { id, key } => self.input.set(id, key).await,
+            AppCall::InputResetShortcut { id } => self.input.reset(id).await,
+            AppCall::InputResetAll => self.input.reset_all().await,
             AppCall::WallpaperList => {
                 serde_json::to_value(self.appearance.list()).map_err(|_| PREFS_FAILED.to_string())
             }

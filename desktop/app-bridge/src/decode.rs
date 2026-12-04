@@ -84,6 +84,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_prefs(&env.body)?;
     check_ai(&env.body)?;
     check_notify(&env.body)?;
+    check_input(&env.body)?;
     Ok(env)
 }
 
@@ -121,6 +122,16 @@ fn check_ai(call: &AppCall) -> Result<(), AppError> {
                 return bad("app id too long");
             }
             Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A shortcut's keys are a handful of characters ("Ctrl+Alt+Shift+Backspace").
+fn check_input(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::InputSetShortcut { key, .. } if key.len() > 64 => {
+            Err(AppError::Malformed("shortcut keys too long".into()))
         }
         _ => Ok(()),
     }

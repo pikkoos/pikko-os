@@ -6,6 +6,7 @@ import { Ai } from "./pages/Ai";
 import { Accessibility } from "./pages/Accessibility";
 import { Appearance } from "./pages/Appearance";
 import { Displays } from "./pages/Displays";
+import { Input } from "./pages/Input";
 import { Notifications } from "./pages/Notifications";
 import { Power } from "./pages/Power";
 import { Sound } from "./pages/Sound";
@@ -21,6 +22,7 @@ startApp(() => (
     <Appearance />
     <Ai />
     <Notifications />
+    <Input />
     <Accessibility />
   </div>
 ));

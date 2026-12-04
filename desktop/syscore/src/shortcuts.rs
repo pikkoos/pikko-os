@@ -305,6 +305,37 @@ pub fn to_labwc(display: &str) -> Result<String, KeyError> {
     }
 }
 
+/// `W-S-Left` -> "Super+Shift+Left", `C-A-t` -> "Ctrl+Alt+T": the way the
+/// Settings page shows a key. `to_labwc` reads the result back to the same key.
+pub fn to_display(labwc_key: &str) -> String {
+    let parts: Vec<&str> = labwc_key.split('-').collect();
+    let Some((name, mods)) = parts.split_last() else {
+        return String::new();
+    };
+    let mut out: Vec<String> = mods
+        .iter()
+        .map(|m| match *m {
+            "W" => "Super".to_string(),
+            "C" => "Ctrl".to_string(),
+            "A" => "Alt".to_string(),
+            "S" => "Shift".to_string(),
+            other => other.to_string(),
+        })
+        .collect();
+    out.push(match *name {
+        "Prior" => "PageUp".to_string(),
+        "Next" => "PageDown".to_string(),
+        n => {
+            let mut c = n.chars();
+            match c.next() {
+                Some(f) => f.to_ascii_uppercase().to_string() + c.as_str(),
+                None => String::new(),
+            }
+        }
+    });
+    out.join("+")
+}
+
 /// Checks a key already in labwc syntax (`W-S-Left`). Only what `to_labwc`
 /// can produce is accepted, so nothing odd reaches `rc.xml`.
 pub fn validate_labwc_key(key: &str) -> Result<(), KeyError> {

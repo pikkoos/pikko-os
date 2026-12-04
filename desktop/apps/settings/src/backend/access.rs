@@ -41,11 +41,22 @@ const NOT_APPLIED: &str = "I couldn't apply that to the desktop.";
 pub fn needs_compositor(k: PrefKey) -> bool {
     matches!(
         k,
-        PrefKey::MagnifierScale | PrefKey::CursorSize | PrefKey::StickyKeys
+        PrefKey::MagnifierScale
+            | PrefKey::CursorSize
+            | PrefKey::StickyKeys
+            | PrefKey::MouseSpeed
+            | PrefKey::TouchpadSpeed
+            | PrefKey::MouseNaturalScroll
+            | PrefKey::MouseLeftHanded
+            | PrefKey::TouchpadNaturalScroll
+            | PrefKey::TouchpadTapToClick
+            | PrefKey::TouchpadTwoFinger
+            | PrefKey::TouchpadDisableTyping
+            | PrefKey::MouseAccel
     )
 }
 
-fn labwc_bin() -> PathBuf {
+pub(crate) fn labwc_bin() -> PathBuf {
     #[cfg(feature = "test-hooks")]
     if let Some(p) = std::env::var_os("PIKKO_TEST_LABWC_BIN").filter(|p| !p.is_empty()) {
         return PathBuf::from(p);
@@ -114,6 +125,27 @@ pub fn version_has_sticky(version: &str) -> bool {
     version.split_whitespace().any(|w| w == "+stickykeys")
 }
 
+/// Composes the labwc folder again and runs `labwc --reconfigure` (blocking).
+pub(crate) fn compose_and_reload(
+    package: &Path,
+    user: &Path,
+    runtime: &Path,
+) -> Result<(), String> {
+    pikko_session::compose::compose_user_config(package, user, runtime).map_err(|e| {
+        eprintln!("pikko-settings: can't compose the labwc folder: {e}");
+        NOT_APPLIED.to_string()
+    })?;
+    let ok = Command::new(labwc_bin())
+        .arg("--reconfigure")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if ok { Ok(()) } else { Err(NOT_APPLIED.to_string()) }
+}
+
 pub struct Access {
     package_dir: PathBuf,
     user_dir: Option<PathBuf>,
@@ -175,21 +207,7 @@ impl Access {
                     ),
                 }
             }
-            pikko_session::compose::compose_user_config(&package, &user, &runtime).map_err(
-                |e| {
-                    eprintln!("pikko-settings: can't compose the labwc folder: {e}");
-                    NOT_APPLIED.to_string()
-                },
-            )?;
-            let ok = Command::new(labwc_bin())
-                .arg("--reconfigure")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-            if ok { Ok(()) } else { Err(NOT_APPLIED.to_string()) }
+            compose_and_reload(&package, &user, &runtime)
         })
         .await
         .map_err(|_| NOT_APPLIED.to_string())?

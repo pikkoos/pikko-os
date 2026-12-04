@@ -5,6 +5,7 @@ pub mod access;
 pub mod ai;
 pub mod appearance;
 pub mod displays;
+pub mod input;
 pub mod net;
 pub mod net_sys;
 pub mod notifications;
