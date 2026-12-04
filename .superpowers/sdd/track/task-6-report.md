@@ -43,3 +43,13 @@ desktop/app-host/src/apps/notes.rs (new), apps/mod.rs, backend.rs, window.rs, Ca
 
 ## Cleanup
 Removed the native target dir, `desktop/ui/test-results`, and the sp5 rig volumes `pikko-rig-96f5735a0d-{core,desktop}-target`. No dangling images. `pikko-ui-node-modules`/`npm-cache`/`cargo-registry` volumes are shared and left.
+
+## Fix round 1
+Finding 1 (Summarise does not work for ordinary notes against the real agentd): NOT fixed, needs a controller/founder decision. No code changed this round.
+- Cause confirmed: core/pikko-agent/src/router.rs `making` regex only sends "make/create/write/draft/build/generate ... letter/report/..." to the cloud; the Notes SUMMARY_PROMPT matches nothing, so it routes to the missing local model and the user sees "Pikko couldn't summarise this note."
+- t_notes.sh passes only because its note text ("Draft a letter to the bank about the loan") matches that regex. It is not evidence the feature works. The brief item "Summarise under the fake cloud" is NOT met and the founder-VM check "Summarise answers from the cloud" will fail until this is decided.
+- No ruling in progress.md covers it. Options:
+  A. Add an agentd router rule for the Summarise prompt (recommended: a fixed prefix marker, so only an explicit user press of Summarise sends note text to the cloud). Privacy decision: note text leaves the device. Change is in core/pikko-agent (outside Task 6 files), with a router unit test and an updated t_notes.sh using a non-matching note.
+  B. Amend the plan: Summarise waits for a local model; the button shows an honest "needs the cloud, not available yet" message now.
+  C. Accept as is and drop the founder-VM check (not recommended).
+- Once chosen, the follow-up is small: failing router test first, then t_notes.sh switched to an ordinary note.
