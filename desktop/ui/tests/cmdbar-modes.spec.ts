@@ -207,8 +207,71 @@ test("snippets: create, edit and delete", async ({ page }) => {
   await page.keyboard.press("Control+k");
   await clearCalls(page);
   await menu.getByRole("menuitem", { name: "Delete" }).click();
+  // Delete asks first; Delete is armed a moment later.
+  const ask = page.getByRole("alertdialog", { name: "Delete snippet? It can't be undone." });
+  await expect(ask).toBeVisible();
+  await page.waitForTimeout(700);
+  await ask.getByRole("button", { name: "Delete" }).click();
   await expect.poll(() => named(page, "snippet_delete")).toEqual([{ call: "snippet_delete", args: { id: 1 } }]);
   await expect(page.getByRole("status")).toHaveText("Snippet deleted.");
+  await expect(ask).toHaveCount(0);
+});
+
+test("snippets: Delete asks first, Keep it focused, Delete armed, one send", async ({ page }) => {
+  await openMode(page, "Snippets");
+  await expect(page.getByRole("option")).toHaveCount(2);
+  const askDelete = async () => {
+    await page.keyboard.press("Control+k");
+    await page.getByRole("menu", { name: "Actions" }).getByRole("menuitem", { name: "Delete" }).click();
+  };
+  await clearCalls(page);
+  await askDelete();
+  const ask = page.getByRole("alertdialog", { name: "Delete snippet? It can't be undone." });
+  await expect(ask).toBeVisible();
+  await expect(ask).toContainText("addr");
+  const keep = ask.getByRole("button", { name: "Keep it" });
+  const del = ask.getByRole("button", { name: "Delete" });
+  await expect(keep).toBeFocused();
+  // The host lets Esc through to the page while it asks.
+  await expect.poll(async () => (await named(page, "surface_menu")).at(-1)).toEqual({
+    call: "surface_menu",
+    args: { open: true },
+  });
+  // Enter on Keep it keeps it; nothing is sent by asking.
+  await page.keyboard.press("Enter");
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Search snippets" })).toBeFocused();
+  expect(await named(page, "snippet_delete")).toEqual([]);
+  // Nor by a click before Delete is armed. Esc is Keep it too, and
+  // leaves the bar open.
+  await askDelete();
+  await expect(keep).toBeFocused();
+  await expect(del).toHaveAttribute("aria-disabled", "true");
+  await del.click({ force: true });
+  expect(await named(page, "snippet_delete")).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  expect(await named(page, "surface_close")).toEqual([]);
+  // Armed: a click whose press began elsewhere still does nothing.
+  await askDelete();
+  await page.waitForTimeout(700);
+  await expect(del).not.toHaveAttribute("aria-disabled", "true");
+  await del.dispatchEvent("click", { detail: 1 });
+  expect(await named(page, "snippet_delete")).toEqual([]);
+  // A double-click sends one delete.
+  await del.dblclick();
+  await expect.poll(() => named(page, "snippet_delete")).toEqual([{ call: "snippet_delete", args: { id: 1 } }]);
+  await page.waitForTimeout(200);
+  expect(await named(page, "snippet_delete")).toHaveLength(1);
+  // The keyboard works too (Tab to Delete, Enter), once armed.
+  await clearCalls(page);
+  await askDelete();
+  await page.waitForTimeout(700);
+  await page.keyboard.press("Tab");
+  await expect(del).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => named(page, "snippet_delete")).toEqual([{ call: "snippet_delete", args: { id: 1 } }]);
+  expect(await serious(page)).toEqual([]);
 });
 
 // --------------------------------------------------------------- Windows

@@ -10,6 +10,7 @@ use gtk4::{gio, glib};
 use pikko_shell_core::shellctl::{INTERFACE, PATH, Shell1, XML};
 
 use crate::host::Host;
+use crate::services::lock;
 
 pub fn register(
     host: &Rc<Host>,
@@ -64,6 +65,53 @@ pub fn register(
                     host.toggle_command_bar();
                     invocation.return_value(None);
                 }
+                // Super+M and Super+D: a second press gives the keyboard back.
+                Some(Shell1::FocusMenuBar) => {
+                    host.focus_menu_bar();
+                    invocation.return_value(None);
+                }
+                Some(Shell1::FocusDock) => {
+                    host.focus_dock();
+                    invocation.return_value(None);
+                }
+                // Super+Shift+D: the desktop icons; again gives it back.
+                Some(Shell1::FocusDesktop) => {
+                    host.focus_desktop();
+                    invocation.return_value(None);
+                }
+                // Super+P: the first-plug card, while it is up.
+                Some(Shell1::FocusCard) => {
+                    host.focus_card();
+                    invocation.return_value(None);
+                }
+                // Super+E: file://$HOME in the default folder app.
+                Some(Shell1::OpenHome) => {
+                    host.open_home();
+                    invocation.return_value(None);
+                }
+                // Print: the main screen to Pictures/Screenshots.
+                Some(Shell1::Screenshot) => {
+                    host.screenshot();
+                    invocation.return_value(None);
+                }
+                // Super+L: the swaylock stopgap (ruling P6).
+                Some(Shell1::Lock) => {
+                    lock::lock_now();
+                    invocation.return_value(None);
+                }
+                Some(Shell1::CloseTopSurface) => {
+                    host.close_top_surface();
+                    invocation.return_value(None);
+                }
+                // labwc's root menu's Log out: the shell's own flow (apps
+                // asked to close, then the apps still open listed), never
+                // labwc's Exit.
+                Some(Shell1::LogOut) => match host.log_out_request() {
+                    Ok(()) => invocation.return_value(None),
+                    Err(why) => {
+                        invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", &why)
+                    }
+                },
                 None => invocation.return_dbus_error(
                     "org.freedesktop.DBus.Error.UnknownMethod",
                     &format!("no method {method}"),

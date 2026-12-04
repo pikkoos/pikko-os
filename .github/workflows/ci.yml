@@ -145,7 +145,12 @@ jobs:
       # the test output.
       - run: chmod -R a+rwX desktop/ui && mkdir -m 777 test-artifacts
       - run: desktop/docker/ui-run.sh npm ci
-      - run: desktop/docker/ui-run.sh npm run build
+      # With the test page: the rig's shell has test hooks.
+      - run: desktop/docker/ui-run.sh npm run build:test
+      # The Rust tests and clippy (-D warnings, with and without test-hooks)
+      # of the crates that link GTK, WebKit or Wayland: pikko-session,
+      # pikko-web-host and pikko-shell. Only the rig can build them.
+      - run: desktop/docker/rig-run.sh desktop/docker/rig/cargo-tests.sh
       # Every session test, t_memory included: the memory gate, shell +
       # compositor PSS of the release build at most 420 MB (ruling P3; the
       # target stays 300 MB).

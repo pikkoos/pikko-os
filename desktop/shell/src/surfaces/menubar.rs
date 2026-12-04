@@ -105,6 +105,14 @@ impl MenuBarState {
         changed
     }
 
+    /// The installed apps (read now if they haven't been), for naming
+    /// windows elsewhere (the shut-down dialog's apps still open).
+    pub fn apps(&mut self) -> Vec<AppEntry> {
+        self.apps
+            .get_or_insert_with(crate::services::apps::installed)
+            .clone()
+    }
+
     /// Installed apps changed: read them again when next needed.
     pub fn forget_apps(&mut self) {
         self.apps = None;

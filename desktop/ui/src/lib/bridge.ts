@@ -8,6 +8,7 @@ import type { Envelope } from "../gen/Envelope";
 import type { Event } from "../gen/Event";
 import type { Reply } from "../gen/Reply";
 import { startProtectReporter } from "./protect";
+import { applyA11y } from "./a11y";
 
 interface PikkoHandler {
   postMessage(message: string): Promise<unknown>;
@@ -74,3 +75,6 @@ window.__pikko = {
     }
   },
 };
+
+// Every surface follows the desktop's accessibility settings (Task 31).
+on("a11y", applyA11y);

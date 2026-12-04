@@ -123,6 +123,26 @@ pub enum Call {
     PowerRequest {
         action: PowerAction,
     },
+    /// "Shut down anyway" (or "Restart anyway", "Log out anyway") on the
+    /// shut-down dialog: once per dialog. The host takes it only from the
+    /// dialog it opened for the flow under way.
+    PowerConfirm,
+    /// Cancel (or Esc) on the shut-down dialog: the flow stops; nothing
+    /// more is asked to close.
+    PowerCancel,
+    /// "Update and shut down" / "Update and restart" on the shut-down
+    /// dialog, when an update is ready: PackageKit installs it on the way
+    /// (`Offline.Trigger`), then the computer restarts into it. Only the
+    /// action the dialog is about is taken.
+    PowerUpdateAnd {
+        action: PowerAction,
+    },
+    /// The restart toast's buttons ("Restart to finish updating"): Now
+    /// starts the Restart flow (apps asked to close first); Remind me hides
+    /// it for 4 hours. Nothing restarts by itself.
+    PowerRestartToast {
+        choice: ToastChoice,
+    },
 
     /// The apps the dock may open: `[{desktop_id, name}]`, from the host's
     /// own reading of the installed `.desktop` entries.
@@ -262,6 +282,82 @@ pub enum Call {
     CcResume,
     /// The bar's Stop button, or Esc while paused.
     CcStop,
+    /// The first-plug card's answer for the monitor `head` (its connector
+    /// name, as the card was given it): extend, mirror or use only the
+    /// monitor. The host takes only a head plugged in now, and remembers
+    /// the choice for that set of screens.
+    DisplaysChoose {
+        head: String,
+        choice: PlugChoice,
+    },
+    /// "Make monitor the main display": the dock (and the desktop icons)
+    /// move to `head`.
+    DisplaysMakeMain {
+        head: String,
+    },
+    /// "Monitor is on the left/right": `head` goes to that side of the
+    /// other screens.
+    DisplaysSide {
+        head: String,
+        side: Side,
+    },
+
+    /// The menu bar's "Present" item (while two screens extend the
+    /// desktop): on, the screen the bar is on (else the first other one)
+    /// extends and notifications are held; off, they show again. The host
+    /// knows which bar asked; the call names no screen.
+    PresentSet {
+        on: bool,
+    },
+
+    /// The wallpaper picker's choice: `name` is one of the bundled
+    /// wallpapers (the host refuses any other), for the screen `output`
+    /// names (a connector plugged in now), or, with no screen named, the
+    /// default for every screen (those plugged in now drop a choice of
+    /// their own). Never a file: own photos come with Settings.
+    WallpaperSet {
+        name: String,
+        output: Option<String>,
+    },
+
+    /// What is in the Bin and what Pikko moved, as an `Event::Bin` (also
+    /// the reply). Each item comes with a token the host issued for the
+    /// Bin window's latest list.
+    BinList,
+    /// Puts the item `token` names (one of the latest list) back where it
+    /// came from. Never over something already there.
+    BinRestore {
+        token: String,
+    },
+    /// Empty Bin's question: the host counts what is in the Bin now (the
+    /// reply, a `BinEmptyAsk`) and keeps exactly those items. Nothing is
+    /// deleted.
+    BinEmptyRequest,
+    /// "Delete forever" on that question: once per question, and only a
+    /// moment after it was asked. Exactly the items it counted go.
+    BinEmptyConfirm,
+}
+
+/// The first-plug card's three answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum PlugChoice {
+    /// The monitor is a screen of its own, beside the main display.
+    Extend,
+    /// The monitor shows the main display.
+    Mirror,
+    /// The monitor is the only screen; the others are turned off.
+    OnlyMonitor,
+}
+
+/// Which side of the other screens a monitor is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum Side {
+    Left,
+    Right,
 }
 
 /// The command bar's modes.
@@ -330,6 +426,16 @@ pub enum PowerAction {
     Sleep,
 }
 
+/// The restart toast's answers (design 9.5.2). "Tonight at 1 AM" is not
+/// here: it waits for scheduling (sub-project 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum ToastChoice {
+    Now,
+    RemindMe,
+}
+
 impl Call {
     pub fn namespace(&self) -> Namespace {
         match self {
@@ -349,7 +455,11 @@ impl Call {
             | Call::AgentTiers
             | Call::AgentHistory => Namespace::Agent,
             Call::ShellOpen { .. } => Namespace::Shell,
-            Call::PowerRequest { .. } => Namespace::Power,
+            Call::PowerRequest { .. }
+            | Call::PowerConfirm
+            | Call::PowerCancel
+            | Call::PowerUpdateAnd { .. }
+            | Call::PowerRestartToast { .. } => Namespace::Power,
             Call::AppsList | Call::AppsLaunch { .. } => Namespace::Apps,
             Call::WindowsAct { .. } | Call::WindowsList => Namespace::Windows,
             Call::NetWifiList | Call::NetWifiSetEnabled { .. } | Call::NetWifiConnect { .. } => {
@@ -373,6 +483,15 @@ impl Call {
             | Call::SnippetDelete { .. }
             | Call::SnippetCopy { .. } => Namespace::Snippets,
             Call::CcPause | Call::CcResume | Call::CcStop => Namespace::Cc,
+            Call::DisplaysChoose { .. }
+            | Call::DisplaysMakeMain { .. }
+            | Call::DisplaysSide { .. } => Namespace::Displays,
+            Call::PresentSet { .. } => Namespace::Present,
+            Call::WallpaperSet { .. } => Namespace::Wallpaper,
+            Call::BinList
+            | Call::BinRestore { .. }
+            | Call::BinEmptyRequest
+            | Call::BinEmptyConfirm => Namespace::Bin,
         }
     }
 }

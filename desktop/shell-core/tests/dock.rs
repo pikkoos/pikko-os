@@ -8,7 +8,7 @@ use pikko_shell_core::agent::{AgentDown, AgentSignal, UNREADABLE_REPLY};
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::dock::{
     ALREADY_ANSWERED, ALREADY_UNDONE, ChatAnswer, DEFAULT_PINNED, DOCK_HEIGHT, DockAgent,
-    NOT_OFFERED, app_scope_name, card_for, card_text, dock_apps,
+    MAX_UNANSWERED, NOT_OFFERED, app_scope_name, card_for, card_text, dock_apps,
 };
 use pikko_shell_core::shellctl::{self, Shell1, Verb};
 use pikko_shell_core::toplevel::Toplevel;
@@ -606,7 +606,16 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "VolumeStep",
             "BrightnessStep",
             "MuteToggle",
-            "ToggleCommandBar"
+            "ToggleCommandBar",
+            "FocusMenuBar",
+            "FocusDock",
+            "OpenHome",
+            "Screenshot",
+            "Lock",
+            "CloseTopSurface",
+            "LogOut",
+            "FocusDesktop",
+            "FocusCard"
         ]
     );
     // The two step methods take one i32 each; the rest take nothing.
@@ -647,6 +656,25 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "toggle-command-bar",
             Shell1::ToggleCommandBar,
         ),
+        // Task 23: Super+M, Super+D, Super+E, Print, Super+L, and Esc's
+        // method (no global key: each surface handles Esc itself).
+        (Verb::FocusMenuBar, "focus-menu-bar", Shell1::FocusMenuBar),
+        (Verb::FocusDock, "focus-dock", Shell1::FocusDock),
+        (Verb::OpenHome, "open-home", Shell1::OpenHome),
+        (Verb::Screenshot, "screenshot", Shell1::Screenshot),
+        (Verb::Lock, "lock", Shell1::Lock),
+        (
+            Verb::CloseTopSurface,
+            "close-top-surface",
+            Shell1::CloseTopSurface,
+        ),
+        // Task 29: labwc's root menu's Log out goes through the shell's
+        // Log out (apps asked to close, the still-open dialog).
+        (Verb::LogOut, "log-out", Shell1::LogOut),
+        // Task 31: Super+Shift+D, the keyboard's way into the desktop icons.
+        (Verb::FocusDesktop, "focus-desktop", Shell1::FocusDesktop),
+        // Fix round 1: Super+P, the keyboard's way into the first-plug card.
+        (Verb::FocusCard, "focus-card", Shell1::FocusCard),
     ];
     assert_eq!(Verb::ALL.len(), table.len());
     for (verb, name, call) in table {
@@ -666,6 +694,11 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
     assert_eq!(Verb::from_name("rm -rf"), None);
     assert_eq!(Verb::from_name("FocusAskBar"), None);
     assert_eq!(Verb::from_name("volume-step"), None);
+    // Ctrl+Alt+T's `open-terminal` is pikko-shellctl's own (ruling P13: it
+    // works with the shell down), never a Shell1 call.
+    assert_eq!(Verb::from_name(shellctl::OPEN_TERMINAL), None);
+    assert!(!methods.contains(&"OpenTerminal"));
+    assert_eq!(Verb::from_name("unlock"), None);
     // The shell side: a step is bounded, and must be there for the step
     // methods and absent for the others.
     assert_eq!(
@@ -678,6 +711,8 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
     );
     assert_eq!(Shell1::from_call("VolumeStep", None), None);
     assert_eq!(Shell1::from_call("MuteToggle", Some(5)), None);
+    assert_eq!(Shell1::from_call("Lock", Some(1)), None);
+    assert_eq!(Shell1::from_call("Screenshot", Some(1)), None);
     assert_eq!(Shell1::from_call("Exec", None), None);
 }
 
@@ -741,4 +776,76 @@ fn a_chat_approval_is_queued_and_never_touches_the_dock_asks() {
     let ChatAnswer { reply, queue } = d.chat(Err(AgentDown));
     assert!(matches!(reply, AgentCard::AssistantOff { .. }));
     assert_eq!(queue, None);
+}
+
+/// What [`DockAgent::replay`] gives a new dock page: where each card goes
+/// (`own` in front, `pushed` or `queued` behind it) and its approval id.
+fn replayed(d: &DockAgent) -> Vec<(&'static str, u128)> {
+    d.replay()
+        .into_iter()
+        .map(|ev| {
+            let (place, card) = match ev {
+                pikko_bridge::Event::AgentCard(c) => ("own", c),
+                pikko_bridge::Event::AgentCardPushed(c) => ("pushed", c),
+                pikko_bridge::Event::AgentCardQueued(c) => ("queued", c),
+                other => panic!("not a card: {other:?}"),
+            };
+            match card {
+                AgentCard::NeedsApproval { id, .. } => (place, id.as_u128()),
+                other => panic!("not an approval: {other:?}"),
+            }
+        })
+        .collect()
+}
+
+/// Final review I2: a dock page made again (the main display changed, a
+/// screen was plugged in, the web process died), or not ready yet when a
+/// card came, is given every approval still waiting for an answer, in the
+/// order they came and each in its place; answered ones never come back.
+#[test]
+fn unanswered_approvals_are_replayed_to_a_new_dock_page() {
+    let mut d = DockAgent::new();
+    assert!(d.replay().is_empty());
+    let seq = d.begin();
+    assert!(d.finish(seq, Ok(approval(1))).is_some());
+    assert!(d.on_signal(&AgentSignal::Event(approval(2))).is_some());
+    assert!(d.chat(Ok(approval(3))).queue.is_some());
+    assert!(d.chat(Ok(approval(4))).queue.is_some());
+    let all = [("own", 1), ("pushed", 2), ("queued", 3), ("queued", 4)];
+    assert_eq!(replayed(&d), all);
+    assert_eq!(replayed(&d), all, "replaying gives nothing away");
+    // Answered (either way): gone for good.
+    d.decline(id(3)).unwrap();
+    d.approve(id(1)).unwrap();
+    assert_eq!(replayed(&d), [("pushed", 2), ("queued", 4)]);
+    // An approve's answer that asks again is shown where that card was.
+    d.approve(id(2)).unwrap();
+    d.settle_answer(id(2), Ok(approval(5)));
+    assert_eq!(replayed(&d), [("queued", 4), ("pushed", 5)]);
+    // agentd pushing the same question again shows it once.
+    d.on_signal(&AgentSignal::Event(approval(5)));
+    assert_eq!(replayed(&d), [("queued", 4), ("pushed", 5)]);
+    // A new ask on the dock replaces the card in front ("Thinking…"), so
+    // the approval that was there is no longer shown; its answer's is.
+    let seq = d.begin();
+    assert!(d.finish(seq, Ok(approval(6))).is_some());
+    let seq = d.begin();
+    assert_eq!(replayed(&d), [("queued", 4), ("pushed", 5)]);
+    assert!(d.finish(seq, Ok(approval(7))).is_some());
+    assert_eq!(replayed(&d), [("own", 7), ("queued", 4), ("pushed", 5)]);
+    // Cards that ask nothing are never given again.
+    assert!(d.on_signal(&AgentSignal::TooOld).is_some());
+    let _ = d.chat(done(Some(9)));
+    assert_eq!(replayed(&d), [("own", 7), ("queued", 4), ("pushed", 5)]);
+    // At most MAX_UNANSWERED, the oldest going first.
+    for n in 100..(100 + MAX_UNANSWERED as u128 + 3) {
+        d.on_signal(&AgentSignal::Event(approval(n)));
+    }
+    let r = replayed(&d);
+    assert_eq!(r.len(), MAX_UNANSWERED);
+    assert_eq!(
+        r.last(),
+        Some(&("pushed", 100 + MAX_UNANSWERED as u128 + 2))
+    );
+    assert!(!r.contains(&("queued", 4)), "the oldest went first");
 }

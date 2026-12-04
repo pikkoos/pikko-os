@@ -14,7 +14,7 @@
   justify-content: space-between;
   padding: 0 8px 0 6px;
   color: var(--mist);
-  font: 500 13px var(--font-ui);
+  font: 500 0.8125rem var(--font-ui);
   white-space: nowrap;
 }
 
@@ -31,7 +31,11 @@
   inset: 0;
   background: rgba(10, 20, 30, 0.62);
 }
-.high-contrast .bar .glass::after {
+[data-hc] .bar .glass::after {
+  background: var(--ink);
+}
+/* High contrast: the bar itself is solid ink under its text. */
+[data-hc] .bar {
   background: var(--ink);
 }
 
@@ -90,7 +94,7 @@
   max-width: 280px;
   overflow: hidden;
   text-overflow: ellipsis;
-  font: 600 13px var(--font-heading);
+  font: 600 0.8125rem var(--font-heading);
   unicode-bidi: isolate;
 }
 
@@ -140,7 +144,7 @@
     opacity: 0.35;
   }
 }
-.reduce-motion .indicator-dot {
+[data-reduce-motion] .indicator-dot {
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -169,11 +173,11 @@
   align-items: center;
   gap: 2px;
   padding: 4px 8px;
-  font: 400 12px var(--font-mono);
+  font: 400 0.75rem var(--font-mono);
 }
 
 .clock {
-  font: 400 12px var(--font-mono);
+  font: 400 0.75rem var(--font-mono);
   white-space: pre;
 }
 
@@ -196,7 +200,7 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
   color: var(--mist);
-  font: 500 13px var(--font-ui);
+  font: 500 0.8125rem var(--font-ui);
   white-space: normal;
 }
 .menu,
@@ -207,7 +211,7 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
   color: var(--mist);
-  font: 500 13px var(--font-ui);
+  font: 500 0.8125rem var(--font-ui);
 }
 .menu {
   width: 220px;
@@ -242,12 +246,12 @@
 }
 .about-name {
   margin: 4px 0 0;
-  font: 600 15px var(--font-heading);
+  font: 600 0.9375rem var(--font-heading);
   line-height: 1.35;
 }
 .about-version {
   margin: 0;
-  font: 400 12px var(--font-mono);
+  font: 400 0.75rem var(--font-mono);
   color: #C9D6E0;
 }
 .about-done {
@@ -258,7 +262,7 @@
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
   color: var(--mist);
-  font: 500 13px var(--font-ui);
+  font: 500 0.8125rem var(--font-ui);
   cursor: default;
 }
 .about-done:hover {
@@ -274,4 +278,12 @@
   background: var(--coral);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--peach) 45%, transparent);
   flex: none;
+}
+
+/* While the bar holds the keyboard (Super+M): a clear layer over the
+   screen takes the click that gives it back. */
+.catcher {
+  position: fixed;
+  inset: 0;
+  background: transparent;
 }

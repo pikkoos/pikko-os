@@ -1,6 +1,7 @@
 # Headless test rig for the Pikko desktop: labwc on the wlroots headless
 # backend, GTK 4 + gtk4-layer-shell + WebKitGTK 6, grim, wtype, wlr-randr,
-# wl-clipboard, AT-SPI and python3-dbusmock. No GPU and no screen.
+# wl-clipboard, swaylock, wl-mirror, AT-SPI and python3-dbusmock. No GPU and
+# no screen.
 # Nothing is copied in: desktop/docker/rig-run.sh mounts the repository at /src.
 #   desktop/docker/rig-run.sh desktop/docker/rig/selftest.sh
 FROM ubuntu:26.04
@@ -73,6 +74,18 @@ RUN apt-get update \
 # drive and read the selection through data control.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends wl-clipboard \
+ && rm -rf /var/lib/apt/lists/*
+
+# The lock screen stopgap (SP1 Task 23): the shell runs swaylock with
+# Pikko's colours; tests unlock it with SIGUSR1, swaylock's own unlock.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends swaylock \
+ && rm -rf /var/lib/apt/lists/*
+
+# Mirroring (SP1 Task 26): the shell runs wl-mirror while a screen mirrors
+# another.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends wl-mirror \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src

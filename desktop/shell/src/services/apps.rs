@@ -1,10 +1,10 @@
 //! Installed apps, and starting them for the dock and the command bar.
 //!
 //! An app starts only from its `.desktop` entry, by a desktop id GIO lists
-//! and would show ([`launch`] refuses anything else), through GIO's own
-//! launcher (no shell, the entry's `Exec=` as GIO reads it), with the apps'
-//! restricted Wayland socket, and in a systemd transient scope of its own
-//! so it outlives the shell. A file is opened the same way, by the app GIO
+//! and would show ([`launch`] refuses anything else), with the apps'
+//! restricted Wayland socket, as a systemd transient service of its own
+//! (the entry's `Exec=` words, no shell; see [`start`]) so it and every
+//! process it forks outlive the shell and are never in its cgroup. A file is opened the same way, by the app GIO
 //! names for its type ([`open_file`]) or one of the apps it lists for it
 //! ([`open_file_with`]); GIO hands the app the file, never a shell.
 
@@ -15,9 +15,12 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use pikko_shell_core::appmatch::AppEntry;
+use pikko_shell_core::appstart::{AppFile, app_env, app_exec_argv, app_unit_name};
 use pikko_shell_core::dock::app_scope_name;
+use pikko_shell_core::shellctl::utf8_env;
 
 use super::systemd;
+use crate::app_unit;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaunchError {
@@ -144,7 +147,12 @@ pub async fn open_file_with(path: &Path, desktop_id: &str) -> Result<(), LaunchE
 }
 
 /// Starts `app` (desktop id `desktop_id`) with `files`, on the apps'
-/// socket, each process it starts in a scope of its own.
+/// socket. An ordinary entry runs as a transient service of its own
+/// ([`crate::app_unit`]): systemd starts it, so a child it forks at once
+/// is never in the shell's cgroup. GIO starts it instead when the bus
+/// does (D-Bus activation: its own unit), when it runs in a terminal, when
+/// its `Exec=` can't be read here, or when systemd won't start it; then
+/// each process GIO reports goes into a scope of its own, as before.
 async fn start(
     app: &gio::AppInfo,
     desktop_id: &str,
@@ -158,6 +166,31 @@ async fn start(
         None => gio::AppLaunchContext::new(),
     };
     ctx.setenv("WAYLAND_DISPLAY", &display);
+    if let Some(service) = Service::of(app, files) {
+        let token = ctx.startup_notify_id(Some(app), files);
+        let env = app_env(&utf8_env(std::env::vars_os()), &display, token.as_deref());
+        if let Some(program) = app_unit::program_path(&service.argv[0], &env) {
+            let unit = app_unit_name(desktop_id, glib::random_int());
+            match app_unit::start_service(
+                &unit,
+                desktop_id,
+                &program,
+                &service.argv,
+                &env,
+                service.cwd.as_deref(),
+            )
+            .await
+            {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    eprintln!("pikko-shell: systemd didn't start {desktop_id} ({e}); GIO starts it")
+                }
+            }
+        }
+        if let Some(t) = token {
+            ctx.launch_failed(&t);
+        }
+    }
     // GIO reports each process it starts (none for a D-Bus activated app,
     // which the bus starts in its own unit).
     let pids: Rc<RefCell<Vec<u32>>> = Rc::default();
@@ -185,6 +218,53 @@ async fn start(
         }
     }
     Ok(())
+}
+
+/// How systemd runs an ordinary entry: its `Exec=` words with the field
+/// codes filled, and its `Path=`.
+struct Service {
+    argv: Vec<String>,
+    cwd: Option<String>,
+}
+
+impl Service {
+    /// `None` for an entry the bus starts (`DBusActivatable=true`), one
+    /// that runs in a terminal (`Terminal=true`), or one whose `Exec=`
+    /// isn't understood here ([`app_exec_argv`]).
+    fn of(app: &gio::AppInfo, files: &[gio::File]) -> Option<Service> {
+        let file = app
+            .find_property("filename")
+            .and_then(|_| app.property::<Option<String>>("filename"))?;
+        let kf = glib::KeyFile::new();
+        kf.load_from_file(&file, glib::KeyFileFlags::NONE).ok()?;
+        let flag = |k: &str| kf.boolean("Desktop Entry", k).unwrap_or(false);
+        if flag("DBusActivatable") || flag("Terminal") {
+            return None;
+        }
+        let words: Vec<String> = app
+            .commandline()
+            .and_then(|c| c.to_str().map(str::to_owned))
+            .and_then(|c| glib::shell_parse_argv(c).ok())?
+            .iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        let files: Vec<AppFile> = files
+            .iter()
+            .map(|f| {
+                Some(AppFile {
+                    path: f.path()?.to_str()?.to_owned(),
+                    uri: f.uri().to_string(),
+                })
+            })
+            .collect::<Option<_>>()?;
+        let argv = app_exec_argv(&words, &files)?;
+        let cwd = kf
+            .string("Desktop Entry", "Path")
+            .ok()
+            .map(|s| s.to_string())
+            .filter(|p| p.starts_with('/'));
+        Some(Service { argv, cwd })
+    }
 }
 
 /// `StartupWMClass=` of the desktop file `id`, looked up the way desktop ids

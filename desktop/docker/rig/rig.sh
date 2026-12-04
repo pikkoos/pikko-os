@@ -25,12 +25,16 @@
 # rig_wait CMD TIMEOUT_S                       poll CMD every 0.1 s until it succeeds
 # rig_output_add [NAME] / rig_output_remove [NAME]
 #                                              plug / unplug HEADLESS-1..4 (default HEADLESS-2)
+# rig_window_to NAME                           move the focused window to HEADLESS-1..4
 # rig_mem PID…                                 summed PSS in kB (vanished PIDs count 0)
 # rig_atspi_dump                               AT-SPI tree as JSON on stdout
 # rig_mock_start TEMPLATE…                     python3-dbusmock templates on a private system bus
 # rig_mock_start_file PATH BUS_NAME            a python3-dbusmock template file on the private system bus;
 #                                              calls go to $RIG_OUT/mock-<basename without _mock>.calls
 # rig_mock_systemd                             session-bus systemd1 mock; calls go to $RIG_SYSTEMD_CALLS
+# rig_mock_systemd_units                       (after rig_mock_systemd) StartTransientUnit: logged; a
+#                                              .service unit's ExecStart then runs from the mock (never
+#                                              the caller) with exactly the unit's Environment
 # rig_assert_eq A B MSG                        exit 1 with MSG unless A = B
 # rig_real_display                             absolute path of the real (trusted) compositor
 #                                              socket in either layout: $RIG_REAL_DISPLAY when
@@ -210,16 +214,17 @@ rig_up() {
   rig_output_place
 }
 
-# Prints the real display path, whichever layout rig_up started.
-rig_real_display() {
-  echo "${RIG_REAL_DISPLAY:-$RIG_RUNTIME/wayland-0}"
-}
-
 # Every output 1440x900, left to right in name order (HEADLESS-1 at 0,0).
+# A change made meanwhile by someone else (the shell applying a remembered
+# layout) cancels wlr-randr's; it is tried again.
 rig_output_place() {
-  local name x=0
+  local name x=0 try
   for name in $(rig_output_names | sort -V); do
-    wlr-randr --output "$name" --custom-mode 1440x900 --pos "$x,0"
+    for try in 1 2 3 4 5; do
+      wlr-randr --output "$name" --custom-mode 1440x900 --pos "$x,0" && break
+      [ "$try" = 5 ] && return 1
+      sleep 0.2
+    done
     x=$((x + 1440))
   done
 }
@@ -327,6 +332,13 @@ rig_output_remove() {
   rig_wait "! rig_output_names | grep -qx $name" 10
 }
 
+# Moves the focused window to NAME with W-C-F<n> (labwc's MoveToOutput).
+rig_window_to() {
+  local n
+  n="$(rig_output_index "$1")" || return 2
+  rig_key "super+ctrl+F$n"
+}
+
 rig_mem() {
   local pid total=0 kb
   for pid in "$@"; do
@@ -427,4 +439,24 @@ rig_mock_systemd() {
   gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
     -m org.freedesktop.DBus.Mock.AddMethods org.freedesktop.systemd1.Manager \
     "[('StartUnit', 'ss', 'o', 'ret = \"/org/freedesktop/systemd1/job/1\"'), ('ResetFailedUnit', 's', '', '')]" >/dev/null
+}
+
+rig_mock_systemd_units() {
+  python3 - <<'PY'
+import dbus
+
+code = """
+import subprocess
+props = dict(args[2])
+if str(args[0]).endswith('.service'):
+    path, argv, _ = props['ExecStart'][0]
+    env = dict(str(e).split('=', 1) for e in props.get('Environment', []))
+    subprocess.Popen([str(a) for a in argv], executable=str(path), env=env, start_new_session=True)
+ret = '/org/freedesktop/systemd1/job/2'
+"""
+bus = dbus.SessionBus()
+mock = dbus.Interface(bus.get_object("org.freedesktop.systemd1", "/org/freedesktop/systemd1"),
+                      "org.freedesktop.DBus.Mock")
+mock.AddMethod("org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", "o", code)
+PY
 }

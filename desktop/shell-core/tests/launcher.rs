@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use pikko_bridge::{OpenWithApp, ResultAction, ResultKind, Surface};
 use pikko_shell_core::launcher::{
     Act, Candidate, Command, Listed, MAX_PER_GROUP, MatchKind, NOT_OFFERED, ResultTokens,
-    STALE_RESULTS, Setting, Sources, Target, all_groups, file_view, load_uses, match_kind, rank,
-    rank_files, record_use,
+    STALE_RESULTS, Setting, Sources, Target, all_groups, file_view, load_uses, match_kind,
+    present_commands, rank, rank_files, record_use,
 };
 use pikko_shell_core::recent::{SearchBudget, name_search, name_search_stats, recent_files};
 
@@ -120,6 +120,31 @@ fn launch_counts_round_trip_and_survive_damage() {
     assert!(load_uses(&file).is_empty(), "a damaged file counts as none");
     record_use(&file, "firefox.desktop").unwrap();
     assert_eq!(load_uses(&file).get("firefox.desktop"), Some(&1));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Final review m4: the counts are written like the shell's other files
+/// (`write_private`): a file planted at the temporary name is never
+/// written through, and the file is the user's alone.
+#[cfg(unix)]
+#[test]
+fn launch_counts_never_write_through_a_planted_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = scratch("counts-link");
+    let file = dir.join("pikko/launch-counts.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let target = dir.join("elsewhere");
+    fs::write(&target, "theirs").unwrap();
+    symlink(&target, dir.join("pikko/.launch-counts.json.tmp")).unwrap();
+    record_use(&file, "firefox.desktop").unwrap();
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "theirs",
+        "not written through"
+    );
+    assert_eq!(load_uses(&file).get("firefox.desktop"), Some(&1));
+    let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "the user's alone");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -300,6 +325,44 @@ fn all_mode_groups_are_capped_at_eight() {
         assert_eq!(items.len(), MAX_PER_GROUP);
     }
     assert_eq!(MAX_PER_GROUP, 8);
+}
+
+/// Task 29: Log out, Restart and Shut down are commands too; each goes
+/// through the same flow as the menu bar's (apps asked to close first).
+#[test]
+fn log_out_restart_and_shut_down_are_commands() {
+    let apps = apps();
+    let uses = HashMap::new();
+    let home = PathBuf::from("/home/u");
+    for (query, want) in [
+        ("shut down", Command::ShutDown),
+        ("power off", Command::ShutDown),
+        ("restart", Command::Restart),
+        ("reboot", Command::Restart),
+        ("log out", Command::LogOut),
+        ("sign out", Command::LogOut),
+    ] {
+        let groups = all_groups(&Sources {
+            query,
+            apps: &apps,
+            uses: &uses,
+            pinned: &[],
+            files: &[],
+            home: &home,
+            answer: None,
+        });
+        let commands = groups
+            .iter()
+            .find(|(k, _)| *k == ResultKind::Commands)
+            .unwrap_or_else(|| panic!("no Commands for {query}"));
+        assert_eq!(commands.1[0].target, Target::Command(want), "{query}");
+    }
+    assert_eq!(Command::ShutDown.name(), "Shut down");
+    assert_eq!(Command::Restart.name(), "Restart");
+    assert_eq!(Command::LogOut.name(), "Log out");
+    for c in [Command::ShutDown, Command::Restart, Command::LogOut] {
+        assert!(c.detail().ends_with("(asks first)"), "{c:?}");
+    }
 }
 
 #[test]
@@ -487,4 +550,31 @@ fn open_rejects_unknown_token() {
     );
     assert_eq!(third.len(), 1);
     assert_eq!(third[0].items.len(), 8);
+}
+
+#[test]
+fn present_on_each_other_screen_and_stop_presenting() {
+    let screens = vec![
+        ("DP-1".to_owned(), "DELL U2720Q".to_owned()),
+        ("HDMI-A-1".to_owned(), "Projector".to_owned()),
+    ];
+    let found = present_commands("present", &screens, false);
+    let titles: Vec<&str> = found.iter().map(|l| l.title.as_str()).collect();
+    assert_eq!(titles, ["Present on DELL U2720Q", "Present on Projector"]);
+    assert_eq!(found[0].target, Target::Present(Some("DP-1".into())));
+    assert!(found.iter().all(|l| !l.pinnable && l.open_with.is_empty()));
+    // By the screen's name too, and by what people call it.
+    let found = present_commands("projector", &screens, false);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].target, Target::Present(Some("HDMI-A-1".into())));
+    assert_eq!(present_commands("slides", &screens, false).len(), 2);
+    // While presenting: only "Stop presenting".
+    let found = present_commands("present", &screens, true);
+    let titles: Vec<&str> = found.iter().map(|l| l.title.as_str()).collect();
+    assert_eq!(titles, ["Stop presenting"]);
+    assert_eq!(found[0].target, Target::Present(None));
+    // Nothing typed, nothing that matches, or one screen only: nothing.
+    assert!(present_commands("", &screens, false).is_empty());
+    assert!(present_commands("zebra", &screens, false).is_empty());
+    assert!(present_commands("present", &[], false).is_empty());
 }

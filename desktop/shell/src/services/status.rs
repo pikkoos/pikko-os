@@ -208,7 +208,7 @@ async fn primary(conn: &Connection) -> Option<ActiveConnectionProxy<'static>> {
 /// Signals that mean `service` may have changed what it shows: any of its
 /// property changes (the standard signal and NetworkManager's own), and the
 /// service starting or stopping.
-async fn changes(
+pub(crate) async fn changes(
     conn: &Connection,
     service: &'static str,
 ) -> zbus::Result<impl futures_util::Stream<Item = ()> + use<>> {

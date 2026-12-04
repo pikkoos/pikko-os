@@ -2,6 +2,8 @@
 //! Text in here is shown by the UI as text nodes only, never as markup.
 
 use pikko_ipc::Where;
+
+use crate::call::{PowerAction, Side};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -375,7 +377,7 @@ pub enum ResultKind {
     Files,
     /// The control centre's settings (opening one opens the panel).
     Settings,
-    /// Lock, Sleep (later: Log out, Restart, Shut down, Empty Bin).
+    /// Lock, Sleep, Log out, Restart, Shut down, Empty Bin.
     Commands,
     /// The calculator's answer (opening it copies it).
     Calculator,
@@ -526,6 +528,12 @@ pub enum Event {
     /// The host took back the keyboard it gave the dock (Esc, a second
     /// Super tap): the page stops holding it.
     KeyboardReleased,
+    /// The host gave this surface the keyboard (Super+M: the menu bar;
+    /// Super+D: the dock): the page puts it on its first control, and gives
+    /// it back (`surface_release_keyboard`) on Esc, a click elsewhere or
+    /// once something is chosen. The host takes it back itself on Esc or a
+    /// second press (`keyboard_released`).
+    KeyboardFocus,
     /// Wi-Fi on or off, and the networks in range (strongest first, the
     /// one in use at the top). Joined with `NetWifiConnect` by token.
     Wifi {
@@ -593,4 +601,119 @@ pub enum Event {
     Windows {
         windows: Vec<WindowView>,
     },
+    /// The first-plug card's monitor (sent when the card's page is ready,
+    /// and again after each change it makes).
+    FirstPlug(FirstPlugView),
+    /// The menu bar's "Present" item: `available` while two screens or
+    /// more extend the desktop (or while presenting); `on` while
+    /// presenting (the item turns it off: "Stop presenting").
+    Present {
+        available: bool,
+        on: bool,
+    },
+    /// The unplug toast's words ("3 windows moved to the laptop screen"),
+    /// made by the host; a monitor's model in them is outside text, made
+    /// plain and short. The toast has Dismiss only.
+    Toast {
+        text: String,
+    },
+    /// What the wallpaper picker shows: the bundled wallpapers by name, in
+    /// order, and every screen plugged in now with the one it shows. Sent
+    /// when the picker opens (`opened`: the keyboard starts again on the
+    /// first screen's wallpaper, even when the picker was only hidden) and
+    /// whenever the choice or the screens change.
+    Wallpaper {
+        opened: bool,
+        choices: Vec<String>,
+        screens: Vec<WallpaperScreen>,
+    },
+    /// What the Bin window shows: what is in the Bin (newest first) and
+    /// "Moved by Pikko", the changes to files agentd can still undo
+    /// (newest first, at most 7 days old). Sent when the window's page is
+    /// ready and after anything changes the Bin.
+    Bin {
+        items: Vec<BinItem>,
+        moved: Vec<MovedItem>,
+    },
+    /// What the shut-down dialog shows (sent when its page is ready and
+    /// whenever it changes, such as an app closing meanwhile).
+    Power(PowerView),
+}
+
+/// The shut-down dialog (design 9.5.3) for `action` (shut down, restart
+/// or log out). `ask`: the question asked first ("Shut down now?"), before
+/// any app is asked to close. Otherwise: `apps`, the apps still open 10
+/// seconds after they were asked to close (at most 8; `more` says how many
+/// others); `busy`, what holds the computer up, as "{who} is {why}"
+/// (logind's inhibitors). Both are outside text, made plain and short by
+/// the host, and shown as text nodes only. `update`: an update is ready to
+/// install, so "Update and shut down" (or "Update and restart") is offered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct PowerView {
+    pub action: PowerAction,
+    pub ask: bool,
+    pub apps: Vec<String>,
+    pub more: u32,
+    pub busy: Vec<String>,
+    pub update: bool,
+}
+
+/// One item in the Bin. `token` names it for `bin_restore` (the latest
+/// list only); `name` and `place` (the folder it came from, from `~`
+/// inside home) are outside text, made plain and short by the host;
+/// `deleted` says when it was binned; `goes_in_days` is how long until it
+/// is deleted for good, only for items binned since Pikko first started
+/// (`None`: kept until the Bin is emptied).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct BinItem {
+    pub token: String,
+    pub name: String,
+    pub place: String,
+    pub deleted: String,
+    pub goes_in_days: Option<u32>,
+}
+
+/// One change "Moved by Pikko": agentd's change id (what Put back sends
+/// with `agent_undo`), its summary (agentd's words, made plain and short)
+/// and when ("Today", "3 days ago").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct MovedItem {
+    pub change_id: Uuid,
+    pub summary: String,
+    pub when: String,
+}
+
+/// The reply to `bin_empty_request`: how many items the question is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct BinEmptyAsk {
+    pub count: u32,
+}
+
+/// One screen in the wallpaper picker. `output` is its connector (what
+/// `wallpaper_set` names); `label` its name for people (the model, outside
+/// text made plain and short by the host, or "laptop screen"); `current`
+/// the wallpaper it shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct WallpaperScreen {
+    pub output: String,
+    pub label: String,
+    pub current: String,
+}
+
+/// The monitor a first-plug card asks about. `head` is its connector name
+/// (what the card's calls name); `label` is its model, outside text made
+/// plain and short by the host. `side`: where it is beside the other
+/// screens; `main`: it is the main display (the dock's).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct FirstPlugView {
+    pub head: String,
+    pub label: String,
+    pub side: Side,
+    pub main: bool,
 }

@@ -64,9 +64,8 @@ EOF2
 # systemd's user manager and the apps' socket, as t_cmdbar sets them up.
 rig_mock_systemd
 ln -s "$(rig_real_display)" "$RIG_RUNTIME/wayland-1"
-gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
-  -m org.freedesktop.DBus.Mock.AddMethod org.freedesktop.systemd1.Manager \
-  StartTransientUnit 'ssa(sv)a(sa(sv))' o 'ret = "/org/freedesktop/systemd1/job/2"' >/dev/null
+# An app's own service runs from the mock, as systemd starts it.
+rig_mock_systemd_units
 gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
   -m org.freedesktop.DBus.Mock.AddProperty org.freedesktop.systemd1.Manager \
   Environment "<['HOME=$HOME', 'WAYLAND_DISPLAY=wayland-1']>" >/dev/null
@@ -126,8 +125,8 @@ rig_wait '[ "$(shell_json "s[\"indicator\"]")" != "" ]' 20 || true
 # ---- open_app_launches_the_test_desktop_entry
 open_app TestApp
 rig_assert_eq "$(answer_kind)" "done" "open TestApp (helper said: $ANSWER)"
-rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestApp-[0-9a-f]\{8\}.scope\" \"fail\"" "$RIG_SYSTEMD_CALLS"' 10 ||
-  { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no scope" "app-pikko-org.pikkoos.TestApp-*.scope" "the shell started TestApp in its own scope"; }
+rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestApp-[0-9a-f]\{8\}.service\" \"fail\"" "$RIG_SYSTEMD_CALLS"' 10 ||
+  { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no unit" "app-pikko-org.pikkoos.TestApp-*.service" "the shell started TestApp as its own service"; }
 apps() { shell_json '[t["app_id"] for t in s["toplevels"]]'; }
 rig_wait 'case "$(apps)" in *org.pikkoos.TestApp*) true ;; *) false ;; esac' 20 ||
   rig_assert_eq "$(apps)" "a TestApp window" "TestApp opened a window"

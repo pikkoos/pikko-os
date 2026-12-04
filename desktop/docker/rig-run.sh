@@ -9,7 +9,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 # RIG_IMAGE and RIG_VOLUME_PREFIX let parallel work use its own image and
-# build volumes (e.g. RIG_IMAGE=pikko-rig-sp3 RIG_VOLUME_PREFIX=pikko-rig-sp3).
+# build volumes (e.g. RIG_IMAGE=pikko-rig-sp3 RIG_VOLUME_PREFIX=pikko-rig-sp3);
+# the volumes are also keyed by this checkout's path (below).
 IMAGE="${RIG_IMAGE:-pikko-rig}"
 VOLP="${RIG_VOLUME_PREFIX:-pikko-rig}"
 DOCKERFILE="$HERE/rig.Dockerfile"
@@ -19,13 +20,22 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 
-hash_of() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d' ' -f1
-  else
-    shasum -a 256 "$1" | cut -d' ' -f1
-  fi
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
 }
+hash_of() { sha256 "$1" | cut -d' ' -f1; }
+
+# The cargo target volumes are this checkout's own: their names carry a
+# short hash of the repository's path, so another worktree (a branch made
+# from this one) never shares, or reuses, this one's build output. The
+# cargo registry (downloaded crates, keyed by version and checksum) is
+# shared by every checkout with the same prefix.
+# A removed worktree leaves its two target volumes behind; to prune them:
+#   h="$(printf '%s' /path/of/that/worktree | shasum -a 256 | cut -c1-10)"
+#   docker volume rm "<prefix>-$h-desktop-target" "<prefix>-$h-core-target"
+# (`docker volume ls --filter name=<prefix>-` lists them all.)
+ROOT_HASH="$(printf '%s' "$REPO" | sha256 | cut -c1-10)"
+TARGETS="$VOLP-$ROOT_HASH"
 
 WANT="$(hash_of "$DOCKERFILE")"
 HAVE="$(docker image inspect --format '{{ index .Config.Labels "org.pikkoos.rig.dockerfile" }}' "$IMAGE" 2>/dev/null || true)"
@@ -73,8 +83,8 @@ exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} ${CONFINE[@]+
   --security-opt no-new-privileges \
   --shm-size=512m \
   -v "$REPO:/src" \
-  -v "$VOLP-desktop-target":/src/desktop/target \
-  -v "$VOLP-core-target":/src/core/target \
+  -v "$TARGETS-desktop-target":/src/desktop/target \
+  -v "$TARGETS-core-target":/src/core/target \
   -v "$VOLP-cargo-registry":/usr/local/cargo/registry \
   -w /src \
   "$IMAGE" bash -c '

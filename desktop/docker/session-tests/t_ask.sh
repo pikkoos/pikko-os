@@ -10,8 +10,10 @@
 #   then shows "Pikko's assistant isn't running" with Start it, which asks
 #   systemd (a session-bus mock) to start pikko-agentd.service and nothing
 #   else; agentd back: "AI on device" within 6 s and the card goes by itself.
-# - Apps: only listed desktop ids start, in an app-pikko-*.scope, with the
-#   apps' socket; a running app shows in the dock. "Ask to change" from the
+# - Apps: only listed desktop ids start, each as a transient service of
+#   its own (app-pikko-*.service: systemd starts it, so a process it forks
+#   at once is never in the shell's cgroup; a fork stub checks that), with
+#   the apps' socket; a running app shows in the dock. "Ask to change" from the
 #   menu bar reaches the dock's ask bar.
 # - Review focus 1: agentd dies with an ask in flight; the card and the
 #   indicator say so and recover by themselves.
@@ -65,15 +67,25 @@ Type=Application
 Name=Test App
 Exec=python3 $PWD/desktop/docker/rig/testapp.py Launched
 EOF
+# An app that forks at once (Task 31): it starts a child before anything
+# could put it in a scope, then becomes another program.
+FORK_STUB="$RIG_RUNTIME/fork-stub"
+printf '#!/bin/sh\nsleep 600.41 &\nexec sleep 600.42\n' >"$FORK_STUB"
+chmod +x "$FORK_STUB"
+cat >"$XDG_DATA_HOME/applications/org.pikkoos.ForkStub.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Fork Stub
+Exec=$FORK_STUB
+EOF
 gsettings set org.pikkoos.shell pinned-apps "['firefox.desktop', 'org.pikkoos.TestApp.desktop']"
 
-# systemd's user manager: StartUnit, StartTransientUnit and the apps'
+# systemd's user manager: StartUnit, StartTransientUnit (an app's own
+# service runs from the mock, as systemd starts it) and the apps'
 # environment (an apps' socket that isn't the shell's own).
 rig_mock_systemd
 ln -s "$(rig_real_display)" "$RIG_RUNTIME/wayland-1"
-gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
-  -m org.freedesktop.DBus.Mock.AddMethod org.freedesktop.systemd1.Manager \
-  StartTransientUnit 'ssa(sv)a(sa(sv))' o 'ret = "/org/freedesktop/systemd1/job/2"' >/dev/null
+rig_mock_systemd_units
 gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
   -m org.freedesktop.DBus.Mock.AddProperty org.freedesktop.systemd1.Manager \
   Environment "<['HOME=$HOME', 'WAYLAND_DISPLAY=wayland-1']>" >/dev/null
@@ -174,8 +186,8 @@ if ! rig_wait '! has "isn'"'"'t running"' 10; then
   rig_assert_eq "shown" "gone" "the assistant-off card goes by itself"
 fi
 
-# Apps: an id the host didn't list is refused; a listed one starts in its
-# own scope with the apps' socket and shows as running.
+# Apps: an id the host didn't list is refused; a listed one starts as its
+# own service with the apps' socket and shows as running.
 reply="$(shell_call_as dock '{"id":3,"body":{"call":"apps_launch","args":{"desktop_id":"evil.desktop"}}}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" "That app isn't installed." "an unlisted id is refused"
 reply="$(shell_call_as dock '{"id":4,"body":{"call":"apps_launch","args":{"desktop_id":"../../../usr/share/applications/x.desktop"}}}')"
@@ -183,13 +195,37 @@ rig_assert_eq "$(json_get "$reply" 'bool(j["err"])')" True "a path is refused"
 rig_assert_eq "$(grep -c 'StartTransientUnit' "$RIG_SYSTEMD_CALLS" || true)" 0 "nothing was started"
 reply="$(shell_call_as dock '{"id":5,"body":{"call":"apps_launch","args":{"desktop_id":"org.pikkoos.TestApp.desktop"}}}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the pinned app starts"
-rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestApp-[0-9a-f]\{8\}.scope\" \"fail\"" "$RIG_SYSTEMD_CALLS"' 10 ||
-  { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no scope" "app-pikko-org.pikkoos.TestApp-*.scope" "the app gets its own scope"; }
+rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestApp-[0-9a-f]\{8\}.service\" \"fail\"" "$RIG_SYSTEMD_CALLS"' 10 ||
+  { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no unit" "app-pikko-org.pikkoos.TestApp-*.service" "the app gets its own service"; }
 expect '^button:Test App, open$' 20 "the dock shows it running"
 # The dock gave the keyboard back, so the new window takes it.
 activated() { shell_json '[t["activated"] for t in s["toplevels"]]'; }
 rig_wait '[ "$(activated)" = "[True]" ]' 10 ||
   rig_assert_eq "$(shell_json 's["toplevels"]')" "activated" "the launched app has the keyboard"
+
+# An app that forks at once: systemd starts it in its own service, so
+# neither it nor the child it forked first ever ran under the shell.
+reply="$(shell_call_as dock '{"id":6,"body":{"call":"apps_launch","args":{"desktop_id":"org.pikkoos.ForkStub.desktop"}}}')"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the fork stub starts"
+rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.ForkStub-[0-9a-f]\{8\}.service\" \"fail\"" "$RIG_SYSTEMD_CALLS"' 10 ||
+  { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no unit" "app-pikko-org.pikkoos.ForkStub-*.service" "the fork stub gets its own service"; }
+rig_wait 'pgrep -fx "sleep 600.41" && pgrep -fx "sleep 600.42"' 10 ||
+  rig_assert_eq "$(pgrep -fa 'sleep 600.4' || true)" "both sleeps" "the fork stub and its child run"
+under_shell() { # PID: prints yes when pikko-shell is one of its ancestors
+  local p="$1"
+  while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+    [ "$p" = "$SHELL_PID" ] && { echo yes; return; }
+    p="$(awk '{print $4}' "/proc/$p/stat" 2>/dev/null || true)"
+  done
+  echo no
+}
+for secs in 600.41 600.42; do
+  pid="$(pgrep -fx "sleep $secs" | head -1)"
+  rig_assert_eq "$(under_shell "$pid")" no "sleep $secs (the fork stub's) never ran under the shell"
+  rig_assert_eq "$(tr '\0' '\n' <"/proc/$pid/environ" | grep '^WAYLAND_DISPLAY=')" "WAYLAND_DISPLAY=wayland-1" \
+    "sleep $secs is on the apps' socket"
+done
+pkill -fx 'sleep 600.4[12]' || true
 
 # The keyboard always comes back (review I5).
 no_card() { # typing "free up space" + Enter must not reach the ask bar

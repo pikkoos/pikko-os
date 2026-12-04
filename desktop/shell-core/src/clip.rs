@@ -450,7 +450,7 @@ pub fn view(item: &Item) -> ClipView {
     }
 }
 
-fn my_uid() -> u32 {
+pub(crate) fn my_uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
@@ -459,7 +459,7 @@ fn my_uid() -> u32 {
 /// never reached through a symlink (`O_NOFOLLOW`), and it is put back to
 /// 0700 (`fchmod` on the folder opened, not on a path) when it was made
 /// wider.
-fn open_dir(dir: &Path, own: bool, me: u32) -> io::Result<OwnedFd> {
+pub(crate) fn open_dir(dir: &Path, own: bool, me: u32) -> io::Result<OwnedFd> {
     let mut flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     if own {
         flags |= OFlags::NOFOLLOW;
@@ -559,6 +559,23 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8], own_dir: bool) -> io::Res
     f.sync_all()?;
     drop(f);
     renameat(&dir, tmp.as_str(), &dir, name)?;
+    // The rename itself reaches the disk too: after a power cut the file
+    // is the new one (the Bin's journal entry is there before the item it
+    // lists is renamed aside).
+    sync_dir(&dir)?;
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Folders synced by this thread (tests).
+    static DIR_SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn sync_dir(dir: &OwnedFd) -> io::Result<()> {
+    rustix::fs::fsync(dir)?;
+    #[cfg(test)]
+    DIR_SYNCS.with(|n| n.set(n.get() + 1));
     Ok(())
 }
 
@@ -750,6 +767,17 @@ mod tests {
 
     /// A folder owned by another user is refused (as non-root the test
     /// can't make one: it asks as if it were someone else).
+    #[test]
+    fn a_private_write_syncs_its_folder() {
+        let dir = std::env::temp_dir().join(format!("pikko-clip-sync-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let before = DIR_SYNCS.with(std::cell::Cell::get);
+        write_private(&dir.join("state"), b"x", true).unwrap();
+        assert_eq!(fs::read(dir.join("state")).unwrap(), b"x");
+        assert_eq!(DIR_SYNCS.with(std::cell::Cell::get), before + 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_folder_owned_by_another_user_is_refused() {
         let dir = std::env::temp_dir().join(format!("pikko-clip-owner-{}", std::process::id()));

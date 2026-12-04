@@ -27,7 +27,7 @@ use pikko_agent::updates::{self, GithubLatest, ProcessRunner, Updater, Version};
 use pikko_agent::tools::{default_registry, registry_for};
 use pikko_agent::undo::{load_file_snapshots, CommandRunner, FallbackUndo, SystemRunner, detect_undo_store};
 use pikko_agent::{Executor, Policy};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader, ReadBuf};
 use tokio::net::{UnixListener, UnixStream};
 
 #[derive(Parser)]
@@ -251,26 +251,82 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     Ok((with_computer(service, args)?, Some(staging)))
 }
 
+/// The bytes one request line may take.
+const LINE_LIMIT: usize = 64 * 1024;
+
+/// The connection's reader under its `BufReader`: the socket, with each
+/// request's byte budget. Asked to ([`wipe_buffered`]), it gives zeros
+/// once, then the bytes that were waiting behind the wiped line, then the
+/// socket again: that is how the `BufReader`'s own buffer, which a cloud
+/// key passed through, is overwritten.
+struct Wipeable<R> {
+    inner: R,
+    zeros: bool,
+    replay: Vec<u8>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Wipeable<R> {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let me = self.get_mut();
+        if std::mem::take(&mut me.zeros) {
+            let n = buf.remaining();
+            buf.initialize_unfilled().fill(0);
+            buf.advance(n);
+            return std::task::Poll::Ready(Ok(()));
+        }
+        if !me.replay.is_empty() {
+            let n = me.replay.len().min(buf.remaining());
+            buf.put_slice(&me.replay[..n]);
+            me.replay.drain(..n);
+            return std::task::Poll::Ready(Ok(()));
+        }
+        std::pin::Pin::new(&mut me.inner).poll_read(cx, buf)
+    }
+}
+
+/// Overwrites everything `reader` buffered (a line that carried a cloud
+/// key went through it) with zeros. Bytes already waiting behind that line
+/// (a client that sent its next request at once) are kept and read next.
+async fn wipe_buffered<R: AsyncRead + Unpin>(reader: &mut BufReader<Wipeable<R>>) {
+    let waiting = reader.buffer().to_vec();
+    reader.consume(waiting.len());
+    reader.get_mut().zeros = true;
+    if let Ok(zeros) = reader.fill_buf().await {
+        let n = zeros.len();
+        reader.consume(n);
+    }
+    reader.get_mut().zeros = false;
+    reader.get_mut().replay = waiting;
+}
+
 async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, stream: UnixStream) {
     let (read, mut write) = stream.into_split();
-    let mut reader = BufReader::new(read.take(64 * 1024));
+    let mut reader = BufReader::new(Wipeable { inner: read.take(LINE_LIMIT as u64), zeros: false, replay: Vec::new() });
     loop {
-        let mut line = String::new();
+        // Room for the longest line up front, so the line is never moved
+        // (a move would leave a copy of a cloud key behind, unwiped).
+        let mut line = String::with_capacity(LINE_LIMIT);
         match reader.read_line(&mut line).await {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
         let request = serde_json::from_str::<Request>(line.trim());
-        // The line a cloud key arrived in is wiped at once; the key itself
-        // is wiped when the request is done with it.
+        // The line a cloud key arrived in is wiped at once, and so is the
+        // reader's buffer it passed through; the key itself is wiped when
+        // the request is done with it.
         if let Ok(Request::SetCloudKey { .. }) = request {
             wipe(std::mem::take(&mut line));
+            wipe_buffered(&mut reader).await;
         }
         if let Ok(Request::Subscribe) = request {
             // From here on the connection only carries events. It never
             // counts as in flight: an open subscriber must not hold back a
             // restart, and the client reconnects after one.
-            reader.get_mut().set_limit(64 * 1024);
+            reader.get_mut().inner.set_limit(LINE_LIMIT as u64);
             serve_subscriber(&service, &mut reader, &mut write).await;
             return;
         }
@@ -292,7 +348,7 @@ async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, st
         }
         drop(busy);
         // Allow the next request on this connection its own byte budget.
-        reader.get_mut().set_limit(64 * 1024);
+        reader.get_mut().inner.set_limit(LINE_LIMIT as u64);
     }
 }
 
@@ -536,6 +592,49 @@ fn start_mac_updater(upgrading: Arc<AtomicBool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Final review (core m3): after a cloud key's line the reader's own
+    /// buffer is overwritten, and a request already waiting behind it is
+    /// still read whole, then the socket again.
+    #[tokio::test]
+    async fn the_buffer_a_cloud_key_passed_through_is_wiped() {
+        let (a, mut b) = tokio::io::duplex(4096);
+        let mut reader = BufReader::with_capacity(
+            256,
+            Wipeable { inner: a.take(LINE_LIMIT as u64), zeros: false, replay: Vec::new() },
+        );
+        b.write_all(b"{\"type\":\"set_cloud_key\",\"key\":\"sk-secret\"}\n{\"type\":\"status\"}\n")
+            .await
+            .unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        assert!(line.contains("sk-secret"));
+        wipe_buffered(&mut reader).await;
+        // What the BufReader holds now: zeros, then (once read) the next line.
+        let mut next = String::new();
+        reader.read_line(&mut next).await.unwrap();
+        assert_eq!(next, "{\"type\":\"status\"}\n");
+        b.write_all(b"{\"type\":\"history\"}\n").await.unwrap();
+        let mut last = String::new();
+        reader.read_line(&mut last).await.unwrap();
+        assert_eq!(last, "{\"type\":\"history\"}\n");
+    }
+
+    #[tokio::test]
+    async fn wiping_fills_the_whole_buffer_with_zeros() {
+        let (a, mut b) = tokio::io::duplex(4096);
+        let mut reader = BufReader::with_capacity(
+            64,
+            Wipeable { inner: a.take(LINE_LIMIT as u64), zeros: false, replay: Vec::new() },
+        );
+        b.write_all(b"secret\n").await.unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        // The wipe's own read: a whole buffer of zeros.
+        reader.get_mut().zeros = true;
+        let got = reader.fill_buf().await.unwrap().to_vec();
+        assert_eq!(got, vec![0u8; 64]);
+    }
 
     #[tokio::test]
     async fn the_socket_is_born_private_even_with_a_wide_open_umask() {

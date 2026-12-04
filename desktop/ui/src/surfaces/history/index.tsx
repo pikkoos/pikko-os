@@ -24,16 +24,15 @@ function History() {
   const [groups, setGroups] = useState<AppGroup[]>([]);
   const [notice, setNotice] = useState("");
   const panelRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     const offs = [
       on("history", (d) => setGroups(d)),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
-      }),
     ];
-    panelRef.current?.focus();
+    // The heading has the focus as it opens, so a screen reader says
+    // what opened (the panel itself is never focused: Task 31).
+    titleRef.current?.focus();
     call({ call: "surface_ready" }).catch(() => undefined);
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -72,7 +71,8 @@ function History() {
     const before = groups;
     setNotice("");
     setGroups([]);
-    panelRef.current?.focus();
+    // Clear all goes with what it cleared: the focus goes to the heading.
+    titleRef.current?.focus();
     call({ call: "notify_clear_all" }).catch((e: unknown) => {
       setGroups(before);
       setNotice(message(e));
@@ -88,9 +88,9 @@ function History() {
           if (e.target === e.currentTarget) close();
         }}
       />
-      <div class="panel" role="dialog" aria-labelledby="history-title" tabIndex={-1} ref={panelRef}>
+      <div class="panel" role="dialog" aria-labelledby="history-title" ref={panelRef}>
         <div class="panel-head">
-          <h1 class="panel-title" id="history-title">
+          <h1 class="panel-title" id="history-title" tabIndex={-1} ref={titleRef}>
             Notifications
           </h1>
           {groups.length > 0 && (

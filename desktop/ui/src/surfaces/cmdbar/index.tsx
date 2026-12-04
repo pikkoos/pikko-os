@@ -8,7 +8,11 @@
 // - Clipboard: what was copied, pinned items first (Copy, Pin). Nothing a
 //   password manager marks secret is ever kept.
 // - Snippets: short names for text pasted often (Paste copies it; Edit,
-//   Delete, New snippet in a small editor).
+//   Delete, New snippet in a small editor). Delete asks first, in the
+//   detail pane's place: "Delete snippet? It can't be undone.", with Keep
+//   it focused (Esc too) and Delete taking a click only a moment after the
+//   question shows, and only a press that started on it; one delete per
+//   question.
 // - Windows: the app windows open (Switch to, Maximise, Minimise, Close).
 // - AI chat: a thread of asks to Pikko's assistant, each reply with where it
 //   ran. Only what is typed in this mode is sent; the thread lives in this
@@ -54,6 +58,9 @@ const COPIED = "Copied. Press Ctrl+V to paste.";
 const PASSWORD_NOTE = "Don’t save from password managers";
 const NEEDS_OK = "Pikko needs your OK first. Answer on the dock.";
 const STILL_ANSWERING = "Pikko is still answering.";
+export const DELETE_SNIPPET_ASK = "Delete snippet? It can't be undone.";
+/** How long the delete question is up before Delete takes a click. */
+const ARM_MS = 600;
 
 const GROUP_TITLES: Record<ResultKind, string> = {
   apps: "Apps",
@@ -175,6 +182,59 @@ function replyTurn(key: number, card: AgentCard): Turn {
   }
 }
 
+/** Snippet Delete's question: Keep it has the keyboard (Enter keeps, as
+ * Esc does); Delete is armed a moment after it shows, takes a pointer
+ * click only when the press started on the question, and is sent once. */
+function DeleteAsk({ short, onKeep, onDelete }: { short: string; onKeep(): void; onDelete(): void }) {
+  const [armed, setArmed] = useState(false);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const sent = useRef(false);
+  const pressed = useRef(false);
+  useLayoutEffect(() => {
+    keepRef.current?.focus();
+    const t = window.setTimeout(() => setArmed(true), ARM_MS);
+    return () => window.clearTimeout(t);
+  }, []);
+  const del = (e: MouseEvent) => {
+    if (!armed || sent.current) return;
+    if (e.detail > 0 && !pressed.current) return;
+    sent.current = true;
+    onDelete();
+  };
+  return (
+    <div
+      class="pane ask-delete"
+      role="alertdialog"
+      aria-modal="false"
+      aria-labelledby="delete-ask"
+      aria-describedby="delete-what"
+      onPointerDown={() => {
+        pressed.current = true;
+      }}
+    >
+      <p id="delete-ask" class="ask-text">
+        {DELETE_SNIPPET_ASK}
+      </p>
+      <p id="delete-what" class="pane-detail" dir="auto">
+        {short}
+      </p>
+      <div class="editor-buttons">
+        <button type="button" class="secondary" ref={keepRef} onClick={onKeep}>
+          Keep it
+        </button>
+        <button
+          type="button"
+          class={armed ? "primary" : "primary arming"}
+          aria-disabled={armed ? undefined : "true"}
+          onClick={del}
+        >
+          Delete
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function CommandBar() {
   const [mode, setMode] = useState<SearchMode>("all");
   const [text, setText] = useState("");
@@ -185,6 +245,8 @@ function CommandBar() {
   const [sel, setSel] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
+  /** The snippet Delete is asking about. */
+  const [deleting, setDeleting] = useState<{ id: number; short: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const fieldRef = useRef<HTMLInputElement>(null);
@@ -256,6 +318,7 @@ function CommandBar() {
           setNotice("");
           setMenuOpen(false);
           setEditor(null);
+          setDeleting(null);
           setMode("all");
           modeRef.current = "all";
           setClips([]);
@@ -281,10 +344,6 @@ function CommandBar() {
         // agentd named where the pending ask runs.
         if (card.kind !== "working" || card.place === null) return;
         setTurns((ts) => ts.map((t) => (t.who === "pikko" && t.pending ? { ...t, place: card.place } : t)));
-      }),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
       }),
     ];
     focusField();
@@ -371,7 +430,26 @@ function CommandBar() {
   const openEditor = (e: Editor) => {
     setMenuOpen(false);
     setNotice("");
+    setDeleting(null);
     setEditor(e);
+  };
+
+  /** Delete asks first (nothing is sent until it is answered). */
+  const askDelete = (s: SnippetView) => {
+    setMenuOpen(false);
+    setNotice("");
+    setEditor(null);
+    setDeleting({ id: s.id, short: s.short });
+  };
+
+  const keepSnippet = () => {
+    setDeleting(null);
+    focusField();
+  };
+
+  const deleteSnippet = (id: number) => {
+    setDeleting(null);
+    doing({ call: "snippet_delete", args: { id } }, "Snippet deleted.", relist);
   };
 
   const snippetRow = (s: SnippetView): Row => {
@@ -390,10 +468,7 @@ function CommandBar() {
       menu: () => [
         { label: "Paste", onSelect: paste },
         { label: "Edit", onSelect: () => openEditor({ id: s.id, short: s.short, text: s.text }) },
-        {
-          label: "Delete",
-          onSelect: () => doing({ call: "snippet_delete", args: { id: s.id } }, "Snippet deleted.", relist),
-        },
+        { label: "Delete", onSelect: () => askDelete(s) },
         { label: "New snippet", onSelect: () => openEditor({ id: null, short: "", text: "" }) },
       ],
     };
@@ -454,18 +529,23 @@ function CommandBar() {
   // focus is (the menu's own Esc stops there). Listened to once; it reads
   // what is shown now through refs, so a key pressed right after new
   // results arrive is never lost.
-  const shownRef = useRef<{ current: Row | undefined; menuOpen: boolean; editing: boolean }>({
+  const shownRef = useRef<{ current: Row | undefined; menuOpen: boolean; editing: boolean; asking: boolean }>({
     current: undefined,
     menuOpen: false,
     editing: false,
+    asking: false,
   });
-  shownRef.current = { current, menuOpen, editing: editor !== null };
+  shownRef.current = { current, menuOpen, editing: editor !== null, asking: deleting !== null };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         if (shownRef.current.menuOpen) {
           setMenuOpen(false);
+          focusField();
+        } else if (shownRef.current.asking) {
+          // Esc is Keep it.
+          setDeleting(null);
           focusField();
         } else if (shownRef.current.editing) {
           setEditor(null);
@@ -475,7 +555,14 @@ function CommandBar() {
         }
         return;
       }
-      if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "k" && !shownRef.current.editing) {
+      if (
+        e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        e.key.toLowerCase() === "k" &&
+        !shownRef.current.editing &&
+        !shownRef.current.asking
+      ) {
         e.preventDefault();
         if (shownRef.current.menuOpen) {
           setMenuOpen(false);
@@ -490,8 +577,8 @@ function CommandBar() {
   }, []);
 
   // The host lets Esc through to the page only while a menu (or the
-  // snippet editor) is open.
-  const pageHasEsc = menuOpen || editor !== null;
+  // snippet editor, or Delete's question) is open.
+  const pageHasEsc = menuOpen || editor !== null || deleting !== null;
   const toldMenu = useRef(false);
   useEffect(() => {
     if (toldMenu.current === pageHasEsc) return;
@@ -516,6 +603,7 @@ function CommandBar() {
     setSel(0);
     setMenuOpen(false);
     setEditor(null);
+    setDeleting(null);
     setNotice("");
     list(m, "");
     focusField();
@@ -737,7 +825,14 @@ function CommandBar() {
           {!chat && rows.length === 0 && (
             <p class="empty">{text.trim() === "" ? EMPTY[mode] : "No results."}</p>
           )}
-          {editor !== null ? (
+          {deleting !== null ? (
+            <DeleteAsk
+              key={deleting.id}
+              short={deleting.short}
+              onKeep={keepSnippet}
+              onDelete={() => deleteSnippet(deleting.id)}
+            />
+          ) : editor !== null ? (
             <form
               class="pane editor"
               aria-label="Snippet"

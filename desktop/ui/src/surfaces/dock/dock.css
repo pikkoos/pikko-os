@@ -16,7 +16,7 @@
 
 body {
   color: var(--mist);
-  font: 400 14px var(--font-ui);
+  font: 400 0.875rem var(--font-ui);
 }
 
 .sr-only {
@@ -62,7 +62,11 @@ body {
   border-radius: inherit;
   background: rgba(10, 20, 30, 0.62);
 }
-.high-contrast .dock .glass::after {
+[data-hc] .dock .glass::after {
+  background: var(--ink);
+}
+/* High contrast: the dock itself is solid ink under its text. */
+[data-hc] .dock {
   background: var(--ink);
 }
 
@@ -101,7 +105,7 @@ body {
   outline: none;
   background: transparent;
   color: var(--mist);
-  font: 400 16px var(--font-ui);
+  font: 400 1rem var(--font-ui);
   caret-color: var(--coral);
 }
 .ask input::placeholder {
@@ -179,7 +183,7 @@ body {
   align-items: center;
   justify-content: center;
   color: var(--ink);
-  font: 600 15px var(--font-heading);
+  font: 600 0.9375rem var(--font-heading);
 }
 .tile.sky {
   background: var(--sky);
@@ -240,7 +244,7 @@ body {
   border-radius: 999px;
   background: var(--card-tint);
   border: 1px solid var(--line);
-  font: 500 13px var(--font-ui);
+  font: 500 0.8125rem var(--font-ui);
 }
 
 .chips {
@@ -256,7 +260,7 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: var(--card-tint);
   color: var(--mist);
-  font: 500 13px var(--font-ui);
+  font: 500 0.8125rem var(--font-ui);
 }
 .chip:hover {
   border-color: var(--coral);
@@ -279,7 +283,7 @@ body {
   background: var(--card-tint);
   box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
 }
-.high-contrast .card {
+[data-hc] .card {
   background: var(--ink);
   border-color: var(--mist);
 }
@@ -307,7 +311,7 @@ body {
   border-radius: 6px;
   background: rgba(255, 226, 190, 0.16);
   color: var(--peach);
-  font: 600 12px var(--font-ui);
+  font: 600 0.75rem var(--font-ui);
 }
 .asker::before {
   content: "";
@@ -321,7 +325,7 @@ body {
   align-self: flex-start;
   padding: 3px 10px;
   border-radius: 6px;
-  font: 500 12px var(--font-mono);
+  font: 500 0.75rem var(--font-mono);
 }
 .where.device {
   background: rgba(159, 211, 255, 0.14);
@@ -335,7 +339,7 @@ body {
 .card-heading {
   margin: 0;
   flex: none;
-  font: 600 19px/1.3 var(--font-heading);
+  font: 600 1.1875rem/1.3 var(--font-heading);
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
@@ -348,14 +352,14 @@ body {
   align-items: center;
 }
 .card[data-kind="working"] .card-heading {
-  font: 500 15px var(--font-ui);
+  font: 500 0.9375rem var(--font-ui);
 }
 
 .card-body,
 .card-note {
   margin: 0;
   color: var(--soft);
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.5;
 }
 .card-note {
@@ -383,7 +387,7 @@ body {
   padding: 0;
   list-style: none;
   overflow-y: auto;
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-variant-numeric: tabular-nums;
   border-radius: 6px;
 }
@@ -414,7 +418,7 @@ body {
   flex: none;
   margin: -6px 0 0;
   color: var(--soft);
-  font: 500 12px var(--font-mono);
+  font: 500 0.75rem var(--font-mono);
 }
 .not-run {
   flex: none;
@@ -428,12 +432,12 @@ body {
 .not-run .label {
   margin: 0 0 2px;
   color: var(--soft);
-  font: 500 12px var(--font-mono);
+  font: 500 0.75rem var(--font-mono);
 }
 .not-run li {
   padding: 6px 0;
   color: var(--soft);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .card-actions {
@@ -451,7 +455,7 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.04);
   color: var(--mist);
-  font: 500 14px var(--font-ui);
+  font: 500 0.875rem var(--font-ui);
 }
 .btn:hover {
   background: rgba(255, 255, 255, 0.1);
@@ -473,7 +477,7 @@ body {
   opacity: 0.45;
   transition: opacity 0.2s;
 }
-.reduce-motion .btn.arming {
+[data-reduce-motion] .btn.arming {
   transition: none;
 }
 
@@ -484,7 +488,7 @@ body {
   background: var(--card-tint);
   border: 1px solid var(--line);
   color: var(--soft);
-  font: 500 12px var(--font-mono);
+  font: 500 0.75rem var(--font-mono);
 }
 
 /* Working: a dot pulsing in the colour of where it runs. */
@@ -507,7 +511,7 @@ body {
     opacity: 0.35;
   }
 }
-.reduce-motion .pulse {
+[data-reduce-motion] .pulse {
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {

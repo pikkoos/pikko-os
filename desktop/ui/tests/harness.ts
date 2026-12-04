@@ -14,7 +14,11 @@ import type { MockReply } from "../src/lib/mock-bridge";
 
 const UI = resolve(import.meta.dirname, "..");
 const DIST = join(UI, "dist");
-const WALLPAPER = resolve(UI, "../session/data/wallpapers/sunrise.svg");
+const WALLPAPERS = resolve(UI, "../session/data/wallpapers");
+const WALLPAPER = join(WALLPAPERS, "sunrise.svg");
+// The host serves the bundled wallpapers to the picker as
+// pikko://shell/wallpaper/thumbs/<name>.svg; so does the harness.
+const THUMB = /^\/wallpaper\/thumbs\/(sunrise|dawn|night|monsoon)\.svg$/;
 export const CSP = "default-src 'self'; connect-src 'none'";
 
 const TYPES: Record<string, string> = {
@@ -33,8 +37,11 @@ function serve(): Promise<string> {
     const s: Server = createServer((req, res) => {
       const path = decodeURIComponent((req.url ?? "/").split("?")[0] ?? "/");
       let file: string | undefined;
+      const thumb = THUMB.exec(path);
       if (path === "/__harness/wallpaper.svg") {
         file = WALLPAPER;
+      } else if (thumb) {
+        file = join(WALLPAPERS, `${thumb[1]}.svg`);
       } else {
         const p = normalize(join(DIST, path));
         if (p.startsWith(DIST + "/")) {

@@ -26,9 +26,12 @@ grep -q '^window.active.title.bg.color: #0B1520$' "$D/themes/Pikko/labwc/themerc
   rig_assert_eq "missing" "ink title bar" "themerc"
 grep -q '<name>Pikko</name>' "$D/labwc/rc.xml" || rig_assert_eq "missing" "theme Pikko" "rc.xml"
 grep -q '<cornerRadius>12</cornerRadius>' "$D/labwc/rc.xml" || rig_assert_eq "missing" "12" "cornerRadius"
-for item in 'label="Terminal"' 'command="/usr/bin/pikko-shellctl open-terminal"' 'label="Log out"' 'name="Exit"'; do
+for item in 'label="Terminal"' 'command="/usr/bin/pikko-shellctl open-terminal"' 'label="Log out"' 'command="/usr/bin/pikko-shellctl log-out"'; do
   grep -q "$item" "$D/labwc/menu.xml" || rig_assert_eq "missing" "$item" "the root menu"
 done
+# Log out is pikko-shellctl's: the shell's "Log out now?" while the shell
+# runs, logind at once when it is down (ruling P31); never labwc's Exit.
+! grep -q 'name="Exit"' "$D/labwc/menu.xml" "$D/labwc/rc.xml" || rig_assert_eq "Exit" "none" "no labwc Exit action"
 
 export PIKKO_UI_DIST="${PIKKO_UI_DIST:-$PWD/desktop/ui/dist}"
 cargo build -q --manifest-path desktop/Cargo.toml -p pikko-shell --bin pikko-shellctl

@@ -18,7 +18,6 @@
 //! agentd or the network (only AI chat mode talks to agentd).
 
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{OpenWithApp, ResultAction, ResultGroup, ResultItem, ResultKind, Surface};
@@ -161,8 +160,10 @@ pub fn load_uses(path: &Path) -> HashMap<String, u32> {
 }
 
 /// Counts one more launch of `id` in `path` (the folder is made if
-/// needed). The file is replaced whole, so a crash never leaves half of
-/// it; it keeps the [`MAX_COUNTED`] most used apps.
+/// needed, for the user alone). The file is replaced whole through
+/// [`write_private`](crate::clip::write_private), like the shell's other
+/// files: a crash never leaves half of it, and nothing planted next to it
+/// is written through. It keeps the [`MAX_COUNTED`] most used apps.
 pub fn record_use(path: &Path, id: &str) -> std::io::Result<()> {
     let mut uses = load_uses(path);
     let n = uses.entry(id.to_owned()).or_insert(0);
@@ -173,20 +174,7 @@ pub fn record_use(path: &Path, id: &str) -> std::io::Result<()> {
         v.truncate(MAX_COUNTED);
         uses = v.into_iter().collect();
     }
-    let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(
-        ".{}.tmp",
-        path.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    ));
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(serde_json::to_string(&uses)?.as_bytes())?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, path)
+    crate::clip::write_private(path, serde_json::to_string(&uses)?.as_bytes(), false)
 }
 
 // ------------------------------------------------- settings, commands
@@ -245,21 +233,38 @@ impl Setting {
     }
 }
 
-/// System commands. Task 29 adds Log out, Restart and Shut down (which ask
-/// first); Task 28 adds Empty Bin.
+/// System commands. Log out, Restart and Shut down (which ask first) go
+/// through the same flow as the menu bar's: "Shut down now?" with Cancel
+/// focused, then apps asked to close, then the apps still open listed.
+/// Empty Bin opens the Bin window, which asks first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Command {
     Lock,
     Sleep,
+    LogOut,
+    Restart,
+    ShutDown,
+    EmptyBin,
 }
 
 impl Command {
-    pub const ALL: [Command; 2] = [Command::Lock, Command::Sleep];
+    pub const ALL: [Command; 6] = [
+        Command::Lock,
+        Command::Sleep,
+        Command::LogOut,
+        Command::Restart,
+        Command::ShutDown,
+        Command::EmptyBin,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Command::Lock => "Lock",
             Command::Sleep => "Sleep",
+            Command::LogOut => "Log out",
+            Command::Restart => "Restart",
+            Command::ShutDown => "Shut down",
+            Command::EmptyBin => "Empty Bin",
         }
     }
 
@@ -267,6 +272,10 @@ impl Command {
         match self {
             Command::Lock => "Lock the screen",
             Command::Sleep => "Put the computer to sleep",
+            Command::LogOut => "End this session (asks first)",
+            Command::Restart => "Restart the computer (asks first)",
+            Command::ShutDown => "Turn the computer off (asks first)",
+            Command::EmptyBin => "Delete what is in the Bin forever (asks first)",
         }
     }
 
@@ -274,6 +283,10 @@ impl Command {
         match self {
             Command::Lock => &["lock screen", "away"],
             Command::Sleep => &["suspend"],
+            Command::LogOut => &["sign out", "logout", "log off", "end session"],
+            Command::Restart => &["reboot", "restart computer"],
+            Command::ShutDown => &["power off", "shutdown", "turn off", "switch off"],
+            Command::EmptyBin => &["trash", "empty trash", "delete forever"],
         }
     }
 
@@ -295,6 +308,9 @@ pub enum Target {
     Command(Command),
     /// The calculator's answer (opening it copies it).
     Answer(String),
+    /// "Present on {monitor}" (the screen's connector name), or "Stop
+    /// presenting" (`None`).
+    Present(Option<String>),
 }
 
 /// A result before it has a token.
@@ -415,6 +431,70 @@ pub fn all_groups(s: &Sources<'_>) -> Vec<(ResultKind, Vec<Listed>)> {
     }
     groups.retain(|(_, items)| !items.is_empty());
     groups
+}
+
+/// What people call presenting, for "Present on {monitor}".
+const PRESENT_KEYWORDS: [&str; 3] = ["presentation", "slides", "second screen"];
+
+/// The Commands group's "Present on {monitor}" for each of `screens`
+/// (connector, label: every screen but the main display, two or more
+/// screens connected), or "Stop presenting" while `presenting`; those that
+/// match `query` (nothing before something is typed).
+pub fn present_commands(
+    query: &str,
+    screens: &[(String, String)],
+    presenting: bool,
+) -> Vec<Listed> {
+    let query = query.trim();
+    if query.is_empty() || screens.is_empty() {
+        return Vec::new();
+    }
+    let keywords: Vec<String> = PRESENT_KEYWORDS.iter().map(|k| (*k).to_owned()).collect();
+    let offered: Vec<(Candidate, Listed)> = if presenting {
+        vec![(
+            Candidate {
+                id: "present:stop".to_owned(),
+                name: "Stop presenting".to_owned(),
+                keywords,
+            },
+            Listed {
+                title: "Stop presenting".to_owned(),
+                detail: "Show notifications again".to_owned(),
+                target: Target::Present(None),
+                open_with: Vec::new(),
+                pinnable: false,
+            },
+        )]
+    } else {
+        screens
+            .iter()
+            .enumerate()
+            .map(|(i, (head, label))| {
+                let title = format!("Present on {}", plain_text(label, MAX_TITLE));
+                (
+                    Candidate {
+                        id: format!("present:{i}"),
+                        name: title.clone(),
+                        keywords: keywords.clone(),
+                    },
+                    Listed {
+                        title,
+                        detail: "Extend to that screen and hold notifications".to_owned(),
+                        target: Target::Present(Some(head.clone())),
+                        open_with: Vec::new(),
+                        pinnable: false,
+                    },
+                )
+            })
+            .collect()
+    };
+    let candidates: Vec<Candidate> = offered.iter().map(|(c, _)| c.clone()).collect();
+    rank(query, &candidates, &HashMap::new())
+        .into_iter()
+        .filter_map(|r| offered.iter().find(|(c, _)| c.id == r.id))
+        .take(MAX_PER_GROUP)
+        .map(|(_, l)| l.clone())
+        .collect()
 }
 
 /// The files to show for `query`: recent files whose name matches (as

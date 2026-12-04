@@ -3,6 +3,10 @@
 // or style (the CSP forbids them): it links index.css and index.js only.
 // dist/inputs.sha256 records what the build was made from (see inputsHash),
 // so the rig, which has no npm, can tell a stale dist/ (session-tests/shell.sh).
+// The test page (src/surfaces/testpage) is built only for tests, with
+// PIKKO_UI_TESTPAGE=1 (`npm run build:test`, the Playwright setup, the rig):
+// a release dist/ (pikko-shell's build.rs runs plain `node build.mjs`) has
+// none, so it can't be embedded even by mistake.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as esbuild from "esbuild";
@@ -11,18 +15,23 @@ import * as esbuild from "esbuild";
 const TITLES = {
   banners: "Notifications",
   ccbar: "Computer control",
+  bin: "Bin",
   cmdbar: "Command bar",
   control: "Control centre",
+  dialog: "Screens",
   dock: "Dock",
   history: "Notification history",
   menubar: "Menu bar",
   osd: "Volume and brightness",
   testpage: "Pikko test page",
+  wallpaper: "Wallpaper",
 };
 
+const withTestPage = process.env.PIKKO_UI_TESTPAGE === "1";
 const surfaces = readdirSync("src/surfaces", { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => d.name)
+  .filter((name) => withTestPage || name !== "testpage")
   .sort();
 
 rmSync("dist", { recursive: true, force: true });

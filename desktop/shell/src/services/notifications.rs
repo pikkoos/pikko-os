@@ -12,8 +12,11 @@
 //!   (no image is ever read or loaded).
 //! - Outside text is made plain and short by the store; here it is only
 //!   bounded before it is copied ([`MAX_TEXT_BYTES`], [`MAX_ACTION_PAIRS`]).
-//! - Holds: Focus (GSettings `focus`, followed by the host) and the lock
-//!   (logind's `LockedHint` on this session, [`logind::watch_locked`]).
+//! - Holds: Focus (GSettings `focus`, followed by the host) and the lock:
+//!   the lock service's own hold ([`Server::lock_service_hold`]) and
+//!   logind's `LockedHint` on this session ([`logind::watch_locked`]),
+//!   which can add a hold but never clear the lock service's
+//!   ([`LockedHold`]).
 //!
 //! Every change is reported to the host ([`Server::on_change`]), which
 //! draws the banners and the history panel from [`Server::banners`] and
@@ -27,6 +30,7 @@ use std::time::Instant;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use pikko_bridge::Event;
+use pikko_shell_core::lock::LockedHold;
 use pikko_shell_core::notify::{
     CloseReason, HoldReason, Incoming, NotificationStore, banners_event, history_event,
 };
@@ -86,6 +90,9 @@ const XML: &str = r#"<node>
 
 /// What the host does after each change (draws banners and history).
 type OnChange = Box<dyn Fn()>;
+/// What the shell does when the user picks an action on one of its own
+/// notifications (the action's key).
+type OnAction = Rc<dyn Fn(&str)>;
 
 /// The server: the store, the bus connection its signals go out on, the
 /// timer for the store's next deadline, and who to tell about changes.
@@ -95,6 +102,11 @@ pub struct Server {
     conn: RefCell<Option<gio::DBusConnection>>,
     timer: RefCell<Option<glib::SourceId>>,
     on_change: RefCell<Option<OnChange>>,
+    /// The shell's own notifications (a saved screenshot) and what their
+    /// actions do; forgotten when they close.
+    own: RefCell<std::collections::HashMap<u32, OnAction>>,
+    /// Who holds notifications for the lock.
+    locked: RefCell<LockedHold>,
 }
 
 impl Server {
@@ -159,7 +171,8 @@ impl Server {
                 let Some(server) = server.upgrade() else {
                     return false;
                 };
-                server.set_hold(HoldReason::Locked, locked);
+                let held = server.locked.borrow_mut().hint(locked);
+                server.set_hold(HoldReason::Locked, held);
                 true
             })
             .await;
@@ -170,6 +183,15 @@ impl Server {
     /// A notification arrived: stored, and its id returned.
     pub fn notify(self: &Rc<Self>, n: Incoming) -> u32 {
         let id = self.store.borrow_mut().notify(n, Instant::now());
+        self.changed();
+        id
+    }
+
+    /// One of the shell's own notifications: its actions run `on_action`
+    /// in the shell (no `ActionInvoked` goes out for it).
+    pub fn notify_own(self: &Rc<Self>, n: Incoming, on_action: impl Fn(&str) + 'static) -> u32 {
+        let id = self.store.borrow_mut().notify(n, Instant::now());
+        self.own.borrow_mut().insert(id, Rc::new(on_action));
         self.changed();
         id
     }
@@ -214,14 +236,18 @@ impl Server {
         self.changed();
     }
 
-    /// The user picked the action `key` of `id`: `ActionInvoked(id, key)`,
-    /// then it is dismissed. False (nothing sent) unless `id` is open and
-    /// has that action.
+    /// The user picked the action `key` of `id`: `ActionInvoked(id, key)`
+    /// (or, for the shell's own, what it does), then it is dismissed. False
+    /// (nothing sent or done) unless `id` is open and has that action.
     pub fn invoke(self: &Rc<Self>, id: u32, key: &str) -> bool {
         if !self.store.borrow().has_action(id, key) {
             return false;
         }
-        self.emit("ActionInvoked", &(id, key).to_variant());
+        let own = self.own.borrow().get(&id).cloned();
+        match own {
+            Some(f) => f(key),
+            None => self.emit("ActionInvoked", &(id, key).to_variant()),
+        }
         self.dismiss(id);
         true
     }
@@ -232,9 +258,17 @@ impl Server {
         self.changed();
     }
 
-    /// Whether `reason` holds banners back now.
+    /// Whether the hold `reason` is on.
     pub fn holding(&self, reason: HoldReason) -> bool {
-        self.store.borrow().is_held_by(reason)
+        self.store.borrow().holding(reason)
+    }
+
+    /// The lock service holds notifications (from before swaylock starts
+    /// until the user unlocks) or lets go. Only it clears its own hold:
+    /// logind's `LockedHint` going false doesn't.
+    pub fn lock_service_hold(self: &Rc<Self>, on: bool) {
+        let held = self.locked.borrow_mut().service(on);
+        self.set_hold(HoldReason::Locked, held);
     }
 
     /// Banners on screen, notifications held, and notifications in
@@ -257,6 +291,7 @@ impl Server {
             (closed, store.next_deadline())
         };
         for (id, reason) in closed {
+            self.own.borrow_mut().remove(&id);
             self.emit("NotificationClosed", &(id, reason.code()).to_variant());
         }
         if let Some(source) = self.timer.borrow_mut().take() {

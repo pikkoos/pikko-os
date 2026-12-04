@@ -24,6 +24,15 @@ pub const XML: &str = r#"<node>
     </method>
     <method name="MuteToggle"/>
     <method name="ToggleCommandBar"/>
+    <method name="FocusMenuBar"/>
+    <method name="FocusDock"/>
+    <method name="OpenHome"/>
+    <method name="Screenshot"/>
+    <method name="Lock"/>
+    <method name="CloseTopSurface"/>
+    <method name="LogOut"/>
+    <method name="FocusDesktop"/>
+    <method name="FocusCard"/>
   </interface>
 </node>"#;
 
@@ -50,6 +59,30 @@ pub enum Shell1 {
     MuteToggle,
     /// Super+Space: the command bar opens, or closes when it is open.
     ToggleCommandBar,
+    /// Super+M: the keyboard goes to the menu bar (its Pikko menu), or,
+    /// while the menu bar holds it, comes back.
+    FocusMenuBar,
+    /// Super+D: the keyboard goes to the dock (its first app), or comes
+    /// back. labwc's own show-desktop is not bound.
+    FocusDock,
+    /// Super+E: the home folder opens in the default folder app.
+    OpenHome,
+    /// Print: the screen is saved to Pictures/Screenshots.
+    Screenshot,
+    /// Super+L: the screen locks (the swaylock stopgap).
+    Lock,
+    /// The open shell surface on top closes (what Esc does inside each
+    /// surface); no key is bound to it.
+    CloseTopSurface,
+    /// Log out through the shell's flow (apps asked to close, then the
+    /// apps still open listed): labwc's root menu's Log out.
+    LogOut,
+    /// Super+Shift+D: the keyboard goes into the desktop icons (the first
+    /// one), or, while they hold it, comes back.
+    FocusDesktop,
+    /// Super+P: the keyboard goes into the first-plug card while it is up
+    /// (its Esc closes it), or, while the card holds it, comes back.
+    FocusCard,
 }
 
 impl Shell1 {
@@ -63,6 +96,15 @@ impl Shell1 {
             Shell1::BrightnessStep(_) => "BrightnessStep",
             Shell1::MuteToggle => "MuteToggle",
             Shell1::ToggleCommandBar => "ToggleCommandBar",
+            Shell1::FocusMenuBar => "FocusMenuBar",
+            Shell1::FocusDock => "FocusDock",
+            Shell1::OpenHome => "OpenHome",
+            Shell1::Screenshot => "Screenshot",
+            Shell1::Lock => "Lock",
+            Shell1::CloseTopSurface => "CloseTopSurface",
+            Shell1::LogOut => "LogOut",
+            Shell1::FocusDesktop => "FocusDesktop",
+            Shell1::FocusCard => "FocusCard",
         }
     }
 
@@ -87,6 +129,15 @@ impl Shell1 {
             ("BrightnessStep", Some(s)) => Some(Shell1::BrightnessStep(s)),
             ("MuteToggle", None) => Some(Shell1::MuteToggle),
             ("ToggleCommandBar", None) => Some(Shell1::ToggleCommandBar),
+            ("FocusMenuBar", None) => Some(Shell1::FocusMenuBar),
+            ("FocusDock", None) => Some(Shell1::FocusDock),
+            ("OpenHome", None) => Some(Shell1::OpenHome),
+            ("Screenshot", None) => Some(Shell1::Screenshot),
+            ("Lock", None) => Some(Shell1::Lock),
+            ("CloseTopSurface", None) => Some(Shell1::CloseTopSurface),
+            ("LogOut", None) => Some(Shell1::LogOut),
+            ("FocusDesktop", None) => Some(Shell1::FocusDesktop),
+            ("FocusCard", None) => Some(Shell1::FocusCard),
             _ => None,
         }
     }
@@ -110,6 +161,24 @@ pub enum Verb {
     BrightnessDown,
     /// Super+Space.
     ToggleCommandBar,
+    /// Super+M.
+    FocusMenuBar,
+    /// Super+D.
+    FocusDock,
+    /// Super+E.
+    OpenHome,
+    /// Print.
+    Screenshot,
+    /// Super+L.
+    Lock,
+    /// Not bound (Esc is each surface's own).
+    CloseTopSurface,
+    /// labwc's root menu's Log out (never labwc's own Exit).
+    LogOut,
+    /// Super+Shift+D.
+    FocusDesktop,
+    /// Super+P.
+    FocusCard,
 }
 
 impl Verb {
@@ -123,6 +192,15 @@ impl Verb {
         Verb::BrightnessUp,
         Verb::BrightnessDown,
         Verb::ToggleCommandBar,
+        Verb::FocusMenuBar,
+        Verb::FocusDock,
+        Verb::OpenHome,
+        Verb::Screenshot,
+        Verb::Lock,
+        Verb::CloseTopSurface,
+        Verb::LogOut,
+        Verb::FocusDesktop,
+        Verb::FocusCard,
     ];
 
     /// The verb as typed.
@@ -137,6 +215,15 @@ impl Verb {
             Verb::BrightnessUp => "brightness-up",
             Verb::BrightnessDown => "brightness-down",
             Verb::ToggleCommandBar => "toggle-command-bar",
+            Verb::FocusMenuBar => "focus-menu-bar",
+            Verb::FocusDock => "focus-dock",
+            Verb::OpenHome => "open-home",
+            Verb::Screenshot => "screenshot",
+            Verb::Lock => "lock",
+            Verb::CloseTopSurface => "close-top-surface",
+            Verb::LogOut => "log-out",
+            Verb::FocusDesktop => "focus-desktop",
+            Verb::FocusCard => "focus-card",
         }
     }
 
@@ -152,6 +239,15 @@ impl Verb {
             Verb::BrightnessUp => Shell1::BrightnessStep(KEY_STEP),
             Verb::BrightnessDown => Shell1::BrightnessStep(-KEY_STEP),
             Verb::ToggleCommandBar => Shell1::ToggleCommandBar,
+            Verb::FocusMenuBar => Shell1::FocusMenuBar,
+            Verb::FocusDock => Shell1::FocusDock,
+            Verb::OpenHome => Shell1::OpenHome,
+            Verb::Screenshot => Shell1::Screenshot,
+            Verb::Lock => Shell1::Lock,
+            Verb::CloseTopSurface => Shell1::CloseTopSurface,
+            Verb::LogOut => Shell1::LogOut,
+            Verb::FocusDesktop => Shell1::FocusDesktop,
+            Verb::FocusCard => Shell1::FocusCard,
         }
     }
 
@@ -161,8 +257,8 @@ impl Verb {
 }
 
 /// `pikko-shellctl open-terminal` is not a `Shell1` method: it is the safe
-/// desktop's fallback (labwc's root menu) and must work with the shell dead,
-/// so the tool itself starts the terminal.
+/// desktop's fallback (labwc's root menu, and Ctrl+Alt+T) and must work
+/// with the shell dead, so the tool itself starts the terminal (ruling P13).
 pub const OPEN_TERMINAL: &str = "open-terminal";
 
 /// The terminals `open-terminal` tries, in order, by desktop id.
@@ -175,6 +271,35 @@ pub const TERMINALS: [&str; 3] = [
 /// The first of [`TERMINALS`] that `installed` accepts.
 pub fn first_terminal(installed: impl Fn(&str) -> bool) -> Option<&'static str> {
     TERMINALS.iter().copied().find(|id| installed(id))
+}
+
+/// A terminal's `Exec=` words (already split, as GLib's shell-style
+/// parser does, with no shell run) without the desktop entry's field
+/// codes: a word that is exactly `%f`, `%F`, `%u`, `%U`, `%i`, `%c` or
+/// `%k` goes (no files are opened), `%%` becomes `%`. Any other `%`, or no
+/// program left, is not understood: `None`, and nothing is started.
+pub fn exec_argv(words: &[String]) -> Option<Vec<String>> {
+    const DROPPED: [&str; 7] = ["%f", "%F", "%u", "%U", "%i", "%c", "%k"];
+    let mut out = Vec::new();
+    for w in words {
+        if DROPPED.contains(&w.as_str()) {
+            continue;
+        }
+        let plain = w.replace("%%", "");
+        if plain.contains('%') {
+            return None;
+        }
+        out.push(w.replace("%%", "%"));
+    }
+    out.first().is_some_and(|p| !p.is_empty()).then_some(out)
+}
+
+/// The transient service a terminal runs in (`app-pikko-<id>-<rand>.service`,
+/// the dock's scope name with a service's suffix): systemd starts it inside
+/// its own cgroup, so the terminal's own children are never left in the
+/// unit of whatever asked for it.
+pub fn terminal_unit_name(desktop_id: &str, rand: u32) -> String {
+    crate::appstart::app_unit_name(desktop_id, rand)
 }
 
 /// The apps' socket name in `pikko/apps.env` (`WAYLAND_DISPLAY=wayland-<N>`,
@@ -395,6 +520,33 @@ mod tests {
         ] {
             assert_eq!(apps_display(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn exec_line_words_lose_their_field_codes() {
+        let w = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(exec_argv(&w(&["foot"])), Some(w(&["foot"])));
+        assert_eq!(
+            exec_argv(&w(&["/usr/bin/term", "%U", "--title", "100%%", "%f"])),
+            Some(w(&["/usr/bin/term", "--title", "100%"]))
+        );
+        // Anything else with a % is not understood: nothing is started.
+        assert_eq!(exec_argv(&w(&["term", "--x=%u"])), None);
+        assert_eq!(exec_argv(&w(&["term", "%z"])), None);
+        assert_eq!(exec_argv(&w(&["%U"])), None);
+        assert_eq!(exec_argv(&[]), None);
+    }
+
+    #[test]
+    fn a_terminal_runs_as_an_app_service_of_its_own() {
+        assert_eq!(
+            terminal_unit_name("foot.desktop", 0xab),
+            "app-pikko-foot-000000ab.service"
+        );
+        assert_eq!(
+            terminal_unit_name("org.gnome.Terminal.desktop", 1),
+            "app-pikko-org.gnome.Terminal-00000001.service"
+        );
     }
 
     #[test]

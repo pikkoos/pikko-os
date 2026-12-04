@@ -4,14 +4,14 @@
 #   toggle-command-bar`; the rig's copy names the binary just built) opens
 #   the command bar on the overlay layer of the screen in use; typing
 #   "Test" lists TestApp (read through AT-SPI, as a screen reader would);
-#   Enter launches it from its .desktop entry in its own scope: a new
+#   Enter launches it from its .desktop entry as its own service: a new
 #   toplevel appears and has the keyboard, and the bar closes (hidden, its
 #   view kept).
 # - Super+Space and Esc close it; Super+Space opens it again.
 # - Only the command bar searches, and only its menus are followed
 #   (surface_menu from the dock is refused). Results are opened only by the tokens
 #   the host issued with its latest results; Open with names only an app
-#   the host listed for that result. Lock goes to logind for this session;
+#   the host listed for that result. Lock runs the shell's lock (swaylock);
 #   the calculator answers.
 # - The view is kept a while after the first open, then freed: with
 #   PIKKO_CMDBAR_KEEP_S=10 (test hooks only; 5 min otherwise), 15 s after
@@ -65,12 +65,9 @@ EOF
 # systemd's user manager: StartTransientUnit and the apps' environment (an
 # apps' socket that isn't the shell's own).
 rig_mock_systemd
-# The apps' socket stands in for the real one (rig_real_display: wayland-0 on stock
-# labwc, inside pikko-wl on pikko-labwc, where $RIG_RUNTIME/wayland-0 does not exist).
 ln -s "$(rig_real_display)" "$RIG_RUNTIME/wayland-1"
-gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
-  -m org.freedesktop.DBus.Mock.AddMethod org.freedesktop.systemd1.Manager \
-  StartTransientUnit 'ssa(sv)a(sa(sv))' o 'ret = "/org/freedesktop/systemd1/job/2"' >/dev/null
+# An app's own service runs from the mock, as systemd starts it.
+rig_mock_systemd_units
 gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
   -m org.freedesktop.DBus.Mock.AddProperty org.freedesktop.systemd1.Manager \
   Environment "<['HOME=$HOME', 'WAYLAND_DISPLAY=wayland-1']>" >/dev/null
@@ -130,8 +127,8 @@ expect 'TestApp' 20 "typing Test lists TestApp"
 rig_shot cmdbar-test
 rig_log "command bar screenshot: $RIG_OUT/cmdbar-test.png"
 rig_key Return
-rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestApp-[0-9a-f]\{8\}.scope\" \"fail\"" "$RIG_SYSTEMD_CALLS"' 10 ||
-  { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no scope" "app-pikko-org.pikkoos.TestApp-*.scope" "Enter starts TestApp in its own scope"; }
+rig_wait 'grep -q "StartTransientUnit \"app-pikko-org.pikkoos.TestApp-[0-9a-f]\{8\}.service\" \"fail\"" "$RIG_SYSTEMD_CALLS"' 10 ||
+  { cat "$RIG_SYSTEMD_CALLS" >&2; rig_assert_eq "no unit" "app-pikko-org.pikkoos.TestApp-*.service" "Enter starts TestApp as its own service"; }
 apps() { shell_json '[(t["app_id"], t["activated"]) for t in s["toplevels"]]'; }
 rig_wait '[ "$(apps)" = "[('"'"'org.pikkoos.TestApp'"'"', True)]" ]' 20 ||
   rig_assert_eq "$(apps)" "[('org.pikkoos.TestApp', True)]" "a new TestApp window, with the keyboard"
@@ -178,8 +175,15 @@ rig_assert_eq "$(err_of "$reply")" "Those results are out of date. Search again.
 rig_assert_eq "$(grep -c 'StartTransientUnit' "$RIG_SYSTEMD_CALLS")" 1 "nothing else was started"
 reply="$(call command_bar "{\"call\":\"search_open\",\"args\":{\"token\":\"$(token_of "$lock" Lock)\"}}")"
 rig_assert_eq "$(err_of "$reply")" None "Lock"
-rig_wait 'grep -q "CALL Lock /org/freedesktop/login1/session/_3$" "$RIG_OUT/mock-logind.calls"' 5 ||
-  rig_assert_eq "$(cat "$RIG_OUT/mock-logind.calls")" "CALL Lock …/session/_3" "Lock goes to logind for this session"
+# Lock goes through the shell's own lock (Task 23): LockedHint first, then
+# swaylock. Unlocked again (swaylock's own SIGUSR1) so the keys below work.
+rig_wait '[ "$(lock_screens | wc -l)" = 1 ]' 15 ||
+  rig_assert_eq "$(lock_screens | wc -l)" 1 "the command bar's Lock runs swaylock"
+grep -q "CALL SetLockedHint /org/freedesktop/login1/session/_3 true$" "$RIG_OUT/mock-logind.calls" ||
+  rig_assert_eq "$(cat "$RIG_OUT/mock-logind.calls")" "CALL SetLockedHint …/session/_3 true" "LockedHint on this session"
+kill -USR1 "$(lock_screens)"
+rig_wait 'grep -q "CALL SetLockedHint /org/freedesktop/login1/session/_3 false$" "$RIG_OUT/mock-logind.calls"' 15 ||
+  rig_assert_eq "locked" "unlocked" "unlocking clears LockedHint"
 answer="$(call command_bar '{"call":"search_query","args":{"text":"15% of 2400","mode":"all"}}')"
 rig_assert_eq "$(json_get "$answer" '[(g["kind"], g["items"][0]["title"]) for g in j["ok"]["groups"]][0]')" \
   "('calculator', '360')" "the calculator answers"

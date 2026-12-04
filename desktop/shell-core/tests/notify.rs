@@ -155,6 +155,29 @@ fn focus_holds_banners_into_history() {
     assert_eq!(s.held(), 1);
 }
 
+/// Task 29: the restart toast waits while the screen is locked or
+/// presenting, so the host asks which holds are on.
+#[test]
+fn which_holds_are_on() {
+    let mut s = NotificationStore::default();
+    for r in [
+        HoldReason::Focus,
+        HoldReason::Locked,
+        HoldReason::Presenting,
+        HoldReason::ComputerControl,
+    ] {
+        assert!(!s.holding(r), "{r:?}");
+    }
+    s.set_hold(HoldReason::Locked, true);
+    s.set_hold(HoldReason::Focus, true);
+    assert!(s.holding(HoldReason::Locked));
+    assert!(s.holding(HoldReason::Focus));
+    assert!(!s.holding(HoldReason::Presenting));
+    s.set_hold(HoldReason::Locked, false);
+    assert!(!s.holding(HoldReason::Locked));
+    assert!(s.holding(HoldReason::Focus));
+}
+
 #[test]
 fn locked_hold_same() {
     let t0 = Instant::now();
@@ -627,10 +650,10 @@ fn banner_and_history_events_carry_plain_views() {
 #[test]
 fn a_hold_can_be_asked_about() {
     let mut s = NotificationStore::default();
-    assert!(!s.is_held_by(HoldReason::Locked));
+    assert!(!s.holding(HoldReason::Locked));
     s.set_hold(HoldReason::Locked, true);
-    assert!(s.is_held_by(HoldReason::Locked));
-    assert!(!s.is_held_by(HoldReason::ComputerControl));
+    assert!(s.holding(HoldReason::Locked));
+    assert!(!s.holding(HoldReason::ComputerControl));
     s.set_hold(HoldReason::Locked, false);
-    assert!(!s.is_held_by(HoldReason::Locked));
+    assert!(!s.holding(HoldReason::Locked));
 }

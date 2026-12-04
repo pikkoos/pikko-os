@@ -310,8 +310,8 @@ impl NotificationStore {
             .is_some_and(|p| self.items[p].shown.actions.iter().any(|(k, _)| k == key))
     }
 
-    /// Whether `reason` holds banners back now.
-    pub fn is_held_by(&self, reason: HoldReason) -> bool {
+    /// Whether the hold `reason` is on.
+    pub fn holding(&self, reason: HoldReason) -> bool {
         self.holds & reason.bit() != 0
     }
 

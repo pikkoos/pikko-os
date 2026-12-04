@@ -3,7 +3,7 @@
 
 body {
   color: var(--mist);
-  font: 400 13px var(--font-ui);
+  font: 400 0.8125rem var(--font-ui);
 }
 
 #root {
@@ -24,7 +24,7 @@ body {
   background: rgba(11, 21, 32, var(--tint-opacity));
   box-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.75);
 }
-.high-contrast .osd {
+[data-hc] .osd {
   background: var(--ink);
   border-color: var(--mist);
 }
@@ -37,7 +37,7 @@ body {
   gap: 7px;
 }
 .osd-label {
-  font: 600 13px var(--font-ui);
+  font: 600 0.8125rem var(--font-ui);
 }
 .osd-bar {
   position: relative;
@@ -53,7 +53,7 @@ body {
   background: var(--mist);
   transition: width 120ms ease-out;
 }
-.reduce-motion .osd-fill {
+[data-reduce-motion] .osd-fill {
   transition: none;
 }
 .osd[data-kind="muted"] .osd-fill {
@@ -63,5 +63,5 @@ body {
   flex: none;
   min-width: 40px;
   text-align: right;
-  font: 500 13px var(--font-mono);
+  font: 500 0.8125rem var(--font-mono);
 }
