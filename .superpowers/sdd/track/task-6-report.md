@@ -1,0 +1,45 @@
+# Task 6 report: Notes app, with Summarise (status: DONE_WITH_CONCERNS)
+
+Base: c44018a (sp5-track, desktop core already merged at 58a11a7). Ruling P17: additive bridge changes, PROTOCOL_VERSION untouched (no pikko-ipc change at all). Task 5's Calculator verification was already done and committed in c44018a (report task-5-report.md); the t_calculator, t_host and t_hidden rig tests were re-run green here as a regression check.
+
+## Built
+- apps-core: `NotesStore::backup(id)` (reads `<id>.prev`, additive).
+- app-bridge: nine `Notes*` calls (`NotesList`, `NotesGet`, `NotesNew`, `NotesDraft`, `NotesSave`, `NotesDelete`, `NotesRestore`, `NotesSummarise`, `NotesToggleItem`) in the `Notes` namespace, replies `NotesListReply/NoteRow/Recovered/NoteView/NotesSummary`, event `NotesEvent::Saved`; generated TS committed.
+- app-host `apps/notes.rs`: `NotesCore` (no toolkit; notes under `~/.local/share/pikko/notes/`, drafts under `~/.local/state/pikko/drafts/notes/`; both honour XDG), start-up recovery (`purge_empty`, then `pending_recoveries` + `recover`; every other orphan draft is cleared; a failed recovery keeps its draft), 2 s idle commit timer (generation-checked, emits `saved` to the page), commit-on-close and on-hide through a new `AppBackend::flush(closing_last)` hook (called from the window's close-request and `set_hidden(true)`; the last close also runs `purge_empty`), delete commits first so Undo restores the text, toggle works on the text as typed. Summarise (`summarise_via`) asks agentd once with the exact prompt, shows only `Done {message, place}`, declines any `NeedsApproval` with `Request::Decline`, `Refused` stops, agentd down says "Pikko's assistant isn't running.". It runs on a one-worker tokio runtime made at the first Summarise (agentd's client must never be polled on the bare GTK loop; the app host had no runtime).
+- UI: `ui/src/apps/notes/{index.tsx,notes.css}` (list pinned first, search over titles, editor, checklist check boxes, Summarise with where-tag, footer, recovery banner and read-only earlier-version entry, 10 s Undo, Ctrl+N and Ctrl+F); `lib/appbridge.ts` gets `onHostEvent` (`window.__pikko.onEvent` for apps); mock bridge, harness (`mountApp(... "notes")`, `emitApp`) and spec; desktop entry completed (`Exec=pikko-app notes`, `StartupWMClass=org.pikkoos.Notes`, `NoDisplay` removed; Icon stays the theme's `accessories-text-editor`, no Pikko icon exists yet).
+- Backend dispatch: `backend_for(Notes)`; `NoCalls` now carries an optional reason (Notes whose folder can't be opened answers with it).
+
+## RED / GREEN
+RED (before any implementation):
+- `cargo test -p pikko-apps-core --test notes backup`: compile error E0599 (no `backup`).
+- `cargo test -p pikko-app-bridge --test decode notes`: `notes_calls_decode_and_are_the_notes_namespace` FAILED.
+- Playwright `notes` spec with no page (run natively, macOS WebKit): 3 failed + 8 not run, `app_ready` never came (page missing).
+- The host core unit tests (`apps::notes::tests`) and the rig test were written together with the implementation, not before it: no separate RED for those.
+GREEN:
+- Native: `cargo test -p pikko-app-bridge` (incl. `bindings_are_current`, call count 22) and `-p pikko-apps-core` all pass; typecheck + eslint clean; native WebKit run of the 11 non-golden tests and an ad-hoc axe run (no violations at all) passed.
+- Through the slot (jobs "sp5 task 6: ..."): `ui-run.sh npm run typecheck` rc 0, `npm run lint` rc 0, `build:test` ok; `npx playwright test notes --update-snapshots` then without: 12 passed (all 11 spec tests plus golden `notes`, axe serious/critical clean); `playwright test notes calculator`: 24 passed.
+- rig: `cargo clippy -p pikko-app-host -p pikko-app-bridge -p pikko-apps-core --all-targets -D warnings` rc 0, same with `--features test-hooks` rc 0; `cargo test -p pikko-app-host --features test-hooks`: 40 passed (20 in `apps::notes::tests`: recovery, new-note kill, missing file, binned note, other app's drafts, idle timer generations, toggle, delete/restore, flush/purge, summary prompt, approval declined against a stand-in agentd socket, refusal, agentd down); pikko-apps-core and app-bridge tests pass in the rig too.
+- rig: `desktop/docker/app-tests/run.sh t_notes t_calculator t_host t_hidden`: PASS notes, calculator, host, hidden (first run of t_notes failed on the footer name, see below; t_notes alone re-run: PASS notes, ALL APP TESTS PASSED).
+
+## What t_notes.sh checks (real agentd `--fake-system --fake-cloud`)
+Typing writes a draft at once, the note file has the text after 2.5 s and the draft is gone, footer shows "Not saved yet" then "Saved on this device"; kill -9 before the commit and restart: text back, recovery sentence shown ("I kept your unsaved text. The earlier version is in Milk and eggs (before recovery)."), read-only earlier version listed, `.prev` written, draft cleared; `new_note_killed_before_first_commit_recovers`; Summarise by keyboard under the fake cloud shows "(pretend cloud reply)" and "in the cloud", nothing sent before Summarise; `NotesGet` of an unknown UUID is the plain "That note isn't there any more."; `files_list` and `agent_ask` refused for Notes, other apps refused `notes_list`; `notes_summarise` over the bridge answers `done / (pretend cloud reply) / cloud`; an untouched NotesNew then closing leaves no empty note file and no draft.
+
+## Problems found and fixed on the way
+- AT-SPI: an `aria-label` on a role=status element hides its text (same trap as the Calculator result); footer and recovery banner now use `aria-labelledby` with a visually hidden label, the summary region too.
+- The rig's first t_notes run failed on that; the second got to Summarise and showed that agentd routes by the request's words (see concern 1); the test note is now "Draft a letter to the bank about the loan".
+
+## Files
+desktop/app-host/src/apps/notes.rs (new), apps/mod.rs, backend.rs, window.rs, Cargo.toml (+ tokio, uuid), Cargo.lock; desktop/app-bridge/src/{call.rs,lib.rs}, tests/decode.rs; desktop/apps-core/src/notes.rs, tests/notes.rs; desktop/apps/data/org.pikkoos.Notes.desktop; desktop/ui/src/apps/notes/*, src/lib/{appbridge.ts,mock-appbridge.ts}, src/gen/apps/{NoteRow,NoteView,NotesEvent,NotesListReply,NotesSummary,Recovered}.ts + AppCall.ts, tests/{notes.spec.ts,harness.ts}, tests/goldens/notes.png; desktop/docker/app-tests/t_notes.sh.
+
+## Concerns (for the controller / founder)
+1. Summarise routing (agentd, not changed here): agentd's router sends a request to the cloud only when it sees "make/write/draft/... a letter/report/..." in it; the Task 6 prompt otherwise routes to the on-device model, which does not exist yet, so a real Summarise answers "Pikko couldn't summarise this note." (and `--fake-cloud` shows the pretend reply only for notes whose own words match). The plan's founder-VM step ("Summarise answers from the cloud") will not hold until the router gets a Summarise rule or a local model exists. That is a core/pikko-agent change and a privacy decision (note text to the cloud), so I did not make it.
+2. The bridge caps a message at 64 KiB, so the page limits a note to 30,000 bytes while typing ("This note is as long as Notes can hold for now."), though the store allows 1 MB. Bigger notes can still be read and checklist-toggled.
+3. Search is over titles only (the list carries titles only), as the brief's last clause says; body search is not possible.
+4. `files_list` does not exist as a call yet (Files, Task 10), so its refusal is "I didn't understand that request." (malformed) rather than "This app can't do that."; the test asserts a refusal, and agent_ask for the permission message.
+5. One Undo toast at a time: a second delete within 10 s replaces the first's Undo (the first note stays in the bin 30 days).
+6. The notes folder and files are created with the default umask (0755/0644), not private like the Calculator's state file; the brief did not ask for it. Easy to tighten.
+7. Golden `notes.png` is new and unapproved (founder approval at Task 8). The page's fonts/colours follow the Calculator's.
+8. Native `playwright install webkit` (82 MB, ~/Library/Caches/ms-playwright) was done to debug the spec on the Mac; goldens are only from the Docker image.
+
+## Cleanup
+Removed the native target dir, `desktop/ui/test-results`, and the sp5 rig volumes `pikko-rig-96f5735a0d-{core,desktop}-target`. No dangling images. `pikko-ui-node-modules`/`npm-cache`/`cargo-registry` volumes are shared and left.
