@@ -20,6 +20,22 @@ need() { # PATH WHAT
   [ -e "$1" ] || { echo "release-build: $2 is not on this branch yet ($1 is missing); a release needs all eleven packages" >&2; exit 1; }
 }
 
+# pikko-labwc (SP2), built first: it is the quickest step to fail (a missing source
+# package or an unpack problem shows at once, before the long Rust compile).
+# The builder names it <upstream>pikko1 after the Ubuntu source
+# package; R6 wants one version for all eleven, so the built deb is repacked with
+# the tag's version (only the Version field of control changes).
+need os/pikko-labwc/build.sh "pikko-labwc (SP2)"
+PIKKO_LABWC_WORK=/tmp/labwc-work bash os/pikko-labwc/build.sh
+labwc_deb="$(ls os/pikko-labwc/out/pikko-labwc_*.deb)"
+[ "$(printf '%s\n' "$labwc_deb" | wc -l)" = 1 ] || { echo "release-build: want exactly one pikko-labwc deb" >&2; exit 1; }
+labwc_tmp="$(mktemp -d)"
+dpkg-deb -R "$labwc_deb" "$labwc_tmp/pkg"
+sed -i "s/^Version: .*/Version: $VERSION/" "$labwc_tmp/pkg/DEBIAN/control"
+[ "$(sed -n 's/^Version: //p' "$labwc_tmp/pkg/DEBIAN/control")" = "$VERSION" ] || { echo "release-build: could not set the pikko-labwc version" >&2; exit 1; }
+dpkg-deb --root-owner-group --build "$labwc_tmp/pkg" "$OUT/pikko-labwc_${VERSION}_$(dpkg --print-architecture).deb"
+rm -rf "$labwc_tmp"
+
 # The UI is built once: the shell, the app host and the greeter embed it, and
 # their build.rs scripts would otherwise run npm in the same folder at once.
 (cd desktop/ui && npm ci && node build.mjs)
@@ -37,20 +53,6 @@ cargo build --release --locked --manifest-path desktop/Cargo.toml \
 for crate in pikko-shell pikko-app-host pikko-greeter; do
   cargo deb --manifest-path desktop/Cargo.toml -p "$crate" --no-build --deb-version "$VERSION" --output "$OUT/"
 done
-
-# pikko-labwc (SP2). The builder names it <upstream>pikko1 after the Ubuntu source
-# package; R6 wants one version for all eleven, so the built deb is repacked with
-# the tag's version (only the Version field of control changes).
-need os/pikko-labwc/build.sh "pikko-labwc (SP2)"
-PIKKO_LABWC_WORK=/tmp/labwc-work bash os/pikko-labwc/build.sh
-labwc_deb="$(ls os/pikko-labwc/out/pikko-labwc_*.deb)"
-[ "$(printf '%s\n' "$labwc_deb" | wc -l)" = 1 ] || { echo "release-build: want exactly one pikko-labwc deb" >&2; exit 1; }
-labwc_tmp="$(mktemp -d)"
-dpkg-deb -R "$labwc_deb" "$labwc_tmp/pkg"
-sed -i "s/^Version: .*/Version: $VERSION/" "$labwc_tmp/pkg/DEBIAN/control"
-[ "$(sed -n 's/^Version: //p' "$labwc_tmp/pkg/DEBIAN/control")" = "$VERSION" ] || { echo "release-build: could not set the pikko-labwc version" >&2; exit 1; }
-dpkg-deb --root-owner-group --build "$labwc_tmp/pkg" "$OUT/pikko-labwc_${VERSION}_$(dpkg --print-architecture).deb"
-rm -rf "$labwc_tmp"
 
 # pikko-branding (SP3, arch-all)
 need os/branding/build-package.sh "pikko-branding (SP3)"

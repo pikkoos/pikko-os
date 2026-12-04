@@ -1,0 +1,14 @@
+#!/bin/sh
+# GNU tar 1.35 cannot open files under Rosetta (an unimplemented syscall, "Cannot open:
+# Function not implemented"), so on an arm64 host building amd64 inside the container,
+# dpkg-source's "tar -x" fails. This shim, installed first on PATH only in that case
+# (release-resumable.sh does it), runs bsdtar and drops the two GNU-only options
+# dpkg-source passes; the rest bsdtar understands. Native builds never use it.
+args=
+for a in "$@"; do
+  case "$a" in
+    --anchored | --no-wildcards-match-slash) ;;
+    *) args="$args '$(printf %s "$a" | sed "s/'/'\\\\''/g")'" ;;
+  esac
+done
+eval "exec bsdtar $args"
