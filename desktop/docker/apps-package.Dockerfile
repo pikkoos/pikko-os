@@ -20,6 +20,8 @@ RUN cargo install cargo-deb --version ~2.12 --locked
 WORKDIR /src
 COPY core/ core/
 COPY desktop/ desktop/
+# The shell reads the labwc protocol files; the app host links the os crates.
+COPY os/ os/
 # pikko (agentd and the pikko command), which pikko-desktop depends on.
 RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli -p pikko-input-helper \
  && cargo deb --manifest-path core/Cargo.toml -p agentd --no-build --output /out/
