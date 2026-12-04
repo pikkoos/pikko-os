@@ -47,7 +47,7 @@ use webkit6::prelude::*;
 
 pub use pikko_web_host::{layer, scheme, view};
 
-mod bin;
+pub mod bin;
 mod hidden;
 mod power;
 
@@ -212,8 +212,6 @@ pub struct Host {
     /// The installed apps are being read off the main loop (for Windows
     /// mode's names).
     apps_loading: Cell<bool>,
-    /// The Bin window's list, its Put back and Empty Bin's question.
-    bin: RefCell<bin::BinState>,
     /// Shut down, Restart and Log out under way, the restart toast, and
     /// "Pikko was updated".
     power: RefCell<power::PowerState>,
@@ -328,7 +326,6 @@ impl Host {
             clip_items: RefCell::new(None),
             snippets: RefCell::new(None),
             apps_loading: Cell::new(false),
-            bin: RefCell::new(bin::BinState::default()),
             power: RefCell::new(power::PowerState::default()),
             a11y: Cell::new(A11yPrefs::default()),
             a11y_watch: RefCell::new(None),
@@ -1828,7 +1825,7 @@ impl Host {
         let host = Rc::downgrade(self);
         let open_bin: Rc<dyn Fn()> = Rc::new(move || {
             if let Some(host) = host.upgrade() {
-                host.open_bin_window(false);
+                host.open_bin_window();
             }
         });
         *icons = Some(DesktopIcons::attach(&target, open_picker, open_bin));
@@ -2950,8 +2947,8 @@ impl Host {
                     Command::LogOut => return self.power_request(PowerAction::LogOut),
                     Command::Restart => return self.power_request(PowerAction::Restart),
                     Command::ShutDown => return self.power_request(PowerAction::ShutDown),
-                    // The Bin window opens and asks first.
-                    Command::EmptyBin => self.open_bin_window(true),
+                    // Files opens at the Bin, where Empty Bin asks first.
+                    Command::EmptyBin => self.open_bin_window(),
                 }
                 return Ok(json!(true));
             }
@@ -3619,12 +3616,6 @@ async fn handle(
                 }
                 (Some(host), Some(_), Surface::Osd) => host.osd_page_ready(),
                 (Some(host), Some(w), Surface::Dialog) => host.dialog_ready(w),
-                (Some(host), Some(_), Surface::BinWindow) => {
-                    let host = host.clone();
-                    glib::MainContext::default().spawn_local(async move {
-                        let _ = host.bin_refresh().await;
-                    });
-                }
                 _ => {}
             }
             Ok(json!(true))
@@ -3666,26 +3657,6 @@ async fn handle(
                 _ => {}
             }
             Ok(json!(true))
-        }
-        // The Bin window: Put back (only a change it was shown) and the
-        // list; nothing else of the assistant's.
-        Call::AgentUndo { change_id } if surface == Surface::BinWindow => {
-            let host = host.ok_or(NOT_OPEN)?;
-            host.bin_put_back(change_id).await
-        }
-        Call::AgentHistory if surface == Surface::BinWindow => {
-            let host = host.ok_or(NOT_OPEN)?;
-            host.bin_refresh().await
-        }
-        Call::AgentAsk { .. }
-        | Call::AgentApprove { .. }
-        | Call::AgentDecline { .. }
-        | Call::AgentStartAssistant
-        | Call::AgentSetDeviceOnly { .. }
-        | Call::AgentTiers
-            if surface == Surface::BinWindow =>
-        {
-            Err(Host::bin_agent_refused())
         }
         // The command bar's AI chat: the answer is the reply.
         Call::AgentAsk { text } if surface == Surface::CommandBar => {
@@ -3738,15 +3709,8 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.agent_tiers().await
         }
-        // Only the Bin window shows agentd's history so far (Moved by Pikko).
+        // Nothing of the shell's shows agentd's history (Files' Bin has it).
         Call::AgentHistory => Err(NOT_YET.to_owned()),
-        c @ (Call::BinList
-        | Call::BinRestore { .. }
-        | Call::BinEmptyRequest
-        | Call::BinEmptyConfirm) => {
-            let host = host.ok_or(NOT_OPEN)?;
-            host.bin_call(surface, c).await
-        }
         Call::AppsList => Ok(Value::Array(
             apps::list()
                 .into_iter()
@@ -4111,7 +4075,7 @@ fn shell_open(
         }
         ShellTarget::BinWindow => {
             let host = host.ok_or(NOT_OPEN)?;
-            host.open_bin_window(false);
+            host.open_bin_window();
             Ok(json!(true))
         }
     }

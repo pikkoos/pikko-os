@@ -91,7 +91,25 @@ pub async fn launch(desktop_id: &str) -> Result<(), LaunchError> {
     let app = shown()
         .find(|a| a.id().is_some_and(|id| id == desktop_id))
         .ok_or(LaunchError::NotListed)?;
-    start(&app, desktop_id, &[]).await
+    start(&app, desktop_id, &[], None).await
+}
+
+/// The one desktop action the shell starts (the Bin, which lives in Files).
+const BIN_APP: &str = "org.pikkoos.Files.desktop";
+const BIN_ACTION: &str = "Bin";
+
+/// Starts the desktop action `action` of the app `desktop_id` (the entry's
+/// `[Desktop Action ...]` group, `Exec=` words and no shell). Only Files'
+/// **Bin** action (`pikko-app files --place bin`) is accepted; any other
+/// pair is refused.
+pub async fn launch_action(desktop_id: &str, action: &str) -> Result<(), LaunchError> {
+    if desktop_id != BIN_APP || action != BIN_ACTION {
+        return Err(LaunchError::NotListed);
+    }
+    let app = shown()
+        .find(|a| a.id().is_some_and(|id| id == desktop_id))
+        .ok_or(LaunchError::NotListed)?;
+    start(&app, desktop_id, &[], Some(action)).await
 }
 
 /// The content type GIO gives `path` by its name alone (a folder is
@@ -131,7 +149,7 @@ pub async fn open_file(path: &Path) -> Result<(), LaunchError> {
     let ct = content_type(path);
     let app = gio::AppInfo::default_for_type(&ct, false).ok_or(LaunchError::NoApp)?;
     let id = app.id().map(|s| s.to_string()).ok_or(LaunchError::NoApp)?;
-    start(&app, &id, &[gio::File::for_path(path)]).await
+    start(&app, &id, &[gio::File::for_path(path)], None).await
 }
 
 /// Opens `path` in the app `desktop_id`, one of [`handlers`]'s for it.
@@ -143,7 +161,7 @@ pub async fn open_file_with(path: &Path, desktop_id: &str) -> Result<(), LaunchE
         .filter(|a| a.should_show())
         .find(|a| a.id().is_some_and(|id| id == desktop_id))
         .ok_or(LaunchError::NotListed)?;
-    start(&app, desktop_id, &[gio::File::for_path(path)]).await
+    start(&app, desktop_id, &[gio::File::for_path(path)], None).await
 }
 
 /// Starts `app` (desktop id `desktop_id`) with `files`, on the apps'
@@ -157,6 +175,7 @@ async fn start(
     app: &gio::AppInfo,
     desktop_id: &str,
     files: &[gio::File],
+    action: Option<&str>,
 ) -> Result<(), LaunchError> {
     let display = systemd::apps_wayland_display()
         .await
@@ -166,7 +185,7 @@ async fn start(
         None => gio::AppLaunchContext::new(),
     };
     ctx.setenv("WAYLAND_DISPLAY", &display);
-    if let Some(service) = Service::of(app, files) {
+    if let Some(service) = Service::of(app, files, action) {
         let token = ctx.startup_notify_id(Some(app), files);
         let env = app_env(&utf8_env(std::env::vars_os()), &display, token.as_deref());
         if let Some(program) = app_unit::program_path(&service.argv[0], &env) {
@@ -206,6 +225,12 @@ async fn start(
             seen.borrow_mut().push(pid);
         }
     });
+    // An action has no GIO fallback here (GIO's action launch is Unix-only
+    // API this crate doesn't link): it runs by systemd or not at all.
+    if action.is_some() {
+        ctx.disconnect(handler);
+        return Err(LaunchError::Failed(format!("{desktop_id} action not started")));
+    }
     let launched = app.launch(files, Some(&ctx));
     ctx.disconnect(handler);
     launched.map_err(|e| LaunchError::Failed(e.to_string()))?;
@@ -231,7 +256,7 @@ impl Service {
     /// `None` for an entry the bus starts (`DBusActivatable=true`), one
     /// that runs in a terminal (`Terminal=true`), or one whose `Exec=`
     /// isn't understood here ([`app_exec_argv`]).
-    fn of(app: &gio::AppInfo, files: &[gio::File]) -> Option<Service> {
+    fn of(app: &gio::AppInfo, files: &[gio::File], action: Option<&str>) -> Option<Service> {
         let file = app
             .find_property("filename")
             .and_then(|_| app.property::<Option<String>>("filename"))?;
@@ -241,10 +266,13 @@ impl Service {
         if flag("DBusActivatable") || flag("Terminal") {
             return None;
         }
-        let words: Vec<String> = app
-            .commandline()
-            .and_then(|c| c.to_str().map(str::to_owned))
-            .and_then(|c| glib::shell_parse_argv(c).ok())?
+        // An action runs its own group's `Exec=`; the entry's otherwise.
+        let command = match action {
+            Some(a) => kf.string(&format!("Desktop Action {a}"), "Exec").ok()?.to_string(),
+            None => app.commandline().and_then(|c| c.to_str().map(str::to_owned))?,
+        };
+        let words: Vec<String> = glib::shell_parse_argv(command)
+            .ok()?
             .iter()
             .map(|s| s.to_string_lossy().into_owned())
             .collect();

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AgentCard, AppGroup, BatteryView, BinEmptyAsk, BinItem, BridgeError, Call, ClipKind, ClipView,
+    AgentCard, AppGroup, BatteryView, BinItem, BridgeError, Call, ClipKind, ClipView,
     DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event, FirstPlugView, IndicatorKind, IndicatorView,
     MAX_MESSAGE_BYTES, MovedItem, Namespace, NetworkKind, NotificationAction, NotificationView,
     OpenWithApp, OsdKind, PlugChoice, PowerAction, PowerView, Rect, Reply, ResultAction,
@@ -16,7 +16,7 @@ use pikko_bridge::{
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
 
-const ALL_SURFACES: [Surface; 11] = [
+const ALL_SURFACES: [Surface; 10] = [
     Surface::MenuBar,
     Surface::Dock,
     Surface::ControlCentre,
@@ -24,13 +24,12 @@ const ALL_SURFACES: [Surface; 11] = [
     Surface::Banners,
     Surface::Osd,
     Surface::CommandBar,
-    Surface::BinWindow,
     Surface::Dialog,
     Surface::WallpaperPicker,
     Surface::TestPage,
 ];
 
-const ALL_NAMESPACES: [Namespace; 19] = [
+const ALL_NAMESPACES: [Namespace; 18] = [
     Namespace::Surface,
     Namespace::Shell,
     Namespace::Agent,
@@ -46,7 +45,6 @@ const ALL_NAMESPACES: [Namespace; 19] = [
     Namespace::Clip,
     Namespace::Snippets,
     Namespace::Power,
-    Namespace::Bin,
     Namespace::Displays,
     Namespace::Wallpaper,
     Namespace::Present,
@@ -1120,7 +1118,6 @@ fn shell_targets_and_power_actions_are_closed_sets() {
         [
             "about",
             "ask_bar",
-            "bin_window",
             "command_bar",
             "control_centre",
             "notifications",
@@ -1433,85 +1430,6 @@ fn only_the_wallpaper_picker_sets_the_wallpaper() {
     );
 }
 
-/// Only the Bin window and the command bar reach the Bin, and its calls
-/// name items only by host-issued tokens: never a path, never extra keys.
-#[test]
-fn only_the_bin_window_and_command_bar_reach_the_bin() {
-    let restore = serde_json::json!({"id": 1, "body": {"call": "bin_restore",
-        "args": {"token": "t1"}}})
-    .to_string();
-    for s in ALL_SURFACES {
-        let got = decode(s, &restore);
-        if matches!(s, Surface::BinWindow | Surface::CommandBar) {
-            assert_eq!(
-                got.map(|e| e.body),
-                Ok(Call::BinRestore { token: "t1".into() }),
-                "{s:?}"
-            );
-        } else {
-            assert_eq!(got, Err(BridgeError::NotAllowed(Namespace::Bin)), "{s:?}");
-        }
-    }
-    for bad in [
-        serde_json::json!({"call": "bin_restore"}),
-        serde_json::json!({"call": "bin_restore", "args": {}}),
-        serde_json::json!({"call": "bin_restore", "args": {"token": 1}}),
-        serde_json::json!({"call": "bin_restore", "args": {"token": "t", "path": "/etc"}}),
-        serde_json::json!({"call": "bin_restore", "args": {"path": "/home/u/a"}}),
-        serde_json::json!({"call": "bin_empty_confirm", "args": {"count": 3}}),
-        serde_json::json!({"call": "bin_empty_request", "args": {"items": ["a"]}}),
-        serde_json::json!({"call": "bin_delete", "args": {"token": "t"}}),
-    ] {
-        let raw = serde_json::json!({"id": 1, "body": bad}).to_string();
-        assert_eq!(
-            decode(Surface::BinWindow, &raw),
-            Err(BridgeError::Malformed),
-            "{raw}"
-        );
-    }
-    // The Bin window may put back a change (agent), but opens nothing.
-    let open = serde_json::json!({"id": 3, "body": {"call": "shell_open",
-        "args": {"target": "control_centre"}}})
-    .to_string();
-    assert_eq!(
-        decode(Surface::BinWindow, &open),
-        Err(BridgeError::NotAllowed(Namespace::Shell))
-    );
-}
-
-/// What the Bin window shows: each item by token with plain words, and
-/// the changes Pikko made to files that can still be undone.
-#[test]
-fn bin_event_has_the_documented_shape() {
-    let id = Uuid::nil();
-    let ev = Event::Bin {
-        items: vec![BinItem {
-            token: "t1".into(),
-            name: "setup.deb".into(),
-            place: "~/Downloads".into(),
-            deleted: "Binned today".into(),
-            goes_in_days: Some(30),
-        }],
-        moved: vec![MovedItem {
-            change_id: id,
-            summary: "Moved 1 file".into(),
-            when: "Today".into(),
-        }],
-    };
-    assert_eq!(
-        serde_json::to_value(&ev).unwrap(),
-        serde_json::json!({"event": "bin", "data": {
-            "items": [{"token": "t1", "name": "setup.deb", "place": "~/Downloads",
-                "deleted": "Binned today", "goes_in_days": 30}],
-            "moved": [{"change_id": "00000000-0000-0000-0000-000000000000",
-                "summary": "Moved 1 file", "when": "Today"}]}})
-    );
-    assert_eq!(
-        serde_json::to_value(BinEmptyAsk { count: 3 }).unwrap(),
-        serde_json::json!({"count": 3})
-    );
-}
-
 /// What the picker shows: the bundled wallpapers by name, and each screen
 /// plugged in now (its connector, a label that is outside text made plain
 /// by the host, and the wallpaper it shows).
@@ -1555,7 +1473,7 @@ fn banners_cannot_touch_net() {
 #[test]
 fn permission_table_matches_spec_7_4() {
     use Namespace as N;
-    let table: [(Surface, &[Namespace]); 11] = [
+    let table: [(Surface, &[Namespace]); 10] = [
         (
             Surface::MenuBar,
             &[N::Surface, N::Shell, N::Power, N::Present],
@@ -1592,10 +1510,8 @@ fn permission_table_matches_spec_7_4() {
                 N::Clip,
                 N::Snippets,
                 N::Power,
-                N::Bin,
             ],
         ),
-        (Surface::BinWindow, &[N::Surface, N::Bin, N::Agent]),
         (Surface::Dialog, &[N::Surface, N::Power, N::Displays]),
         (Surface::WallpaperPicker, &[N::Surface, N::Wallpaper]),
         (Surface::TestPage, &[N::Surface]),
@@ -1897,28 +1813,6 @@ fn every_call_decodes_and_names_its_namespace() {
                 output: None,
             },
             Namespace::Wallpaper,
-        ),
-        (
-            serde_json::json!({"call":"bin_list"}),
-            Call::BinList,
-            Namespace::Bin,
-        ),
-        (
-            serde_json::json!({"call":"bin_restore","args":{"token":"abc"}}),
-            Call::BinRestore {
-                token: "abc".into(),
-            },
-            Namespace::Bin,
-        ),
-        (
-            serde_json::json!({"call":"bin_empty_request"}),
-            Call::BinEmptyRequest,
-            Namespace::Bin,
-        ),
-        (
-            serde_json::json!({"call":"bin_empty_confirm"}),
-            Call::BinEmptyConfirm,
-            Namespace::Bin,
         ),
         (
             serde_json::json!({"call":"power_confirm"}),
@@ -2588,7 +2482,9 @@ fn bindings_are_current() {
     BridgeError::export_all(&cfg).unwrap();
     // Replies the UI reads by type (the tier summary, Empty Bin's count).
     TierGroup::export_all(&cfg).unwrap();
-    BinEmptyAsk::export_all(&cfg).unwrap();
+    // The Bin's rows (the shell-core Bin rules still build them).
+    BinItem::export_all(&cfg).unwrap();
+    MovedItem::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen"));
     let committed = read_dir_files(&committed_gen_dir());

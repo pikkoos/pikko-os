@@ -1,7 +1,6 @@
 //! The shell's web surfaces, one module each.
 
 pub mod banners;
-pub mod binwin;
 pub mod cmdbar;
 pub mod dialog;
 pub mod dock;

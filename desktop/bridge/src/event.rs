@@ -614,14 +614,6 @@ pub enum Event {
         choices: Vec<String>,
         screens: Vec<WallpaperScreen>,
     },
-    /// What the Bin window shows: what is in the Bin (newest first) and
-    /// "Moved by Pikko", the changes to files agentd can still undo
-    /// (newest first, at most 7 days old). Sent when the window's page is
-    /// ready and after anything changes the Bin.
-    Bin {
-        items: Vec<BinItem>,
-        moved: Vec<MovedItem>,
-    },
     /// What the shut-down dialog shows (sent when its page is ready and
     /// whenever it changes, such as an app closing meanwhile).
     Power(PowerView),
@@ -671,13 +663,6 @@ pub struct MovedItem {
     pub change_id: Uuid,
     pub summary: String,
     pub when: String,
-}
-
-/// The reply to `bin_empty_request`: how many items the question is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../ui/src/gen/")]
-pub struct BinEmptyAsk {
-    pub count: u32,
 }
 
 /// One screen in the wallpaper picker. `output` is its connector (what
