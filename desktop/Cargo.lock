@@ -994,6 +994,7 @@ dependencies = [
  "tokio",
  "uuid",
  "webkit6",
+ "zbus",
 ]
 
 [[package]]
