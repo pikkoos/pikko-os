@@ -398,6 +398,98 @@ pub enum AppCall {
         prompt: String,
         sources: Vec<String>,
     },
+    /// Sheets: open the workbook a host token names (launch argument, the open
+    /// dialog or the Files hand-off, never a path). The workbook lives in the
+    /// module; the reply is `{ name, saved, sheets: [{ name, rows, cols }] }`.
+    SheetsOpen {
+        token: String,
+    },
+    /// Sheets: a new, blank, unsaved workbook (the same reply as `SheetsOpen`).
+    SheetsNew,
+    /// Sheets: the workbook this window already holds, when the page started
+    /// again after being hidden (`{ open: false }` when there is none).
+    SheetsCurrent,
+    /// Sheets: set one cell to what the person typed. The module checks it
+    /// again and works the formulas out in Rust. The reply is the list of
+    /// cells whose shown value changed (the cell itself first), or
+    /// `{ unsupported }` / an error in plain words, with nothing changed.
+    SheetsSetCell {
+        sheet: u32,
+        row: u32,
+        col: u32,
+        input: String,
+    },
+    /// Sheets: how a cell's number is shown.
+    SheetsSetFormat {
+        sheet: u32,
+        row: u32,
+        col: u32,
+        #[ts(
+            type = "\"general\" | \"number2\" | \"percent\" | \"rupee\" | \"rupee_lakh\" | \"date\""
+        )]
+        fmt: SheetFormat,
+    },
+    /// Sheets: the shown values of one window of cells, at most 60 rows by 30
+    /// columns per call (the grid only ever draws what is visible).
+    SheetsWindow {
+        sheet: u32,
+        row0: u32,
+        rows: u32,
+        col0: u32,
+        cols: u32,
+    },
+    /// Sheets: write the workbook to its file (`SheetsSaveAs` chooses it the
+    /// first time).
+    SheetsSave,
+    /// Sheets: the native Save As dialog; `{ name }` or `{ cancelled }`.
+    SheetsSaveAs,
+    /// Sheets: the native open dialog; `{ token, name }` or `{ cancelled }`.
+    SheetsPickOpen,
+    /// Sheets: keep the unsaved workbook in this window's draft slot.
+    SheetsAutosave,
+    /// Sheets: was a workbook kept from an earlier run (`{ found }`)?
+    SheetsRecoverFind,
+    /// Sheets: open the kept workbook as a new, unsaved one.
+    SheetsRecoverTake,
+    /// Sheets: throw the kept workbook away (the person said so).
+    SheetsRecoverDrop,
+    /// Sheets: write an Excel or PDF copy beside the saved workbook (never
+    /// over another file). No assistant is involved.
+    SheetsExport {
+        #[ts(type = "\"xlsx\" | \"pdf\"")]
+        format: SheetExportFormat,
+    },
+    /// Sheets: ask the assistant to change cells. The module sends the range
+    /// (at most 20 KB as `row,col: input` lines) and checks every edit that
+    /// comes back before the page sees it. The reply is `{ edits: [{ row,
+    /// col, input, before }], where }` or `{ refused }`.
+    SheetsAsk {
+        instruction: String,
+        sheet: u32,
+        row0: u32,
+        rows: u32,
+        col0: u32,
+        cols: u32,
+    },
+    /// Sheets: apply a checked list of edits as one step (all or none, at most
+    /// 500). The reply is the cells that changed.
+    SheetsApply {
+        sheet: u32,
+        edits: Vec<SheetEdit>,
+    },
+    /// Sheets: the charts of a sheet with their numbers worked out.
+    SheetsCharts {
+        sheet: u32,
+    },
+    /// Sheets: add a chart from A1 ranges typed by the person.
+    SheetsChartAdd {
+        sheet: u32,
+        #[ts(type = "\"bar\" | \"line\" | \"pie\"")]
+        kind: SheetChartKind,
+        title: String,
+        values: String,
+        labels: Option<String>,
+    },
     /// Made app: the value kept under `key` (`{"value": <json or null>}`).
     /// `key` is `^[a-z0-9_-]{1,40}$`; the host checks it.
     MadeDataGet {
@@ -425,6 +517,48 @@ pub enum AppCall {
 pub enum ExportFormat {
     Docx,
     Pdf,
+}
+
+/// How a Sheets cell's number is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum SheetFormat {
+    General,
+    Number2,
+    Percent,
+    Rupee,
+    RupeeLakh,
+    Date,
+}
+
+/// The copies Sheets can write beside a workbook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum SheetExportFormat {
+    Xlsx,
+    Pdf,
+}
+
+/// The kinds of chart Sheets draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum SheetChartKind {
+    Bar,
+    Line,
+    Pie,
+}
+
+/// One cell edit (0-based row and column).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct SheetEdit {
+    pub row: u32,
+    pub col: u32,
+    pub input: String,
 }
 
 /// One line of Notes' list.
@@ -726,6 +860,24 @@ impl AppCall {
             | AppCall::DocsExport { .. }
             | AppCall::DocsAsk { .. }
             | AppCall::DocsMakeFromPrompt { .. } => AppNs::Docs,
+            AppCall::SheetsOpen { .. }
+            | AppCall::SheetsNew
+            | AppCall::SheetsCurrent
+            | AppCall::SheetsSetCell { .. }
+            | AppCall::SheetsSetFormat { .. }
+            | AppCall::SheetsWindow { .. }
+            | AppCall::SheetsSave
+            | AppCall::SheetsSaveAs
+            | AppCall::SheetsPickOpen
+            | AppCall::SheetsAutosave
+            | AppCall::SheetsRecoverFind
+            | AppCall::SheetsRecoverTake
+            | AppCall::SheetsRecoverDrop
+            | AppCall::SheetsExport { .. }
+            | AppCall::SheetsAsk { .. }
+            | AppCall::SheetsApply { .. }
+            | AppCall::SheetsCharts { .. }
+            | AppCall::SheetsChartAdd { .. } => AppNs::Sheets,
             AppCall::MadeDataGet { .. }
             | AppCall::MadeDataSet { .. }
             | AppCall::MadeDataList

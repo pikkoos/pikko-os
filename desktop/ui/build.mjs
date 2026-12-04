@@ -32,6 +32,7 @@ const TITLES = {
   docs: "Docs",
   files: "Files",
   notes: "Notes",
+  sheets: "Sheets",
   store: "App store",
   made: "App",
   testapp: "Pikko test app",

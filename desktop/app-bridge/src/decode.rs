@@ -93,6 +93,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_files(&env.body)?;
     check_store(&env.body)?;
     check_docs(&env.body)?;
+    check_sheets(&env.body)?;
     Ok(env)
 }
 
@@ -171,6 +172,55 @@ fn check_docs(call: &AppCall) -> Result<(), AppError> {
                 return bad("too many files");
             }
             Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The longest typed instruction Sheets takes, in characters.
+const MAX_SHEETS_INSTRUCTION_CHARS: usize = 4_000;
+/// The longest cell input a page may send, in bytes (the module checks the format's own limit).
+const MAX_SHEETS_INPUT_BYTES: usize = 40_000;
+/// The most edits one apply may carry (the tool's own limit).
+pub const MAX_SHEETS_EDITS: usize = 500;
+/// The most cells a window call may ask for.
+pub const MAX_SHEETS_WINDOW_ROWS: u32 = 60;
+pub const MAX_SHEETS_WINDOW_COLS: u32 = 30;
+
+/// Sheets' size limits.
+fn check_sheets(call: &AppCall) -> Result<(), AppError> {
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::SheetsOpen { token } if token.chars().count() > 255 => bad("token too long"),
+        AppCall::SheetsSetCell { input, .. } if input.len() > MAX_SHEETS_INPUT_BYTES => {
+            bad("cell too large")
+        }
+        AppCall::SheetsWindow { rows, cols, .. }
+            if *rows > MAX_SHEETS_WINDOW_ROWS || *cols > MAX_SHEETS_WINDOW_COLS =>
+        {
+            bad("window too large")
+        }
+        AppCall::SheetsAsk { instruction, .. }
+            if instruction.chars().count() > MAX_SHEETS_INSTRUCTION_CHARS =>
+        {
+            bad("instruction too long")
+        }
+        AppCall::SheetsApply { edits, .. }
+            if edits.len() > MAX_SHEETS_EDITS
+                || edits.iter().any(|e| e.input.len() > MAX_SHEETS_INPUT_BYTES) =>
+        {
+            bad("too many edits")
+        }
+        AppCall::SheetsChartAdd {
+            title,
+            values,
+            labels,
+            ..
+        } if title.chars().count() > 200
+            || values.len() > 100
+            || labels.as_ref().is_some_and(|l| l.len() > 100) =>
+        {
+            bad("field too long")
         }
         _ => Ok(()),
     }

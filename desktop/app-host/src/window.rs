@@ -344,10 +344,10 @@ pub async fn handle_message(
             if env.app == AppId::Store {
                 reply["launch"] = json!({ "detail": win.launch.detail });
             }
-            // Docs learns the file it was asked to open (a command-line
+            // Docs and Sheets learn the file they were asked to open (a command-line
             // argument or Files' hand-off) as a token, never a path. The
             // token is checked against the roots when `docs_open` resolves it.
-            if env.app == AppId::Docs {
+            if matches!(env.app, AppId::Docs | AppId::Sheets) {
                 let open: Vec<String> = win
                     .launch
                     .targets

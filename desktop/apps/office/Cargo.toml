@@ -11,6 +11,7 @@ publish = false
 pikko-app-bridge = { path = "../../app-bridge" }
 pikko-apps-common = { path = "../common" }
 pikko-apps-core = { path = "../../apps-core" }
+pikko-calc = { path = "../../../core/pikko-calc" }
 pikko-doc = { path = "../../../core/pikko-doc" }
 pikko-ipc = { path = "../../../core/pikko-ipc" }
 pikko-shell-core = { path = "../../shell-core" }

@@ -10,5 +10,7 @@
 //!   turns into paths (checked against the window's roots) before calling in.
 
 pub mod docs;
+pub mod sheets;
 
 pub use docs::{DocsModule, MakeStart, Waiter};
+pub use sheets::SheetsModule;

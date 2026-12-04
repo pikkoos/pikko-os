@@ -16,6 +16,7 @@ use pikko_web_host::scheme::Dynamic;
 
 use crate::apps::calculator::Calculator;
 use crate::apps::docs::DocsApp;
+use crate::apps::sheets::SheetsApp;
 use crate::apps::files::Files;
 use crate::apps::madeapp::MadeApp;
 use crate::apps::notes::Notes;
@@ -153,6 +154,10 @@ pub fn backend_for(app: AppId, made: Option<&str>) -> Rc<dyn AppBackend> {
         AppId::Docs => match DocsApp::new() {
             Ok(d) => Rc::new(d) as Rc<dyn AppBackend>,
             Err(e) => Rc::new(NoCalls::because(AppId::Docs, e)) as Rc<dyn AppBackend>,
+        },
+        AppId::Sheets => match SheetsApp::new() {
+            Ok(d) => Rc::new(d) as Rc<dyn AppBackend>,
+            Err(e) => Rc::new(NoCalls::because(AppId::Sheets, e)) as Rc<dyn AppBackend>,
         },
         other => Rc::new(NoCalls(other, None)),
     }

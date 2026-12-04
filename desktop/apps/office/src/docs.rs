@@ -62,11 +62,11 @@ const MAX_EXPORT_NAMES: u32 = 99;
 pub const AUTOSAVE_OFF: &str = "Autosave is off for this large document.";
 pub const KEPT_TEXT: &str = "I kept your unsaved text.";
 const SAVE_FAILED: &str = "I couldn't save, so nothing was changed.";
-const SAVE_FIRST: &str = "Save the document first.";
-const CHOOSE_FIRST: &str = "Choose where to save first.";
+pub(crate) const SAVE_FIRST: &str = "Save the document first.";
+pub(crate) const CHOOSE_FIRST: &str = "Choose where to save first.";
 const TOO_BIG_TO_SAVE: &str = "This document is too big to save. The limit is 5 MB of text, so remove some of it or split it into two documents.";
-const NOT_UNDERSTOOD: &str = "That document couldn't be understood, so nothing was saved.";
-const GENERIC: &str = "Something went wrong. Please try again.";
+pub(crate) const NOT_UNDERSTOOD: &str = "That document couldn't be understood, so nothing was saved.";
+pub(crate) const GENERIC: &str = "Something went wrong. Please try again.";
 const HANDOFF: &str =
     "Docs opens its own documents. Word and other Office files can be edited in OnlyOffice.";
 
@@ -153,13 +153,13 @@ pub struct DocsModule {
     waiting: Mutex<bool>,
 }
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-fn lock<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, String> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, String> {
     m.lock().map_err(|_| GENERIC.to_owned())
 }
 
@@ -187,7 +187,7 @@ fn mime_of(bytes: &[u8]) -> Option<&'static str> {
 }
 
 /// agentd's words without control characters (newlines and tabs kept), cut to `max` characters.
-fn text_of(s: &str, max: usize) -> String {
+pub(crate) fn text_of(s: &str, max: usize) -> String {
     s.chars()
         .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
         .take(max)
@@ -195,7 +195,7 @@ fn text_of(s: &str, max: usize) -> String {
 }
 
 /// A one-line message from agentd or a helper, at most 300 characters.
-fn plain_or(fallback: &str, s: &str) -> String {
+pub(crate) fn plain_or(fallback: &str, s: &str) -> String {
     let c: String = s.chars().filter(|c| !c.is_control()).take(300).collect();
     if c.trim().is_empty() {
         fallback.to_owned()
@@ -212,7 +212,7 @@ fn place_word(w: Where) -> &'static str {
 }
 
 /// The result's `where` key (agentd's tag), else the reply's place.
-fn where_of(result: Option<&Value>, place: Option<Where>) -> Option<&'static str> {
+pub(crate) fn where_of(result: Option<&Value>, place: Option<Where>) -> Option<&'static str> {
     match result.and_then(|r| r.get("where")).and_then(Value::as_str) {
         Some("device") => Some("device"),
         Some("cloud") => Some("cloud"),
@@ -220,13 +220,13 @@ fn where_of(result: Option<&Value>, place: Option<Where>) -> Option<&'static str
     }
 }
 
-fn file_name(p: &Path) -> String {
+pub(crate) fn file_name(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
-fn stem(p: &Path) -> String {
+pub(crate) fn stem(p: &Path) -> String {
     p.file_stem()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -240,7 +240,7 @@ fn chunk_words(e: ChunkError) -> String {
 }
 
 /// Writes `bytes` to a temporary file beside `target`, then renames it over.
-fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = target
         .parent()
         .ok_or_else(|| io::Error::other("no folder"))?;
@@ -274,7 +274,7 @@ fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn save_words(e: &io::Error) -> String {
+pub(crate) fn save_words(e: &io::Error) -> String {
     match e.kind() {
         io::ErrorKind::PermissionDenied => {
             "I'm not allowed to save there, so nothing was changed.".to_owned()
