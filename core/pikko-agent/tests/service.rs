@@ -38,7 +38,7 @@ impl Tool for Tool1 {
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.ran.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: format!("did {}", self.name) })
+        Ok(Outcome::Done { message: format!("did {}", self.name), result: None })
     }
 }
 
@@ -171,7 +171,7 @@ async fn device_only_survives_a_restart() {
         "m".into(),
         Arc::new(store),
         Arc::new(SpendTracker::new(5.0)),
-    );
+    ).into();
     reborn.chooser.set_device_only(load_device_only(&file));
     assert!(reborn.chooser.is_device_only());
     let resp = reborn.handle(Request::Ask { text: "make 3 slides about my bakery".into(), stream: false, accept: vec![] }).await;
@@ -228,7 +228,7 @@ async fn a_garbled_device_only_file_fails_closed() {
         "m".into(),
         Arc::new(store),
         Arc::new(SpendTracker::new(5.0)),
-    );
+    ).into();
     svc.chooser.set_device_only(load_device_only(&file));
     svc.handle(Request::Ask { text: "make 3 slides about my bakery".into(), stream: false, accept: vec![] }).await;
 }
@@ -329,7 +329,7 @@ async fn direct_route_reply_is_on_device() {
     let e = env();
     let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
     match svc.handle(ask("brightness up", false)).await {
-        Response::Done { message, place, change_id } => {
+        Response::Done { message, place, change_id, result: None } => {
             assert!(message.contains("brightness"), "{message}");
             assert_eq!(place, Some(Where::Device));
             assert!(change_id.is_some(), "a simple setting change can be undone");
@@ -350,7 +350,7 @@ async fn direct_route_reply_is_on_device() {
 async fn stream_emits_thinking_then_route() {
     let e = env();
     let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
-    let svc = Service { chooser: svc.chooser.with_cloud_client(Arc::new(TextModel("(pretend cloud reply)"))), ..svc };
+    let svc = svc.edit_chooser(|c| c.with_cloud_client(Arc::new(TextModel("(pretend cloud reply)"))));
     let (events, resp) = run(&svc, ask(CLOUD_ASK, true)).await;
     assert_eq!(
         events,
@@ -382,7 +382,7 @@ async fn cloud_fallback_reports_device() {
         "m".into(),
         Arc::new(store),
         Arc::new(SpendTracker::new(5.0)),
-    );
+    ).into();
     let (events, resp) = run(&svc, ask(CLOUD_ASK, true)).await;
     assert_eq!(
         events,
@@ -405,7 +405,7 @@ async fn cloud_fallback_reports_device() {
 async fn without_stream_nothing_but_the_reply_is_sent() {
     let e = env();
     let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
-    let svc = Service { chooser: svc.chooser.with_cloud_client(Arc::new(TextModel("cloud"))), ..svc };
+    let svc = svc.edit_chooser(|c| c.with_cloud_client(Arc::new(TextModel("cloud"))));
     for text in [CLOUD_ASK, "brightness up", "hello"] {
         let (events, resp) = run(&svc, ask(text, false)).await;
         assert!(events.is_empty(), "{text}: {events:?}");
@@ -431,10 +431,7 @@ async fn tools_run_after_a_cloud_answer_report_cloud() {
     // so it says cloud.
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(vec![], &ran);
-    let svc = Service {
-        chooser: svc.chooser.with_cloud_client(Arc::new(ScriptedModel(vec![call("audio.set_volume")]))),
-        ..svc
-    };
+    let svc = svc.edit_chooser(|c| c.with_cloud_client(Arc::new(ScriptedModel(vec![call("audio.set_volume")]))));
     let resp = svc.handle(ask(CLOUD_ASK, false)).await;
     assert!(matches!(resp, Response::Done { place: Some(Where::Cloud), .. }), "{resp:?}");
     assert_eq!(ran.load(SeqCst), 1);

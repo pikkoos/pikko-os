@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 pikko-bridge = { path = "../bridge" }
+pikko-appsrc = { path = "../../core/pikko-appsrc" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
 getrandom = "0.4"
 serde = { version = "~1.0", features = ["derive"] }

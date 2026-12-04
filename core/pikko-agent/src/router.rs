@@ -26,6 +26,7 @@ struct Patterns {
     pause: Regex,
     next: Regex,
     text_size: Regex,
+    mix: Regex,
 }
 
 fn patterns() -> &'static Patterns {
@@ -57,6 +58,10 @@ fn patterns() -> &'static Patterns {
         .unwrap(),
         play: Regex::new(r"(?i)^(?:please\s+)?(?:play|resume)(?:\s+(?:the\s+)?music)?$").unwrap(),
         pause: Regex::new(r"(?i)^(?:please\s+)?(?:pause|stop)(?:\s+the)?\s+music$|^pause$").unwrap(),
+        mix: Regex::new(
+            r"(?i)^(?:please\s+)?play\s+(?:my\s+|the\s+)?(recently[ _]added|on[ _]repeat|focus|evening|workout|tamil|hindi)(?:\s+(?:mix|music))?(?:\s+please)?$",
+        )
+        .unwrap(),
         next: Regex::new(r"(?i)^(?:please\s+)?(?:next|skip)(?:\s+(?:this|the))?\s+(?:song|track)$").unwrap(),
         text_size: Regex::new(r"(?i)^(?:please\s+)?make\s+the\s+text\s+(bigger|larger|smaller)$").unwrap(),
     })
@@ -114,6 +119,10 @@ pub fn route(text: &str, device_only: bool) -> Route {
     }
     if p.cleanup.is_match(t) {
         return Route::Direct(ToolCall { tool: "storage.cleanup".into(), args: json!({}) });
+    }
+    if let Some(c) = p.mix.captures(t) {
+        let mix = c[1].to_lowercase().replace(' ', "_");
+        return Route::Direct(ToolCall { tool: "music.play_mix".into(), args: json!({ "mix": mix }) });
     }
     for (re, tool) in [(&p.play, "media.play"), (&p.pause, "media.pause"), (&p.next, "media.next")] {
         if re.is_match(t) {

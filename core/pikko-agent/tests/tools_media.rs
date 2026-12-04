@@ -49,7 +49,7 @@ async fn media_tools_just_do_it_and_take_no_snapshot() {
     let ex = executor(control.clone());
     for (tool, cmd) in [("media.play", MediaCmd::Play), ("media.pause", MediaCmd::Pause), ("media.next", MediaCmd::Next)] {
         match ex.submit(call(tool), false).await {
-            Submit::Done { outcome: Outcome::Done { message }, change_id } => {
+            Submit::Done { outcome: Outcome::Done { message, result: None }, change_id } => {
                 assert_eq!(message, cmd.done_message());
                 assert_eq!(change_id, None, "{tool} has nothing to put back");
             }

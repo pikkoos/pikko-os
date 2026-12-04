@@ -203,6 +203,7 @@ impl StorageCleanup {
                 "Cleared {} items. They're kept safe, and Undo puts them back.",
                 plan.details.len()
             ),
+            result: None,
         })
     }
 }
@@ -364,7 +365,7 @@ impl Tool for StorageEmptyStaging {
                     })?;
                 }
             }
-            Ok(Outcome::Done { message: "Emptied. That space is free now.".into() })
+            Ok(Outcome::Done { message: "Emptied. That space is free now.".into(), result: None })
         })
         .await
         .map_err(|_| ToolError::Failed("The cleanup was interrupted.".into()))?

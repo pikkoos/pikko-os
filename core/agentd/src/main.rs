@@ -24,6 +24,8 @@ use pikko_agent::tools::storage::{STAGING_KEEP_DAYS, purge_staging};
 use pikko_agent::platform::Platform;
 use pikko_agent::selfrestart::{self, ExeWatch, InFlight, should_restart};
 use pikko_agent::updates::{self, GithubLatest, ProcessRunner, Updater, Version};
+use pikko_agent::generate::{LateChooser, ModelAppGenerator, ModelGenerator};
+use pikko_agent::genapp::Store;
 use pikko_agent::tools::{default_registry, registry_for};
 use pikko_agent::undo::{load_file_snapshots, CommandRunner, FallbackUndo, SystemRunner, detect_undo_store};
 use pikko_agent::{Executor, Policy};
@@ -190,13 +192,31 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         let runner: Arc<dyn CommandRunner> = Arc::new(fake::FakeSystem);
         let fake_home = home.clone();
         let home_for_files = home.clone();
-        let mut registry = registry_for(Platform::Linux, runner.clone(), staging.clone(), Some(home));
+        let mut registry = registry_for(Platform::Linux, runner.clone(), staging.clone(), Some(home.clone()));
+        let late = LateChooser::new();
+        pikko_agent::tools::docs::register(
+            &mut registry,
+            Arc::new(ModelGenerator::new(late.clone())),
+            home,
+            runner.clone(),
+        );
         pikko_agent::tools::media::register(&mut registry, Arc::new(fake::FakeMedia));
+        let made = Arc::new(
+            Store::new(base.join("fake-home/.local/share/pikko/apps"))
+                .with_launchers(base.join("fake-home/.local/share/applications")),
+        );
+        pikko_agent::tools::apps_made::register(
+            &mut registry,
+            Arc::new(ModelAppGenerator::new(late.clone())),
+            made.clone(),
+            staging.clone(),
+        );
         let staging_for_history = staging.clone();
         // The pretend system answers in the Linux formats on every machine.
         let undo = FallbackUndo::new(staging)
             .with_platform(Platform::Linux)
             .with_runner(runner)
+            .with_made_apps(made.clone())
             .with_file_roots_fn(Arc::new(move || pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &fake_home)));
         let chooser = ModelChooser::new(
             Arc::new(fake::FakeLocal),
@@ -211,11 +231,14 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             chooser.set_device_only(true);
             chooser
         };
+        let chooser = chooser.with_config_file(base.join("config.toml"));
         let executor = Executor::new(Policy::defaults(), registry, Box::new(undo));
         executor.load_history(load_file_snapshots(&staging_for_history));
         // The pretend lock screen: locked while this file exists.
         let lock = Arc::new(FileLock::new(base.join("fake-locked")));
-        let service = Service { files_home: Some(home_for_files), ..Service::new(executor, chooser, lock) };
+        let mut service = Service::new(executor, chooser, lock).with_made_apps(made);
+        service.files_home = Some(home_for_files);
+        late.set(service.chooser.clone());
         return Ok((with_computer(service, args)?, None));
     }
 
@@ -227,12 +250,37 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         eprintln!("{n}");
     }
     let staging = data.join("staging");
-    let registry = default_registry(Arc::new(SystemRunner), staging.clone());
+    let mut registry = default_registry(Arc::new(SystemRunner), staging.clone());
     let home_dir = std::env::var_os("HOME").map(PathBuf::from);
+    let late = LateChooser::new();
+    // ~/.local/share/pikko/apps, with launchers in ~/.local/share/applications.
+    let made = Arc::new(
+        Store::new(data.join("apps")).with_launchers(
+            data.parent().map(|d| d.join("applications")).unwrap_or_else(|| data.join("applications")),
+        ),
+    );
+    pikko_agent::tools::apps_made::register(
+        &mut registry,
+        Arc::new(ModelAppGenerator::new(late.clone())),
+        made.clone(),
+        staging.clone(),
+    );
+    // Apps from Ubuntu, the Snap Store and Flathub, through the helper process.
+    let app_sources: Arc<dyn pikko_agent::appsrc_runner::AppSourceRunner> =
+        Arc::new(pikko_agent::appsrc_runner::HelperRunner::new());
+    pikko_agent::tools::apps_install::register(&mut registry, app_sources.clone());
+    if let Some(home) = home_dir.clone() {
+        pikko_agent::tools::docs::register(
+            &mut registry,
+            Arc::new(ModelGenerator::new(late.clone())),
+            home,
+            Arc::new(SystemRunner),
+        );
+    }
     let roots: pikko_agent::undo::RootsFn = Arc::new(move || {
         home_dir.as_deref().map(pikko_agent::tools::storage::cleanup_roots).unwrap_or_default()
     });
-    let undo = detect_undo_store(staging.clone(), roots);
+    let undo = detect_undo_store(staging.clone(), roots, Some(made.clone()), Some(app_sources));
     let chooser = ModelChooser::new(
         local,
         cloud_url,
@@ -240,7 +288,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         secret_store(),
         Arc::new(SpendTracker::with_file(cap, data.join("spend.json"))),
     );
-    let chooser = chooser.with_fallback_price(fallback_price);
+    let chooser = chooser.with_fallback_price(fallback_price).with_config_file(config.join("config.toml"));
     // A saved cap beats the PIKKO_MONTHLY_CAP_USD default.
     let cap_path = data.join("cap_usd");
     if let Some(saved) = pikko_agent::service::load_cap(&cap_path) {
@@ -255,8 +303,9 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         device_only_path: Some(device_only_path),
         files_home: std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from),
         cap_path: Some(cap_path),
-        ..Service::new(executor, chooser, system_lock())
+        ..Service::new(executor, chooser, system_lock()).with_made_apps(made)
     };
+    late.set(service.chooser.clone());
     Ok((with_computer(service, args)?, Some(staging)))
 }
 
@@ -522,9 +571,12 @@ async fn main() -> std::process::ExitCode {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
     // Removes moved-aside items older than a week, at start and then daily.
     let mut daily = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
+    // Approvals nobody answered are announced as expired once their time is up.
+    let mut expiry = tokio::time::interval(Duration::from_secs(30));
     let mut exit = std::process::ExitCode::SUCCESS;
     loop {
         tokio::select! {
+            _ = expiry.tick() => service.executor.sweep_expired(),
             _ = daily.tick() => {
                 if let Some(dir) = staging.clone() {
                     tokio::task::spawn_blocking(move || {

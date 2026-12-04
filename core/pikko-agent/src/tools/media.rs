@@ -106,7 +106,7 @@ impl Tool for MediaTool {
     }
     async fn apply(&self, _plan: &ActionPlan, _args: &Value) -> Result<Outcome, ToolError> {
         let message = self.control.send(self.cmd).await?;
-        Ok(Outcome::Done { message })
+        Ok(Outcome::Done { message, result: None })
     }
 }
 

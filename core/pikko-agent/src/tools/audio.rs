@@ -36,7 +36,7 @@ async fn apply_percent(
         .and_then(|s| s.trim_end_matches('%').parse().ok())
         .ok_or_else(|| ToolError::Failed("I lost track of the volume".into()))?;
     run_argv(runner, platform.volume_set(p)).await.map_err(|e| tool_error(platform, e, None))?;
-    Ok(Outcome::Done { message: plan.summary.clone() })
+    Ok(Outcome::Done { message: plan.summary.clone(), result: None })
 }
 
 struct SetVolume {
@@ -116,6 +116,6 @@ impl Tool for Mute {
         run_argv(&self.runner, self.platform.mute_set(on))
             .await
             .map_err(|e| tool_error(self.platform, e, None))?;
-        Ok(Outcome::Done { message: plan.summary.clone() })
+        Ok(Outcome::Done { message: plan.summary.clone(), result: None })
     }
 }

@@ -1,6 +1,9 @@
+pub mod appsrc_runner;
 pub mod computer;
 pub mod events;
 pub mod executor;
+pub mod generate;
+pub use pikko_genapp as genapp;
 pub mod guard;
 pub mod ipc;
 pub mod lock;
@@ -12,6 +15,7 @@ pub mod router;
 pub mod secrets;
 pub mod selfrestart;
 pub mod service;
+pub mod summarise;
 pub mod tier;
 pub mod tool;
 pub mod tools;
@@ -20,6 +24,6 @@ pub mod undo;
 pub mod updates;
 
 pub use tier::{Policy, PolicyError, Tier};
-pub use tool::{ActionPlan, Outcome, Registry, Tool, ToolCall, ToolError};
+pub use tool::{ActionPlan, Outcome, Registry, Tool, ToolCall, ToolContext, ToolError};
 pub use undo::{Snapshot, SnapshotKind, UndoStore};
 pub use executor::{ExecError, Executor, HistoryEntry, Submit};

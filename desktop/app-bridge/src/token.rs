@@ -9,6 +9,16 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
+use std::path::PathBuf;
+
+/// What a token stands for. Pages never see these, only the token.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TokenTarget {
+    Path(PathBuf),
+    Uri(String),
+    /// A place Files shows (`home`, `recent`, `bin`, or a drive's name).
+    Place(String),
+}
 
 /// The most tokens one table keeps; past it the oldest are dropped.
 pub const CAP: usize = 20_000;

@@ -52,6 +52,32 @@ jobs:
           sh core/packaging/release/phase-fetch-test.sh
           sh core/packaging/release/workflow-test.sh
 
+  # Fidelity is a release blocker: the latest ci.yml run on this commit must have a
+  # green core-office job. No run, a run still going, or any other result stops the release.
+  fidelity-gate:
+    needs: version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Latest core-office run on this commit must be green
+        run: |
+          set -eu
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0].id // empty')
+          if [ -z "$run_id" ]; then
+            echo "::error::No CI run found for $GITHUB_SHA, so Office fidelity is unproven. Not releasing."
+            exit 1
+          fi
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" --jq '[.jobs[] | select(.name == "core-office")] | if length == 0 then "missing" else .[0].conclusion // "running" end')
+          echo "core-office on run $run_id: $result"
+          if [ "$result" != success ]; then
+            echo "::error::core-office is '$result' on $GITHUB_SHA. Fidelity blocks the release."
+            exit 1
+          fi
+
   # Builds all eleven Pikko packages at the tag's version (R6), installs them in a
   # clean ubuntu:26.04 on this machine's own architecture and runs every package
   # test (os/docker/release-package-test.sh). pikko-os, pikko-branding and
@@ -155,7 +181,7 @@ jobs:
             dist/SHA256SUMS-macos.txt
 
   publish:
-    needs: [version, test-linux, build, build-macos]
+    needs: [version, test-linux, fidelity-gate, build, build-macos]
     if: needs.version.outputs.version != ''
     runs-on: ubuntu-24.04
     permissions:

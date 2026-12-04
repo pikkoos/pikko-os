@@ -119,6 +119,10 @@ pub enum HoldReason {
     Presenting,
     /// The assistant is controlling the computer.
     ComputerControl,
+    /// The Slides app is showing a slideshow (`Shell1.SetPresenting`). A
+    /// reason of its own, so it never clears, or is cleared by,
+    /// [`HoldReason::Presenting`] (the "Present on {monitor}" toggle).
+    SlideShow,
 }
 
 impl HoldReason {
@@ -128,6 +132,7 @@ impl HoldReason {
             HoldReason::Locked => 2,
             HoldReason::Presenting => 4,
             HoldReason::ComputerControl => 8,
+            HoldReason::SlideShow => 16,
         }
     }
 }

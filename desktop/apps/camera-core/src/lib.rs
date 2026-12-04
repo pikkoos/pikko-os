@@ -1,0 +1,52 @@
+//! Pikko Camera core: straighten a photo of a page and save it as PDF.
+//! GTK-free; heavy work runs in the `pikko-scan` helper, never in the UI.
+
+#[cfg(feature = "capture")]
+mod pipeline;
+#[cfg(feature = "capture")]
+mod portal;
+mod pdf;
+mod scan;
+
+#[cfg(feature = "capture")]
+pub use pipeline::{Capture, CaptureEvent, CameraSource};
+#[cfg(feature = "capture")]
+pub use portal::{map_portal_error, request_camera, request_camera_via, CameraError, CameraPortal, Portal};
+
+pub use pdf::{pages_to_pdf, MAX_PAGES};
+pub use scan::{enhance, find_page, flatten, Enhance, Point};
+
+use image::RgbImage;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("no page found in the photo")]
+    NoPage,
+    #[error("too many pages: {0} (at most {MAX_PAGES})")]
+    TooManyPages(usize),
+    #[error("nothing to scan")]
+    Empty,
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("image: {0}")]
+    Image(#[from] image::ImageError),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Find, flatten and enhance every photo. Fails on the first photo with no page.
+pub fn scan_images(photos: &[RgbImage], mode: Enhance) -> Result<Vec<RgbImage>> {
+    if photos.is_empty() {
+        return Err(Error::Empty);
+    }
+    if photos.len() > MAX_PAGES {
+        return Err(Error::TooManyPages(photos.len()));
+    }
+    photos
+        .iter()
+        .map(|p| {
+            let quad = find_page(p).ok_or(Error::NoPage)?;
+            Ok(enhance(&flatten(p, quad), mode))
+        })
+        .collect()
+}

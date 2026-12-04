@@ -21,15 +21,16 @@ pub mod token;
 
 pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
-    CalcLoadReply, CalcState, CalcTab, ConvCategory, ConvertCall, ConvertState, EvalMode, FileResultView, HwCall,
-    GroupingView, HistoryRow, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary,
-    PasteMode, Recovered, UnitGroup, UnitView, allowed,
+    CalcLoadReply, CamMode, CalcState, CalcTab, ConvCategory, ConvertCall, ConvertState, EvalMode, ExportFormat, FileResultView, HwCall,
+    GroupingView, HandoffStep, HistoryRow, MixName, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary,
+    PasteMode, PhotoCrop, PhotoEdits, PhotoGroupBy, Recovered, Repeat, ScanEnhance, SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat, SlideExportFormat, UnitGroup, UnitView, allowed,
 };
 pub use files::{
     BinEmptyAsk, BinItem, BinListReply, Crumb, DriveView, Entry, FileKind, FilesDone, Listing, MovedItem,
     OpenReply, OpenWithApp, Place, PlaceKind, Preview, SmartFolder,
 };
 pub use decode::{
-    AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_STATE_BYTES, MAX_TITLE_CHARS, decode,
+    AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_MADE_MESSAGE_BYTES, MAX_STATE_BYTES, MAX_TITLE_CHARS,
+    decode,
 };
 pub use pikko_bridge::{AgentCard, MAX_MESSAGE_BYTES, Reply};

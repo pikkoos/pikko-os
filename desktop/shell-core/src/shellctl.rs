@@ -33,8 +33,73 @@ pub const XML: &str = r#"<node>
     <method name="LogOut"/>
     <method name="FocusDesktop"/>
     <method name="FocusCard"/>
+    <method name="ShowApproval">
+      <arg name="json" type="s" direction="in"/>
+    </method>
+    <method name="SetPresenting">
+      <arg name="on" type="b" direction="in"/>
+    </method>
   </interface>
 </node>"#;
+
+/// The method an app's module calls to put an approval agentd raised on the
+/// dock card. Not a [`Shell1`] value (those carry no text); the shell routes
+/// it by name to [`parse_show_approval`].
+pub const SHOW_APPROVAL: &str = "ShowApproval";
+
+/// The method the Slides module calls with `true` when a slideshow starts and
+/// `false` when it ends. The shell holds banners (`HoldReason::SlideShow`)
+/// while it is on, and drops the hold if the caller's bus name disappears.
+/// Not a [`Shell1`] value (it takes a boolean and needs the caller's name).
+pub const SET_PRESENTING: &str = "SetPresenting";
+
+/// The most a `ShowApproval` payload may be, in bytes.
+pub const MAX_APPROVAL_JSON: usize = 16 * 1024;
+
+/// The most lines in each of `details` and `not_run`.
+pub const MAX_APPROVAL_LINES: usize = 32;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShowApprovalPayload {
+    id: uuid::Uuid,
+    summary: String,
+    #[serde(default)]
+    details: Vec<String>,
+    #[serde(default)]
+    not_run: Vec<String>,
+    #[serde(default)]
+    approve_label: Option<String>,
+    #[serde(rename = "where", default)]
+    place: Option<pikko_ipc::Where>,
+}
+
+/// A `ShowApproval` payload as the approval agentd raised: strict (unknown
+/// fields refused), at most [`MAX_APPROVAL_JSON`] bytes, a summary, and at
+/// most [`MAX_APPROVAL_LINES`] lines in each list. The dock cleans every
+/// line's text again before showing it, and Approve can only answer an id
+/// agentd really holds, so a made-up card does nothing.
+pub fn parse_show_approval(json: &str) -> Result<pikko_ipc::Response, &'static str> {
+    if json.len() > MAX_APPROVAL_JSON {
+        return Err("That approval is too large.");
+    }
+    let p: ShowApprovalPayload =
+        serde_json::from_str(json).map_err(|_| "That isn't an approval I understand.")?;
+    if p.summary.trim().is_empty()
+        || p.details.len() > MAX_APPROVAL_LINES
+        || p.not_run.len() > MAX_APPROVAL_LINES
+    {
+        return Err("That isn't an approval I understand.");
+    }
+    Ok(pikko_ipc::Response::NeedsApproval {
+        id: p.id,
+        summary: p.summary,
+        details: p.details,
+        not_run: p.not_run,
+        approve_label: p.approve_label,
+        place: p.place,
+    })
+}
 
 /// The step of a volume or brightness key, in percentage points.
 pub const KEY_STEP: i32 = 5;
@@ -553,14 +618,18 @@ mod tests {
 
     #[test]
     fn first_installed_terminal_wins_in_preference_order() {
-        assert_eq!(first_terminal(|_| true), Some("org.pikkoos.Terminal.desktop"));
+        assert_eq!(
+            first_terminal(|_| true),
+            Some("org.pikkoos.Terminal.desktop")
+        );
         assert_eq!(
             first_terminal(|id| id != "org.pikkoos.Terminal.desktop"),
             Some("org.gnome.Ptyxis.desktop")
         );
         assert_eq!(
-            first_terminal(|id| id != "org.pikkoos.Terminal.desktop"
-                && id != "org.gnome.Ptyxis.desktop"),
+            first_terminal(
+                |id| id != "org.pikkoos.Terminal.desktop" && id != "org.gnome.Ptyxis.desktop"
+            ),
             Some("org.gnome.Terminal.desktop")
         );
         assert_eq!(

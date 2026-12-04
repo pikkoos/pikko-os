@@ -69,7 +69,7 @@ impl Tool for Canary {
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.0.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: "ran".into() })
+        Ok(Outcome::Done { message: "ran".into(), result: None })
     }
 }
 
@@ -297,7 +297,7 @@ async fn file_results_only_when_accepted() {
         other => panic!("{other:?}"),
     }
     match e.svc.handle(ask_files("find my pdfs", false)).await {
-        Response::Done { message, place, change_id } => {
+        Response::Done { message, place, change_id, .. } => {
             assert!(message.contains("f000.pdf") && message.contains("f001.pdf"), "{message}");
             assert!(!message.contains("notes.txt"));
             assert_eq!(place, Some(Where::Device));

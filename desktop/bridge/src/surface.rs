@@ -16,7 +16,6 @@ pub enum Surface {
     Banners,
     Osd,
     CommandBar,
-    BinWindow,
     Dialog,
     WallpaperPicker,
     /// The lock screen, one per output (SP3).
@@ -52,7 +51,6 @@ pub enum Namespace {
     Clip,
     Snippets,
     Power,
-    Bin,
     Displays,
     Wallpaper,
     Lock,
@@ -93,9 +91,7 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
                 | N::Clip
                 | N::Snippets
                 | N::Power
-                | N::Bin
         ),
-        Surface::BinWindow => matches!(ns, N::Surface | N::Bin | N::Agent),
         Surface::Dialog => matches!(ns, N::Surface | N::Power | N::Displays),
         Surface::WallpaperPicker => matches!(ns, N::Surface | N::Wallpaper),
         // The sign-in surfaces reach only their own namespace: the host, not

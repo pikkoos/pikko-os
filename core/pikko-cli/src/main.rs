@@ -233,9 +233,11 @@ fn show(resp: Response) -> u8 {
         | Response::Status(_)
         | Response::CloudUse { .. }
         | Response::DeviceOnly { .. }
+        | Response::MadeApps(_)
+        | Response::Changed { .. }
+        | Response::ApprovalSettled { .. }
         | Response::Suggestion { .. }
-        | Response::FileResults { .. }
-        | Response::Changed { .. } => {
+        | Response::FileResults { .. } => {
             eprintln!("I got an answer I wasn't expecting.");
             1
         }

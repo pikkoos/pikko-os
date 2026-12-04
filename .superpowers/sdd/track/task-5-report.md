@@ -1,31 +1,25 @@
-# Task 5 report: Calculator app (status: DONE)
+# Task 5 report: pikko-export (docx and xlsx)
 
-Base: 136aedc (first task commit; implementation 1d5dd3b, old report 2698ce9). Desktop core already merged (58a11a7); runner hang fix 9f20b85 present. Ruling P17: no pikko-ipc change, PROTOCOL_VERSION untouched.
+Base: 3ec8716. Branch: sp7-track.
 
-## Built (earlier commits, unchanged in scope)
-apps-core eval_text/convert_text/History helpers; app-bridge CalcEval/CalcConvert/CalcLoadState/CalcSaveState/CalcGrouping + generated TS; app-host apps/calculator.rs (state file ~/.local/state/pikko/apps/calculator.json, 0600/0700, grouping from LC_NUMERIC); UI page (Standard/Scientific/Convert, history, 15-digit cap, keyboard, Ctrl+C); desktop entry; calculator.spec.ts; t_calculator.sh.
+## Built
+- `core/pikko-export` (workspace member): `export(c, fmt, &ExportOptions { today_days })`, `Format`, `ExportOptions`, `ExportError` (plain-word messages), and the `pikko-export <in> <fmt> <out> [--replace] [--today YYYY-MM-DD]` binary.
+- Binary: loads, validates, exports, writes a temp file beside the output then links or renames it. Refuses an existing output without `--replace`, refuses output == input (even with `--replace`), cleans up its temp file, exit 1 on failure and 2 on bad usage.
+- docx: Heading1-3 styles, real numbering part (one `w:num` per list so numbered lists restart), `w:tblHeader` on header rows, pictures with alt text (A4 or Letter, width as a percent of the text width), fonts as named, Tamil/Devanagari runs get `<w:cs/>`, `rFonts w:cs="Nirmala UI"`, `szCs` = `sz`, `lang w:bidi` ta-IN or hi-IN. Latin runs carry none of it. Links are real hyperlinks.
+- xlsx: formulas with the engine's cached value, exact `RupeeLakh` format string, native chart parts (bar, line, pie, with caches), column widths, bold, shared strings. `TODAY()` stays a formula, cached from the injected date. `CONCAT` is written as `_xlfn.CONCAT`.
+- Output is deterministic: fixed entry order and dates, no clock, no hash-map ordering.
 
-## This session: Docker verification re-created and run, three real bugs found and fixed
-RED (first run, through the slot): typecheck/lint/build OK, Playwright 9 of 12 FAILED, rig t_calculator FAILED ("Esc clears the entry: got '6 still shown'"), app-host build failed without PIKKO_UI_DIST.
-Causes and fixes:
-1. Test harness: `mountApp` returned once `app_ready` was answered, but the Calculator draws only after calc_load_state/calc_grouping and registers its window keydown handler in an effect, so early keys were lost. mountApp (tests/harness.ts) now waits for the mode radiogroup and two animation frames for the calculator.
-2. Spec: the pi key's accessible name is "pi", not the glyph (calculator.spec.ts).
-3. Page race (index.tsx): the effect that works out the converter when the Convert tab opens used the render's stale `conv`, so a value typed right after switching tabs was overwritten with an empty answer. conv now has a synchronously updated ref (`latestConv`), used by that effect.
-4. A11y/rig: the Result group had `aria-label="Result"`, which replaced its content in the AT-SPI tree, so the rig could not see "42". It is now `aria-labelledby` a visually hidden "Result" word (class `.sr`, added to calc.css) plus the answer text (accessible name "Result 42"). t_calculator.sh now matches `^panel:Result N$` (the old `":6"` match was also hit by the "6" key button, so the Esc check could never pass).
-5. atspi_check: in an app window WebKitGTK adds an unnamed, childless, focusable `text` node (EditableText, collects typed keys for the input method; it is not page content, and the page tree under it is fully named) next to the page's scroll pane. New opt-in flag `--allow-webkit-input` (only t_calculator uses it; narrow: role text, no name, no children, depth 3) skips exactly that node. The default check used by t_a11y is unchanged.
+## Left out (and why)
+- Tests, RED/GREEN, Docker, `run.sh` fidelity run and the 20/20 evaluation: ruling P36.
+- Evaluation-locked choice: the brief says use `docx-rs` and `rust_xlsxwriter` unless they fail `run.sh`. They could not be evaluated (no run allowed; also not in the offline registry), so both writers are the brief's fallback: hand-written on `zip`, no `quick-xml` (escaping is a 20-line function). Say so in the commit body.
+- pptx and pdf return `Unsupported` ("not available yet"); they belong to later tasks.
 
-GREEN (all through /Users/arunachalamk/code/pikko-remote-tests/tools/local-slot.sh):
-- `desktop/docker/ui-run.sh npm run typecheck` rc 0; `npm run lint` rc 0; `npm run build:test` ok.
-- `ui-run.sh npx playwright test calculator --update-snapshots` then without: 12 passed (all spec tests incl. goldens calc-standard, calc-scientific, calc-convert, and axe serious/critical clean).
-- `rig-run.sh` with PIKKO_UI_DIST=/src/desktop/ui/dist: `cargo clippy -p pikko-app-host -p pikko-app-bridge -p pikko-web-host --all-targets -D warnings` rc 0; same with test-hooks features rc 0; `cargo test -p pikko-app-host --features test-hooks`: 20 passed.
-- `rig-run.sh desktop/docker/app-tests/run.sh t_calculator t_host t_hidden`: PASS calculator, PASS host, PASS hidden, ALL APP TESTS PASSED.
-Rust native tests for apps-core/app-bridge/CalculatorCore were green earlier (see git history).
-
-## Files changed this session
-desktop/ui/src/apps/calculator/index.tsx, calc.css; desktop/ui/tests/harness.ts, calculator.spec.ts; desktop/ui/tests/goldens/calc-{standard,scientific,convert}.png (new); desktop/docker/app-tests/t_calculator.sh; desktop/docker/rig/atspi_check.py.
+## Checks done (no test suite)
+- `cargo check -p pikko-export --offline`: no warnings.
+- Read-only sanity: exported 6 corpus samples to the scratchpad, parsed every part as XML, ran `extract.py compare` and `fonts` on 5 of them (all passed), confirmed ta-IN and hi-IN markup, refusal to overwrite, and identical bytes for two runs.
 
 ## Concerns
-- Goldens are new and unapproved: for founder approval at Task 8.
-- `--allow-webkit-input` relaxes the a11y checker for one known WebKit-internal node; Task 8/9 reviewers should confirm they are happy with that.
-- CalcEvalReply carries an extra `history` field beyond the brief's {text, error}.
-- cargo in the rig needs PIKKO_UI_DIST (set by the shell/app test helpers, not by a bare `rig-run.sh cargo ...`).
+- Column width units: `col_widths` are written as Excel character widths (corpus uses 12-24). If the Sheets app means pixels, widths will look too wide.
+- Plain-number rule: only `-?digits(.digits)?` without leading zeros and up to 15 digits is a number; other inputs ("50%", "1,200", dates) are written as text, mirroring the fidelity extractor. A cell the engine would read as a percent therefore opens as text in Excel.
+- Chart anchor read as (row, col).
+- Real Open XML validity (O1) and LibreOffice rendering (O2) were not run; element order was written by hand against the schema.

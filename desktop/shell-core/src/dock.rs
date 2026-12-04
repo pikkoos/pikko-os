@@ -236,6 +236,7 @@ pub fn card_for(r: Result<Response, AgentDown>) -> AgentCard {
             message,
             place,
             change_id,
+            ..
         }) => AgentCard::Done {
             message: card_text(&message, MAX_CARD_MESSAGE),
             place,

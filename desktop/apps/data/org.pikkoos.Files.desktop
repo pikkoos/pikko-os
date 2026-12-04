@@ -11,3 +11,8 @@ MimeType=inode/directory;
 StartupNotify=true
 StartupWMClass=org.pikkoos.Files
 DBusActivatable=false
+Actions=Bin;
+
+[Desktop Action Bin]
+Name=Bin
+Exec=pikko-app files --place bin

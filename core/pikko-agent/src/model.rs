@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::computer::{Budget, NoBudget, OpenAiVisionModel, SpendBudget, VisionModel};
 use crate::guard::mask_secrets;
-use crate::ipc::SecretString;
+use crate::ipc::{Job, SecretString};
 use crate::router::Route;
 use crate::secrets::SecretStore;
 use crate::tool::ToolCall;
@@ -470,6 +470,93 @@ pub struct ModelChooser {
     cloud_client: Option<Arc<dyn ChatClient>>,
     local_url: String,
     models_file: Option<PathBuf>,
+    /// agentd's config file; its `[models]` table names a model per job.
+    config_file: Option<PathBuf>,
+    config_lock: Mutex<()>,
+}
+
+/// Why a job's model couldn't be set. Always plain words.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum JobModelError {
+    #[error("That isn't a model name I can use. Use letters, numbers and . _ : / - only, up to 80 characters.")]
+    BadName,
+    #[error("Chat always uses the default model, so there's nothing to choose for it.")]
+    ChatJob,
+    #[error("I don't have a place to save that on this computer.")]
+    NoConfig,
+    #[error("I couldn't save that. Your settings file may be damaged, so I left it alone.")]
+    Save,
+}
+
+/// The `[models]` key for a job; chat has none (it uses the default model).
+fn job_key(job: Job) -> Option<&'static str> {
+    match job {
+        Job::Chat => None,
+        Job::Document => Some("document"),
+        Job::Sheet => Some("sheet"),
+        Job::Slides => Some("slides"),
+        Job::App => Some("app"),
+        Job::Rewrite => Some("rewrite"),
+    }
+}
+
+/// `^[A-Za-z0-9._:/-]{1,80}$`
+pub fn valid_model_name(name: &str) -> bool {
+    (1..=80).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
+}
+
+/// A model chosen for one kind of work. It talks to the cloud with that job's
+/// model (the default cloud model when none is set), or to this device while
+/// "This device only" is on.
+pub struct JobClient {
+    job: Job,
+    model: String,
+    device_only: bool,
+    local: Arc<dyn ChatClient>,
+    cloud_base_url: String,
+    secrets: Arc<dyn SecretStore>,
+    spend: Arc<SpendTracker>,
+    fallback_usd_per_token: f64,
+    secret_timeout: Duration,
+    cloud_client: Option<Arc<dyn ChatClient>>,
+}
+
+impl JobClient {
+    pub fn job(&self) -> Job {
+        self.job
+    }
+
+    /// The cloud model this job uses.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+}
+
+#[async_trait]
+impl ChatClient for JobClient {
+    async fn chat(&self, messages: &[Msg], tools: &[Value]) -> Result<Reply, ModelError> {
+        if self.device_only {
+            return self.local.chat(messages, tools).await.map_err(|_| ModelError::LocalUnavailable);
+        }
+        if let Some(client) = &self.cloud_client {
+            return client.chat(messages, tools).await;
+        }
+        let secrets = self.secrets.clone();
+        let lookup = tokio::task::spawn_blocking(move || secrets.get(OPENROUTER_KEY));
+        let key = match tokio::time::timeout(self.secret_timeout, lookup).await {
+            Ok(joined) => joined.ok().flatten().filter(|k| !k.trim().is_empty()),
+            Err(_) => None,
+        };
+        let Some(key) = key else { return Err(ModelError::Unreachable) };
+        if self.spend.is_corrupt() || self.spend.remaining() <= 0.0 {
+            return Err(ModelError::CapReached);
+        }
+        OpenAiCompatClient::cloud(self.cloud_base_url.clone(), &self.model, key, self.spend.clone())
+            .with_fallback_price(self.fallback_usd_per_token)
+            .chat(messages, tools)
+            .await
+    }
 }
 
 /// What to tell the person when the cloud couldn't answer and this device did.
@@ -581,7 +668,80 @@ impl ModelChooser {
             cloud_client: None,
             local_url: DEFAULT_LOCAL_URL.into(),
             models_file: None,
+            config_file: None,
+            config_lock: Mutex::new(()),
         }
+    }
+
+    /// agentd's config file (its `[models]` table names a model per job).
+    pub fn with_config_file(mut self, file: PathBuf) -> Self {
+        self.config_file = Some(file);
+        self
+    }
+
+    /// The model named for `job` in `[models]`, if one is set and valid.
+    fn job_model(&self, job: Job) -> Option<String> {
+        let key = job_key(job)?;
+        let text = std::fs::read_to_string(self.config_file.as_ref()?).ok()?;
+        let table: toml::Table = text.parse().ok()?;
+        let name = table.get("models")?.as_table()?.get(key)?.as_str()?.trim();
+        valid_model_name(name).then(|| name.to_string())
+    }
+
+    /// The client for one kind of work: the model named in `[models]`, else
+    /// the default cloud model.
+    pub fn for_job(&self, job: Job) -> JobClient {
+        JobClient {
+            job,
+            model: self.job_model(job).unwrap_or_else(|| self.cloud_model.clone()),
+            device_only: self.is_device_only(),
+            local: self.local.clone(),
+            cloud_base_url: self.cloud_base_url.clone(),
+            secrets: self.secrets.clone(),
+            spend: self.spend.clone(),
+            fallback_usd_per_token: self.fallback_usd_per_token,
+            secret_timeout: self.secret_timeout,
+            cloud_client: self.cloud_client.clone(),
+        }
+    }
+
+    /// Names the model for one kind of work, saving `[models]` atomically.
+    /// Other settings in the file are kept.
+    pub fn set_job_model(&self, job: Job, model: &str) -> Result<(), JobModelError> {
+        let key = job_key(job).ok_or(JobModelError::ChatJob)?;
+        if !valid_model_name(model) {
+            return Err(JobModelError::BadName);
+        }
+        let path = self.config_file.as_ref().ok_or(JobModelError::NoConfig)?;
+        let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table: toml::Table = match std::fs::read_to_string(path) {
+            Ok(text) => text.parse().map_err(|_| JobModelError::Save)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+            Err(_) => return Err(JobModelError::Save),
+        };
+        let models = table
+            .entry("models")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or(JobModelError::Save)?;
+        models.insert(key.into(), toml::Value::String(model.into()));
+        let text = toml::to_string(&table).map_err(|_| JobModelError::Save)?;
+        crate::text::write_atomic(path, text.as_bytes()).map_err(|_| JobModelError::Save)
+    }
+
+    /// True when work for the cloud would really go there now: a key is
+    /// stored, "This device only" is off, and the spend cap isn't reached.
+    /// (Async because looking for the key may wait on the keyring.)
+    pub async fn will_use_cloud(&self) -> bool {
+        if self.is_device_only() {
+            return false;
+        }
+        if self.cloud_client.is_some() {
+            return true;
+        }
+        matches!(self.lookup_key().await, Ok(Some(_)))
+            && !self.spend.is_corrupt()
+            && self.spend.remaining() > 0.0
     }
 
     /// Sends cloud requests to this client instead of the real cloud: no key,

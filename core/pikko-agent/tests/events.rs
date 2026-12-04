@@ -167,7 +167,7 @@ impl SecretStore for StuckStore {
 async fn status_does_not_wait_for_a_stuck_keyring() {
     let e = env();
     let mut svc = service_with(&e, Policy::defaults(), Arc::new(StuckStore));
-    svc.chooser = svc.chooser.with_secret_timeout(Duration::from_millis(100));
+    svc = svc.edit_chooser(|c| c.with_secret_timeout(Duration::from_millis(100)));
     let s = tokio::time::timeout(Duration::from_millis(600), svc.status()).await.expect("status answered");
     assert!(!s.cloud_configured);
 }
@@ -195,7 +195,7 @@ async fn status_reports_safe_mode_and_device_only() {
 async fn cloud_ask_publishes_cloud_use_true_then_false() {
     let e = env();
     let svc = service(&e);
-    let svc = Service { chooser: svc.chooser.with_cloud_client(Arc::new(TextModel("(pretend cloud reply)"))), ..svc };
+    let svc = svc.edit_chooser(|c| c.with_cloud_client(Arc::new(TextModel("(pretend cloud reply)"))));
     let mut rx = svc.events.subscribe();
     let resp = svc.handle(ask(CLOUD_ASK)).await;
     assert!(matches!(resp, Response::Done { .. }), "{resp:?}");
@@ -207,7 +207,7 @@ async fn cloud_ask_publishes_cloud_use_true_then_false() {
 async fn cloud_use_is_reported_while_it_runs_and_in_status() {
     let e = env();
     let svc = service(&e);
-    let svc = Service { chooser: svc.chooser.with_cloud_client(Arc::new(StuckModel)), ..svc };
+    let svc = svc.edit_chooser(|c| c.with_cloud_client(Arc::new(StuckModel)));
     let mut rx = svc.events.subscribe();
     let mut asking = Box::pin(svc.handle(ask(CLOUD_ASK)));
     // The ask is still waiting for the cloud.
@@ -224,7 +224,7 @@ async fn cloud_use_is_reported_while_it_runs_and_in_status() {
 async fn two_cloud_asks_at_once_end_cloud_use_once_both_are_done() {
     let e = env();
     let svc = service(&e);
-    let svc = Service { chooser: svc.chooser.with_cloud_client(Arc::new(StuckModel)), ..svc };
+    let svc = svc.edit_chooser(|c| c.with_cloud_client(Arc::new(StuckModel)));
     let mut rx = svc.events.subscribe();
     let mut first = Box::pin(svc.handle(ask(CLOUD_ASK)));
     let mut second = Box::pin(svc.handle(ask(CLOUD_ASK)));
@@ -264,7 +264,7 @@ async fn a_cloud_request_turned_away_still_ends_cloud_use() {
         "m".into(),
         Arc::new(store),
         Arc::new(SpendTracker::new(5.0)),
-    );
+    ).into();
     let mut rx = svc.events.subscribe();
     let resp = svc.handle(ask(CLOUD_ASK)).await;
     assert!(matches!(resp, Response::Done { .. }), "{resp:?}");
@@ -284,7 +284,7 @@ async fn a_cloud_request_over_the_cap_reports_no_cloud_use() {
         "m".into(),
         Arc::new(store),
         Arc::new(SpendTracker::new(0.0)),
-    );
+    ).into();
     let mut rx = svc.events.subscribe();
     svc.handle(ask(CLOUD_ASK)).await;
     assert_eq!(cloud_uses(&drain(&mut rx)), Vec::<bool>::new());
@@ -315,8 +315,10 @@ async fn approve_publishes_changed_with_same_change_id_as_reply() {
         other => panic!("{other:?}"),
     };
     match drain(&mut rx).as_slice() {
-        [Response::Changed { change_id: Some(c), summary }] => {
+        // The change, then how the approval ended (see approval_events.rs).
+        [Response::Changed { change_id: Some(c), summary }, Response::ApprovalSettled { id: sid, change_id: Some(sc), .. }] => {
             assert_eq!(*c, change_id);
+            assert_eq!((*sid, *sc), (id, change_id));
             assert!(summary.starts_with("Moves "), "{summary}");
             // Never a file name.
             assert!(!summary.contains("old.deb"), "{summary}");

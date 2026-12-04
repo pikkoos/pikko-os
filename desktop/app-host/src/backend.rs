@@ -18,21 +18,21 @@ use crate::apps::calculator::Calculator;
 use crate::apps::convert::Convert;
 use crate::apps::files::Files;
 use crate::apps::hwcheck::HwCheck;
+use crate::apps::docs::DocsApp;
+use crate::apps::sheets::SheetsApp;
+use crate::apps::slides::SlidesApp;
+use crate::apps::madeapp::MadeApp;
+use crate::apps::music::MusicApp;
 use crate::apps::notes::Notes;
+use crate::apps::photos::PhotosApp;
+use crate::apps::store::StoreApp;
 use crate::window::WindowHandle;
 
 /// Every app's policy unless its backend says otherwise: everything from
 /// `pikko:` only, and no fetch, XHR, WebSocket or EventSource at all.
 pub const DEFAULT_CSP: &str = pikko_web_host::scheme::CSP;
 
-/// What a token stands for. Pages never see these, only the token.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum TokenTarget {
-    Path(PathBuf),
-    Uri(String),
-    /// A place Files shows (`home`, `recent`, `bin`, or a drive's name).
-    Place(String),
-}
+pub use pikko_app_bridge::token::TokenTarget;
 
 /// What Files cut, copied or is dragging.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,12 +57,25 @@ pub struct AppShared {
 #[allow(dead_code)] // read by the apps' backends (Tasks 6, 10, 22)
 pub struct AppCtx {
     pub window: WindowHandle,
+    /// This window's number, never reused in this process (a module keeps
+    /// one small session per window under it).
+    pub win_id: u32,
     /// This window's tokens.
     pub tokens: Rc<RefCell<TokenTable<TokenTarget>>>,
     /// This process's.
     pub shared: Rc<AppShared>,
     pub roots: Roots,
     pub agent: AgentClient,
+}
+
+impl pikko_apps_common::tokens::PathCtx for AppCtx {
+    fn tokens(&self) -> &RefCell<TokenTable<TokenTarget>> {
+        &self.tokens
+    }
+
+    fn roots(&self) -> &Roots {
+        &self.roots
+    }
 }
 
 #[async_trait(?Send)]
@@ -81,6 +94,17 @@ pub trait AppBackend {
     /// Pages and files the backend serves itself from memory at
     /// `pikko://app/<key>` (Files' thumbnails); `None` for none.
     fn dynamic(&self) -> Option<Dynamic> {
+        None
+    }
+
+    /// The page a new view loads, relative to `pikko://app/<page>/`; `None`
+    /// for the app's own `index.html`. (A made app's is its current version.)
+    fn start_page(&self) -> Option<String> {
+        None
+    }
+
+    /// The window's title when it opens; `None` for the app's usual name.
+    fn window_title(&self) -> Option<String> {
         None
     }
 
@@ -114,8 +138,14 @@ impl AppBackend for NoCalls {
     }
 }
 
-pub fn backend_for(app: AppId) -> Rc<dyn AppBackend> {
+/// The backend of `app`. `made` is the made app's id for `AppId::MadeApp`.
+pub fn backend_for(app: AppId, made: Option<&str>) -> Rc<dyn AppBackend> {
     match app {
+        AppId::MadeApp => match made.map(MadeApp::open) {
+            Some(Ok(m)) => Rc::new(m) as Rc<dyn AppBackend>,
+            Some(Err(e)) => Rc::new(NoCalls::because(AppId::MadeApp, e)) as Rc<dyn AppBackend>,
+            None => Rc::new(NoCalls(AppId::MadeApp, None)) as Rc<dyn AppBackend>,
+        },
         AppId::Calculator => Rc::new(Calculator::new()),
         AppId::Notes => match Notes::new() {
             Ok(n) => Rc::<Notes>::new(n) as Rc<dyn AppBackend>,
@@ -124,6 +154,30 @@ pub fn backend_for(app: AppId) -> Rc<dyn AppBackend> {
         AppId::Files => Rc::new(Files::new()),
         AppId::Convert => Rc::new(Convert),
         AppId::HwCheck => Rc::new(HwCheck::new()),
+        AppId::Store => match StoreApp::new() {
+            Ok(s) => Rc::new(s) as Rc<dyn AppBackend>,
+            Err(e) => Rc::new(NoCalls::because(AppId::Store, e)) as Rc<dyn AppBackend>,
+        },
+        AppId::Docs => match DocsApp::new() {
+            Ok(d) => Rc::new(d) as Rc<dyn AppBackend>,
+            Err(e) => Rc::new(NoCalls::because(AppId::Docs, e)) as Rc<dyn AppBackend>,
+        },
+        AppId::Sheets => match SheetsApp::new() {
+            Ok(d) => Rc::new(d) as Rc<dyn AppBackend>,
+            Err(e) => Rc::new(NoCalls::because(AppId::Sheets, e)) as Rc<dyn AppBackend>,
+        },
+        AppId::Slides => match SlidesApp::new() {
+            Ok(d) => Rc::new(d) as Rc<dyn AppBackend>,
+            Err(e) => Rc::new(NoCalls::because(AppId::Slides, e)) as Rc<dyn AppBackend>,
+        },
+        AppId::Photos => match PhotosApp::new() {
+            Ok(d) => Rc::new(d) as Rc<dyn AppBackend>,
+            Err(e) => Rc::new(NoCalls::because(AppId::Photos, e)) as Rc<dyn AppBackend>,
+        },
+        AppId::Music => match MusicApp::new() {
+            Ok(d) => Rc::new(d) as Rc<dyn AppBackend>,
+            Err(e) => Rc::new(NoCalls::because(AppId::Music, e)) as Rc<dyn AppBackend>,
+        },
         other => Rc::new(NoCalls(other, None)),
     }
 }

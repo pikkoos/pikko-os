@@ -1,66 +1,19 @@
-//! The Bin's side of the host (design 9.2.2): the Bin window, its list,
-//! Restore, Empty Bin (asked first), "Moved by Pikko" with Put back, and
-//! the purge pass (at start and daily). The file work itself is
-//! [`pikko_shell_core::bin`]'s, run off the main loop.
-//!
-//! - Only the Bin window reaches the Bin's calls; its items are named only
-//!   by the tokens issued with its latest list.
-//! - Empty Bin: `bin_empty_request` counts what is in the Bin now and
-//!   remembers exactly those items (until the window lists the Bin again:
-//!   Keep them, Esc, or it closes); `bin_empty_confirm` (once, at least
-//!   [`ARMED_AFTER`] after the question and within [`ASK_VALID`]) deletes
-//!   those items and nothing binned since.
-//! - Put back sends `Undo { change_id }` only for a change the latest Bin
-//!   event listed, once per change. An answer that asks first goes to the
-//!   dock's queue (approvals are answered on the dock only); the Bin page
-//!   says "Answer on the dock.".
+//! The Bin's side of the host (design 9.2.2): the purge pass (at start and
+//! daily) and opening the Bin, which lives in Files (the Bin window is
+//! gone). The file work itself is [`pikko_shell_core::bin`]'s, run off the
+//! main loop; the list, Restore, Empty Bin and "Moved by Pikko" are Files'
+//! own calls over the same `bin.rs`.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
-use pikko_bridge::{AgentCard, BinEmptyAsk, Call, Event, Surface};
-use pikko_ipc::{Request, Response};
-use pikko_shell_core::agent::AgentDown;
-use pikko_shell_core::bin::{self, BinTokens, DAY, EmptyAsk, Journal};
-use serde_json::{Value, json};
-use uuid::Uuid;
-use webkit6::prelude::WebViewExt;
+use pikko_shell_core::bin::{self, DAY, Journal, TrashDir};
 
-use super::{Host, OpenSurface, scheme};
-use crate::surfaces::binwin::{self, trash_dirs};
-
-/// Empty Bin's confirm comes at least this long after its question (the
-/// page's buttons take a click only after 600 ms).
-pub const ARMED_AFTER: Duration = Duration::from_millis(500);
-/// A question older than this is out of date.
-pub const ASK_VALID: Duration = Duration::from_secs(300);
-
-const ONLY_IN_BIN_WINDOW: &str = "That's done in the Bin window.";
-const NOT_FROM_BIN: &str = "The Bin window can only put back what Pikko moved.";
-const ALREADY_EMPTY: &str = "The Bin is already empty.";
-const ASK_FIRST: &str = "Empty Bin asks first.";
-const ASK_AGAIN: &str = "That question is out of date. Choose Empty Bin again.";
-const NOT_LISTED: &str = "That isn't in the Bin's list any more. Look again.";
-const NOT_MOVED: &str = "That isn't one of the changes listed. Look again.";
-const ALREADY_PUT_BACK: &str = "That's already being put back.";
-const NOT_EMPTIED: &str = "Pikko couldn't empty the Bin.";
-
-/// What the host keeps for the Bin window.
-#[derive(Default)]
-pub struct BinState {
-    /// The items of the latest list, by token.
-    tokens: BinTokens,
-    /// The changes the latest list showed under "Moved by Pikko".
-    moved: HashSet<Uuid>,
-    /// Changes sent to be put back (each once).
-    undone: HashSet<Uuid>,
-    /// Empty Bin's question while it is asked: when, and its items.
-    ask: Option<(Instant, EmptyAsk)>,
-}
+use super::Host;
+use crate::services::apps;
 
 /// `$XDG_STATE_HOME` (`~/.local/state` by default).
 pub fn state_home() -> PathBuf {
@@ -68,6 +21,27 @@ pub fn state_home() -> PathBuf {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| glib::home_dir().join(".local/state"))
+}
+
+/// The user's trash folders, as Files lists them and the Bin icon counts
+/// them: the home trash, and `.Trash-$UID` at the top of each mounted drive
+/// GIO lists (each checked by `bin::user_trash_dirs`). The shared
+/// `.Trash/$UID` form is in neither.
+pub fn trash_dirs() -> Vec<TrashDir> {
+    let mounts: Vec<PathBuf> = gio::VolumeMonitor::get()
+        .mounts()
+        .iter()
+        .filter_map(|m| m.root().path())
+        .collect();
+    bin::user_trash_dirs(&glib::user_data_dir().join("Trash"), &mounts)
+}
+
+/// How many items Files' Bin lists (off the main loop).
+pub async fn item_count() -> u64 {
+    let dirs = trash_dirs();
+    gio::spawn_blocking(move || bin::list(&dirs).len() as u64)
+        .await
+        .unwrap_or(0)
 }
 
 /// Pikko's journal of items being removed.
@@ -90,13 +64,6 @@ fn trusted_first_start(now: SystemTime) -> Option<SystemTime> {
     bin::first_start(&state_home(), now, synced)
 }
 
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 impl Host {
     /// The purge pass now, then once a day.
     pub fn start_bin_purge(self: &Rc<Self>) {
@@ -117,7 +84,6 @@ impl Host {
     /// Held until the clock is trusted (the daily pass tries again).
     fn bin_purge(self: &Rc<Self>) {
         let dirs = trash_dirs();
-        let host = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             let gone = gio::spawn_blocking(move || {
                 let now = SystemTime::now();
@@ -133,48 +99,17 @@ impl Host {
             .unwrap_or(0);
             if gone > 0 {
                 eprintln!("pikko-shell: {gone} item(s) older than 30 days left the Bin");
-                if let Some(host) = host.upgrade()
-                    && host.has_open(Surface::BinWindow)
-                {
-                    let _ = host.bin_refresh().await;
-                }
             }
         });
     }
 
-    /// Opens the Bin window, or raises it. `ask_empty` (the command bar's
-    /// Empty Bin): its page asks at once.
-    pub fn open_bin_window(self: &Rc<Self>, ask_empty: bool) {
-        let query = if ask_empty { binwin::ASK_EMPTY } else { "" };
-        let uri = format!("{}{query}", scheme::surface_prefix(Surface::BinWindow));
-        let existing = self
-            .open
-            .borrow()
-            .iter()
-            .find(|o| o.surface == Surface::BinWindow)
-            .map(|o| (o.window.clone(), o.view.clone()));
-        if let Some((window, view)) = existing {
-            if ask_empty && let Some(v) = view {
-                self.bin.borrow_mut().ask = None;
-                v.load_uri(&uri);
-            }
-            window.present();
-            return;
-        }
-        let window = binwin::window(&self.app);
-        let view = self.web_view_in(Surface::BinWindow, &window);
-        let host = Rc::downgrade(self);
-        window.connect_close_request(move |w| {
-            if let Some(host) = host.upgrade() {
-                host.open.borrow_mut().retain(|o| &o.window != w);
-                *host.bin.borrow_mut() = BinState::default();
-            }
-            glib::Propagation::Proceed
-        });
-        // Each time it shows, the page has the keyboard.
-        window.connect_map(|w| {
-            if let Some(child) = w.child() {
-                child.grab_focus();
+    /// Opens the Bin: Files' **Bin** desktop action
+    /// (`pikko-app files --place bin`). Files has the question for Empty
+    /// Bin; this never deletes anything.
+    pub fn open_bin_window(self: &Rc<Self>) {
+        glib::MainContext::default().spawn_local(async move {
+            if let Err(e) = apps::launch_action("org.pikkoos.Files.desktop", "Bin").await {
+                eprintln!("pikko-shell: the Bin didn't open: {e:?}");
             }
         });
         self.open.borrow_mut().push(OpenSurface {

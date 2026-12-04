@@ -7,6 +7,10 @@ use serde_json::Value;
 use crate::call::{AppCall, AppEnvelope, AppId, AppNs, allowed};
 use pikko_bridge::MAX_MESSAGE_BYTES;
 
+/// What a made app's `made_data_set` message may take: a 256 KB value (as
+/// JSON) and room for the envelope and the key.
+pub const MAX_MADE_MESSAGE_BYTES: usize = 256 * 1024 + 1024;
+
 /// The longest window title, in characters.
 pub const MAX_TITLE_CHARS: usize = 120;
 /// The longest saved page state, in bytes.
@@ -61,10 +65,16 @@ impl std::error::Error for AppError {}
 /// key whose value is `null` may be left out (JSON.stringify drops
 /// `undefined`).
 pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
-    if raw.len() > MAX_MESSAGE_BYTES {
+    // A made app may send one value of up to 256 KB (`made_data_set`); that is
+    // the only message anyone may send over the usual cap, and only a made app.
+    let cap = if a == AppId::MadeApp { MAX_MADE_MESSAGE_BYTES } else { MAX_MESSAGE_BYTES };
+    if raw.len() > cap {
         return Err(AppError::TooLarge);
     }
     let env: AppEnvelope = parse_exact(raw)?;
+    if raw.len() > MAX_MESSAGE_BYTES && !matches!(env.body, AppCall::MadeDataSet { .. }) {
+        return Err(AppError::TooLarge);
+    }
     let ns = env.body.namespace();
     if !allowed(a, ns) {
         return Err(AppError::NotAllowed(ns));
@@ -81,7 +91,141 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     }
     check_calc(&env.body)?;
     check_files(&env.body)?;
+    check_store(&env.body)?;
+    check_docs(&env.body)?;
+    check_sheets(&env.body)?;
+    check_photos(&env.body)?;
+    check_music(&env.body)?;
     Ok(env)
+}
+
+/// The longest search text the Store takes, in characters.
+pub const MAX_STORE_QUERY_CHARS: usize = 100;
+/// The longest app id a Store call carries (a Flatpak id may be 200).
+const MAX_STORE_ID_CHARS: usize = 200;
+/// The most bytes of a typed website address a call may carry.
+const MAX_STORE_SITE_BYTES: usize = 2_048;
+
+/// The Store's size limits. The module checks the values themselves
+/// (`AppRef::parse`, the website rules); this keeps a page from handing it a
+/// huge string to look at.
+fn check_store(call: &AppCall) -> Result<(), AppError> {
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::StoreSearch { query } if query.chars().count() > MAX_STORE_QUERY_CHARS => {
+            bad("search too long")
+        }
+        AppCall::StoreDetail { id, .. }
+        | AppCall::StoreInstall { id, .. }
+        | AppCall::StoreRemove { id, .. }
+        | AppCall::StoreWebAppRemove { id }
+        | AppCall::StoreMadeRemove { id }
+            if id.chars().count() > MAX_STORE_ID_CHARS =>
+        {
+            bad("id too long")
+        }
+        AppCall::StoreWebAppAdd { name, site }
+            if name.len() > 400 || site.len() > MAX_STORE_SITE_BYTES =>
+        {
+            bad("field too long")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The longest typed instruction Docs takes, in characters (the module's own
+/// limit is 1000; this keeps a page from handing it a huge string).
+const MAX_DOCS_INSTRUCTION_CHARS: usize = 4_000;
+/// The longest description for a new document, in characters (the tool's is 4000).
+const MAX_DOCS_PROMPT_CHARS: usize = 16_000;
+/// The longest selection Docs sends to be rewritten, in bytes (the tool's is 20 KB).
+const MAX_DOCS_SELECTION_BYTES: usize = 40_000;
+/// The most files a new document may be described from.
+const MAX_DOCS_SOURCES: usize = 5;
+/// The most bytes of one chunk of an upload (the assembler checks it again).
+pub const MAX_DOCS_CHUNK_BYTES: usize = 48 * 1024;
+
+/// Docs' size limits.
+fn check_docs(call: &AppCall) -> Result<(), AppError> {
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::DocsOpen { token } if token.chars().count() > 255 => bad("token too long"),
+        AppCall::DocsSaveChunk { text, .. } if text.len() > MAX_DOCS_CHUNK_BYTES => {
+            bad("chunk too large")
+        }
+        AppCall::DocsAsk {
+            instruction,
+            selection,
+        } => {
+            if instruction.chars().count() > MAX_DOCS_INSTRUCTION_CHARS {
+                return bad("instruction too long");
+            }
+            if selection.len() > MAX_DOCS_SELECTION_BYTES {
+                return bad("selection too large");
+            }
+            Ok(())
+        }
+        AppCall::DocsMakeFromPrompt { prompt, sources } => {
+            if prompt.chars().count() > MAX_DOCS_PROMPT_CHARS {
+                return bad("description too long");
+            }
+            if sources.len() > MAX_DOCS_SOURCES || sources.iter().any(|t| t.chars().count() > 255)
+            {
+                return bad("too many files");
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The longest typed instruction Sheets takes, in characters.
+const MAX_SHEETS_INSTRUCTION_CHARS: usize = 4_000;
+/// The longest cell input a page may send, in bytes (the module checks the format's own limit).
+const MAX_SHEETS_INPUT_BYTES: usize = 40_000;
+/// The most edits one apply may carry (the tool's own limit).
+pub const MAX_SHEETS_EDITS: usize = 500;
+/// The most cells a window call may ask for.
+pub const MAX_SHEETS_WINDOW_ROWS: u32 = 60;
+pub const MAX_SHEETS_WINDOW_COLS: u32 = 30;
+
+/// Sheets' size limits.
+fn check_sheets(call: &AppCall) -> Result<(), AppError> {
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::SheetsOpen { token } if token.chars().count() > 255 => bad("token too long"),
+        AppCall::SheetsSetCell { input, .. } if input.len() > MAX_SHEETS_INPUT_BYTES => {
+            bad("cell too large")
+        }
+        AppCall::SheetsWindow { rows, cols, .. }
+            if *rows > MAX_SHEETS_WINDOW_ROWS || *cols > MAX_SHEETS_WINDOW_COLS =>
+        {
+            bad("window too large")
+        }
+        AppCall::SheetsAsk { instruction, .. }
+            if instruction.chars().count() > MAX_SHEETS_INSTRUCTION_CHARS =>
+        {
+            bad("instruction too long")
+        }
+        AppCall::SheetsApply { edits, .. }
+            if edits.len() > MAX_SHEETS_EDITS
+                || edits.iter().any(|e| e.input.len() > MAX_SHEETS_INPUT_BYTES) =>
+        {
+            bad("too many edits")
+        }
+        AppCall::SheetsChartAdd {
+            title,
+            values,
+            labels,
+            ..
+        } if title.chars().count() > 200
+            || values.len() > 100
+            || labels.as_ref().is_some_and(|l| l.len() > 100) =>
+        {
+            bad("field too long")
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The most items one Files call may name.
@@ -221,5 +365,36 @@ fn same_shape(canonical: &Value, sent: &Value) -> bool {
             c.len() == s.len() && c.iter().zip(s).all(|(cv, sv)| same_shape(cv, sv))
         }
         _ => canonical == sent,
+    }
+}
+
+/// The most items one `PhotosList` may ask for.
+pub const MAX_PHOTOS_LIMIT: u32 = 200;
+/// The longest group key Photos is sent, in characters.
+const MAX_PHOTOS_GROUP_CHARS: usize = 200;
+
+/// Photos' size limits.
+fn check_photos(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::PhotosList { group, limit, .. }
+            if *limit > MAX_PHOTOS_LIMIT || group.chars().count() > MAX_PHOTOS_GROUP_CHARS =>
+        {
+            Err(AppError::Malformed("list too large".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The longest Music search, in characters.
+pub const MAX_MUSIC_QUERY_CHARS: usize = 100;
+
+/// Music's size limits.
+fn check_music(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::MusicSearch { query } if query.chars().count() > MAX_MUSIC_QUERY_CHARS => {
+            Err(AppError::Malformed("search too long".into()))
+        }
+        AppCall::MusicVolume { percent } if *percent > 100 => Err(AppError::Malformed("volume out of range".into())),
+        _ => Ok(()),
     }
 }

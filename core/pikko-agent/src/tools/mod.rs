@@ -1,9 +1,13 @@
 //! The built-in tools.
 
+pub mod apps_install;
+pub mod apps_made;
 pub mod audio;
 pub mod display;
+pub mod docs;
 pub mod files;
 pub mod media;
+pub mod music;
 pub mod storage;
 
 use std::path::PathBuf;
@@ -48,7 +52,10 @@ pub fn default_registry(runner: Arc<dyn CommandRunner>, staging: PathBuf) -> Reg
     #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut reg = default_registry_for(Platform::current(), runner, staging);
     #[cfg(target_os = "linux")]
-    media::register(&mut reg, Arc::new(media::MprisControl));
+    {
+        media::register(&mut reg, Arc::new(media::MprisControl));
+        music::register(&mut reg, Arc::new(music::SessionMusicBus));
+    }
     reg
 }
 

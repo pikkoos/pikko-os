@@ -13,7 +13,7 @@ impl Tool for FakeTool {
         Ok(ActionPlan { action: "test.echo".into(), summary: "Echo".into(), details: vec![], needs_undo: false, approve_label: None })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
-        Ok(Outcome::Done { message: "ok".into() })
+        Ok(Outcome::Done { message: "ok".into(), result: None })
     }
 }
 

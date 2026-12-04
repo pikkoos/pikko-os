@@ -8,10 +8,14 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::events::EventHub;
-use crate::ipc::{ChangeKind, Response};
-use crate::tier::{Policy, PolicyError, Tier};
-use crate::tool::{ActionPlan, Outcome, Registry, ToolCall};
+use crate::ipc::{ChangeKind, Response, Settled};
+use crate::tier::{Policy, PolicyError, Tier, stricter};
+use crate::tool::{ActionPlan, Outcome, Registry, ToolCall, ToolContext};
 use crate::undo::{Snapshot, SnapshotKind, UndoStore};
+
+/// The most a settled approval's `result` may weigh on the wire; bigger ones
+/// are dropped whole rather than cut mid-JSON.
+const RESULT_LIMIT: usize = 4096;
 
 #[derive(Debug, Clone)]
 pub enum Submit {
@@ -95,9 +99,9 @@ fn same_setting_restoring(history: &[HistoryEntry], restoring: &HashSet<String>,
 /// otherwise the action does (files moved by cleanup, settings, or else the system).
 fn change_kind(action: &str, snapshot: Option<&Snapshot>) -> ChangeKind {
     match snapshot.map(|s| &s.kind) {
-        Some(SnapshotKind::Files { .. }) => ChangeKind::Files,
+        Some(SnapshotKind::Files { .. } | SnapshotKind::Created { .. } | SnapshotKind::MadeApp { .. }) => ChangeKind::Files,
         Some(SnapshotKind::Setting { .. }) => ChangeKind::Setting,
-        Some(SnapshotKind::System) => ChangeKind::System,
+        Some(SnapshotKind::System | SnapshotKind::SourceApp { .. }) => ChangeKind::System,
         None if action == "storage.delete" => ChangeKind::Files,
         None if action.starts_with("display.") || action.starts_with("audio.") => ChangeKind::Setting,
         None => ChangeKind::System,
@@ -126,8 +130,13 @@ impl Drop for Claim<'_> {
     }
 }
 
+/// What is waiting for a yes. Approvals belong to the executor, never to the
+/// connection that raised them: an app's `Invoke` on one connection can be
+/// answered with `Approve` or `Decline` on another (the shell's).
 struct Pending {
     call: ToolCall,
+    /// The stricter action this call raised itself to, if any.
+    raised: Option<&'static str>,
     plan: ActionPlan,
     created: Instant,
 }
@@ -144,6 +153,8 @@ pub struct Executor {
     /// Restore points being restored right now, so two undos can't pick the same one.
     restoring: Mutex<HashSet<String>>,
     ttl: Duration,
+    /// The time source for expiry; tests replace it.
+    clock: Arc<dyn Fn() -> Instant + Send + Sync>,
     /// Where changes made and put back are announced.
     events: Arc<EventHub>,
 }
@@ -160,6 +171,7 @@ impl Executor {
             unrecoverable: Mutex::new(HashSet::new()),
             restoring: Mutex::new(HashSet::new()),
             ttl: Duration::from_secs(10 * 60),
+            clock: Arc::new(Instant::now),
             events: Arc::new(EventHub::new()),
         }
     }
@@ -178,6 +190,20 @@ impl Executor {
     pub fn with_approval_ttl(mut self, ttl: Duration) -> Self {
         self.ttl = ttl;
         self
+    }
+
+    /// Replaces the time source used for approval expiry (for tests).
+    pub fn with_clock(mut self, clock: Arc<dyn Fn() -> Instant + Send + Sync>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    fn now(&self) -> Instant {
+        (self.clock)()
+    }
+
+    fn settled(&self, id: Uuid, how: Settled, message: String, result: Option<Value>, change_id: Option<Uuid>) {
+        self.events.publish(Response::ApprovalSettled { id, how, message, result, change_id });
     }
 
     pub fn tool_schemas(&self) -> Vec<Value> {
@@ -223,9 +249,29 @@ impl Executor {
         self.pending.lock().unwrap().len()
     }
 
+    /// Drops approvals that ran out of time and tells subscribers. The daemon
+    /// calls this on a timer so an app learns even when nothing else happens.
+    pub fn sweep_expired(&self) {
+        self.purge_expired();
+    }
+
     fn purge_expired(&self) {
-        let ttl = self.ttl;
-        self.pending.lock().unwrap().retain(|_, p| p.created.elapsed() <= ttl);
+        let (ttl, now) = (self.ttl, self.now());
+        let gone: Vec<Uuid> = {
+            let mut pending = self.pending.lock().unwrap();
+            let ids: Vec<Uuid> = pending
+                .iter()
+                .filter(|(_, p)| now.saturating_duration_since(p.created) > ttl)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in &ids {
+                pending.remove(id);
+            }
+            ids
+        };
+        for id in gone {
+            self.settled(id, Settled::Expired, ExecError::Expired.to_string(), None, None);
+        }
     }
 
     /// True when a tool with this name is registered.
@@ -254,11 +300,22 @@ impl Executor {
     }
 
     pub async fn submit(&self, call: ToolCall, tainted: bool) -> Submit {
+        self.submit_with(call, tainted, &ToolContext::default()).await
+    }
+
+    /// Like [`submit`](Self::submit), telling the tool what it may need to know
+    /// about this call (see [`ToolContext`]).
+    pub async fn submit_with(&self, call: ToolCall, tainted: bool, ctx: &ToolContext) -> Submit {
         self.purge_expired();
         let Some(tool) = self.registry.get(&call.tool) else {
             return Submit::Refused("I don't know how to do that.".into());
         };
-        let mut tier = self.policy.lock().unwrap().tier_for(tool.action());
+        let raised = tool.raise_action(&call.args, ctx);
+        let mut tier = {
+            let policy = self.policy.lock().unwrap();
+            let base = policy.tier_for(tool.action());
+            raised.map_or(base, |r| stricter(base, policy.tier_for(r)))
+        };
         match tier {
             Tier::UserOnly => {
                 return Submit::Refused("That's something only you can do, so I won't.".into());
@@ -304,6 +361,7 @@ impl Executor {
                     change_id: None,
                 },
                 Ok(outcome) => {
+                    let snapshot = self.snapshot_after(&plan, &outcome, snapshot).await;
                     let change_id = self.record(&plan, snapshot);
                     Submit::Done { outcome, change_id }
                 }
@@ -319,13 +377,14 @@ impl Executor {
         let id = Uuid::new_v4();
         self.pending.lock().unwrap().insert(
             id,
-            Pending { call, plan: plan.clone(), created: Instant::now() },
+            Pending { call, raised, plan: plan.clone(), created: self.now() },
         );
         Submit::NeedsApproval { id, plan }
     }
 
     /// Runs an approved request. Returns what happened and, when the change can
-    /// be put back, its change id.
+    /// be put back, its change id. How it ended is also published to
+    /// subscribers (never for an id that isn't waiting).
     pub async fn approve(&self, id: Uuid) -> Result<(Outcome, Option<Uuid>), ExecError> {
         // Remove first so a second approve can never run it again.
         let pending = self
@@ -334,11 +393,32 @@ impl Executor {
             .unwrap()
             .remove(&id)
             .ok_or(ExecError::UnknownApproval)?;
-        if pending.created.elapsed() > self.ttl {
-            return Err(ExecError::Expired);
+        let res = if self.now().saturating_duration_since(pending.created) > self.ttl {
+            Err(ExecError::Expired)
+        } else {
+            self.run_approved(pending).await
+        };
+        match &res {
+            Ok((Outcome::Done { message, result }, change_id)) => {
+                let result = result.clone().filter(|v| serde_json::to_vec(v).is_ok_and(|b| b.len() <= RESULT_LIMIT));
+                self.settled(id, Settled::Approved, message.clone(), result, *change_id);
+            }
+            Ok((Outcome::Refused { message }, change_id)) => {
+                self.settled(id, Settled::Failed, message.clone(), None, *change_id)
+            }
+            Err(ExecError::Expired) => self.settled(id, Settled::Expired, ExecError::Expired.to_string(), None, None),
+            Err(e) => self.settled(id, Settled::Failed, e.to_string(), None, None),
         }
+        res
+    }
+
+    async fn run_approved(&self, pending: Pending) -> Result<(Outcome, Option<Uuid>), ExecError> {
         let tool = self.registry.get(&pending.call.tool).ok_or(ExecError::UnknownApproval)?;
-        let tier = self.policy.lock().unwrap().tier_for(tool.action());
+        let tier = {
+            let policy = self.policy.lock().unwrap();
+            let base = policy.tier_for(tool.action());
+            pending.raised.map_or(base, |r| stricter(base, policy.tier_for(r)))
+        };
         if matches!(tier, Tier::Off | Tier::UserOnly) {
             return Err(ExecError::NotAllowed);
         }
@@ -384,7 +464,8 @@ impl Executor {
                 }
             }
             Ok(outcome) => {
-                let change_id = self.record(&pending.plan, Some(snapshot));
+                let snapshot = self.snapshot_after(&pending.plan, &outcome, Some(snapshot)).await;
+                let change_id = self.record(&pending.plan, snapshot);
                 Ok((outcome, change_id))
             }
             Err(e) => {
@@ -400,7 +481,10 @@ impl Executor {
     }
 
     pub async fn decline(&self, id: Uuid) {
-        self.pending.lock().unwrap().remove(&id);
+        let was_waiting = self.pending.lock().unwrap().remove(&id).is_some();
+        if was_waiting {
+            self.settled(id, Settled::Declined, "You said no, so nothing was changed.".into(), None, None);
+        }
     }
 
     pub async fn undo_last(&self) -> Result<String, ExecError> {
@@ -566,6 +650,18 @@ impl Executor {
     }
 
     /// Adds a change to the history. Returns its change id when it can be put back.
+    /// The restore point to keep once a change has run. A change that made
+    /// new files gets one naming them; a placeholder that names nothing is dropped.
+    async fn snapshot_after(&self, plan: &ActionPlan, outcome: &Outcome, before: Option<Snapshot>) -> Option<Snapshot> {
+        if before.is_none() && !self.undo.can_undo(&plan.action) {
+            return None;
+        }
+        if let Some(s) = self.undo.after(plan, outcome).await {
+            return Some(s);
+        }
+        before.filter(|s| !matches!(&s.kind, SnapshotKind::Created { created } if created.is_empty()))
+    }
+
     fn record(&self, plan: &ActionPlan, snapshot: Option<Snapshot>) -> Option<Uuid> {
         let entry = HistoryEntry {
             at: SystemTime::now(),

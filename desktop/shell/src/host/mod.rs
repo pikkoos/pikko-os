@@ -49,7 +49,7 @@ use webkit6::prelude::*;
 
 pub use pikko_web_host::{layer, scheme, view};
 
-mod bin;
+pub mod bin;
 mod hidden;
 mod first_run;
 pub mod native;
@@ -133,6 +133,10 @@ pub struct Host {
     panel_lost: RefCell<Option<(Surface, Option<gdk::Monitor>)>>,
     /// Notifications are held for presenting.
     presenting_held: Cell<bool>,
+    /// The Slides app's slideshow hold (`Shell1.SetPresenting`): the bus name
+    /// of the caller that turned it on, watched so the hold ends if that
+    /// name disappears (a crash).
+    slide_show: RefCell<Option<(String, gio::WatcherId)>>,
     /// What every menu bar shows, and the AI indicator.
     menubar: RefCell<MenuBarState>,
     indicator: Cell<IndicatorKind>,
@@ -313,6 +317,7 @@ impl Host {
             can_place: Cell::new(false),
             panel_lost: RefCell::new(None),
             presenting_held: Cell::new(false),
+            slide_show: RefCell::new(None),
             menubar: RefCell::new(MenuBarState::default()),
             indicator: Cell::new(IndicatorKind::Off),
             assistant: RefCell::new(None),
@@ -1890,7 +1895,7 @@ impl Host {
         let host = Rc::downgrade(self);
         let open_bin: Rc<dyn Fn()> = Rc::new(move || {
             if let Some(host) = host.upgrade() {
-                host.open_bin_window(false);
+                host.open_bin_window();
             }
         });
         *icons = Some(DesktopIcons::attach(&target, open_picker, open_bin));
@@ -2348,6 +2353,69 @@ impl Host {
         if let Some(card) = card {
             self.card_to_dock(Event::AgentCardPushed(card));
         }
+    }
+
+    /// An approval an app's module handed over with `Shell1.ShowApproval`
+    /// (already checked by `parse_show_approval`): the dock shows it as one
+    /// of agentd's own pushed approvals, queued behind the card in front.
+    pub fn show_pushed_approval(&self, approval: Response) {
+        self.on_agent_signal(&AgentSignal::Event(approval));
+    }
+
+    /// `Shell1.SetPresenting` from `sender` (its unique bus name). On: banners
+    /// are held (`HoldReason::SlideShow`) and the sender's name is watched, so
+    /// the hold also ends if it vanishes. Off: only the caller that turned it
+    /// on can turn it off.
+    pub fn set_slide_show(self: &Rc<Self>, conn: &gio::DBusConnection, sender: &str, on: bool) {
+        if on {
+            let (same, old) = {
+                let mut slot = self.slide_show.borrow_mut();
+                let same = slot.as_ref().is_some_and(|(name, _)| name == sender);
+                (same, if same { None } else { slot.take() })
+            };
+            if same {
+                return;
+            }
+            if let Some((_, id)) = old {
+                gio::bus_unwatch_name(id);
+            }
+            let host: Weak<Host> = Rc::downgrade(self);
+            let watched = sender.to_owned();
+            let name = watched.clone();
+            // No borrow is held here: the vanished handler borrows the slot.
+            let id = gio::bus_watch_name_on_connection(
+                conn,
+                sender,
+                gio::BusNameWatcherFlags::NONE,
+                |_, _, _| {},
+                move |_, _| {
+                    if let Some(host) = host.upgrade() {
+                        host.end_slide_show(Some(&watched));
+                    }
+                },
+            );
+            *self.slide_show.borrow_mut() = Some((name, id));
+            self.notifications.set_hold(HoldReason::SlideShow, true);
+        } else {
+            self.end_slide_show(Some(sender));
+        }
+    }
+
+    /// Ends the slideshow hold, when `only_for` is the holder (or `None`).
+    fn end_slide_show(&self, only_for: Option<&str>) {
+        let mut slot = self.slide_show.borrow_mut();
+        let holder_matches = slot
+            .as_ref()
+            .is_some_and(|(name, _)| only_for.is_none_or(|n| n == name));
+        if !holder_matches {
+            return;
+        }
+        let taken = slot.take();
+        drop(slot);
+        if let Some((_, id)) = taken {
+            gio::bus_unwatch_name(id);
+        }
+        self.notifications.set_hold(HoldReason::SlideShow, false);
     }
 
     pub fn show_card(&self, card: AgentCard) {
@@ -3018,8 +3086,8 @@ impl Host {
                     Command::LogOut => return self.power_request(PowerAction::LogOut),
                     Command::Restart => return self.power_request(PowerAction::Restart),
                     Command::ShutDown => return self.power_request(PowerAction::ShutDown),
-                    // The Bin window opens and asks first.
-                    Command::EmptyBin => self.open_bin_window(true),
+                    // Files opens at the Bin, where Empty Bin asks first.
+                    Command::EmptyBin => self.open_bin_window(),
                 }
                 return Ok(json!(true));
             }
@@ -3884,26 +3952,6 @@ async fn handle(
             }
             Ok(json!(true))
         }
-        // The Bin window: Put back (only a change it was shown) and the
-        // list; nothing else of the assistant's.
-        Call::AgentUndo { change_id } if surface == Surface::BinWindow => {
-            let host = host.ok_or(NOT_OPEN)?;
-            host.bin_put_back(change_id).await
-        }
-        Call::AgentHistory if surface == Surface::BinWindow => {
-            let host = host.ok_or(NOT_OPEN)?;
-            host.bin_refresh().await
-        }
-        Call::AgentAsk { .. }
-        | Call::AgentApprove { .. }
-        | Call::AgentDecline { .. }
-        | Call::AgentStartAssistant
-        | Call::AgentSetDeviceOnly { .. }
-        | Call::AgentTiers
-            if surface == Surface::BinWindow =>
-        {
-            Err(Host::bin_agent_refused())
-        }
         // The command bar's AI chat: the answer is the reply.
         Call::AgentAsk { text } if surface == Surface::CommandBar => {
             let host = host.ok_or(NOT_OPEN)?;
@@ -3955,15 +4003,8 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.agent_tiers().await
         }
-        // Only the Bin window shows agentd's history so far (Moved by Pikko).
+        // Nothing of the shell's shows agentd's history (Files' Bin has it).
         Call::AgentHistory => Err(NOT_YET.to_owned()),
-        c @ (Call::BinList
-        | Call::BinRestore { .. }
-        | Call::BinEmptyRequest
-        | Call::BinEmptyConfirm) => {
-            let host = host.ok_or(NOT_OPEN)?;
-            host.bin_call(surface, c).await
-        }
         Call::AppsList => Ok(Value::Array(
             apps::list()
                 .into_iter()
@@ -4392,7 +4433,7 @@ fn shell_open(
         }
         ShellTarget::BinWindow => {
             let host = host.ok_or(NOT_OPEN)?;
-            host.open_bin_window(false);
+            host.open_bin_window();
             Ok(json!(true))
         }
     }

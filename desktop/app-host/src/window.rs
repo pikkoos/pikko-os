@@ -69,6 +69,10 @@ impl WindowHandle {
 pub struct Launch {
     pub place: Option<Place>,
     pub targets: Vec<TokenTarget>,
+    /// `store --detail`: the app the store opens on.
+    pub detail: Option<pikko_appsrc::AppRef>,
+    /// `made <id>`: the made app this window runs.
+    pub made: Option<String>,
 }
 
 /// Everything one `pikko-app` process shares.
@@ -116,9 +120,13 @@ impl AppEnv {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let (w, h) = default_size(self.app);
+        let title = self
+            .backend
+            .window_title()
+            .unwrap_or_else(|| title_of(self.app).to_owned());
         let window = gtk4::ApplicationWindow::builder()
             .application(app)
-            .title(title_of(self.app))
+            .title(title)
             .decorated(false)
             .default_width(w)
             .default_height(h)
@@ -201,6 +209,14 @@ fn title_of(app: AppId) -> &'static str {
         AppId::Viewer => "Viewer",
         AppId::Convert => "Make Pikko your desktop",
         AppId::HwCheck => "Hardware check",
+        AppId::Store => "App store",
+        AppId::Docs => "Docs",
+        AppId::Sheets => "Sheets",
+        AppId::Slides => "Slides",
+        AppId::Photos => "Photos",
+        AppId::Music => "Music",
+        AppId::MadeApp => "App",
+        AppId::Camera => "Camera",
     }
 }
 
@@ -283,7 +299,8 @@ impl AppWindow {
                 v.grab_focus();
             }
         });
-        web.load_uri(&format!("{prefix}index.html"));
+        let page = env.backend.start_page().unwrap_or_else(|| "index.html".to_owned());
+        web.load_uri(&format!("{prefix}{page}"));
         self.window.set_child(Some(&web));
         *self.view.borrow_mut() = Some(web);
     }
@@ -326,6 +343,25 @@ pub async fn handle_message(
                 let roots = env.roots.with_drives(env.shared.drives.borrow().clone());
                 reply["launch"] = crate::apps::files::launch_view(&win.launch, &roots, &win.tokens);
             }
+            // The store learns which app's page it opens on (`--detail`): a
+            // source word and an id that `AppRef::parse` already passed.
+            if env.app == AppId::Store {
+                reply["launch"] = json!({ "detail": win.launch.detail });
+            }
+            // Docs, Sheets and Slides learn the file they were asked to open (a command-line
+            // argument or Files' hand-off) as a token, never a path. The
+            // token is checked against the roots when `docs_open` resolves it.
+            if matches!(env.app, AppId::Docs | AppId::Sheets | AppId::Slides) {
+                let open: Vec<String> = win
+                    .launch
+                    .targets
+                    .iter()
+                    .filter(|t| matches!(t, TokenTarget::Path(_)))
+                    .take(1)
+                    .map(|t| win.tokens.borrow_mut().issue(t.clone()))
+                    .collect();
+                reply["launch"] = json!({ "open": open });
+            }
             Reply::ok(id, reply)
         }
         AppCall::AppSetTitle { title } => {
@@ -343,6 +379,7 @@ pub async fn handle_message(
         other => {
             let ctx = AppCtx {
                 window: win.handle(),
+                win_id: win.id,
                 tokens: win.tokens.clone(),
                 shared: env.shared.clone(),
                 // Home, plus the drives and network folders that are open now.

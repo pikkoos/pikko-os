@@ -232,6 +232,7 @@ fn answers_become_cards() {
         message: "Made the text bigger.".into(),
         place: Some(Where::Device),
         change_id: Some(id(1)),
+        result: None,
     };
     assert_eq!(
         card_for(Ok(done)),
@@ -379,6 +380,7 @@ fn done(change: Option<u128>) -> Result<Response, AgentDown> {
         message: "Done".into(),
         place: None,
         change_id: change.map(id),
+        result: None,
     })
 }
 

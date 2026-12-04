@@ -29,15 +29,38 @@ const DEFAULTS: &[(&str, Tier)] = &[
     ("text.size", Tier::JustDoesIt),
     ("printers.*", Tier::JustDoesIt),
     ("media.*", Tier::JustDoesIt),
+    ("music.play_mix", Tier::JustDoesIt),
+    ("docs.create", Tier::JustDoesIt),
+    ("docs.rewrite", Tier::JustDoesIt),
+    ("docs.export", Tier::JustDoesIt),
+    // Going back to a kept version of a made app takes nothing away.
+    ("apps.revert", Tier::JustDoesIt),
     ("files.find", Tier::JustDoesIt),
     // Asks first.
     ("storage.delete", Tier::AsksFirst),
     ("storage.purge", Tier::AsksFirst),
     ("apps.install", Tier::AsksFirst),
     ("apps.remove", Tier::AsksFirst),
+    ("apps.uninstall", Tier::AsksFirst),
+    ("apps.make", Tier::AsksFirst),
+    ("apps.change", Tier::AsksFirst),
+    ("apps.remove_made", Tier::AsksFirst),
     ("network.disconnect", Tier::AsksFirst),
     ("online.send", Tier::AsksFirst),
 ];
+
+/// The stricter of two tiers: `UserOnly`, then `Off`, then `AsksFirst`, then `JustDoesIt`.
+pub fn stricter(a: Tier, b: Tier) -> Tier {
+    fn rank(t: Tier) -> u8 {
+        match t {
+            Tier::JustDoesIt => 0,
+            Tier::AsksFirst => 1,
+            Tier::Off => 2,
+            Tier::UserOnly => 3,
+        }
+    }
+    if rank(b) > rank(a) { b } else { a }
+}
 
 /// Exact names beat any pattern; longer `prefix.*` patterns beat shorter ones.
 fn specificity(pattern: &str) -> usize {
@@ -61,7 +84,8 @@ fn default_tier(action: &str) -> Option<Tier> {
 
 /// Actions that change or remove things must never run without asking.
 fn must_ask(action: &str) -> bool {
-    ["storage.", "apps.", "online."].iter().any(|p| action.starts_with(p))
+    // Every kept version of a made app stays, so going back to one may just happen.
+    (["storage.", "apps.", "online."].iter().any(|p| action.starts_with(p)) && action != "apps.revert")
         || action == "network.disconnect"
 }
 
