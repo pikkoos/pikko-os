@@ -27,6 +27,7 @@ pikko-web-host = { path = "../web-host" }
 async-trait.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 gtk4.workspace = true
+pam-client.workspace = true
 serde = "1"
 serde_json = "1"
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time", "sync"] }

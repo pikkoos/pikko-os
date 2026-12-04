@@ -1178,6 +1178,7 @@ dependencies = [
  "async-trait",
  "futures-util",
  "gtk4",
+ "pam-client",
  "pikko-app-bridge",
  "pikko-apps-core",
  "pikko-bridge",

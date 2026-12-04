@@ -622,6 +622,19 @@ pub enum AppCall {
     /// Settings, Security: firewall, disk encryption and Secure Boot, read
     /// only (a `SecurityInfoReply`).
     SecurityInfo,
+    /// Settings, Accounts: the people on this computer (an
+    /// `AccountsListReply`).
+    AccountsList,
+    /// Changes the signed-in person's own full name (an `AccountsListReply`).
+    AccountsSetName { name: String },
+    /// Opens the host's file chooser for a picture and sets it as the
+    /// signed-in person's picture (an `AccountsListReply`; `null` if the
+    /// person cancelled). The page never names a path.
+    AccountsPickPicture,
+    /// Opens the host's own three-field password window (current, new,
+    /// repeat). The page carries no password and learns only a
+    /// `PasswordChangeReply`; `null` if the person cancelled.
+    AccountsChangePassword,
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -1036,6 +1049,10 @@ impl AppCall {
             | AppCall::DevSetSsh { .. }
             | AppCall::DevAskTools
             | AppCall::SecurityInfo => AppNs::Sys,
+            AppCall::AccountsList
+            | AppCall::AccountsSetName { .. }
+            | AppCall::AccountsPickPicture
+            | AppCall::AccountsChangePassword => AppNs::Account,
             AppCall::StorageInfo
             | AppCall::StorageFreeUp
             | AppCall::StorageBinInfo

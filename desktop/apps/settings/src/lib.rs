@@ -74,6 +74,7 @@ pub struct SettingsBackend {
     language: Language,
     time: backend::time::Time,
     about: backend::about::About,
+    accounts: backend::accounts::Accounts,
     developers: backend::developers::Developers,
     print: backend::print::Print,
     storage: backend::storage::Storage,
@@ -96,6 +97,7 @@ impl SettingsBackend {
         let language = Language::production();
         let time = backend::time::Time::production();
         let about = backend::about::About::production();
+        let accounts = backend::accounts::Accounts::production();
         let developers = backend::developers::Developers::production();
         let print = backend::print::Print::new();
         let storage = backend::storage::Storage::production(ports.shell.clone());
@@ -116,6 +118,7 @@ impl SettingsBackend {
             language,
             time,
             about,
+            accounts,
             developers,
             print,
             storage,
@@ -168,6 +171,14 @@ impl SettingsBackend {
     pub fn theme_import_json(&self, json: &str) -> Result<Value, String> {
         let name = self.appearance.import_theme(json, &self.prefs)?;
         Ok(Value::String(name))
+    }
+
+    /// The Accounts page's backend. The two calls that need one of the
+    /// host's own windows (`AccountsPickPicture`, `AccountsChangePassword`)
+    /// are answered by the host with [`backend::accounts::Accounts::set_picture`]
+    /// and [`backend::accounts::change_password`].
+    pub fn accounts(&self) -> &backend::accounts::Accounts {
+        &self.accounts
     }
 
     pub fn ai(&self) -> &Ai {
@@ -309,6 +320,8 @@ impl SettingsBackend {
             AppCall::StorageBinEmptyRequest => self.storage.empty_request(),
             AppCall::StorageBinEmptyConfirm => self.storage.empty_confirm(),
             AppCall::SecurityInfo => self.security.info(),
+            AppCall::AccountsList => self.accounts.list().await,
+            AppCall::AccountsSetName { name } => self.accounts.set_name(&name).await,
             AppCall::PrintList => self.print.list().await,
             AppCall::PrintSetDefault { name } => self.print.set_default(&name).await,
             AppCall::PrintSetA4 { name } => self.print.set_a4(&name).await,

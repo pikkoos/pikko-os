@@ -85,6 +85,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_ai(&env.body)?;
     check_notify(&env.body)?;
     check_input(&env.body)?;
+    check_accounts(&env.body)?;
     check_apps(&env.body)?;
     check_lang(&env.body)?;
     check_time(&env.body)?;
@@ -136,6 +137,16 @@ fn check_input(call: &AppCall) -> Result<(), AppError> {
     match call {
         AppCall::InputSetShortcut { key, .. } if key.len() > 64 => {
             Err(AppError::Malformed("shortcut keys too long".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A full name is a line of text, not a document.
+fn check_accounts(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::AccountsSetName { name } if name.len() > 512 => {
+            Err(AppError::Malformed("name too long".into()))
         }
         _ => Ok(()),
     }

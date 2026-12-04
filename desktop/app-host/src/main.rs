@@ -16,6 +16,7 @@ mod apps;
 mod backend;
 mod cli;
 mod events;
+mod pam_change;
 // Settings' pages use these (Tasks 12, 17, 22, 37).
 #[allow(dead_code)]
 mod pick;

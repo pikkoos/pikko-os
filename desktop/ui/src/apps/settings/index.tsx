@@ -2,6 +2,7 @@
 // added by its own task; the host already answers `app_ready` (with the page
 // asked for on the command line, in `launch`) and sends `open_page` events.
 import { startApp } from "../_shell";
+import { Accounts } from "./pages/Accounts";
 import { Ai } from "./pages/Ai";
 import { About } from "./pages/About";
 import { Accessibility } from "./pages/Accessibility";
@@ -31,6 +32,7 @@ startApp(() => (
     <Appearance />
     <Ai />
     <Notifications />
+    <Accounts />
     <Language />
     <Input />
     <Apps />

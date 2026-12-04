@@ -20,6 +20,7 @@ use pikko_web_host::scheme::Dynamic;
 use serde_json::Value;
 
 use crate::backend::{AppBackend, AppCtx};
+use crate::pam_change::PamChanger;
 use crate::pick::{self, PickKind};
 use crate::secret_dialog;
 use crate::window::WindowHandle;
@@ -87,6 +88,9 @@ pub struct Settings {
     /// The key window is open (or its answer is on its way to agentd): a
     /// second request waits for the first, so a key is stored once.
     key_busy: Cell<bool>,
+    /// The password window is open (or PAM is working): a second request is
+    /// refused, so a password is changed once.
+    password_busy: Cell<bool>,
     /// The page that gets agentd's events: the window of the latest
     /// `AiOverview`.
     target: Rc<RefCell<Option<crate::window::WindowHandle>>>,
@@ -100,6 +104,7 @@ impl Settings {
             inner: SettingsBackend::new(Ports::production()),
             runtime: OnceCell::new(),
             key_busy: Cell::new(false),
+            password_busy: Cell::new(false),
             target: Rc::new(RefCell::new(None)),
             events: RefCell::new(None),
         }
@@ -166,6 +171,47 @@ impl Settings {
         Ok(())
     }
 
+    /// The three password fields are typed in the host's own window and go
+    /// straight to PAM, on a thread of their own (a wrong password makes PAM
+    /// wait): the page never sees them, and nothing here logs them. Only the
+    /// signed-in person's own password. Cancel changes nothing (`null`).
+    async fn change_password(&self, ctx: &AppCtx) -> Result<Value, String> {
+        if self.password_busy.replace(true) {
+            return Err("The password window is already open.".into());
+        }
+        let result = async {
+            let user = self.inner.accounts().my_user_name().await?;
+            let Some(parent) = ctx.window.parent() else {
+                return Err("I couldn't open the password window.".to_owned());
+            };
+            let Some(fields) = secret_dialog::ask_password_change(&parent).await else {
+                return Ok(Value::Null);
+            };
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let spawned = std::thread::Builder::new()
+                .name("pikko-passwd".into())
+                .spawn(move || {
+                    let reply = pikko_settings::backend::accounts::change_password(
+                        &PamChanger::new(&user),
+                        fields.current,
+                        fields.new,
+                        fields.repeat,
+                    );
+                    let _ = tx.send(reply);
+                });
+            if spawned.is_err() {
+                return Err("I couldn't change the password.".to_owned());
+            }
+            let reply = rx
+                .await
+                .map_err(|_| "I couldn't change the password.".to_owned())?;
+            serde_json::to_value(reply).map_err(|_| "I couldn't change the password.".to_owned())
+        }
+        .await;
+        self.password_busy.set(false);
+        result
+    }
+
     /// The key is typed in the host's own window and goes straight to agentd:
     /// the page never sees it, and nothing here logs it. Cancel stores
     /// nothing.
@@ -215,6 +261,15 @@ impl AppBackend for Settings {
         }
         match call {
             AppCall::AiSetKey => self.set_key(ctx).await,
+            // The picture is chosen in the host's own dialog; the page never
+            // names a path.
+            AppCall::AccountsPickPicture => {
+                let Some(path) = pick::pick_file(PickKind::Image).await else {
+                    return Ok(Value::Null);
+                };
+                self.inner.accounts().set_picture(path).await
+            }
+            AppCall::AccountsChangePassword => self.change_password(ctx).await,
             // The folder is chosen in the host's own dialog; the page never
             // names a path.
             AppCall::AiAddCloudFolder => {
@@ -277,12 +332,18 @@ impl AppBackend for Settings {
     /// the host issued are served).
     fn dynamic(&self) -> Option<Dynamic> {
         let appearance = Appearance::production();
+        let accounts = pikko_settings::backend::accounts::Accounts::production();
         let thumbs: RefCell<HashMap<String, glib::Bytes>> = RefCell::new(HashMap::new());
         Some(Rc::new(move |key| {
             if let Some(file) = key.strip_prefix("settings/wallpaper/bundled/") {
                 let name = file.strip_suffix(".svg")?;
                 let (_, data) = BUNDLED.iter().find(|(n, _)| *n == name)?;
                 return Some((glib::Bytes::from_static(data), "image/svg+xml".to_owned()));
+            }
+            // The signed-in person's own picture copy, by its made name.
+            if let Some(name) = key.strip_prefix("settings/accounts/picture/") {
+                let jpeg = accounts.picture_bytes(name)?;
+                return Some((glib::Bytes::from_owned(jpeg), "image/jpeg".to_owned()));
             }
             let name = key.strip_prefix("settings/wallpaper/photo/")?;
             if let Some(b) = thumbs.borrow().get(name) {

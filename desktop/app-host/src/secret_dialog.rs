@@ -311,3 +311,128 @@ pub fn ask_blocking(parent: Option<&gtk4::Window>, spec: &Spec<'_>) -> Option<Se
     form.window.destroy();
     answer.borrow_mut().take().flatten()
 }
+
+/// What the password-change window returns: the three fields as typed. They
+/// are wiped when dropped, and there is no way to print them.
+pub struct PasswordFields {
+    pub current: SecretString,
+    pub new: SecretString,
+    pub repeat: SecretString,
+}
+
+/// The native three-field password window (current, new, repeat), drawn by
+/// `pikko-app` and never by a web page. Each field is a `gtk::PasswordEntry`
+/// (its peek icon is the show-text toggle). Change, Enter, Cancel, Esc and the
+/// close box all end it exactly once; the entries' own copies are cleared as
+/// soon as they are read. `None`: cancelled.
+pub async fn ask_password_change(parent: &gtk4::Window) -> Option<PasswordFields> {
+    let window = gtk4::Window::builder()
+        .title("Change password")
+        .modal(true)
+        .resizable(false)
+        .default_width(380)
+        .build();
+    window.set_transient_for(Some(parent));
+
+    let body = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+    body.set_margin_top(20);
+    body.set_margin_bottom(20);
+    body.set_margin_start(20);
+    body.set_margin_end(20);
+    let intro = gtk4::Label::new(Some(
+        "Type your current password, then the new one twice.",
+    ));
+    intro.set_wrap(true);
+    intro.set_xalign(0.0);
+    body.append(&intro);
+
+    let field = |label: &str| {
+        let e = gtk4::PasswordEntry::new();
+        e.set_show_peek_icon(true);
+        e.set_placeholder_text(Some(label));
+        e.update_property(&[gtk4::accessible::Property::Label(label)]);
+        body.append(&e);
+        e
+    };
+    let current = field("Current password");
+    let new = field("New password");
+    let repeat = field("Repeat new password");
+    repeat.set_activates_default(true);
+
+    let buttons = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk4::Align::End);
+    let cancel = gtk4::Button::with_label("Cancel");
+    let accept = gtk4::Button::with_label("Change password");
+    accept.add_css_class("suggested-action");
+    buttons.append(&cancel);
+    buttons.append(&accept);
+    body.append(&buttons);
+    window.set_child(Some(&body));
+    window.set_default_widget(Some(&accept));
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<PasswordFields>>();
+    let tx = Rc::new(RefCell::new(Some(tx)));
+    let finish = {
+        let window = window.clone();
+        Rc::new(move |fields: Option<PasswordFields>| {
+            if let Some(tx) = tx.borrow_mut().take() {
+                window.set_visible(false);
+                let _ = tx.send(fields);
+            }
+        })
+    };
+    {
+        let finish = finish.clone();
+        cancel.connect_clicked(move |_| finish(None));
+    }
+    {
+        let finish = finish.clone();
+        let (c, n, r) = (current.clone(), new.clone(), repeat.clone());
+        accept.connect_clicked(move |_| {
+            // An empty field stays open rather than send an empty one.
+            for e in [&c, &n, &r] {
+                if e.text().is_empty() {
+                    e.grab_focus();
+                    return;
+                }
+            }
+            let fields = PasswordFields {
+                current: SecretString::new(c.text().as_str()),
+                new: SecretString::new(n.text().as_str()),
+                repeat: SecretString::new(r.text().as_str()),
+            };
+            for e in [&c, &n, &r] {
+                e.set_text("");
+            }
+            finish(Some(fields));
+        });
+    }
+    {
+        let finish = finish.clone();
+        window.connect_close_request(move |_| {
+            finish(None);
+            glib::Propagation::Stop
+        });
+    }
+    {
+        let keys = gtk4::EventControllerKey::new();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                finish(None);
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        window.add_controller(keys);
+    }
+
+    window.present();
+    current.grab_focus();
+    let answer = rx.await.ok().flatten();
+    for e in [&current, &new, &repeat] {
+        e.set_text("");
+    }
+    window.destroy();
+    answer
+}
