@@ -128,12 +128,19 @@ pub fn build(app_id: AppId) -> gtk4::Application {
         let launch = Launch {
             place: args.place,
             targets: targets_of(&args.targets, cwd.as_deref()),
+            detail: args.detail,
+            made: args.made,
         };
         // A person who asks for the app again wants to see it.
         env.set_hidden(false);
         let existing = env.windows.borrow().first().cloned();
         match existing {
-            Some(win) if launch.place.is_none() && launch.targets.is_empty() => {
+            Some(win)
+                if launch.place.is_none()
+                    && launch.targets.is_empty()
+                    && launch.detail.is_none()
+                    && launch.made.is_none() =>
+            {
                 win.window.present();
             }
             _ => {

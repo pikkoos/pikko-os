@@ -1,10 +1,15 @@
 //! The command line, fixed (5.3.2):
-//! `pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]`.
+//! `pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]`,
+//! and for sub-project 7: `pikko-app store [--detail <source>:<id>]`,
+//! `pikko-app <docs|sheets|slides|photos|music> [FILE_OR_URI…]` and
+//! `pikko-app made <id>`. (`AppId::Camera` has no word here: it is the
+//! separate `pikko-camera` binary's.)
 //! Anything else is refused, and the process exits 2 before any toolkit starts.
 //! The file and URI arguments are the user's own act (the OS or Files hands
 //! them over); the host turns each into a token before any page sees it.
 
 use pikko_app_bridge::AppId;
+use pikko_appsrc::{AppRef, Source};
 
 /// The place Files opens on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,10 +35,13 @@ pub struct Args {
     pub place: Option<Place>,
     /// Files or URIs, as given.
     pub targets: Vec<String>,
+    /// `store --detail <source>:<id>`: the app whose page the store opens on.
+    pub detail: Option<AppRef>,
+    /// `made <id>`: which made app this window runs (`^[a-z0-9-]{3,40}$`).
+    pub made: Option<String>,
 }
 
-pub const USAGE: &str =
-    "usage: pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]";
+pub const USAGE: &str = "usage: pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]\n       pikko-app store [--detail <apt|snap|flatpak>:<id>]\n       pikko-app <docs|sheets|slides|photos|music> [FILE_OR_URI…]\n       pikko-app made <id>";
 
 /// The page folder and command-line word of an app.
 pub fn app_name(app: AppId) -> &'static str {
@@ -42,19 +50,69 @@ pub fn app_name(app: AppId) -> &'static str {
         AppId::Notes => "notes",
         AppId::Files => "files",
         AppId::Viewer => "viewer",
+        AppId::Store => "store",
+        AppId::Docs => "docs",
+        AppId::Sheets => "sheets",
+        AppId::Slides => "slides",
+        AppId::Photos => "photos",
+        AppId::Music => "music",
+        AppId::MadeApp => "made",
+        AppId::Camera => "camera",
     }
 }
 
 pub fn app_of(name: &str) -> Option<AppId> {
-    [AppId::Calculator, AppId::Notes, AppId::Files, AppId::Viewer]
-        .into_iter()
-        .find(|a| app_name(*a) == name)
+    [
+        AppId::Calculator,
+        AppId::Notes,
+        AppId::Files,
+        AppId::Viewer,
+        AppId::Store,
+        AppId::Docs,
+        AppId::Sheets,
+        AppId::Slides,
+        AppId::Photos,
+        AppId::Music,
+        AppId::MadeApp,
+    ]
+    .into_iter()
+    .find(|a| app_name(*a) == name)
+}
+
+/// `<source>:<id>`, the id checked by `AppRef::parse`.
+fn detail_of(value: &str) -> Result<AppRef, String> {
+    let (source, id) = value
+        .split_once(':')
+        .ok_or("--detail needs <source>:<id>")?;
+    let source = match source {
+        "apt" => Source::Apt,
+        "snap" => Source::Snap,
+        "flatpak" => Source::Flatpak,
+        _ => return Err(format!("no source '{source}'")),
+    };
+    AppRef::parse(source, id).map_err(|e| e.to_string())
+}
+
+/// A made app's id: what the Pikko made-apps store allows, so it can never be a path.
+fn valid_made_id(id: &str) -> bool {
+    (3..=40).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn place_of(name: &str) -> Option<Place> {
     [Place::Home, Place::Recent, Place::Bin]
         .into_iter()
         .find(|p| p.name() == name)
+}
+
+/// The sub-project 7 apps, which have no `--place`.
+fn is_sp7(app: AppId) -> bool {
+    !matches!(
+        app,
+        AppId::Calculator | AppId::Notes | AppId::Files | AppId::Viewer
+    )
 }
 
 impl Args {
@@ -67,13 +125,15 @@ impl Args {
             app,
             place: None,
             targets: Vec::new(),
+            detail: None,
+            made: None,
         };
         while let Some(a) = it.next() {
             let (opt, inline) = match a.split_once('=') {
                 Some((n, v)) if n.starts_with("--") => (n, Some(v.to_string())),
                 _ => (a.as_str(), None),
             };
-            if opt == "--place" {
+            if opt == "--place" && !is_sp7(app) {
                 let value = match inline {
                     Some(v) => v,
                     None => it
@@ -85,13 +145,32 @@ impl Args {
                     return Err("--place given twice".into());
                 }
                 out.place = Some(place_of(&value).ok_or_else(|| format!("no place '{value}'"))?);
+            } else if opt == "--detail" && app == AppId::Store {
+                let value = match inline {
+                    Some(v) => v,
+                    None => it.next().cloned().ok_or("--detail needs <source>:<id>")?,
+                };
+                if out.detail.is_some() {
+                    return Err("--detail given twice".into());
+                }
+                out.detail = Some(detail_of(&value)?);
             } else if a.starts_with('-') {
                 return Err(format!("unknown argument '{a}'"));
             } else if a.is_empty() || a.contains('\0') {
                 return Err("empty file or address".into());
+            } else if app == AppId::Store {
+                return Err("the store takes only --detail".into());
+            } else if app == AppId::MadeApp {
+                if out.made.is_some() || !valid_made_id(a) {
+                    return Err("made needs exactly one app id".into());
+                }
+                out.made = Some(a.clone());
             } else {
                 out.targets.push(a.clone());
             }
+        }
+        if app == AppId::MadeApp && out.made.is_none() {
+            return Err("made needs an app id".into());
         }
         Ok(out)
     }

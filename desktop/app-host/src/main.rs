@@ -1,6 +1,8 @@
 //! pikko-app: the host that runs one of Pikko's built-in web apps.
 //!
-//! `pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]`.
+//! `pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]`,
+//! plus `store [--detail <source>:<id>]`, `docs|sheets|slides|photos|music [FILE_OR_URI…]`
+//! and `made <id>` (sub-project 7).
 //! Fixed arguments only (5.3.2); anything else exits 2 before any toolkit
 //! starts. One process per app (GApplication id `org.pikkoos.<App>`): a second
 //! launch hands its arguments to the running one. Each process has its own

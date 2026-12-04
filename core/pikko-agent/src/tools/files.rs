@@ -300,6 +300,6 @@ impl Tool for FilesFind {
         let hits = tokio::task::spawn_blocking(move || find(&home, &a))
             .await
             .map_err(|_| ToolError::Failed("I couldn't search your files.".into()))?;
-        Ok(Outcome::Done { message: hits_text(&hits) })
+        Ok(Outcome::Done { message: hits_text(&hits), result: None })
     }
 }

@@ -19,7 +19,9 @@ path = "src/main.rs"
 
 [dependencies]
 pikko-app-bridge = { path = "../app-bridge" }
+pikko-apps-common = { path = "../apps/common", features = ["gtk"] }
 pikko-apps-core = { path = "../apps-core" }
+pikko-appsrc = { path = "../../core/pikko-appsrc" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }
@@ -64,6 +66,14 @@ assets = [
   ["../apps/data/org.pikkoos.Notes.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Terminal.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Viewer.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.AppStore.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Docs.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Sheets.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Slides.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Photos.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Music.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.MadeApp.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/pikko-mime.xml", "usr/share/mime/packages/", "644"],
   ["../apps/data/pikko-mimeapps.list", "usr/share/applications/", "644"],
   ["../terminal/data/bashrc", "usr/share/pikko/terminal/", "644"],
   ["../terminal/data/zdotdir/.zshrc", "usr/share/pikko/terminal/zdotdir/", "644"],

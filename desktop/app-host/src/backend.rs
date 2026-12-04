@@ -23,14 +23,7 @@ use crate::window::WindowHandle;
 /// `pikko:` only, and no fetch, XHR, WebSocket or EventSource at all.
 pub const DEFAULT_CSP: &str = pikko_web_host::scheme::CSP;
 
-/// What a token stands for. Pages never see these, only the token.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum TokenTarget {
-    Path(PathBuf),
-    Uri(String),
-    /// A place Files shows (`home`, `recent`, `bin`, or a drive's name).
-    Place(String),
-}
+pub use pikko_app_bridge::token::TokenTarget;
 
 /// What Files cut, copied or is dragging.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +54,16 @@ pub struct AppCtx {
     pub shared: Rc<AppShared>,
     pub roots: Roots,
     pub agent: AgentClient,
+}
+
+impl pikko_apps_common::tokens::PathCtx for AppCtx {
+    fn tokens(&self) -> &RefCell<TokenTable<TokenTarget>> {
+        &self.tokens
+    }
+
+    fn roots(&self) -> &Roots {
+        &self.roots
+    }
 }
 
 #[async_trait(?Send)]

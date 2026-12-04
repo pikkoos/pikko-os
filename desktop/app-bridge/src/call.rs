@@ -21,6 +21,17 @@ pub enum AppId {
     Notes,
     Files,
     Viewer,
+    // Sub-project 7. None of these may call the `Agent` namespace.
+    Store,
+    Docs,
+    Sheets,
+    Slides,
+    Photos,
+    Music,
+    /// The template window every made app runs in (`pikko-app made <id>`).
+    MadeApp,
+    /// Decoded only by the separate `pikko-camera` binary, never by `pikko-app`.
+    Camera,
 }
 
 impl AppId {
@@ -31,6 +42,14 @@ impl AppId {
             AppId::Notes => "org.pikkoos.Notes",
             AppId::Files => "org.pikkoos.Files",
             AppId::Viewer => "org.pikkoos.Viewer",
+            AppId::Store => "org.pikkoos.AppStore",
+            AppId::Docs => "org.pikkoos.Docs",
+            AppId::Sheets => "org.pikkoos.Sheets",
+            AppId::Slides => "org.pikkoos.Slides",
+            AppId::Photos => "org.pikkoos.Photos",
+            AppId::Music => "org.pikkoos.Music",
+            AppId::MadeApp => "org.pikkoos.MadeApp",
+            AppId::Camera => "org.pikkoos.Camera",
         }
     }
 }
@@ -467,6 +486,14 @@ pub enum AppNs {
     Files,
     Viewer,
     Agent,
+    Store,
+    Docs,
+    Sheets,
+    Slides,
+    Photos,
+    Music,
+    MadeApp,
+    Camera,
 }
 
 impl AppCall {
@@ -531,6 +558,18 @@ pub fn allowed(a: AppId, ns: AppNs) -> bool {
         AppId::Notes => matches!(ns, AppNs::App | AppNs::Notes),
         AppId::Files => matches!(ns, AppNs::App | AppNs::Files | AppNs::Agent),
         AppId::Viewer => matches!(ns, AppNs::App | AppNs::Viewer),
+        // Sub-project 7: `App` plus the app's own namespace and nothing else.
+        // None of them allows `Agent`: a page can neither ask, approve,
+        // decline nor undo through agentd, and there is no `AgentInvoke`
+        // call at all. Tools are requested by the app's Rust module only.
+        AppId::Store => matches!(ns, AppNs::App | AppNs::Store),
+        AppId::Docs => matches!(ns, AppNs::App | AppNs::Docs),
+        AppId::Sheets => matches!(ns, AppNs::App | AppNs::Sheets),
+        AppId::Slides => matches!(ns, AppNs::App | AppNs::Slides),
+        AppId::Photos => matches!(ns, AppNs::App | AppNs::Photos),
+        AppId::Music => matches!(ns, AppNs::App | AppNs::Music),
+        AppId::MadeApp => matches!(ns, AppNs::App | AppNs::MadeApp),
+        AppId::Camera => matches!(ns, AppNs::App | AppNs::Camera),
     }
 }
 

@@ -28,6 +28,14 @@ pub enum Where {
     Cloud,
 }
 
+/// The tools an app may ask for with `Request::Invoke`. `music.play_mix`,
+/// `apps.make`, `apps.change` and `docs.export` are deliberately absent: they
+/// are reached only through the ask router, and the apps' own Export buttons
+/// run `pikko-export` inside the module. agentd refuses any other tool, and
+/// each app's own `Invoker` list is a subset of this one.
+pub const INVOCABLE: &[&str] =
+    &["docs.create", "docs.rewrite", "apps.install", "apps.uninstall", "apps.remove_made"];
+
 /// A secret that never shows up in `Debug` output. On the wire it is a plain string.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]

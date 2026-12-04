@@ -3,4 +3,4 @@
 /**
  * A built-in app with a web page. The Terminal is native and has none.
  */
-export type AppId = "Calculator" | "Notes" | "Files" | "Viewer";
+export type AppId = "Calculator" | "Notes" | "Files" | "Viewer" | "Store" | "Docs" | "Sheets" | "Slides" | "Photos" | "Music" | "MadeApp" | "Camera";

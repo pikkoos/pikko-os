@@ -2283,6 +2283,13 @@ impl Host {
         }
     }
 
+    /// An approval an app's module handed over with `Shell1.ShowApproval`
+    /// (already checked by `parse_show_approval`): the dock shows it as one
+    /// of agentd's own pushed approvals, queued behind the card in front.
+    pub fn show_pushed_approval(&self, approval: Response) {
+        self.on_agent_signal(&AgentSignal::Event(approval));
+    }
+
     pub fn show_card(&self, card: AgentCard) {
         self.card_to_dock(Event::AgentCard(card));
     }

@@ -69,6 +69,10 @@ impl WindowHandle {
 pub struct Launch {
     pub place: Option<Place>,
     pub targets: Vec<TokenTarget>,
+    /// `store --detail`: the app the store opens on.
+    pub detail: Option<pikko_appsrc::AppRef>,
+    /// `made <id>`: the made app this window runs.
+    pub made: Option<String>,
 }
 
 /// Everything one `pikko-app` process shares.
@@ -199,6 +203,14 @@ fn title_of(app: AppId) -> &'static str {
         AppId::Notes => "Notes",
         AppId::Files => "Files",
         AppId::Viewer => "Viewer",
+        AppId::Store => "App store",
+        AppId::Docs => "Docs",
+        AppId::Sheets => "Sheets",
+        AppId::Slides => "Slides",
+        AppId::Photos => "Photos",
+        AppId::Music => "Music",
+        AppId::MadeApp => "App",
+        AppId::Camera => "Camera",
     }
 }
 

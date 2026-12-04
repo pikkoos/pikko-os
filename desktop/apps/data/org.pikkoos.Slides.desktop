@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Slides
+Comment=Make a presentation
+Exec=pikko-app slides %U
+Icon=x-office-presentation
+Terminal=false
+Categories=Office;Presentation;
+Keywords=presentation;powerpoint;slides;deck;
+MimeType=application/x-pikko-slides;
+StartupNotify=true
+StartupWMClass=org.pikkoos.Slides
+DBusActivatable=false
+X-Pikko-Builtin=true

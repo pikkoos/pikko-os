@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Docs
+Comment=Write documents
+Exec=pikko-app docs %U
+Icon=x-office-document
+Terminal=false
+Categories=Office;WordProcessor;
+Keywords=document;word;write;letter;
+MimeType=application/x-pikko-doc;
+StartupNotify=true
+StartupWMClass=org.pikkoos.Docs
+DBusActivatable=false
+X-Pikko-Builtin=true

@@ -7,7 +7,9 @@
 use std::rc::{Rc, Weak};
 
 use gtk4::{gio, glib};
-use pikko_shell_core::shellctl::{INTERFACE, PATH, Shell1, XML};
+use pikko_shell_core::shellctl::{
+    INTERFACE, PATH, SHOW_APPROVAL, Shell1, XML, parse_show_approval,
+};
 
 use crate::host::Host;
 use crate::services::lock;
@@ -30,6 +32,26 @@ pub fn register(
                 );
                 return;
             };
+            // An app's module hands over an approval agentd raised. It is
+            // checked strictly and queued behind whatever the dock shows,
+            // exactly like an approval agentd pushed itself.
+            if method == SHOW_APPROVAL {
+                let json = params.try_child_value(0).and_then(|v| v.get::<String>());
+                let parsed = json
+                    .as_deref()
+                    .ok_or("That isn't an approval I understand.")
+                    .and_then(parse_show_approval);
+                match parsed {
+                    Ok(approval) => {
+                        host.show_pushed_approval(approval);
+                        invocation.return_value(None);
+                    }
+                    Err(why) => {
+                        invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", why)
+                    }
+                }
+                return;
+            }
             let step = params.try_child_value(0).and_then(|v| v.get::<i32>());
             match Shell1::from_call(method, step) {
                 // A second tap while the dock holds the keyboard gives it back.
