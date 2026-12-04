@@ -23,3 +23,7 @@ Base: de23cec. No tests written or run (P36). `cargo check -p pikko-bridge -p pi
 - Unit file's tty settings (StandardInput=tty, TTYPath=/dev/tty0) are untested on a real VT; Task 17 (founder run) should confirm. No polkit package dependency added (name differs between releases).
 - `PowerSwitchItem` call reads AccountsService on every menu open (cheap, but a D-Bus round trip).
 - Rule's uid range is hard-coded 1000..60000; no check against `login.defs` (the test was skipped).
+
+## Fix round 1
+
+Finding 1 (menu item missing): fixed. `desktop/ui/src/surfaces/menubar/index.tsx` now asks `power_switch_item` each time the Pikko menu opens and, when the host returns a label (Switch user, or Log out to switch), shows it after Lock. Selecting it sends `power_request` with `switch_user`; the host handler decides between the fast switch and the log-out flow. With fewer than two users the host returns null and no item shows. The earlier report line about the UI was wrong until this commit. Not compiled: desktop/ui has no node_modules here, so `tsc` was not run (no tests per P36).
