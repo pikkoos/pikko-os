@@ -1,0 +1,45 @@
+<?xml version="1.0"?>
+<!-- Test-only key bindings. rig_up appends these to whatever labwc config a test loads.
+     Outputs are plugged and unplugged by name, HEADLESS-1 to HEADLESS-4:
+     W-A-F<n> adds HEADLESS-<n>, W-A-S-F<n> removes it (rig_output_add/remove NAME).
+     W-F11/W-F12 are the short forms for HEADLESS-2. Unnamed virtual outputs are not
+     used: labwc 0.9.3 starts their numbers at HEADLESS-3, and an unnamed remove
+     takes HEADLESS-1 once it is the last output. -->
+<labwc_config>
+  <keyboard>
+    <!-- Root menu without a pointer click (rig_key cannot click). -->
+    <keybind key="W-F10">
+      <action name="ShowMenu" menu="root-menu" />
+    </keybind>
+    <keybind key="W-F11">
+      <action name="VirtualOutputAdd" output_name="HEADLESS-2" />
+    </keybind>
+    <keybind key="W-F12">
+      <action name="VirtualOutputRemove" output_name="HEADLESS-2" />
+    </keybind>
+    <keybind key="W-A-F1">
+      <action name="VirtualOutputAdd" output_name="HEADLESS-1" />
+    </keybind>
+    <keybind key="W-A-S-F1">
+      <action name="VirtualOutputRemove" output_name="HEADLESS-1" />
+    </keybind>
+    <keybind key="W-A-F2">
+      <action name="VirtualOutputAdd" output_name="HEADLESS-2" />
+    </keybind>
+    <keybind key="W-A-S-F2">
+      <action name="VirtualOutputRemove" output_name="HEADLESS-2" />
+    </keybind>
+    <keybind key="W-A-F3">
+      <action name="VirtualOutputAdd" output_name="HEADLESS-3" />
+    </keybind>
+    <keybind key="W-A-S-F3">
+      <action name="VirtualOutputRemove" output_name="HEADLESS-3" />
+    </keybind>
+    <keybind key="W-A-F4">
+      <action name="VirtualOutputAdd" output_name="HEADLESS-4" />
+    </keybind>
+    <keybind key="W-A-S-F4">
+      <action name="VirtualOutputRemove" output_name="HEADLESS-4" />
+    </keybind>
+  </keyboard>
+</labwc_config>

@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use clap::Parser;
-use pikko_agent::ipc::{Request, Response};
+use pikko_agent::ipc::{Request, Response, wipe};
+use pikko_agent::lock::{FileLock, LockWatch};
 use pikko_agent::paths::{SocketPathError, default_socket};
 use pikko_agent::model::{
     DEFAULT_CLOUD_URL, DEFAULT_LOCAL_URL, ModelChooser, OpenAiCompatClient, SpendTracker,
@@ -38,6 +39,10 @@ struct Args {
     /// Never use the cloud.
     #[arg(long)]
     device_only: bool,
+    /// With --fake-system: cloud requests get a canned answer from a pretend
+    /// cloud in this process (test builds only; nothing goes over the network).
+    #[arg(long, requires = "fake_system", hide = !cfg!(debug_assertions))]
+    fake_cloud: bool,
 }
 
 /// Settings that could redirect where requests go are honoured in debug builds only.
@@ -72,6 +77,18 @@ fn secret_store() -> Arc<dyn SecretStore> {
     }
 }
 
+/// The session lock: logind on Linux. The Mac's lock isn't watched.
+fn system_lock() -> Arc<dyn LockWatch> {
+    #[cfg(target_os = "linux")]
+    {
+        pikko_agent::lock::LogindLock::spawn()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Arc::new(pikko_agent::lock::NeverLocked)
+    }
+}
+
 /// The service, and the staging folder to tidy (if any).
 fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option<PathBuf>)> {
     let cap: f64 = env_or("PIKKO_MONTHLY_CAP_USD", "5").parse().unwrap_or(5.0);
@@ -92,7 +109,8 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         fake::seed_home(&home)?;
         let runner: Arc<dyn CommandRunner> = Arc::new(fake::FakeSystem);
         let fake_home = home.clone();
-        let registry = registry_for(Platform::Linux, runner.clone(), staging.clone(), Some(home));
+        let mut registry = registry_for(Platform::Linux, runner.clone(), staging.clone(), Some(home));
+        pikko_agent::tools::media::register(&mut registry, Arc::new(fake::FakeMedia));
         let staging_for_history = staging.clone();
         // The pretend system answers in the Linux formats on every machine.
         let undo = FallbackUndo::new(staging)
@@ -106,18 +124,17 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             Arc::new(MemoryStore::default()),
             Arc::new(SpendTracker::new(0.0)),
         );
-        chooser.set_device_only(true);
+        let chooser = if args.fake_cloud && cfg!(debug_assertions) {
+            chooser.with_cloud_client(Arc::new(fake::FakeCloud))
+        } else {
+            chooser.set_device_only(true);
+            chooser
+        };
         let executor = Executor::new(Policy::defaults(), registry, Box::new(undo));
         executor.load_history(load_file_snapshots(&staging_for_history));
-        return Ok((
-            Service {
-                executor,
-                chooser,
-                policy_path: None,
-                device_only_path: None,
-            },
-            None,
-        ));
+        // The pretend lock screen: locked while this file exists.
+        let lock = Arc::new(FileLock::new(base.join("fake-locked")));
+        return Ok((Service::new(executor, chooser, lock), None));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -147,10 +164,9 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     let executor = Executor::new(policy, registry, undo);
     executor.load_history(load_file_snapshots(&staging));
     let service = Service {
-        executor,
-        chooser,
         policy_path: Some(policy_path),
         device_only_path: Some(device_only_path),
+        ..Service::new(executor, chooser, system_lock())
     };
     Ok((service, Some(staging)))
 }
@@ -164,22 +180,113 @@ async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, st
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
+        let request = serde_json::from_str::<Request>(line.trim());
+        // The line a cloud key arrived in is wiped at once; the key itself
+        // is wiped when the request is done with it.
+        if let Ok(Request::SetCloudKey { .. }) = request {
+            wipe(std::mem::take(&mut line));
+        }
+        if let Ok(Request::Subscribe) = request {
+            // From here on the connection only carries events. It never
+            // counts as in flight: an open subscriber must not hold back a
+            // restart, and the client reconnects after one.
+            reader.get_mut().set_limit(64 * 1024);
+            serve_subscriber(&service, &mut reader, &mut write).await;
+            return;
+        }
         // In flight from the moment a full line arrives until the answer is
         // written, so a restart never cuts a reply short.
         let busy = InFlight::enter(&in_flight);
-        let response = match serde_json::from_str::<Request>(line.trim()) {
+        let response = match request {
+            Ok(req @ Request::Ask { stream: true, .. }) => {
+                match handle_streaming(&service, req, &mut write).await {
+                    Some(r) => r,
+                    None => return, // the client went away
+                }
+            }
             Ok(req) => service.handle(req).await,
             Err(_) => Response::Error { message: "I didn't understand that request.".into() },
         };
-        let Ok(mut out) = serde_json::to_string(&response) else { return };
-        out.push('\n');
-        if write.write_all(out.as_bytes()).await.is_err() {
+        if write_line(&mut write, &response).await.is_err() {
             return;
         }
         drop(busy);
         // Allow the next request on this connection its own byte budget.
         reader.get_mut().set_limit(64 * 1024);
     }
+}
+
+/// Writes the current `Status`, then every event as it happens, until the
+/// client hangs up or a write fails. A subscriber that fell behind gets a
+/// fresh `Status` in place of the events it missed. Anything the client sends
+/// meanwhile is read only to notice when it goes away.
+async fn serve_subscriber<R, W>(service: &Service, reader: &mut R, write: &mut W)
+where
+    R: AsyncReadExt + Unpin,
+    W: AsyncWriteExt + Unpin,
+{
+    // Subscribe before reading the state, so nothing that happens in between is missed.
+    let mut rx = service.events.subscribe();
+    let first = Response::Status(service.status().await);
+    if write_line(write, &first).await.is_err() {
+        return;
+    }
+    let mut scratch = [0u8; 1024];
+    loop {
+        // Both branches are cancel-safe; the slower work happens after the select.
+        let next = tokio::select! {
+            next = rx.recv() => next,
+            read = reader.read(&mut scratch) => match read {
+                Ok(0) | Err(_) => return, // the client went away
+                Ok(_) => continue,
+            },
+        };
+        let Some(line) = service.event_line(next).await else { return };
+        if write_line(write, &line).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn write_line<W: AsyncWriteExt + Unpin>(write: &mut W, resp: &Response) -> std::io::Result<()> {
+    let mut out = serde_json::to_string(resp).map_err(std::io::Error::other)?;
+    out.push('\n');
+    write.write_all(out.as_bytes()).await
+}
+
+/// Handles a streamed ask: progress lines are written as they happen, always
+/// before the final reply, which is returned for the caller to write. The ask
+/// always runs to the end, even if the client stops reading, so a change is
+/// never cut off half way; `None` means the client went away.
+async fn handle_streaming<W: AsyncWriteExt + Unpin>(
+    service: &Service,
+    req: Request,
+    write: &mut W,
+) -> Option<Response> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Response>();
+    let progress = move |r: Response| {
+        let _ = tx.send(r);
+    };
+    let handling = service.handle_with(req, &progress);
+    tokio::pin!(handling);
+    let mut gone = false;
+    let response = loop {
+        tokio::select! {
+            biased;
+            Some(event) = rx.recv() => {
+                if !gone && write_line(write, &event).await.is_err() {
+                    gone = true;
+                }
+            }
+            response = &mut handling => break response,
+        }
+    };
+    while let Ok(event) = rx.try_recv() {
+        if !gone && write_line(write, &event).await.is_err() {
+            gone = true;
+        }
+    }
+    (!gone).then_some(response)
 }
 
 fn bind(socket: &Path) -> std::io::Result<UnixListener> {
@@ -221,7 +328,14 @@ fn bind_private(socket: &Path) -> std::io::Result<UnixListener> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
+    // The program file as started, taken before anything else: an update that
+    // lands while agentd is still getting ready must count as a replacement.
+    let mut exe_watch = ExeWatch::current();
     let args = Args::parse();
+    if args.fake_cloud && !cfg!(debug_assertions) {
+        eprintln!("--fake-cloud is only available in test builds.");
+        return std::process::ExitCode::from(2);
+    }
     let socket = match args.socket.clone().map(Ok).unwrap_or_else(default_socket) {
         Ok(s) => s,
         Err(SocketPathError::NotFound) => {
@@ -255,7 +369,6 @@ async fn main() -> std::process::ExitCode {
         start_mac_updater(upgrading.clone());
     }
     let in_flight = Arc::new(AtomicUsize::new(0));
-    let mut exe_watch = ExeWatch::current();
     let check_ms: u64 = debug_env_or("PIKKO_RESTART_CHECK_MS", "")
         .parse()
         .unwrap_or(selfrestart::CHECK_EVERY.as_millis() as u64);

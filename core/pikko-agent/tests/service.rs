@@ -34,7 +34,7 @@ impl Tool for Tool1 {
     fn schema(&self) -> Value { json!({"type":"object"}) }
     fn reads_untrusted(&self) -> bool { self.reads }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: self.action.into(), summary: format!("Run {}", self.name), details: vec![], needs_undo: false })
+        Ok(ActionPlan { action: self.action.into(), summary: format!("Run {}", self.name), details: vec![], needs_undo: false, approve_label: None })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.ran.fetch_add(1, SeqCst);
@@ -52,18 +52,17 @@ fn service(calls: Vec<ToolCall>, ran: &Arc<AtomicUsize>) -> Service {
         reg.register(Box::new(Tool1 { name, action, reads, ran: ran.clone() }));
     }
     let undo = FallbackUndo::new("/tmp/pikko-service-test".into());
-    Service {
-        executor: Executor::new(Policy::defaults(), reg, Box::new(undo)),
-        chooser: ModelChooser::new(
+    Service::new(
+        Executor::new(Policy::defaults(), reg, Box::new(undo)),
+        ModelChooser::new(
             Arc::new(ScriptedModel(calls)),
             "http://127.0.0.1:1/v1".into(),
             "m".into(),
             Arc::new(MemoryStore::default()),
             Arc::new(SpendTracker::new(0.0)),
         ),
-        policy_path: None,
-        device_only_path: None,
-    }
+        Arc::new(pikko_agent::lock::NeverLocked),
+    )
 }
 
 fn call(tool: &str) -> ToolCall {
@@ -74,7 +73,7 @@ fn call(tool: &str) -> ToolCall {
 async fn a_call_after_reading_untrusted_content_needs_approval() {
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(vec![call("page.read"), call("audio.set_volume")], &ran);
-    let resp = svc.handle(Request::Ask { text: "why is my laptop slow".into() }).await;
+    let resp = svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false }).await;
     assert!(matches!(resp, Response::NeedsApproval { .. }), "{resp:?}");
     assert_eq!(ran.load(SeqCst), 1, "only the page read ran");
 }
@@ -83,7 +82,7 @@ async fn a_call_after_reading_untrusted_content_needs_approval() {
 async fn without_a_reading_tool_the_same_call_runs_directly() {
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(vec![call("audio.set_volume")], &ran);
-    let resp = svc.handle(Request::Ask { text: "why is my laptop slow".into() }).await;
+    let resp = svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false }).await;
     assert!(matches!(resp, Response::Done { .. }), "{resp:?}");
 }
 
@@ -91,7 +90,7 @@ async fn without_a_reading_tool_the_same_call_runs_directly() {
 async fn calls_after_one_that_needs_approval_are_reported_not_dropped() {
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(vec![call("page.read"), call("audio.set_volume"), call("audio.mute")], &ran);
-    match svc.handle(Request::Ask { text: "why is my laptop slow".into() }).await {
+    match svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false }).await {
         Response::NeedsApproval { not_run, .. } => {
             assert_eq!(not_run, vec!["audio.mute".to_string()]);
         }
@@ -134,7 +133,7 @@ async fn safe_mode_is_only_cleared_by_the_users_confirmation() {
         Executor::new(policy, reg, Box::new(FallbackUndo::new(dir.path().join("staging"))))
     };
     svc.policy_path = Some(path.clone());
-    let ask = || Request::Ask { text: "set volume to 30%".into() };
+    let ask = || Request::Ask { text: "set volume to 30%".into(), stream: false };
     assert!(matches!(svc.handle(ask()).await, Response::NeedsApproval { .. }));
     // Changing a setting does not end safe mode.
     svc.handle(Request::SetTier { action: "audio.volume".into(), tier: pikko_agent::Tier::JustDoesIt }).await;
@@ -175,7 +174,7 @@ async fn device_only_survives_a_restart() {
     );
     reborn.chooser.set_device_only(load_device_only(&file));
     assert!(reborn.chooser.is_device_only());
-    let resp = reborn.handle(Request::Ask { text: "make 3 slides about my bakery".into() }).await;
+    let resp = reborn.handle(Request::Ask { text: "make 3 slides about my bakery".into(), stream: false }).await;
     assert!(!matches!(resp, Response::Error { .. }), "{resp:?}");
 
     // Turning it off is remembered too.
@@ -188,8 +187,8 @@ async fn at_most_five_calls_run_per_reply_and_the_rest_are_reported() {
     let ran = Arc::new(AtomicUsize::new(0));
     let calls: Vec<ToolCall> = (0..7).map(|_| call("audio.set_volume")).collect();
     let svc = service(calls, &ran);
-    match svc.handle(Request::Ask { text: "why is my laptop slow".into() }).await {
-        Response::Done { message } => {
+    match svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false }).await {
+        Response::Done { message, .. } => {
             assert!(message.to_lowercase().contains("not run"), "{message}");
             assert!(message.contains('2'), "{message}");
         }
@@ -231,7 +230,7 @@ async fn a_garbled_device_only_file_fails_closed() {
         Arc::new(SpendTracker::new(5.0)),
     );
     svc.chooser.set_device_only(load_device_only(&file));
-    svc.handle(Request::Ask { text: "make 3 slides about my bakery".into() }).await;
+    svc.handle(Request::Ask { text: "make 3 slides about my bakery".into(), stream: false }).await;
 }
 
 #[tokio::test]
@@ -240,10 +239,408 @@ async fn over_cap_calls_are_reported_even_when_approval_ends_the_loop() {
     let mut calls = vec![call("page.read")];
     calls.extend((0..6).map(|_| call("audio.set_volume")));
     let svc = service(calls, &ran);
-    match svc.handle(Request::Ask { text: "why is my laptop slow".into() }).await {
+    match svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false }).await {
         Response::NeedsApproval { not_run, .. } => {
             // 7 calls: 5 considered, 1 asked about, 4 held back + 2 over the cap... all 5 others listed.
             assert_eq!(not_run.len(), 5, "{not_run:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+// --------------------------------------------- where it ran, streaming, undo by id
+
+use pikko_agent::ipc::{ChangeKind, Where};
+use pikko_agent::platform::Platform;
+use pikko_agent::undo::{CommandRunner, FakeRunner};
+use std::sync::Mutex;
+
+struct TextModel(&'static str);
+
+#[async_trait]
+impl ChatClient for TextModel {
+    async fn chat(&self, _: &[Msg], _: &[Value]) -> Result<Reply, ModelError> {
+        Ok(Reply::Text(self.0.into()))
+    }
+}
+
+struct Env {
+    _tmp: tempfile::TempDir,
+    home: std::path::PathBuf,
+    staging: std::path::PathBuf,
+    runner: FakeRunner,
+}
+
+fn env() -> Env {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let home = base.join("home");
+    let old = home.join("Downloads/old.deb");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, b"deb-bytes").unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400))
+        .unwrap();
+    Env { _tmp: tmp, home, staging: base.join("staging"), runner: FakeRunner::new("fake,backlight,500,50%,1000") }
+}
+
+/// The real tools on a pretend system, with a model that answers `local`.
+fn real_service(e: &Env, policy: Policy, local: Arc<dyn ChatClient>) -> Service {
+    let runner: Arc<dyn CommandRunner> = Arc::new(e.runner.clone());
+    let reg = pikko_agent::tools::registry_for(Platform::Linux, runner.clone(), e.staging.clone(), Some(e.home.clone()));
+    let undo = FallbackUndo::new(e.staging.clone())
+        .with_platform(Platform::Linux)
+        .with_runner(runner)
+        .with_file_roots(pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &e.home));
+    Service::new(
+        Executor::new(policy, reg, Box::new(undo)),
+        ModelChooser::new(
+            local,
+            "http://127.0.0.1:1/v1".into(),
+            "m".into(),
+            Arc::new(MemoryStore::default()),
+            Arc::new(SpendTracker::new(0.0)),
+        ),
+        Arc::new(pikko_agent::lock::NeverLocked),
+    )
+}
+
+/// Runs a request and returns (progress events, final reply).
+async fn run(svc: &Service, req: Request) -> (Vec<Response>, Response) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let progress = move |r: Response| sink.lock().unwrap().push(r);
+    let resp = svc.handle_with(req, &progress).await;
+    let events = seen.lock().unwrap().clone();
+    (events, resp)
+}
+
+fn ask(text: &str, stream: bool) -> Request {
+    Request::Ask { text: text.into(), stream }
+}
+
+const CLOUD_ASK: &str = "make 3 slides about my bakery";
+
+#[tokio::test]
+async fn direct_route_reply_is_on_device() {
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    match svc.handle(ask("brightness up", false)).await {
+        Response::Done { message, place, change_id } => {
+            assert!(message.contains("brightness"), "{message}");
+            assert_eq!(place, Some(Where::Device));
+            assert!(change_id.is_some(), "a simple setting change can be undone");
+        }
+        other => panic!("{other:?}"),
+    }
+    // A cleanup asked for directly also says it runs here, with its button label.
+    match svc.handle(ask("free up space", false)).await {
+        Response::NeedsApproval { place, approve_label, .. } => {
+            assert_eq!(place, Some(Where::Device));
+            assert!(approve_label.unwrap().starts_with("Free up "));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn stream_emits_thinking_then_route() {
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    let svc = Service { chooser: svc.chooser.with_cloud_client(Arc::new(TextModel("(pretend cloud reply)"))), ..svc };
+    let (events, resp) = run(&svc, ask(CLOUD_ASK, true)).await;
+    assert_eq!(
+        events,
+        vec![Response::Working { place: None }, Response::Working { place: Some(Where::Cloud) }]
+    );
+    match resp {
+        Response::Done { message, place, .. } => {
+            assert_eq!(message, "(pretend cloud reply)");
+            assert_eq!(place, Some(Where::Cloud));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn cloud_fallback_reports_device() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let cloud = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(401)).mount(&cloud).await;
+    let store = MemoryStore::default();
+    pikko_agent::secrets::SecretStore::set(&store, pikko_agent::model::OPENROUTER_KEY, "k").unwrap();
+    let e = env();
+    let mut svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    svc.chooser = ModelChooser::new(
+        Arc::new(TextModel("from this device")),
+        format!("{}/v1", cloud.uri()),
+        "m".into(),
+        Arc::new(store),
+        Arc::new(SpendTracker::new(5.0)),
+    );
+    let (events, resp) = run(&svc, ask(CLOUD_ASK, true)).await;
+    assert_eq!(
+        events,
+        vec![
+            Response::Working { place: None },
+            Response::Working { place: Some(Where::Cloud) },
+            Response::Working { place: Some(Where::Device) },
+        ]
+    );
+    match resp {
+        Response::Done { message, place, .. } => {
+            assert!(message.contains("from this device"), "{message}");
+            assert_eq!(place, Some(Where::Device));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn without_stream_nothing_but_the_reply_is_sent() {
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    let svc = Service { chooser: svc.chooser.with_cloud_client(Arc::new(TextModel("cloud"))), ..svc };
+    for text in [CLOUD_ASK, "brightness up", "hello"] {
+        let (events, resp) = run(&svc, ask(text, false)).await;
+        assert!(events.is_empty(), "{text}: {events:?}");
+        assert!(matches!(resp, Response::Done { .. }), "{resp:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_local_answer_is_on_device_and_streams_device() {
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("hi there")));
+    let (events, resp) = run(&svc, ask("hello", true)).await;
+    assert_eq!(
+        events,
+        vec![Response::Working { place: None }, Response::Working { place: Some(Where::Device) }]
+    );
+    assert!(matches!(resp, Response::Done { place: Some(Where::Device), .. }), "{resp:?}");
+}
+
+#[tokio::test]
+async fn tools_run_after_a_cloud_answer_report_cloud() {
+    // The cloud chose the action and this device ran it: the reply used both,
+    // so it says cloud.
+    let ran = Arc::new(AtomicUsize::new(0));
+    let svc = service(vec![], &ran);
+    let svc = Service {
+        chooser: svc.chooser.with_cloud_client(Arc::new(ScriptedModel(vec![call("audio.set_volume")]))),
+        ..svc
+    };
+    let resp = svc.handle(ask(CLOUD_ASK, false)).await;
+    assert!(matches!(resp, Response::Done { place: Some(Where::Cloud), .. }), "{resp:?}");
+    assert_eq!(ran.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn targeted_undo_puts_back_that_change_once() {
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    let id = match svc.handle(ask("free up space", false)).await {
+        Response::NeedsApproval { id, .. } => id,
+        other => panic!("{other:?}"),
+    };
+    let change_id = match svc.handle(Request::Approve { id }).await {
+        Response::Done { change_id, .. } => change_id.expect("approved change has an id"),
+        other => panic!("{other:?}"),
+    };
+    let old = e.home.join("Downloads/old.deb");
+    assert!(!old.exists());
+    match svc.handle(Request::Undo { change_id: Some(change_id) }).await {
+        Response::Done { message, .. } => assert!(message.starts_with("Put back"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(old.exists());
+    match svc.handle(Request::Undo { change_id: Some(change_id) }).await {
+        Response::Error { message } => assert_eq!(message, "That was already put back."),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn targeted_undo_of_an_unknown_change_undoes_nothing() {
+    let e = env();
+    let mut policy = Policy::defaults();
+    policy.set("display.brightness", pikko_agent::Tier::AsksFirst).unwrap();
+    let svc = real_service(&e, policy, Arc::new(TextModel("local")));
+    let id = match svc.handle(ask("set brightness to 80", false)).await {
+        Response::NeedsApproval { id, .. } => id,
+        other => panic!("{other:?}"),
+    };
+    svc.handle(Request::Approve { id }).await;
+    let before = e.runner.calls().len();
+    match svc.handle(Request::Undo { change_id: Some(uuid::Uuid::new_v4()) }).await {
+        Response::Error { message } => assert_eq!(message, "That change can't be put back any more."),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(e.runner.calls().len(), before, "nothing was run, so nothing was put back");
+    // The untargeted form still undoes the latest change.
+    match svc.handle(Request::Undo { change_id: None }).await {
+        Response::Done { message, .. } => assert!(message.contains("brightness"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn history_items_carry_their_kind() {
+    let e = env();
+    let mut policy = Policy::defaults();
+    policy.set("display.brightness", pikko_agent::Tier::AsksFirst).unwrap();
+    let svc = real_service(&e, policy, Arc::new(TextModel("local")));
+    let approve = |text: &'static str| {
+        let svc = &svc;
+        async move {
+            match svc.handle(ask(text, false)).await {
+                Response::NeedsApproval { id, .. } => svc.handle(Request::Approve { id }).await,
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+    };
+    approve("set brightness to 80").await; // a remembered setting
+    approve("free up space").await; // files moved to the safe folder
+    // A setting whose previous value can't be read here, so nothing to undo with.
+    svc.handle(ask("set volume to 30", false)).await;
+    match svc.handle(Request::EmptyStaging).await {
+        Response::NeedsApproval { id, .. } => {
+            svc.handle(Request::Approve { id }).await;
+        }
+        other => panic!("{other:?}"),
+    }
+    let items = match svc.handle(Request::History).await {
+        Response::History(items) => items,
+        other => panic!("{other:?}"),
+    };
+    let kinds: Vec<_> = items.iter().map(|i| i.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            Some(ChangeKind::Setting),
+            Some(ChangeKind::Files),
+            Some(ChangeKind::Setting),
+            Some(ChangeKind::System),
+        ],
+        "{items:?}"
+    );
+    // Only changes that can be put back offer an id to put them back with.
+    assert!(items[0].change_id.is_some() && items[0].undoable);
+    assert!(items[2].change_id.is_none() && !items[2].undoable);
+}
+
+#[tokio::test]
+async fn brightness_up_is_put_back_by_its_change_id() {
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    let change_id = match svc.handle(ask("brightness up", false)).await {
+        Response::Done { change_id, .. } => change_id.unwrap(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(e.runner.calls().last().unwrap(), &vec!["brightnessctl", "set", "60%"]);
+    assert!(matches!(svc.handle(Request::Undo { change_id: Some(change_id) }).await, Response::Done { .. }));
+    assert_eq!(e.runner.calls().last().unwrap(), &vec!["brightnessctl", "set", "50%"]);
+}
+
+#[tokio::test]
+async fn unreadable_previous_value_still_changes_without_undo() {
+    // The pretend system answers every question in the brightness format, so
+    // the current volume can't be read.
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    match svc.handle(ask("set volume to 30", false)).await {
+        Response::Done { message, change_id, .. } => {
+            assert!(message.contains("30%"), "{message}");
+            assert_eq!(change_id, None);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        e.runner.calls().iter().any(|c| c.first().map(String::as_str) == Some("wpctl") && c.get(1).map(String::as_str) == Some("set-volume")),
+        "the change still happened: {:?}",
+        e.runner.calls()
+    );
+    // And plain undo doesn't pretend to put it back.
+    assert!(matches!(svc.handle(Request::Undo { change_id: None }).await, Response::Error { .. }));
+}
+
+/// A model that asks for these tool calls.
+fn calls_model(calls: Vec<ToolCall>) -> Arc<dyn ChatClient> {
+    Arc::new(ScriptedModel(calls))
+}
+
+#[tokio::test]
+async fn undoing_an_older_setting_change_also_puts_back_newer_ones() {
+    let e = env(); // brightness reads as 50%
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    let change = |text: &'static str| {
+        let svc = &svc;
+        async move {
+            match svc.handle(ask(text, false)).await {
+                Response::Done { change_id, .. } => change_id.unwrap(),
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    let a = change("set brightness to 60").await; // 50 -> 60
+    let b = change("set brightness to 70").await; // 60 -> 70 (the fake still reads 50)
+    assert!(matches!(svc.handle(Request::Undo { change_id: Some(a) }).await, Response::Done { .. }));
+    assert_eq!(e.runner.calls().last().unwrap(), &vec!["brightnessctl", "set", "50%"]);
+    let runs = e.runner.calls().len();
+    match svc.handle(Request::Undo { change_id: Some(b) }).await {
+        Response::Error { message } => assert_eq!(message, "That was already put back."),
+        other => panic!("{other:?}"),
+    }
+    match svc.handle(Request::Undo { change_id: None }).await {
+        Response::Error { message } => assert_eq!(message, "There's nothing to put back."),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(e.runner.calls().len(), runs, "nothing ran after the first undo");
+}
+
+#[tokio::test]
+async fn a_reply_offers_a_change_id_only_when_every_change_has_one() {
+    let e = env();
+    let brightness = ToolCall { tool: "display.set_brightness".into(), args: json!({"percent": 70}) };
+    let volume = ToolCall { tool: "audio.set_volume".into(), args: json!({"percent": 30}) }; // can't be read here
+    let svc = real_service(&e, Policy::defaults(), calls_model(vec![brightness.clone()]));
+    assert!(matches!(svc.handle(ask("hello", false)).await, Response::Done { change_id: Some(_), .. }));
+    let svc = real_service(&e, Policy::defaults(), calls_model(vec![brightness, volume]));
+    match svc.handle(ask("hello", false)).await {
+        Response::Done { change_id, message, .. } => {
+            assert_eq!(change_id, None, "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_direct_ask_streams_only_working_then_the_reply() {
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    let (events, resp) = run(&svc, ask("brightness up", true)).await;
+    assert_eq!(events, vec![Response::Working { place: None }]);
+    assert!(matches!(resp, Response::Done { place: Some(Where::Device), .. }), "{resp:?}");
+}
+
+#[tokio::test]
+async fn history_keeps_the_id_of_a_change_already_put_back() {
+    let e = env();
+    let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
+    let id = match svc.handle(ask("brightness up", false)).await {
+        Response::Done { change_id, .. } => change_id.unwrap(),
+        other => panic!("{other:?}"),
+    };
+    svc.handle(Request::Undo { change_id: Some(id) }).await;
+    match svc.handle(Request::History).await {
+        Response::History(items) => {
+            assert_eq!(items[0].change_id, Some(id));
+            assert!(!items[0].undoable);
         }
         other => panic!("{other:?}"),
     }

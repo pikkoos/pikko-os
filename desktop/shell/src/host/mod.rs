@@ -1,0 +1,1458 @@
+//! The shell host: every open surface, its window and its web view. Views
+//! come from one [`ShellViews`] (one context, one web process); pages come
+//! from the embedded UI over `pikko://`. Surfaces exist only while open.
+//!
+//! The web hosting itself lives in the `pikko-web-host` crate (shared with
+//! the lock screen and the greeter); it is re-exported here as `host::scheme`,
+//! `host::view` and `host::layer`.
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+use futures_util::FutureExt;
+use gtk4::prelude::*;
+use gtk4::{gdk, gio, glib};
+use gtk4_layer_shell::{KeyboardMode, LayerShell};
+use pikko_bridge::{
+    AgentCard, Call, Event, IndicatorKind, PowerAction, ShellTarget, Surface, WindowAction,
+};
+use pikko_ipc::{Request, Response};
+use pikko_shell_core::agent::{AgentDown, AgentSignal};
+use pikko_shell_core::control::{ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, tier_summary};
+use pikko_shell_core::dock::{DOCK_HEIGHT, DockAgent};
+use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder};
+use pikko_shell_core::test_state::SurfaceInfo;
+use pikko_shell_core::toplevel::Toplevels;
+use pikko_shell_core::wifi::{WifiTokens, networks};
+use serde_json::{Value, json};
+use webkit6::WebView;
+use webkit6::prelude::*;
+
+pub use pikko_web_host::{layer, scheme, view};
+
+use crate::assistant::{self, Assistant};
+use crate::native::secret_prompt;
+use crate::native::wallpaper::{MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
+use crate::services::clock::{self, ClockNews};
+use crate::services::{apps, bluez, brightness, logind, nm, sound, status, systemd};
+use crate::surfaces::dock::{self, DockState};
+use crate::surfaces::menubar::{self, MenuBarState};
+use crate::surfaces::panel::{self, PanelHost};
+use crate::wl::{GammaInfo, Toplevel, WlCommand, WlEvent, Worker, WorkerHandle};
+use layer::LayerSpec;
+use view::{Handler, ShellViews};
+
+/// One open surface.
+pub struct OpenSurface {
+    pub surface: Surface,
+    pub window: gtk4::Window,
+    pub view: Option<WebView>,
+}
+
+pub struct Host {
+    app: gtk4::Application,
+    views: RefCell<ShellViews>,
+    open: RefCell<Vec<OpenSurface>>,
+    wallpapers: RefCell<Vec<WallpaperSurface>>,
+    /// App windows, as the Wayland worker reports them.
+    windows: RefCell<Toplevels>,
+    wl: RefCell<Option<WorkerHandle>>,
+    /// Which kinds of per-screen surface [`Host::watch_outputs`] keeps.
+    wallpapers_on: Cell<bool>,
+    menubars_on: Cell<bool>,
+    docks_on: Cell<bool>,
+    /// Screens whose connector name hasn't arrived yet (their menu bar
+    /// opens when it does).
+    unnamed: RefCell<Vec<gdk::Monitor>>,
+    /// What every menu bar shows, and the AI indicator.
+    menubar: RefCell<MenuBarState>,
+    indicator: Cell<IndicatorKind>,
+    /// agentd's client and its runtime.
+    assistant: RefCell<Option<Assistant>>,
+    /// The ask bar's placeholder: "Ask to change {app}" after the menu bar's
+    /// "Ask to change". It stays in the shell; agentd never sees it.
+    ask_placeholder: RefCell<String>,
+    /// The dock's apps, and its side of agentd (which card is current,
+    /// what was answered or undone).
+    dock: RefCell<DockState>,
+    dock_agent: RefCell<DockAgent>,
+    /// Kept: `pinned-apps` changes are followed while it lives.
+    dock_settings: RefCell<Option<gio::Settings>>,
+    /// The host gave the dock the keyboard (Exclusive) and hasn't had it
+    /// back yet.
+    dock_engaged: Cell<bool>,
+    clock_settings: RefCell<Option<gio::Settings>>,
+    /// The system's time zone (timedated); `None`: local time.
+    clock_zone: RefCell<Option<glib::TimeZone>>,
+    /// The timer for the next turn of the minute.
+    clock_timer: RefCell<Option<glib::SourceId>>,
+    /// Grows each time a wallpaper is drawn again: surfaces reload their
+    /// glass slice with `?v=<it>`.
+    glass_version: Cell<u32>,
+    /// Kept: its `changed` signal stops when the last reference goes.
+    app_monitor: RefCell<Option<gio::AppInfoMonitor>>,
+    /// The Wi-Fi tokens each surface was given with its latest list.
+    wifi_tokens: RefCell<WifiTokens>,
+    /// The control centre between opens (its view is freed a while after
+    /// it closes), and what it shows besides Wi-Fi.
+    panel: RefCell<PanelHost>,
+    control: RefCell<ControlState>,
+    /// Kept: Focus and Night light follow the settings while it lives.
+    control_settings: RefCell<Option<gio::Settings>>,
+    /// Night light's gamma controls, as the Wayland worker last reported.
+    gamma: RefCell<Vec<GammaInfo>>,
+}
+
+impl Host {
+    /// The host for `app`, serving `assets` on `pikko://`. Refused while a
+    /// WebKit inspector variable is set (builds without test hooks).
+    pub fn new(
+        app: &gtk4::Application,
+        assets: &'static [scheme::Asset],
+    ) -> Result<Rc<Host>, view::InspectorEnabled> {
+        let views = ShellViews::new()?;
+        scheme::register(views.context(), assets, Rc::new(Wallpapers::serve));
+        Ok(Rc::new(Host {
+            app: app.clone(),
+            views: RefCell::new(views),
+            open: RefCell::new(Vec::new()),
+            wallpapers: RefCell::new(Vec::new()),
+            windows: RefCell::new(Toplevels::default()),
+            wl: RefCell::new(None),
+            wallpapers_on: Cell::new(false),
+            menubars_on: Cell::new(false),
+            docks_on: Cell::new(false),
+            unnamed: RefCell::new(Vec::new()),
+            menubar: RefCell::new(MenuBarState::default()),
+            indicator: Cell::new(IndicatorKind::Off),
+            assistant: RefCell::new(None),
+            ask_placeholder: RefCell::new(ask_placeholder(None)),
+            dock: RefCell::new(DockState::default()),
+            dock_agent: RefCell::new(DockAgent::new()),
+            dock_settings: RefCell::new(None),
+            dock_engaged: Cell::new(false),
+            clock_settings: RefCell::new(None),
+            clock_zone: RefCell::new(None),
+            clock_timer: RefCell::new(None),
+            app_monitor: RefCell::new(None),
+            glass_version: Cell::new(0),
+            wifi_tokens: RefCell::new(WifiTokens::default()),
+            panel: RefCell::new(PanelHost::default()),
+            control: RefCell::new(ControlState::default()),
+            control_settings: RefCell::new(None),
+            gamma: RefCell::new(Vec::new()),
+        }))
+    }
+
+    /// Opens `pikko://shell/<dir>/<query>` (the surface's own folder) on a new layer
+    /// window of `size`. The window is shown once the page has loaded and is
+    /// forgotten when it closes.
+    pub fn open_web(
+        self: &Rc<Self>,
+        surface: Surface,
+        spec: &LayerSpec,
+        size: (i32, i32),
+        query: &str,
+    ) -> gtk4::Window {
+        let window = layer::layer_window(&self.app, spec);
+        window.set_default_size(size.0, size.1);
+        let view = self.web_view_in(surface, &window);
+
+        // A panel hides on close (its own handler, after this one) and
+        // stays listed; anything else is forgotten.
+        let host: Weak<Host> = Rc::downgrade(self);
+        window.connect_close_request(move |w| {
+            if !panel::is_panel(surface)
+                && let Some(host) = host.upgrade()
+            {
+                host.open.borrow_mut().retain(|o| &o.window != w);
+            }
+            glib::Propagation::Proceed
+        });
+        self.open.borrow_mut().push(OpenSurface {
+            surface,
+            window: window.clone(),
+            view: Some(view.clone()),
+        });
+        view.load_uri(&format!("{}{query}", scheme::surface_prefix(surface)));
+        window
+    }
+
+    /// A new view for `surface`, the child of `window`, shown once its
+    /// page has loaded (the caller loads it).
+    fn web_view_in(self: &Rc<Self>, surface: Surface, window: &gtk4::Window) -> WebView {
+        let view = self.views.borrow_mut().create(surface);
+        view::bridge_attach(
+            &view,
+            surface,
+            handler(Rc::downgrade(self), surface, Some(window.downgrade())),
+        );
+        window.set_child(Some(&view));
+        view::present_when_loaded(&view, window);
+        // A page that dies can't give back a keyboard the host gave it.
+        let w = window.downgrade();
+        view.connect_web_process_terminated(move |_, _| {
+            if let Some(w) = w.upgrade() {
+                release_keyboard(&w);
+            }
+        });
+        view
+    }
+
+    /// The control centre's window and view, open or hidden.
+    fn panel_entry(&self) -> Option<(gtk4::Window, Option<WebView>)> {
+        self.open
+            .borrow()
+            .iter()
+            .find(|o| o.surface == Surface::ControlCentre)
+            .map(|o| (o.window.clone(), o.view.clone()))
+    }
+
+    /// Super+C, or the menu bar's button: the control centre opens on
+    /// `monitor` (the compositor's choice when `None`), or closes when it
+    /// is open.
+    pub fn toggle_control_centre(self: &Rc<Self>, monitor: Option<gdk::Monitor>) {
+        match self.panel_entry() {
+            Some((w, _)) if w.is_visible() => self.hide_panel(&w),
+            _ => self.open_panel(monitor),
+        }
+    }
+
+    fn open_panel(self: &Rc<Self>, monitor: Option<gdk::Monitor>) {
+        self.panel.borrow_mut().cancel_free();
+        if let Some((w, view)) = self.panel_entry() {
+            let here = layer::layer_spec(&w).map(|s| s.monitor);
+            if here.as_ref() == Some(&monitor) {
+                match view {
+                    // Hidden a moment ago: back at once, as it was.
+                    Some(_) => {
+                        w.present();
+                        self.refresh_control(true);
+                    }
+                    // Freed: the page loads again in the same window.
+                    None => {
+                        let view = self.web_view_in(Surface::ControlCentre, &w);
+                        for o in self.open.borrow_mut().iter_mut() {
+                            if o.window == w {
+                                o.view = Some(view.clone());
+                            }
+                        }
+                        view.load_uri(&scheme::surface_prefix(Surface::ControlCentre));
+                    }
+                }
+                return;
+            }
+            // Asked for on another screen: start again there.
+            self.open.borrow_mut().retain(|o| o.window != w);
+            w.destroy();
+        }
+        let size = panel::size(monitor.as_ref());
+        let window = self.open_web(
+            Surface::ControlCentre,
+            &panel::spec(monitor.as_ref()),
+            size,
+            "",
+        );
+        let host = Rc::downgrade(self);
+        window.connect_close_request(move |w| {
+            if let Some(host) = host.upgrade() {
+                host.hide_panel(w);
+            }
+            glib::Propagation::Stop
+        });
+        // Esc always closes it, even if the page is stuck: seen here first.
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let host = Rc::downgrade(self);
+        keys.connect_key_pressed(move |c, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(host) = host.upgrade()
+                && let Some(w) = c.widget().and_downcast::<gtk4::Window>()
+            {
+                host.hide_panel(&w);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
+        // Each time it shows, the page has the keyboard (Esc, the arrows).
+        window.connect_map(|w| {
+            if let Some(child) = w.child() {
+                child.grab_focus();
+            }
+        });
+    }
+
+    /// The panel closes: hidden now, its view freed after
+    /// [`panel::FREE_AFTER`] unless it opens again first.
+    fn hide_panel(self: &Rc<Self>, w: &gtk4::Window) {
+        if !w.is_visible() {
+            return;
+        }
+        w.set_visible(false);
+        let host = Rc::downgrade(self);
+        let timer = glib::timeout_add_local_once(panel::FREE_AFTER, move || {
+            if let Some(host) = host.upgrade() {
+                // This timer is done; forget it rather than remove it.
+                let _done = host.panel.borrow_mut().free_timer.take();
+                host.free_panel_view();
+            }
+        });
+        let mut p = self.panel.borrow_mut();
+        p.cancel_free();
+        p.free_timer = Some(timer);
+    }
+
+    /// Drops the hidden panel's web view (the window stays, empty).
+    fn free_panel_view(&self) {
+        let freed: Vec<WebView> = self
+            .open
+            .borrow_mut()
+            .iter_mut()
+            .filter(|o| panel::is_panel(o.surface) && !o.window.is_visible())
+            .filter_map(|o| {
+                let v = o.view.take()?;
+                o.window.set_child(None::<&gtk4::Widget>);
+                Some(v)
+            })
+            .collect();
+        // The last references: the views (and their pages) go here.
+        drop(freed);
+    }
+
+    /// Reads what the control centre shows (Bluetooth, sound, brightness)
+    /// and sends it; `opened` when the panel has just opened.
+    fn refresh_control(self: &Rc<Self>, opened: bool) {
+        let host = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let bt = bluez::powered().await;
+            let volume = sound::volume().await;
+            let outputs = sound::outputs().await;
+            let bright = brightness::backlight().map(|b| b.percent());
+            let ev = {
+                let mut c = host.control.borrow_mut();
+                c.bluetooth = bt;
+                c.volume = volume;
+                c.outputs = outputs;
+                c.brightness = bright;
+                c.event(opened)
+            };
+            host.emit_to(Surface::ControlCentre, &ev);
+        });
+    }
+
+    /// Sends the control centre what it shows now (nothing read again).
+    fn control_changed(&self) {
+        let ev = self.control.borrow().event(false);
+        self.emit_to(Surface::ControlCentre, &ev);
+    }
+
+    /// Focus and Night light from Pikko's settings, followed from now on;
+    /// Night light is applied once the Wayland worker runs.
+    pub fn start_control_state(self: &Rc<Self>) {
+        let settings = panel::settings();
+        if let Some(s) = &settings {
+            {
+                let mut c = self.control.borrow_mut();
+                c.focus = s.boolean("focus");
+                c.night_light = s.boolean("night-light");
+            }
+            let host = Rc::downgrade(self);
+            s.connect_changed(None, move |s, key| {
+                let Some(host) = host.upgrade() else { return };
+                match key {
+                    "focus" => host.control.borrow_mut().focus = s.boolean("focus"),
+                    "night-light" | "night-light-temperature" => {
+                        host.control.borrow_mut().night_light = s.boolean("night-light");
+                        host.apply_night_light();
+                    }
+                    _ => return,
+                }
+                host.control_changed();
+            });
+        }
+        *self.control_settings.borrow_mut() = settings;
+    }
+
+    fn night_light_temperature(&self) -> u32 {
+        self.control_settings
+            .borrow()
+            .as_ref()
+            .map_or(DEFAULT_NIGHT_LIGHT_TEMPERATURE, |s| {
+                s.uint("night-light-temperature")
+            })
+    }
+
+    /// Night light as the state says, on every screen.
+    fn apply_night_light(&self) {
+        let on = self.control.borrow().night_light;
+        let temperature = on.then(|| self.night_light_temperature());
+        self.window_command(WlCommand::NightLight(temperature));
+    }
+
+    fn set_night_light(&self, on: bool) {
+        self.control.borrow_mut().night_light = on;
+        if let Some(s) = self.control_settings.borrow().as_ref()
+            && s.set_boolean("night-light", on).is_err()
+        {
+            eprintln!("pikko-shell: Night light not saved");
+        }
+        self.apply_night_light();
+    }
+
+    fn set_focus(&self, on: bool) {
+        self.control.borrow_mut().focus = on;
+        if let Some(s) = self.control_settings.borrow().as_ref()
+            && s.set_boolean("focus", on).is_err()
+        {
+            eprintln!("pikko-shell: Focus not saved");
+        }
+    }
+
+    /// "Where the AI may run": agentd's `SetDeviceOnly`.
+    async fn set_device_only(&self, on: bool) -> Result<Value, String> {
+        match self.agent_request(Request::SetDeviceOnly { on }).await {
+            Ok(Response::Done { .. }) => {
+                self.control.borrow_mut().device_only = Some(on);
+                self.control_changed();
+                Ok(json!(true))
+            }
+            Ok(Response::Refused { message, .. } | Response::Error { message }) => Err(message),
+            Ok(_) => Err(NOT_SWITCHED_AI.to_owned()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// The read-only tier summary, from agentd's `Tiers`.
+    async fn agent_tiers(&self) -> Result<Value, String> {
+        match self.agent_request(Request::Tiers).await {
+            Ok(Response::Tiers(items)) => {
+                serde_json::to_value(tier_summary(&items)).map_err(|e| e.to_string())
+            }
+            Ok(Response::Error { message }) => Err(message),
+            Ok(_) => Err(NO_TIERS.to_owned()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Night light's gamma controls, as last reported (test hooks).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn gamma(&self) -> Vec<GammaInfo> {
+        self.gamma.borrow().clone()
+    }
+
+    /// Keeps a wallpaper (`wallpapers`) and a menu bar (`menubars`) on
+    /// every screen, and the dock (`docks`) on the main one: attaches them
+    /// to the screens there are now, then follows plugging and unplugging.
+    pub fn watch_outputs(self: &Rc<Self>, wallpapers: bool, menubars: bool, docks: bool) {
+        self.wallpapers_on.set(wallpapers);
+        self.menubars_on.set(menubars);
+        self.docks_on.set(docks);
+        Wallpapers::set_dock_height(DOCK_HEIGHT);
+        let Some(display) = gdk::Display::default() else {
+            return;
+        };
+        let monitors = display.monitors();
+        self.sync_outputs(&monitors);
+        let host = Rc::downgrade(self);
+        monitors.connect_items_changed(move |list, _, _, _| {
+            if let Some(host) = host.upgrade() {
+                host.sync_outputs(list);
+            }
+        });
+    }
+
+    fn sync_outputs(self: &Rc<Self>, monitors: &gio::ListModel) {
+        let current: Vec<gdk::Monitor> = monitors
+            .iter::<gdk::Monitor>()
+            .filter_map(Result::ok)
+            .collect();
+        // Wallpapers first: a menu bar's glass is cut from its screen's.
+        if self.wallpapers_on.get() {
+            self.sync_wallpapers(&current);
+        }
+        if self.menubars_on.get() {
+            self.sync_menubars(&current);
+        }
+        if self.docks_on.get() {
+            self.sync_dock(&current);
+        }
+    }
+
+    /// One dock, on the main screen (the first one listed). When its screen
+    /// goes, it opens again on the one that is now first.
+    fn sync_dock(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let main = current.first();
+        let docks: Vec<gtk4::Window> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| o.surface == Surface::Dock)
+            .map(|o| o.window.clone())
+            .collect();
+        let mut kept = false;
+        for w in docks {
+            let here = layer::layer_monitor(&w);
+            if !kept && main.is_some() && here.as_ref() == main {
+                kept = true;
+            } else {
+                w.close();
+            }
+        }
+        let Some(monitor) = main else { return };
+        if kept {
+            return;
+        }
+        let width = monitor.geometry().width().max(1);
+        let query = monitor
+            .connector()
+            .map(|c| menubar::query(&c))
+            .unwrap_or_default();
+        let window = self.open_web(
+            Surface::Dock,
+            &dock::spec(monitor),
+            (width, DOCK_HEIGHT as i32),
+            &query,
+        );
+        // Esc always gives back a keyboard the host gave, even if the page
+        // is stuck: seen here first, before the page.
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let host = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(host) = host.upgrade()
+            {
+                host.release_dock_keyboard();
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
+        // A dock that closes (its screen went) holds nothing any more.
+        let host = Rc::downgrade(self);
+        window.connect_close_request(move |_| {
+            if let Some(host) = host.upgrade() {
+                host.dock_engaged.set(false);
+            }
+            glib::Propagation::Proceed
+        });
+        // A dock page that dies gives the keyboard back too.
+        if let Some((_, Some(view))) = self.dock_window() {
+            let host = Rc::downgrade(self);
+            view.connect_web_process_terminated(move |_, _| {
+                if let Some(host) = host.upgrade() {
+                    host.release_dock_keyboard();
+                }
+            });
+        }
+    }
+
+    fn sync_wallpapers(&self, current: &[gdk::Monitor]) {
+        self.wallpapers.borrow_mut().retain(|w| {
+            let here = current.contains(w.monitor());
+            if !here {
+                w.close();
+            }
+            here
+        });
+        for monitor in current {
+            if !self
+                .wallpapers
+                .borrow()
+                .iter()
+                .any(|w| w.monitor() == monitor)
+            {
+                let w = Wallpapers::attach(&self.app, monitor);
+                self.wallpapers.borrow_mut().push(w);
+            }
+        }
+    }
+
+    /// One menu bar per screen: a screen that went takes its bar with it;
+    /// a new screen gets one as soon as its connector name is known.
+    fn sync_menubars(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let gone: Vec<gtk4::Window> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| o.surface == Surface::MenuBar)
+            .filter(|o| !layer::layer_monitor(&o.window).is_some_and(|m| current.contains(&m)))
+            .map(|o| o.window.clone())
+            .collect();
+        for w in gone {
+            w.close();
+        }
+        self.unnamed.borrow_mut().retain(|m| current.contains(m));
+        for monitor in current {
+            let has_bar = self.open.borrow().iter().any(|o| {
+                o.surface == Surface::MenuBar
+                    && layer::layer_monitor(&o.window).as_ref() == Some(monitor)
+            });
+            if has_bar {
+                continue;
+            }
+            match monitor.connector() {
+                Some(connector) => {
+                    let width = monitor.geometry().width().max(1);
+                    self.open_web(
+                        Surface::MenuBar,
+                        &menubar::spec(monitor),
+                        (width, MENU_BAR_HEIGHT as i32),
+                        &menubar::query(&connector),
+                    );
+                }
+                None if !self.unnamed.borrow().contains(monitor) => {
+                    self.unnamed.borrow_mut().push(monitor.clone());
+                    let host = Rc::downgrade(self);
+                    monitor.connect_connector_notify(move |m| {
+                        let Some(host) = host.upgrade() else { return };
+                        if host.unnamed.borrow().contains(m) && m.connector().is_some() {
+                            host.unnamed.borrow_mut().retain(|x| x != m);
+                            if let Some(display) = gdk::Display::default() {
+                                host.sync_outputs(&display.monitors());
+                            }
+                        }
+                    });
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Keeps the menu bars' clock, Wi-Fi and battery current, and names
+    /// the front app again when apps are installed or removed.
+    pub fn start_menu_bar_state(self: &Rc<Self>) {
+        // The clock: now, at each turn of the minute, and when the clock
+        // format changes.
+        let settings = menubar::interface_settings();
+        if let Some(s) = &settings {
+            let host = Rc::downgrade(self);
+            s.connect_changed(Some("clock-format"), move |_, _| {
+                if let Some(host) = host.upgrade() {
+                    host.tick();
+                }
+            });
+        }
+        *self.clock_settings.borrow_mut() = settings;
+        self.tick();
+        // The time zone, and waking from sleep: the minute timer runs on the
+        // monotonic clock, which stops while the computer sleeps.
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            clock::watch(|news| {
+                let Some(host) = host.upgrade() else {
+                    return false;
+                };
+                if let ClockNews::Zone(zone) = news {
+                    *host.clock_zone.borrow_mut() = menubar::time_zone(zone.as_deref());
+                }
+                host.tick();
+                true
+            })
+            .await;
+        });
+
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            status::watch(|s| {
+                let Some(host) = host.upgrade() else {
+                    return false;
+                };
+                if host.menubar.borrow_mut().set_status(s) {
+                    host.menubar_changed();
+                }
+                true
+            })
+            .await;
+        });
+
+        // A wallpaper drawn again (a new choice, size or scale): the bars'
+        // glass is cut again, so they load it again.
+        let host = Rc::downgrade(self);
+        Wallpapers::connect_drawn(move || {
+            if let Some(host) = host.upgrade() {
+                let version = host.glass_version.get().wrapping_add(1);
+                host.glass_version.set(version);
+                host.emit_to(Surface::MenuBar, &Event::Glass { version });
+                host.emit_to(Surface::Dock, &Event::Glass { version });
+            }
+        });
+
+        let host = Rc::downgrade(self);
+        let apps = gio::AppInfoMonitor::get();
+        apps.connect_changed(move |_| {
+            if let Some(host) = host.upgrade() {
+                host.menubar.borrow_mut().forget_apps();
+                host.dock.borrow_mut().forget_apps();
+                host.front_changed();
+            }
+        });
+        *self.app_monitor.borrow_mut() = Some(apps);
+
+        // The dock's pinned apps follow the setting.
+        let settings = dock::settings();
+        self.dock.borrow_mut().set_pinned(settings.as_ref());
+        if let Some(s) = &settings {
+            let host = Rc::downgrade(self);
+            s.connect_changed(Some("pinned-apps"), move |s, _| {
+                if let Some(host) = host.upgrade() {
+                    host.dock.borrow_mut().set_pinned(Some(s));
+                    host.dock_changed();
+                }
+            });
+        }
+        *self.dock_settings.borrow_mut() = settings;
+    }
+
+    /// Redraws the clock and sets the timer for the next turn of the minute
+    /// (replacing any timer already set).
+    fn tick(self: &Rc<Self>) {
+        let format = menubar::clock_format(self.clock_settings.borrow().as_ref());
+        let (text, left) = menubar::now(format, self.clock_zone.borrow().as_ref());
+        if self.menubar.borrow_mut().set_clock(text) {
+            self.menubar_changed();
+        }
+        if let Some(old) = self.clock_timer.take() {
+            old.remove();
+        }
+        let host = Rc::downgrade(self);
+        let id = glib::timeout_add_seconds_local_once(left, move || {
+            if let Some(host) = host.upgrade() {
+                // This timer is done; forget it rather than remove it.
+                let _done = host.clock_timer.take();
+                host.tick();
+            }
+        });
+        *self.clock_timer.borrow_mut() = Some(id);
+    }
+
+    /// The windows changed: the front app may have.
+    fn front_changed(&self) {
+        let changed = {
+            let windows = self.windows.borrow();
+            self.menubar.borrow_mut().set_windows(windows.all())
+        };
+        if changed {
+            self.menubar_changed();
+        }
+        self.dock_changed();
+    }
+
+    /// Sends the dock its apps again, if they changed.
+    fn dock_changed(&self) {
+        if !self.has_open(Surface::Dock) {
+            return;
+        }
+        let ev = {
+            let windows = self.windows.borrow();
+            self.dock.borrow_mut().changed(windows.all())
+        };
+        if let Some(ev) = ev {
+            self.emit_to(Surface::Dock, &ev);
+        }
+    }
+
+    fn has_open(&self, surface: Surface) -> bool {
+        self.open.borrow().iter().any(|o| o.surface == surface)
+    }
+
+    fn menubar_changed(&self) {
+        let ev = self.menubar.borrow().event();
+        self.emit_to(Surface::MenuBar, &ev);
+    }
+
+    /// Sends `ev` to every open surface of kind `surface`.
+    fn emit_to(&self, surface: Surface, ev: &Event) {
+        for o in self.open.borrow().iter().filter(|o| o.surface == surface) {
+            if let Some(v) = &o.view {
+                view::emit(v, ev);
+            }
+        }
+    }
+
+    /// A menu bar's page is ready: give it everything it shows.
+    fn menubar_ready(&self, window: &gtk4::Window) {
+        let ev = self.menubar.borrow().event();
+        let indicator = Event::Indicator {
+            state: self.indicator.get().view(),
+        };
+        let glass = Event::Glass {
+            version: self.glass_version.get(),
+        };
+        for o in self.open.borrow().iter().filter(|o| &o.window == window) {
+            if let Some(v) = &o.view {
+                view::emit(v, &ev);
+                view::emit(v, &indicator);
+                view::emit(v, &glass);
+            }
+        }
+    }
+
+    /// The dock's page is ready: its apps, the indicator and its glass.
+    fn dock_ready(&self, window: &gtk4::Window) {
+        let ev = {
+            let windows = self.windows.borrow();
+            let mut dock = self.dock.borrow_mut();
+            let ev = dock.event(windows.all());
+            let _ = dock.changed(windows.all());
+            ev
+        };
+        let indicator = Event::Indicator {
+            state: self.indicator.get().view(),
+        };
+        let glass = Event::Glass {
+            version: self.glass_version.get(),
+        };
+        for o in self.open.borrow().iter().filter(|o| &o.window == window) {
+            if let Some(v) = &o.view {
+                view::emit(v, &ev);
+                view::emit(v, &indicator);
+                view::emit(v, &glass);
+            }
+        }
+    }
+
+    /// Starts following agentd for the AI indicator and the dock (and keeps
+    /// the one agentd client for the dock's asks).
+    pub fn start_assistant(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        let host2 = Rc::downgrade(self);
+        let assistant = assistant::start(
+            move |kind| {
+                if let Some(host) = host.upgrade() {
+                    host.set_indicator(kind);
+                }
+            },
+            move |s| {
+                if let Some(host) = host2.upgrade() {
+                    host.on_agent_signal(&s);
+                }
+            },
+        );
+        *self.assistant.borrow_mut() = assistant;
+    }
+
+    fn set_indicator(&self, kind: IndicatorKind) {
+        if self.indicator.replace(kind) != kind {
+            let ev = Event::Indicator { state: kind.view() };
+            self.emit_to(Surface::MenuBar, &ev);
+            self.emit_to(Surface::Dock, &ev);
+        }
+    }
+
+    /// agentd's event stream, for the dock: its own cards (pushed
+    /// approvals, safe mode, an agentd too old), which the dock queues
+    /// behind the answer to the user's ask, and the latest change.
+    fn on_agent_signal(&self, s: &AgentSignal) {
+        let device_only = match s {
+            AgentSignal::Up(status) => Some(Some(status.device_only)),
+            AgentSignal::Down | AgentSignal::TooOld => Some(None),
+            AgentSignal::Event(Response::DeviceOnly { on }) => Some(Some(*on)),
+            AgentSignal::Event(_) => None,
+        };
+        if let Some(d) = device_only
+            && self.control.borrow().device_only != d
+        {
+            self.control.borrow_mut().device_only = d;
+            self.control_changed();
+        }
+        let card = self.dock_agent.borrow_mut().on_signal(s);
+        if let Some(card) = card {
+            self.emit_to(Surface::Dock, &Event::AgentCardPushed(card));
+        }
+    }
+
+    fn show_card(&self, card: AgentCard) {
+        self.emit_to(Surface::Dock, &Event::AgentCard(card));
+    }
+
+    /// The dock's ask: "Thinking…" at once, each route agentd names, then
+    /// its answer (unless a newer ask started since).
+    async fn dock_ask(self: Rc<Self>, text: String) {
+        let seq = self.dock_agent.borrow_mut().begin();
+        self.show_card(AgentCard::Working { place: None });
+        let weak = Rc::downgrade(&self);
+        let job = self.assistant.borrow().as_ref().map(|a| {
+            a.ask(text, move |place| {
+                if let Some(host) = weak.upgrade()
+                    && host.dock_agent.borrow().show_working(seq)
+                {
+                    host.show_card(AgentCard::Working { place });
+                }
+            })
+        });
+        let r = match job {
+            Some(job) => job.await,
+            None => Err(AgentDown),
+        };
+        let card = self.dock_agent.borrow_mut().finish(seq, r);
+        if let Some(card) = card {
+            self.show_card(card);
+        }
+    }
+
+    /// One approve for approval `id` (only one the host put on the dock,
+    /// and only once): agentd's answer, as the card that takes its place.
+    async fn dock_approve(self: Rc<Self>, id: uuid::Uuid) -> Result<AgentCard, String> {
+        self.dock_agent
+            .borrow_mut()
+            .approve(id)
+            .map_err(str::to_owned)?;
+        let r = self.agent_request(Request::Approve { id }).await;
+        Ok(self.dock_agent.borrow_mut().settle(r))
+    }
+
+    /// One decline (Not now, Esc), as for [`dock_approve`](Self::dock_approve).
+    /// Its answer isn't shown: the card is already gone.
+    async fn dock_decline(self: Rc<Self>, id: uuid::Uuid) -> Result<(), String> {
+        self.dock_agent
+            .borrow_mut()
+            .decline(id)
+            .map_err(str::to_owned)?;
+        let _ = self.agent_request(Request::Decline { id }).await;
+        Ok(())
+    }
+
+    async fn agent_request(&self, req: Request) -> Result<pikko_ipc::Response, AgentDown> {
+        let job = self.assistant.borrow().as_ref().map(|a| a.request(req));
+        match job {
+            Some(job) => job.await,
+            None => Err(AgentDown),
+        }
+    }
+
+    /// Undo of the change a card shows, once per change; never cancelled
+    /// once sent. agentd's answer is the card that takes its place.
+    async fn dock_undo(self: Rc<Self>, change_id: uuid::Uuid) -> Result<AgentCard, String> {
+        let latest = self
+            .dock_agent
+            .borrow_mut()
+            .undo(change_id)
+            .map_err(str::to_owned)?;
+        let job = self
+            .assistant
+            .borrow()
+            .as_ref()
+            .map(|a| a.undo(change_id, latest));
+        let r = match job {
+            Some(job) => job.await,
+            None => Err(AgentDown),
+        };
+        Ok(self.dock_agent.borrow_mut().settle(r))
+    }
+
+    fn dock_window(&self) -> Option<(gtk4::Window, Option<WebView>)> {
+        self.open
+            .borrow()
+            .iter()
+            .find(|o| o.surface == Surface::Dock)
+            .map(|o| (o.window.clone(), o.view.clone()))
+    }
+
+    /// A Super tap: the keyboard goes to the dock's ask bar, or, while the
+    /// dock holds it, comes back.
+    pub fn toggle_ask_bar(&self) {
+        if self.dock_engaged.get() {
+            self.release_dock_keyboard();
+        } else {
+            self.focus_ask_bar(None);
+        }
+    }
+
+    /// Takes back the keyboard the host gave the dock (Esc, a second Super
+    /// tap), telling the page. The screen comes back too, without waiting
+    /// for the page (it may be stuck): the surface shrinks to the dock's
+    /// strip and takes clicks only there; a page that is fine asks again
+    /// for whatever room its card needs.
+    pub fn release_dock_keyboard(&self) {
+        if !self.dock_engaged.replace(false) {
+            return;
+        }
+        if let Some((window, view)) = self.dock_window() {
+            release_keyboard(&window);
+            let width = window.default_width().max(1);
+            window.set_default_size(width, DOCK_HEIGHT as i32);
+            layer::set_input_rects(
+                &window,
+                &[pikko_bridge::Rect {
+                    x: 0,
+                    y: 0,
+                    width: width.unsigned_abs(),
+                    height: DOCK_HEIGHT,
+                }],
+            );
+            if let Some(v) = &view {
+                view::emit(v, &Event::KeyboardReleased);
+            }
+        }
+    }
+
+    /// Puts the keyboard in the dock's ask bar (a Super tap; "Ask to
+    /// change"), with `placeholder` (the default one when `None`).
+    pub fn focus_ask_bar(&self, placeholder: Option<String>) {
+        let placeholder = placeholder.unwrap_or_else(|| ask_placeholder(None));
+        *self.ask_placeholder.borrow_mut() = placeholder.clone();
+        let Some((window, view)) = self.dock_window() else {
+            return;
+        };
+        self.dock_engaged.set(true);
+        // labwc gives an on-demand surface the keyboard only on a click
+        // (and takes it away when a surface goes from exclusive back to on
+        // demand): hold it exclusively until the page gives it back
+        // (`surface_release_keyboard`: Esc, a click outside the dock, which
+        // the page catches while it holds the keyboard, or opening an app)
+        // or the host takes it back (Esc seen here, a second Super tap).
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
+        if let Some(v) = &view {
+            v.grab_focus();
+            view::emit(v, &Event::AskBarFocus { placeholder });
+        }
+    }
+
+    /// Acts on a window the dock shows. A minimised window is brought back
+    /// before it is raised.
+    fn window_act(&self, id: u32, action: WindowAction) -> Result<(), String> {
+        let minimised = {
+            let windows = self.windows.borrow();
+            let w = windows
+                .all()
+                .iter()
+                .find(|w| w.id == id)
+                .ok_or("That window is closed.")?;
+            w.minimised
+        };
+        let cmds = match action {
+            WindowAction::Activate if minimised => {
+                vec![WlCommand::Unminimise(id), WlCommand::Activate(id)]
+            }
+            WindowAction::Activate => vec![WlCommand::Activate(id)],
+            WindowAction::Minimise => vec![WlCommand::Minimise(id)],
+            WindowAction::Maximise => vec![WlCommand::Maximise(id)],
+            WindowAction::Close => vec![WlCommand::Close(id)],
+        };
+        for c in cmds {
+            self.window_command(c);
+        }
+        Ok(())
+    }
+
+    /// The Wi-Fi networks for `surface`, with fresh tokens (its earlier
+    /// ones stop working), sent to it as an `Event::Wifi` and returned as
+    /// that event's data.
+    async fn wifi_list(&self, surface: Surface) -> Result<Value, String> {
+        let (enabled, aps) = nm::list().await?;
+        let networks = self.wifi_tokens.borrow_mut().issue(surface, networks(&aps));
+        let ev = Event::Wifi { enabled, networks };
+        self.emit_to(surface, &ev);
+        let mut v = serde_json::to_value(&ev).map_err(|e| e.to_string())?;
+        Ok(v["data"].take())
+    }
+
+    /// Joins the network `token` stands for in `surface`'s latest list.
+    async fn wifi_connect(&self, surface: Surface, token: &str) -> Result<Value, String> {
+        let target = self
+            .wifi_tokens
+            .borrow()
+            .resolve(surface, token)
+            .cloned()
+            .ok_or(STALE_WIFI_LIST)?;
+        nm::connect(&target).await?;
+        Ok(json!(true))
+    }
+
+    /// The web views open now (the test hooks look into them).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn web_views(&self) -> Vec<WebView> {
+        self.open
+            .borrow()
+            .iter()
+            .filter_map(|o| o.view.clone())
+            .collect()
+    }
+
+    /// The indicator's label as shown.
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn indicator_label(&self) -> &'static str {
+        self.indicator.get().label()
+    }
+
+    /// The ask bar's placeholder as last given to the dock.
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn ask_placeholder(&self) -> String {
+        self.ask_placeholder.borrow().clone()
+    }
+
+    /// Starts the Wayland worker on the shell's own display (the session's
+    /// trusted socket, from trusted.env) and keeps [`Host::toplevels`]
+    /// up to date from its events.
+    pub fn start_wayland_worker(self: &Rc<Self>) {
+        // Test hooks only: the worker may use another compositor than GTK
+        // (the rig kills that one to check the disconnect path).
+        #[cfg(feature = "test-hooks")]
+        let display = std::env::var("PIKKO_TEST_WL_DISPLAY")
+            .ok()
+            .filter(|d| !d.is_empty())
+            .or_else(|| std::env::var("WAYLAND_DISPLAY").ok());
+        #[cfg(not(feature = "test-hooks"))]
+        let display = std::env::var("WAYLAND_DISPLAY").ok();
+        let display = match display {
+            Some(d) if !d.is_empty() => d,
+            _ => {
+                eprintln!("pikko-shell: WAYLAND_DISPLAY is not set; windows are not tracked");
+                return;
+            }
+        };
+        let (handle, events) = Worker::spawn(&display);
+        *self.wl.borrow_mut() = Some(handle);
+        // Night light that was on stays on.
+        if self.control.borrow().night_light {
+            self.apply_night_light();
+        }
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            // Disconnected, or the channel closed (the thread never started
+            // or died): either way the worker is gone.
+            while let Ok(event) = events.recv().await {
+                let Some(host) = host.upgrade() else {
+                    return;
+                };
+                match event {
+                    WlEvent::Toplevel(ev) => {
+                        host.windows.borrow_mut().apply(ev);
+                        host.front_changed();
+                    }
+                    WlEvent::Gamma(infos) => *host.gamma.borrow_mut() = infos,
+                    WlEvent::Disconnected => break,
+                }
+            }
+            if let Some(host) = host.upgrade() {
+                host.wayland_gone();
+            }
+        });
+    }
+
+    /// The worker ended: its windows can no longer be seen or acted on, so
+    /// they are forgotten (no ghost windows) and commands go nowhere. The
+    /// worker does not come back; the session restarts the shell with the
+    /// compositor.
+    fn wayland_gone(&self) {
+        eprintln!("pikko-shell: Wayland worker disconnected; windows are no longer tracked");
+        self.windows.borrow_mut().clear();
+        *self.wl.borrow_mut() = None;
+        self.front_changed();
+    }
+
+    /// The app windows open now, in the order they were first seen.
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn toplevels(&self) -> Vec<Toplevel> {
+        self.windows.borrow().all().to_vec()
+    }
+
+    /// Asks the compositor to act on a window (ignored while there is no
+    /// worker, or for a window that is gone).
+    pub fn window_command(&self, cmd: WlCommand) {
+        if let Some(wl) = self.wl.borrow().as_ref() {
+            wl.send(cmd);
+        }
+    }
+
+    /// The bridge handler of the first open surface of this kind, or one
+    /// with no window when none is open (the test hooks' `CallAs`).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn handler_for(self: &Rc<Self>, surface: Surface) -> Handler {
+        let window = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| o.surface == surface)
+            .map(|o| o.window.downgrade());
+        handler(Rc::downgrade(self), surface, window)
+    }
+
+    /// What is open, for the test hooks.
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn surfaces(&self) -> Vec<SurfaceInfo> {
+        let wallpapers = self.wallpapers.borrow();
+        let wallpapers = wallpapers.iter().map(|w| SurfaceInfo {
+            kind: "wallpaper".to_owned(),
+            output: w.output(),
+            visible: w.window().is_mapped(),
+            has_view: false,
+        });
+        let prompt = secret_prompt::current().map(|w| SurfaceInfo {
+            kind: "secret_prompt".to_owned(),
+            output: layer::layer_monitor(&w)
+                .and_then(|m| m.connector())
+                .map(|c| c.to_string())
+                .unwrap_or_default(),
+            visible: w.is_mapped(),
+            has_view: false,
+        });
+        self.open
+            .borrow()
+            .iter()
+            .map(|o| SurfaceInfo {
+                kind: serde_json::to_value(o.surface)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default(),
+                output: layer::layer_monitor(&o.window)
+                    .and_then(|m| m.connector())
+                    .map(|c| c.to_string())
+                    .unwrap_or_default(),
+                visible: o.window.is_mapped(),
+                has_view: o.view.is_some(),
+            })
+            .chain(wallpapers)
+            .chain(prompt)
+            .collect()
+    }
+}
+
+/// The bridge handler for one surface's view. `window` is the surface's
+/// window (weak: the handler must not keep it, or the host, alive).
+pub fn handler(
+    host: Weak<Host>,
+    surface: Surface,
+    window: Option<glib::WeakRef<gtk4::Window>>,
+) -> Handler {
+    Rc::new(move |envelope| {
+        let window = window.as_ref().and_then(glib::WeakRef::upgrade);
+        let host = host.upgrade();
+        async move { handle(host, surface, envelope.body, window).await }.boxed_local()
+    })
+}
+
+const NOT_OPEN: &str = "This surface isn't open.";
+/// An approve or decline from anywhere but the dock.
+const NOT_ON_DOCK: &str = "Approvals are answered on the dock.";
+/// For things a later part of Pikko adds.
+const NOT_YET: &str = "That isn't in this preview of Pikko yet.";
+/// A Wi-Fi token that isn't in the surface's latest list.
+const STALE_WIFI_LIST: &str = "That list of networks is out of date. Look again.";
+/// "Where the AI may run" is the control centre's.
+const NOT_IN_CONTROL_CENTRE: &str = "That choice is in the control centre.";
+const NOT_SWITCHED_AI: &str = "Pikko couldn't change where the AI may run. Try again.";
+const NO_TIERS: &str = "Pikko couldn't read what the AI does without asking.";
+
+async fn handle(
+    host: Option<Rc<Host>>,
+    surface: Surface,
+    call: Call,
+    window: Option<gtk4::Window>,
+) -> Result<Value, String> {
+    match call {
+        Call::SurfaceReady => {
+            match (&host, &window, surface) {
+                (Some(host), Some(w), Surface::MenuBar) => host.menubar_ready(w),
+                (Some(host), Some(w), Surface::Dock) => host.dock_ready(w),
+                (Some(host), Some(_), Surface::ControlCentre) => host.refresh_control(true),
+                _ => {}
+            }
+            Ok(json!(true))
+        }
+        Call::SurfaceSetInputRects { rects } => {
+            let w = window.ok_or(NOT_OPEN)?;
+            layer::set_input_rects(&w, &rects);
+            Ok(json!(true))
+        }
+        Call::SurfaceRequestHeight { px } => {
+            let w = window.ok_or(NOT_OPEN)?;
+            let height = i32::try_from(px.clamp(1, max_height(&w))).unwrap_or(4096);
+            w.set_default_size(w.default_width(), height);
+            Ok(json!(true))
+        }
+        Call::SurfaceClose => {
+            let w = window.ok_or(NOT_OPEN)?;
+            w.close();
+            Ok(json!(true))
+        }
+        Call::SurfaceReleaseKeyboard => {
+            let w = window.ok_or(NOT_OPEN)?;
+            release_keyboard(&w);
+            if let (Some(host), Surface::Dock) = (&host, surface) {
+                host.dock_engaged.set(false);
+            }
+            Ok(json!(true))
+        }
+        Call::AgentAsk { text } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.dock_ask(text).await;
+            Ok(json!(true))
+        }
+        // Approval cards are the dock's: only the dock answers them.
+        Call::AgentApprove { .. } | Call::AgentDecline { .. } if surface != Surface::Dock => {
+            Err(NOT_ON_DOCK.to_owned())
+        }
+        Call::AgentApprove { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            let card = host.dock_approve(id).await?;
+            serde_json::to_value(card).map_err(|e| e.to_string())
+        }
+        Call::AgentDecline { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.dock_decline(id).await.map(|()| json!(true))
+        }
+        Call::AgentUndo { change_id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            let card = host.dock_undo(change_id).await?;
+            serde_json::to_value(card).map_err(|e| e.to_string())
+        }
+        Call::AgentStartAssistant => systemd::start_agentd()
+            .await
+            .map(|()| json!(true))
+            .map_err(str::to_owned),
+        Call::AgentSetDeviceOnly { .. } if surface != Surface::ControlCentre => {
+            Err(NOT_IN_CONTROL_CENTRE.to_owned())
+        }
+        Call::AgentSetDeviceOnly { on } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.set_device_only(on).await
+        }
+        Call::AgentTiers => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.agent_tiers().await
+        }
+        // History (Task 28) wires this.
+        Call::AgentHistory => Err(NOT_YET.to_owned()),
+        Call::AppsList => Ok(Value::Array(
+            apps::list()
+                .into_iter()
+                .map(|(desktop_id, name)| json!({"desktop_id": desktop_id, "name": name}))
+                .collect(),
+        )),
+        Call::AppsLaunch { desktop_id } => apps::launch(&desktop_id)
+            .await
+            .map(|()| json!(true))
+            .map_err(|e| {
+                if let apps::LaunchError::Failed(why) = &e {
+                    eprintln!("pikko-shell: {desktop_id} didn't start: {why}");
+                }
+                e.words().to_owned()
+            }),
+        Call::WindowsAct { id, action } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.window_act(id, action).map(|()| json!(true))
+        }
+        Call::ShellOpen { target } => shell_open(host.as_ref(), target, window.as_ref()),
+        Call::PowerRequest { action } => match action {
+            // Task 29 puts the full flow (apps asked to close, a
+            // confirmation) in front of this.
+            PowerAction::LogOut => logind::log_out()
+                .await
+                .map(|()| json!(true))
+                .map_err(str::to_owned),
+            PowerAction::Restart
+            | PowerAction::ShutDown
+            | PowerAction::Lock
+            | PowerAction::Sleep => Err(NOT_YET.to_owned()),
+        },
+        Call::NetWifiList => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.wifi_list(surface).await
+        }
+        Call::NetWifiSetEnabled { on } => nm::set_enabled(on)
+            .await
+            .map(|()| json!(true))
+            .map_err(str::to_owned),
+        Call::NetWifiConnect { ap_token } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.wifi_connect(surface, &ap_token).await
+        }
+        // The control centre's switches and sliders: the user acting
+        // directly. None of these goes to agentd.
+        Call::BtSetPowered { on } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            bluez::set_powered(on).await.map_err(str::to_owned)?;
+            host.control.borrow_mut().bluetooth = Some(on);
+            host.control_changed();
+            Ok(json!(true))
+        }
+        Call::SoundSetVolume { percent } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            sound::set_volume(percent).await.map_err(str::to_owned)?;
+            host.control.borrow_mut().volume = Some(percent.min(100));
+            Ok(json!(true))
+        }
+        Call::SoundSetOutput { node } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            let listed = host.control.borrow().outputs.clone();
+            sound::set_output(node, &listed)
+                .await
+                .map_err(str::to_owned)?;
+            host.refresh_control(false);
+            Ok(json!(true))
+        }
+        Call::DisplaySetBrightness { percent } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            let shown = brightness::set(percent).await.map_err(str::to_owned)?;
+            host.control.borrow_mut().brightness = Some(shown);
+            Ok(json!(shown))
+        }
+        Call::DisplayNightLight { on } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.set_night_light(on);
+            Ok(json!(true))
+        }
+        Call::FocusSet { on } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.set_focus(on);
+            Ok(json!(true))
+        }
+    }
+}
+
+/// The tallest a surface may grow: its screen, less the menu bar for a
+/// surface along the bottom (the dock grows upwards to it, never over it).
+fn max_height(w: &gtk4::Window) -> u32 {
+    let Some(screen) = layer::layer_monitor(w).map(|m| m.geometry().height()) else {
+        return 4096;
+    };
+    let spec = layer::layer_spec(w);
+    let from_bottom = spec.is_some_and(|s| s.anchors.bottom && !s.anchors.top);
+    let reserved = if from_bottom {
+        MENU_BAR_HEIGHT as i32
+    } else {
+        0
+    };
+    u32::try_from(screen - reserved).unwrap_or(1).clamp(1, 4096)
+}
+
+/// The surface goes back to its own keyboard mode (on demand for the
+/// dock), so a click on a window takes the keyboard again.
+fn release_keyboard(w: &gtk4::Window) {
+    if let Some(spec) = layer::layer_spec(w) {
+        w.set_keyboard_mode(spec.keyboard);
+    }
+}
+
+fn shell_open(
+    host: Option<&Rc<Host>>,
+    target: ShellTarget,
+    window: Option<&gtk4::Window>,
+) -> Result<Value, String> {
+    match target {
+        ShellTarget::About => Ok(json!({
+            "name": ABOUT_NAME,
+            "version": env!("CARGO_PKG_VERSION"),
+        })),
+        // "Ask to change": the ask bar names the app in front in its
+        // placeholder. The name stays in the shell; nothing goes to agentd.
+        ShellTarget::AskBar => {
+            let host = host.ok_or(NOT_OPEN)?;
+            let placeholder = ask_placeholder(host.menubar.borrow().front_name());
+            host.focus_ask_bar(Some(placeholder));
+            Ok(json!(true))
+        }
+        // On the screen of the menu bar it was asked from.
+        ShellTarget::ControlCentre => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.toggle_control_centre(window.and_then(layer::layer_monitor));
+            Ok(json!(true))
+        }
+        ShellTarget::Notifications
+        | ShellTarget::CommandBar
+        | ShellTarget::BinWindow
+        | ShellTarget::WallpaperPicker => Err(NOT_YET.to_owned()),
+    }
+}

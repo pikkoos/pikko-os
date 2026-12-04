@@ -23,6 +23,7 @@ dependencies = [
 name = "agentd"
 version = "0.3.0"
 dependencies = [
+ "async-trait",
  "clap",
  "libc",
  "pikko-agent",
@@ -1397,6 +1398,7 @@ dependencies = [
  "base64 0.22.1",
  "image",
  "libc",
+ "pikko-ipc",
  "regex",
  "reqwest",
  "secret-service",
@@ -1409,6 +1411,7 @@ dependencies = [
  "toml",
  "uuid",
  "wiremock",
+ "zbus",
 ]
 
 [[package]]
@@ -1441,6 +1444,15 @@ dependencies = [
  "pikko-agent",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "pikko-ipc"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -2648,6 +2660,7 @@ dependencies = [
  "serde",
  "serde_repr",
  "socket2",
+ "tokio",
  "uds_windows",
  "uuid",
  "windows-sys 0.61.2",

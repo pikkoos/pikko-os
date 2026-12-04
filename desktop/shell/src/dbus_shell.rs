@@ -1,0 +1,48 @@
+//! `org.pikkoos.Shell1` at `/org/pikkoos/Shell1` on the shell's D-Bus name:
+//! one method per keyboard shortcut (`pikko-shellctl <verb>` calls them).
+//! No method takes free-form input. Served by GIO on the main loop.
+
+use std::rc::{Rc, Weak};
+
+use gtk4::{gio, glib};
+use pikko_shell_core::shellctl::{INTERFACE, PATH, Verb, XML};
+
+use crate::host::Host;
+
+pub fn register(
+    host: &Rc<Host>,
+    conn: &gio::DBusConnection,
+) -> Result<gio::RegistrationId, glib::Error> {
+    let node = gio::DBusNodeInfo::for_xml(XML)?;
+    let iface = node
+        .lookup_interface(INTERFACE)
+        .expect("the interface is in XML");
+    let host: Weak<Host> = Rc::downgrade(host);
+    conn.register_object(PATH, &iface)
+        .method_call(move |_, _, _, _, method, _, invocation| {
+            let Some(host) = host.upgrade() else {
+                invocation.return_dbus_error(
+                    "org.freedesktop.DBus.Error.Failed",
+                    "the shell is stopping",
+                );
+                return;
+            };
+            match Verb::from_method(method) {
+                // A second tap while the dock holds the keyboard gives it back.
+                Some(Verb::FocusAskBar) => {
+                    host.toggle_ask_bar();
+                    invocation.return_value(None);
+                }
+                // On the screen the compositor picks (the one in use).
+                Some(Verb::ToggleControlCentre) => {
+                    host.toggle_control_centre(None);
+                    invocation.return_value(None);
+                }
+                None => invocation.return_dbus_error(
+                    "org.freedesktop.DBus.Error.UnknownMethod",
+                    &format!("no method {method}"),
+                ),
+            }
+        })
+        .build()
+}

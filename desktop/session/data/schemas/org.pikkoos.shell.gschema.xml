@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <enum id="org.pikkoos.shell.Wallpaper">
+    <value nick="sunrise" value="0"/>
+    <value nick="dawn" value="1"/>
+    <value nick="night" value="2"/>
+    <value nick="monsoon" value="3"/>
+  </enum>
+  <schema id="org.pikkoos.shell" path="/org/pikkoos/shell/">
+    <key name="wallpaper" enum="org.pikkoos.shell.Wallpaper">
+      <default>'sunrise'</default>
+      <summary>Wallpaper</summary>
+      <description>The bundled wallpaper on every screen that has no choice of its own.</description>
+    </key>
+    <key name="pinned-apps" type="as">
+      <default>['firefox_firefox.desktop', 'firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Ptyxis.desktop']</default>
+      <summary>Pinned apps</summary>
+      <description>Desktop ids of the apps pinned to the dock, in order. Ids that aren't installed are skipped.</description>
+    </key>
+    <key name="wallpaper-per-output" type="a{ss}">
+      <default>{}</default>
+      <summary>Wallpaper per screen</summary>
+      <description>Screen name (HDMI-A-1, ...) to wallpaper name, for screens that differ from the default.</description>
+    </key>
+    <key name="focus" type="b">
+      <default>false</default>
+      <summary>Focus</summary>
+      <description>Notifications are held while Focus is on.</description>
+    </key>
+    <key name="night-light" type="b">
+      <default>false</default>
+      <summary>Night light</summary>
+      <description>Every screen is made warmer, at the night light temperature.</description>
+    </key>
+    <key name="night-light-temperature" type="u">
+      <range min="1700" max="6500"/>
+      <default>4500</default>
+      <summary>Night light temperature</summary>
+      <description>How warm Night light makes the screens, in kelvin (lower is warmer).</description>
+    </key>
+  </schema>
+</schemalist>

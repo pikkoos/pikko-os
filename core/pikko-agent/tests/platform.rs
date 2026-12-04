@@ -104,7 +104,7 @@ async fn mac_volume_tools_use_osascript() {
 }
 
 fn plan(action: &str) -> ActionPlan {
-    ActionPlan { action: action.into(), summary: "x".into(), details: vec![], needs_undo: true }
+    ActionPlan { action: action.into(), summary: "x".into(), details: vec![], needs_undo: true, approve_label: None }
 }
 
 #[tokio::test]

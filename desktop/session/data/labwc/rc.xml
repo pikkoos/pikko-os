@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  labwc configuration for the Pikko (preview) session (labwc-config(5)).
+  pikko-session starts labwc with -C /usr/share/pikko/labwc. The keyboard
+  layout comes from GNOME's setting through XKB_DEFAULT_* (pikko-session),
+  so it is not set here. Shell shortcuts are added by the shell's own tasks.
+
+  Keybinds are listed one by one, never labwc's <default /> set: those run
+  programs (a terminal, a free-form launcher, amixer, brightnessctl) that
+  would inherit labwc's real socket. The only program a binding runs is
+  /usr/bin/pikko-shellctl with one fixed verb (it calls the shell's
+  org.pikkoos.Shell1 over D-Bus and nothing else). The path is absolute:
+  a bare name would be looked up in PATH (~/.local/bin first on Ubuntu)
+  by a process holding the real socket.
+-->
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+    <gap>0</gap>
+    <reuseOutputMode>yes</reuseOutputMode>
+  </core>
+  <windowSwitcher><osd show="yes" /></windowSwitcher>
+  <placement>
+    <policy>cascade</policy>
+  </placement>
+  <focus>
+    <followMouse>no</followMouse>
+    <raiseOnFocus>no</raiseOnFocus>
+  </focus>
+  <theme>
+    <name>Pikko</name>
+    <cornerRadius>12</cornerRadius>
+    <dropShadows>yes</dropShadows>
+    <font place="ActiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
+    <font place="InactiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
+    <font place="MenuItem"><name>Inter</name><size>10</size></font>
+    <font place="OnScreenDisplay"><name>Inter</name><size>10</size></font>
+  </theme>
+  <keyboard>
+    <!-- A Super tap (pressed and let go alone) focuses the ask bar. -->
+    <keybind key="Super_L" onRelease="yes"><action name="Execute" command="/usr/bin/pikko-shellctl focus-ask-bar" /></keybind>
+    <!-- Super+C opens the control centre (and closes it when open). -->
+    <keybind key="W-c"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-control-centre" /></keybind>
+    <keybind key="A-Tab"><action name="NextWindow" /></keybind>
+    <keybind key="A-S-Tab"><action name="PreviousWindow" /></keybind>
+    <keybind key="A-F4"><action name="Close" /></keybind>
+    <keybind key="W-Left"><action name="SnapToEdge" direction="left" /></keybind>
+    <keybind key="W-Right"><action name="SnapToEdge" direction="right" /></keybind>
+    <keybind key="W-Up"><action name="ToggleMaximize" /></keybind>
+    <keybind key="W-S-Left"><action name="MoveToOutput" direction="left" /></keybind>
+    <keybind key="W-S-Right"><action name="MoveToOutput" direction="right" /></keybind>
+    <keybind key="W-h"><action name="Iconify" /></keybind>
+    <keybind key="W-plus"><action name="ZoomIn" /></keybind>
+    <keybind key="W-minus"><action name="ZoomOut" /></keybind>
+  </keyboard>
+  <mouse>
+    <default />
+  </mouse>
+  <libinput>
+    <device category="touchpad">
+      <tap>yes</tap>
+      <naturalScroll>yes</naturalScroll>
+    </device>
+  </libinput>
+</labwc_config>

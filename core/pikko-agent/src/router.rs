@@ -22,6 +22,9 @@ struct Patterns {
     mute: Regex,
     cleanup: Regex,
     making: Regex,
+    play: Regex,
+    pause: Regex,
+    next: Regex,
 }
 
 fn patterns() -> &'static Patterns {
@@ -51,6 +54,9 @@ fn patterns() -> &'static Patterns {
             r"(?i)\b(make|create|write|draft|build|generate)\b(?:\W+\w+){0,2}?\W+(slides?|presentation|deck|document|doc|letter|report|spreadsheet|sheet|table|app|tool|tracker|timetable|poster|email)\b",
         )
         .unwrap(),
+        play: Regex::new(r"(?i)^(?:please\s+)?(?:play|resume)(?:\s+(?:the\s+)?music)?$").unwrap(),
+        pause: Regex::new(r"(?i)^(?:please\s+)?(?:pause|stop)(?:\s+the)?\s+music$|^pause$").unwrap(),
+        next: Regex::new(r"(?i)^(?:please\s+)?(?:next|skip)(?:\s+(?:this|the))?\s+(?:song|track)$").unwrap(),
     })
 }
 
@@ -90,6 +96,11 @@ pub fn route(text: &str, device_only: bool) -> Route {
     }
     if p.cleanup.is_match(t) {
         return Route::Direct(ToolCall { tool: "storage.cleanup".into(), args: json!({}) });
+    }
+    for (re, tool) in [(&p.play, "media.play"), (&p.pause, "media.pause"), (&p.next, "media.next")] {
+        if re.is_match(t) {
+            return Route::Direct(ToolCall { tool: tool.into(), args: json!({}) });
+        }
     }
     if p.making.is_match(t) && !device_only {
         return Route::Cloud;

@@ -1,0 +1,26 @@
+//! The typed bridge: the only way Pikko's web surfaces (menu bar, dock,
+//! control centre, command bar…) can ask the shell host for anything.
+//!
+//! It is a security boundary. A message is at most [`MAX_MESSAGE_BYTES`],
+//! decodes into a Rust enum with unknown fields rejected, and is checked
+//! against the sending surface's permission list. No call runs a command,
+//! opens an arbitrary path or reaches the network, and no call carries a
+//! secret: secrets are typed into native fields, never into web code.
+//!
+//! TypeScript types are generated with ts-rs into `desktop/ui/src/gen/` by
+//! `cargo test -p pikko-bridge`, and committed; `bridge/run-tests.sh` fails if
+//! the committed copy is stale. ts-rs resolves `export_to` against its export
+//! base, `./bindings` under this crate, hence `"../../ui/src/gen/"`.
+
+mod call;
+mod decode;
+mod event;
+mod surface;
+
+pub use call::{Call, Envelope, PowerAction, Rect, ShellTarget, WindowAction};
+pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
+pub use event::{
+    AgentCard, BatteryView, DEFAULT_APPROVE_LABEL, DockApp, Event, IndicatorKind, IndicatorView,
+    NetworkKind, Reply, SoundOutput, TextScale, TierGroup, TierKind, WhereTs, WifiNet, WifiView,
+};
+pub use surface::{Namespace, Surface, allowed};

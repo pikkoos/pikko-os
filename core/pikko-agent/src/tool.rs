@@ -17,6 +17,9 @@ pub struct ActionPlan {
     pub summary: String,
     pub details: Vec<String>,
     pub needs_undo: bool,
+    /// The words on the approve button, when something clearer than the default fits.
+    #[serde(default)]
+    pub approve_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

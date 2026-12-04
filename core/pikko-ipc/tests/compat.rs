@@ -1,0 +1,266 @@
+//! Wire compatibility with the released 0.3.0 protocol, in both directions.
+
+use pikko_ipc::*;
+use uuid::Uuid;
+
+/// Verbatim copies of the 0.3.0 types.
+mod v030 {
+    use serde::{Deserialize, Serialize};
+    use uuid::Uuid;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Tier {
+        JustDoesIt,
+        AsksFirst,
+        Off,
+        UserOnly,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    pub enum Request {
+        Ask { text: String },
+        Approve { id: Uuid },
+        Decline { id: Uuid },
+        Undo,
+        History,
+        Tiers,
+        SetTier { action: String, tier: Tier },
+        ClearSafeMode,
+        EmptyStaging,
+        SetDeviceOnly { on: bool },
+    }
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct HistoryItem {
+        pub at_unix: u64,
+        pub summary: String,
+        pub undoable: bool,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct TierItem {
+        pub action: String,
+        pub tier: Tier,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "type", content = "data", rename_all = "snake_case")]
+    pub enum Response {
+        Done { message: String },
+        NeedsApproval {
+            id: Uuid,
+            summary: String,
+            details: Vec<String>,
+            #[serde(default)]
+            not_run: Vec<String>,
+        },
+        Refused { message: String },
+        History(Vec<HistoryItem>),
+        Tiers(Vec<TierItem>),
+        Error { message: String },
+    }
+}
+
+fn json<T: serde::Serialize>(v: &T) -> String {
+    serde_json::to_string(v).unwrap()
+}
+
+#[test]
+fn old_client_lines_still_parse() {
+    let r: Request = serde_json::from_str(r#"{"type":"undo"}"#).unwrap();
+    assert_eq!(r, Request::Undo { change_id: None });
+    let r: Request = serde_json::from_str(r#"{"type":"ask","text":"hi"}"#).unwrap();
+    assert_eq!(r, Request::Ask { text: "hi".into(), stream: false });
+}
+
+#[test]
+fn new_defaults_serialise_byte_identical_to_v030() {
+    let id = Uuid::new_v4();
+    let reqs: Vec<(Request, v030::Request)> = vec![
+        (Request::Ask { text: "x".into(), stream: false }, v030::Request::Ask { text: "x".into() }),
+        (Request::Approve { id }, v030::Request::Approve { id }),
+        (Request::Decline { id }, v030::Request::Decline { id }),
+        (Request::Undo { change_id: None }, v030::Request::Undo),
+        (Request::History, v030::Request::History),
+        (Request::Tiers, v030::Request::Tiers),
+        (
+            Request::SetTier { action: "a.b".into(), tier: Tier::AsksFirst },
+            v030::Request::SetTier { action: "a.b".into(), tier: v030::Tier::AsksFirst },
+        ),
+        (Request::ClearSafeMode, v030::Request::ClearSafeMode),
+        (Request::EmptyStaging, v030::Request::EmptyStaging),
+        (Request::SetDeviceOnly { on: true }, v030::Request::SetDeviceOnly { on: true }),
+    ];
+    for (new, old) in &reqs {
+        assert_eq!(json(new), json(old));
+    }
+    let resps: Vec<(Response, v030::Response)> = vec![
+        (
+            Response::Done { message: "m".into(), place: None, change_id: None },
+            v030::Response::Done { message: "m".into() },
+        ),
+        (
+            Response::NeedsApproval {
+                id,
+                summary: "s".into(),
+                details: vec!["d".into()],
+                not_run: vec!["n".into()],
+                approve_label: None,
+                place: None,
+            },
+            v030::Response::NeedsApproval {
+                id,
+                summary: "s".into(),
+                details: vec!["d".into()],
+                not_run: vec!["n".into()],
+            },
+        ),
+        (
+            Response::Refused { message: "r".into(), place: None },
+            v030::Response::Refused { message: "r".into() },
+        ),
+        (
+            Response::History(vec![HistoryItem {
+                at_unix: 5,
+                summary: "s".into(),
+                undoable: true,
+                change_id: None,
+                kind: None,
+            }]),
+            v030::Response::History(vec![v030::HistoryItem { at_unix: 5, summary: "s".into(), undoable: true }]),
+        ),
+        (
+            Response::Tiers(vec![TierItem { action: "a".into(), tier: Tier::Off }]),
+            v030::Response::Tiers(vec![v030::TierItem { action: "a".into(), tier: v030::Tier::Off }]),
+        ),
+        (Response::Error { message: "e".into() }, v030::Response::Error { message: "e".into() }),
+    ];
+    for (new, old) in &resps {
+        assert_eq!(json(new), json(old));
+    }
+}
+
+#[test]
+fn v030_client_reads_new_replies() {
+    let id = Uuid::new_v4();
+    let done = Response::Done { message: "ok".into(), place: Some(Where::Cloud), change_id: Some(Uuid::new_v4()) };
+    match serde_json::from_str::<v030::Response>(&json(&done)).unwrap() {
+        v030::Response::Done { message } => assert_eq!(message, "ok"),
+        other => panic!("{other:?}"),
+    }
+    let ask = Response::NeedsApproval {
+        id,
+        summary: "s".into(),
+        details: vec!["a".into(), "b".into()],
+        not_run: vec![],
+        approve_label: Some("Send".into()),
+        place: Some(Where::Device),
+    };
+    match serde_json::from_str::<v030::Response>(&json(&ask)).unwrap() {
+        v030::Response::NeedsApproval { id: i, details, .. } => {
+            assert_eq!(i, id);
+            assert_eq!(details, vec!["a".to_string(), "b".to_string()]);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn v030_history_decodes_new_history_fields() {
+    let h = Response::History(vec![HistoryItem {
+        at_unix: 1,
+        summary: "s".into(),
+        undoable: false,
+        change_id: Some(Uuid::new_v4()),
+        kind: Some(ChangeKind::Files),
+    }]);
+    assert!(serde_json::from_str::<v030::Response>(&json(&h)).is_ok());
+    let old = json(&v030::Response::History(vec![v030::HistoryItem { at_unix: 1, summary: "s".into(), undoable: true }]));
+    match serde_json::from_str::<Response>(&old).unwrap() {
+        Response::History(v) => assert_eq!((v[0].change_id, v[0].kind), (None, None)),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn where_is_spelled_where_on_the_wire() {
+    let done = Response::Done { message: "m".into(), place: Some(Where::Cloud), change_id: None };
+    assert!(json(&done).contains(r#""where":"cloud""#), "{}", json(&done));
+    let back: Response = serde_json::from_str(&json(&done)).unwrap();
+    assert_eq!(back, done);
+}
+
+#[test]
+fn status_round_trips() {
+    assert_eq!(PROTOCOL_VERSION, 2);
+    let s = Response::Status(StatusInfo {
+        protocol: PROTOCOL_VERSION,
+        version: "0.4.0".into(),
+        device_only: true,
+        cloud_configured: false,
+        safe_mode: Some("settings damaged".into()),
+        locked: false,
+        cloud_in_use: true,
+    });
+    let back: Response = serde_json::from_str(&json(&s)).unwrap();
+    assert_eq!(back, s);
+    // Added after the first protocol 2 build: left out when false, and
+    // missing means false.
+    let without = r#"{"type":"status","data":{"protocol":2,"version":"0.4.0","device_only":false,"cloud_configured":false,"safe_mode":null,"locked":false}}"#;
+    match serde_json::from_str::<Response>(without).unwrap() {
+        Response::Status(info) => {
+            assert!(!info.cloud_in_use);
+            assert_eq!(json(&Response::Status(info)), without);
+        }
+        other => panic!("{other:?}"),
+    }
+    for r in [Request::Status, Request::Subscribe, Request::SetCloudKey { key: SecretString::new("k") }] {
+        assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
+    }
+    for r in [
+        Response::Working { place: Some(Where::Device) },
+        Response::CloudUse { active: true },
+        Response::DeviceOnly { on: false },
+        Response::Changed { change_id: None, summary: "x".into() },
+    ] {
+        assert_eq!(serde_json::from_str::<Response>(&json(&r)).unwrap(), r);
+    }
+}
+
+#[test]
+fn cloud_key_never_appears_in_debug() {
+    let r = Request::SetCloudKey { key: SecretString::new("sk-very-secret") };
+    assert!(!format!("{r:?}").contains("sk-very-secret"));
+    assert!(!format!("{r:#?}").contains("sk-very-secret"));
+    // Plain JSON string on the wire, both ways.
+    assert_eq!(json(&r), r#"{"type":"set_cloud_key","key":"sk-very-secret"}"#);
+    match serde_json::from_str::<Request>(&json(&r)).unwrap() {
+        Request::SetCloudKey { key } => assert_eq!(key.expose(), "sk-very-secret"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What a 0.3.0 daemon does with new request lines: `ask` with `stream` and `undo`
+/// with `change_id` still parse (unknown fields are ignored), so `stream` is silently
+/// dropped and a targeted undo becomes a plain undo-latest on an old daemon.
+#[test]
+fn old_daemon_ignores_new_fields_on_old_requests() {
+    let id = Uuid::new_v4();
+    let a = json(&Request::Ask { text: "hi".into(), stream: true });
+    assert_eq!(
+        serde_json::from_str::<v030::Request>(&a).unwrap(),
+        v030::Request::Ask { text: "hi".into() }
+    );
+    let u = json(&Request::Undo { change_id: Some(id) });
+    assert_eq!(serde_json::from_str::<v030::Request>(&u).unwrap(), v030::Request::Undo);
+}
+
+/// A 0.3.0 daemon cannot parse the new request types, so the shell can detect it.
+#[test]
+fn old_daemon_rejects_new_request_types() {
+    for r in [Request::Status, Request::Subscribe, Request::SetCloudKey { key: SecretString::new("k") }] {
+        assert!(serde_json::from_str::<v030::Request>(&json(&r)).is_err(), "{r:?}");
+    }
+}

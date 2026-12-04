@@ -112,6 +112,7 @@ async fn dotdot_paths_rejected() {
         summary: "Free up 1 B (1 item)".into(),
         details: vec![],
         needs_undo: true,
+        approve_label: None,
     };
     plan.details = vec![format!("{}/Downloads/../Documents/report.pdf", e.home.display())];
     let out = tool.apply(&plan, &json!({})).await.unwrap();
@@ -221,6 +222,7 @@ async fn apply_rejects_paths_reached_through_a_symlinked_folder() {
         summary: "x".into(),
         details: vec![format!("{}/Downloads/docs/keep.iso", e.home.display())],
         needs_undo: true,
+        approve_label: None,
     };
     assert!(matches!(tool.apply(&plan, &json!({})).await.unwrap(), Outcome::Refused { .. }));
     assert!(e.home.join("Documents/keep.iso").exists());
@@ -354,4 +356,28 @@ fn cleanup_roots_follow_the_platform() {
         names(cleanup_roots_for(Platform::Linux, &e.home)),
         ["Downloads", ".cache", ".local/share/Trash/files"]
     );
+}
+
+#[tokio::test]
+async fn cleanup_plan_has_free_up_label() {
+    let e = env();
+    write(&e.home.join("Downloads/old.deb"), &[0u8; 1500]);
+    age(&e.home.join("Downloads/old.deb"), 40);
+    write(&e.home.join(".cache/thumbs/a.bin"), &[0u8; 2000]);
+    let tool = StorageCleanup::new(e.home.clone(), e.staging.clone()).with_platform(Platform::Linux);
+    let plan = tool.plan(&json!({})).await.unwrap();
+    assert_eq!(plan.approve_label.as_deref(), Some("Free up 3.5 KB"));
+    assert_eq!(human_size(3500), "3.5 KB");
+    // Other plans keep the default button.
+    let empty = StorageEmptyStaging::new(e.staging.clone());
+    fs::create_dir_all(e.staging.join("cleanup/batch")).unwrap();
+    fs::write(e.staging.join("cleanup/batch/0"), b"x").unwrap();
+    assert_eq!(empty.plan(&json!({})).await.unwrap().approve_label, None);
+}
+
+#[test]
+fn a_saved_plan_without_a_label_still_loads() {
+    let old = r#"{"action":"storage.delete","summary":"s","details":[],"needs_undo":true}"#;
+    let plan: pikko_agent::ActionPlan = serde_json::from_str(old).unwrap();
+    assert_eq!(plan.approve_label, None);
 }

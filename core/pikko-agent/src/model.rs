@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::computer::{Budget, NoBudget, OpenAiVisionModel, SpendBudget, VisionModel};
 use crate::guard::mask_secrets;
+use crate::ipc::SecretString;
 use crate::router::Route;
 use crate::secrets::SecretStore;
 use crate::tool::ToolCall;
@@ -21,6 +22,19 @@ pub const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:11434/v1";
 /// Assumed price when a reply doesn't say what it cost: deliberately on the high side.
 pub const DEFAULT_FALLBACK_USD_PER_TOKEN: f64 = 0.00001;
 pub const OPENROUTER_KEY: &str = "openrouter-api-key";
+
+/// How long saving the cloud key may take by default. Generous: unlocking
+/// the keyring may ask the person first.
+const CLOUD_KEY_SAVE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How saving the cloud key went. Never carries the key or the store's error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySave {
+    Saved,
+    Failed,
+    /// No answer in time; the keyring may still finish saving it.
+    Unconfirmed,
+}
 
 /// One chat message. Plain text, or text with a screenshot attached.
 #[derive(Debug, Clone, Deserialize)]
@@ -321,6 +335,20 @@ impl OpenAiCompatClient {
 #[async_trait]
 impl ChatClient for OpenAiCompatClient {
     async fn chat(&self, messages: &[Msg], tools: &[Value]) -> Result<Reply, ModelError> {
+        self.chat_observed(messages, tools, &|| {}).await
+    }
+}
+
+impl OpenAiCompatClient {
+    /// Like `chat`, and calls `before_send` once the request is ready and
+    /// paid for, right before it goes out. It isn't called when the request
+    /// is stopped first (for example by the spending cap).
+    pub async fn chat_observed(
+        &self,
+        messages: &[Msg],
+        tools: &[Value],
+        before_send: &(dyn Fn() + Send + Sync),
+    ) -> Result<Reply, ModelError> {
         let messages: Vec<Msg> = messages
             .iter()
             .map(|m| Msg {
@@ -358,6 +386,7 @@ impl ChatClient for OpenAiCompatClient {
         } else {
             None
         };
+        before_send();
         let resp = match req.send().await {
             Ok(r) => r,
             Err(e) => {
@@ -422,8 +451,24 @@ pub struct ModelChooser {
     device_only: AtomicBool,
     fallback_usd_per_token: f64,
     secret_timeout: Duration,
+    key_save_timeout: Duration,
+    /// Answers cloud requests in place of the real cloud (pretend systems only).
+    cloud_client: Option<Arc<dyn ChatClient>>,
     local_url: String,
     models_file: Option<PathBuf>,
+}
+
+/// What to tell the person when the cloud couldn't answer and this device did.
+fn cloud_fallback_notice(e: &ModelError) -> &'static str {
+    match e {
+        ModelError::Status(401 | 403) => {
+            "The cloud didn't accept your OpenRouter key, so I used this device instead. You can check the key in Settings."
+        }
+        ModelError::CapReached => {
+            "You've reached your monthly limit for cloud AI, so I used this device instead."
+        }
+        _ => "I couldn't reach the cloud, so I used this device instead.",
+    }
 }
 
 /// Why a screen-reading model couldn't be set up. Always plain words.
@@ -455,9 +500,19 @@ impl ModelChooser {
             device_only: AtomicBool::new(false),
             fallback_usd_per_token: DEFAULT_FALLBACK_USD_PER_TOKEN,
             secret_timeout: Duration::from_secs(5),
+            key_save_timeout: CLOUD_KEY_SAVE_TIMEOUT,
+            cloud_client: None,
             local_url: DEFAULT_LOCAL_URL.into(),
             models_file: None,
         }
+    }
+
+    /// Sends cloud requests to this client instead of the real cloud: no key,
+    /// no spending, no network. For pretend systems and tests only. The
+    /// "This device only" switch still applies.
+    pub fn with_cloud_client(mut self, client: Arc<dyn ChatClient>) -> Self {
+        self.cloud_client = Some(client);
+        self
     }
 
     /// Where the on-device assistant listens (for screen-reading).
@@ -546,6 +601,44 @@ impl ModelChooser {
         self.device_only.load(Ordering::SeqCst)
     }
 
+    /// The cloud key, looked up off the async thread and given at most the
+    /// secret timeout. `Err` means the keyring didn't answer in time; a blank
+    /// key counts as no key.
+    async fn lookup_key(&self) -> Result<Option<String>, ()> {
+        let secrets = self.secrets.clone();
+        let lookup = tokio::task::spawn_blocking(move || secrets.get(OPENROUTER_KEY));
+        match tokio::time::timeout(self.secret_timeout, lookup).await {
+            Ok(joined) => Ok(joined.ok().flatten().filter(|k| !k.trim().is_empty())),
+            Err(_) => Err(()),
+        }
+    }
+
+    /// Stores the cloud key (trimmed) in the secret store, off the async
+    /// thread. Returns only whether it was saved: the store's error is
+    /// dropped unread, as it could quote what it was given. The key is
+    /// dropped (and wiped) as soon as the store has it.
+    pub async fn store_cloud_key(&self, key: SecretString) -> KeySave {
+        let secrets = self.secrets.clone();
+        let store = tokio::task::spawn_blocking(move || secrets.set(OPENROUTER_KEY, key.expose().trim()).is_ok());
+        match tokio::time::timeout(self.key_save_timeout, store).await {
+            Ok(Ok(true)) => KeySave::Saved,
+            Ok(_) => KeySave::Failed,
+            Err(_) => KeySave::Unconfirmed,
+        }
+    }
+
+    /// How long saving the cloud key may take before the reply says it
+    /// couldn't be confirmed.
+    pub fn with_key_save_timeout(mut self, timeout: Duration) -> Self {
+        self.key_save_timeout = timeout;
+        self
+    }
+
+    /// True when a cloud key is stored. The key itself never leaves here.
+    pub async fn cloud_configured(&self) -> bool {
+        matches!(self.lookup_key().await, Ok(Some(_)))
+    }
+
     async fn ask_local(&self, msgs: &[Msg], tools: &[Value]) -> Result<Reply, ModelError> {
         self.local.chat(msgs, tools).await.map_err(|_| ModelError::LocalUnavailable)
     }
@@ -558,18 +651,40 @@ impl ModelChooser {
         msgs: &[Msg],
         tools: &[Value],
     ) -> Result<(Reply, Used, Option<String>), ModelError> {
+        self.chat_routed_observed(route, msgs, tools, &|_| {}).await
+    }
+
+    /// Like [`chat_routed`](Self::chat_routed), and calls `on_route` right
+    /// before each real model request with where it goes: `Cloud` before the
+    /// cloud request, `Local` before the request on this device (again after a
+    /// cloud attempt that fell back). Nothing is reported for a request that
+    /// is never made, so the report is never a guess.
+    pub async fn chat_routed_observed(
+        &self,
+        route: Route,
+        msgs: &[Msg],
+        tools: &[Value],
+        on_route: &(dyn Fn(Used) + Send + Sync),
+    ) -> Result<(Reply, Used, Option<String>), ModelError> {
         let local = |notice: Option<String>| async move {
+            on_route(Used::Local);
             self.ask_local(msgs, tools).await.map(|r| (r, Used::Local, notice))
         };
         if route != Route::Cloud || self.device_only.load(Ordering::SeqCst) {
             return local(None).await;
         }
 
-        let secrets = self.secrets.clone();
-        let lookup = tokio::task::spawn_blocking(move || secrets.get(OPENROUTER_KEY));
-        let key = match tokio::time::timeout(self.secret_timeout, lookup).await {
-            Ok(joined) => joined.ok().flatten().filter(|k| !k.trim().is_empty()),
-            Err(_) => {
+        if let Some(client) = &self.cloud_client {
+            on_route(Used::Cloud);
+            return match client.chat(msgs, tools).await {
+                Ok(r) => Ok((r, Used::Cloud, None)),
+                Err(e) => local(Some(cloud_fallback_notice(&e).into())).await,
+            };
+        }
+
+        let key = match self.lookup_key().await {
+            Ok(key) => key,
+            Err(()) => {
                 return local(Some(
                     "I couldn't get your OpenRouter key because the keyring is locked or not answering. Unlock it, or add your OpenRouter key in Settings again. I used this device instead.".into(),
                 ))
@@ -602,26 +717,10 @@ impl ModelChooser {
             self.spend.clone(),
         )
         .with_fallback_price(self.fallback_usd_per_token);
-        match client.chat(msgs, tools).await {
+        // Reported only once the request is really about to go out.
+        match client.chat_observed(msgs, tools, &|| on_route(Used::Cloud)).await {
             Ok(r) => Ok((r, Used::Cloud, None)),
-            Err(ModelError::Status(401 | 403)) => {
-                local(Some(
-                    "The cloud didn't accept your OpenRouter key, so I used this device instead. You can check the key in Settings.".into(),
-                ))
-                .await
-            }
-            Err(ModelError::CapReached) => {
-                local(Some(
-                    "You've reached your monthly limit for cloud AI, so I used this device instead.".into(),
-                ))
-                .await
-            }
-            Err(_) => {
-                local(Some(
-                    "I couldn't reach the cloud, so I used this device instead.".into(),
-                ))
-                .await
-            }
+            Err(e) => local(Some(cloud_fallback_notice(&e).into())).await,
         }
     }
 }

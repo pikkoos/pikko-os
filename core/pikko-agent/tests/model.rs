@@ -310,6 +310,57 @@ async fn rejections_that_are_never_billed_cost_nothing() {
     }
 }
 
+/// Runs a routed chat and returns where it said it was going, in order.
+async fn observed(c: &ModelChooser, route: Route) -> (Vec<Used>, Used) {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let on_route = move |u: Used| sink.lock().unwrap().push(u);
+    let (_, used, _) = c.chat_routed_observed(route, &msgs(), &[], &on_route).await.unwrap();
+    let seen = seen.lock().unwrap().clone();
+    (seen, used)
+}
+
+#[tokio::test]
+async fn on_route_names_each_real_request() {
+    let local = server_with(ResponseTemplate::new(200).set_body_json(text_reply("local"))).await;
+    let cloud = server_with(ResponseTemplate::new(200).set_body_json(text_reply("cloud"))).await;
+    let c = chooser(&local, &cloud, Some("k"), 5.0);
+    assert_eq!(observed(&c, Route::Cloud).await, (vec![Used::Cloud], Used::Cloud));
+    assert_eq!(observed(&c, Route::Local).await, (vec![Used::Local], Used::Local));
+    c.set_device_only(true);
+    assert_eq!(observed(&c, Route::Cloud).await, (vec![Used::Local], Used::Local));
+}
+
+#[tokio::test]
+async fn on_route_reports_the_fallback_after_the_cloud_attempt() {
+    let local = server_with(ResponseTemplate::new(200).set_body_json(text_reply("local"))).await;
+    let cloud = server_with(ResponseTemplate::new(401)).await;
+    let c = chooser(&local, &cloud, Some("k"), 5.0);
+    assert_eq!(observed(&c, Route::Cloud).await, (vec![Used::Cloud, Used::Local], Used::Local));
+}
+
+#[tokio::test]
+async fn no_cloud_is_reported_when_no_cloud_request_is_made() {
+    // Without a key nothing is sent to the cloud, so the cloud is never named.
+    let local = server_with(ResponseTemplate::new(200).set_body_json(text_reply("local"))).await;
+    let cloud = server_with(ResponseTemplate::new(200).set_body_json(text_reply("cloud"))).await;
+    let c = chooser(&local, &cloud, None, 5.0);
+    assert_eq!(observed(&c, Route::Cloud).await, (vec![Used::Local], Used::Local));
+    let c = chooser(&local, &cloud, Some("k"), 0.0);
+    assert_eq!(observed(&c, Route::Cloud).await, (vec![Used::Local], Used::Local));
+}
+
+#[tokio::test]
+async fn cap_reached_never_reports_cloud() {
+    // Some budget is left, but less than this request is estimated to cost:
+    // the reservation fails, nothing is sent, and the cloud is never named.
+    let local = server_with(ResponseTemplate::new(200).set_body_json(text_reply("local"))).await;
+    let cloud = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(text_reply("cloud"))).expect(0).mount(&cloud).await;
+    let c = chooser(&local, &cloud, Some("k"), 1e-9);
+    assert_eq!(observed(&c, Route::Cloud).await, (vec![Used::Local], Used::Local));
+}
+
 // ------------------------------------------------------------- vision
 
 use pikko_agent::computer::{Budget, OpenAiVisionModel, SpendBudget, VisionModel};
