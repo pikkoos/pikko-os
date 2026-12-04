@@ -48,6 +48,7 @@ use webkit6::prelude::*;
 pub use pikko_web_host::{layer, scheme, view};
 
 mod bin;
+mod first_run;
 pub mod native;
 mod power;
 
@@ -220,6 +221,8 @@ pub struct Host {
     /// keeps them followed.
     a11y: Cell<A11yPrefs>,
     a11y_watch: RefCell<Option<a11y::Watch>>,
+    /// First-run (SP3): the gate's state, the overlay's covers, the tour chip.
+    first_run: RefCell<first_run::FirstRunHost>,
 }
 
 /// Key presses that add up while one is being applied.
@@ -329,6 +332,7 @@ impl Host {
             power: RefCell::new(power::PowerState::default()),
             a11y: Cell::new(A11yPrefs::default()),
             a11y_watch: RefCell::new(None),
+            first_run: RefCell::new(first_run::FirstRunHost::default()),
         }))
     }
 
@@ -1214,6 +1218,8 @@ impl Host {
         self.sync_main_screen_surfaces(&current);
         self.sync_card(&current);
         self.sync_panels(&current);
+        // First-run's overlay follows the screens (it is made at start).
+        self.sync_first_run(&current);
         self.wallpaper_changed();
         // A restart toast waiting for a screen shows now.
         self.restart_toast_sync();
@@ -2250,6 +2256,8 @@ impl Host {
             }
         }
         *self.dock_page.borrow_mut() = Some(window.clone());
+        // The tour's chip, if the tour is on.
+        self.first_run_dock_ready(window);
         let cards = self.dock_agent.borrow().replay();
         if !cards.is_empty() {
             self.release_desktop_keyboard();
@@ -3536,6 +3544,7 @@ impl Host {
             .chain(icons)
             .chain(confirm)
             .chain(prompt)
+            .chain(self.first_run_cover_infos())
             .collect()
     }
 }
@@ -3617,6 +3626,8 @@ const NOT_FROM_HERE: &str = "That isn't done from here.";
 /// Cards kept for a dock page that isn't ready yet (approvals are kept
 /// apart, all of them).
 const MAX_DOCK_BACKLOG: usize = 8;
+/// First-run's page closing itself.
+const NO_CLOSE: &str = "First-run closes when its steps are done.";
 /// For things a later part of Pikko adds.
 const NOT_YET: &str = "That isn't in this preview of Pikko yet.";
 /// A setting GSettings refused to write.
@@ -3686,6 +3697,7 @@ async fn handle(
                 }
                 (Some(host), Some(_), Surface::Osd) => host.osd_page_ready(),
                 (Some(host), Some(w), Surface::Dialog) => host.dialog_ready(w),
+                (Some(host), Some(w), Surface::FirstRun) => host.first_run_ready(w),
                 (Some(host), Some(_), Surface::BinWindow) => {
                     let host = host.clone();
                     glib::MainContext::default().spawn_local(async move {
@@ -3707,6 +3719,8 @@ async fn handle(
             w.set_default_size(w.default_width(), height);
             Ok(json!(true))
         }
+        // First-run closes when its steps are over, not when its page says.
+        Call::SurfaceClose if surface == Surface::FirstRun => Err(NO_CLOSE.to_owned()),
         Call::SurfaceClose => {
             let w = window.ok_or(NOT_OPEN)?;
             // A panel's page closing it is the user closing it.
@@ -3727,7 +3741,14 @@ async fn handle(
         Call::SurfaceSetNativeSlot { slot, rect } => {
             let w = window.ok_or(NOT_OPEN)?;
             let host = host.ok_or(NOT_OPEN)?;
+            // First-run's page may draw only the key field, only on its screen.
+            if surface == Surface::FirstRun {
+                host.first_run_slot_check(slot)?;
+            }
             host.set_native_slot(&w, slot, rect)?;
+            if surface == Surface::FirstRun {
+                host.first_run_hook_submit();
+            }
             Ok(json!(true))
         }
         Call::SurfaceReleaseKeyboard => {
@@ -3915,6 +3936,18 @@ async fn handle(
         | Call::GreeterAccess { .. }
         | Call::GreeterForgot { .. }
         | Call::GreeterFocusPassword => Err(NOT_YET.to_owned()),
+        // First-run's calls (and the dock's one: the tour is over).
+        c @ (Call::FirstRunNext
+        | Call::FirstRunBack
+        | Call::FirstRunSkip
+        | Call::FirstRunSetPlaces { .. }
+        | Call::FirstRunSetCap { .. }
+        | Call::FirstRunSaveKey
+        | Call::FirstRunLocation { .. }
+        | Call::FirstRunTourDone) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.first_run_call(surface, c).await
+        }
         // The shut-down dialog's and the restart toast's answers, each
         // taken only from its own window.
         c @ (Call::PowerConfirm

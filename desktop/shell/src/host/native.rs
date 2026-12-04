@@ -87,6 +87,9 @@ impl NativeSurface {
                 }
             }
         };
+        // A field taken off the page (first-run's key field, once its screen
+        // is left) and drawn again takes the keyboard again too.
+        let was_placed = self.slots.widget(slot).is_some();
         self.slots.place(slot, &field.widget(), rect);
         if fresh {
             // Task 10 (lock), 11 (greeter) and 19 (first-run) connect the
@@ -100,6 +103,8 @@ impl NativeSurface {
                     counts.last_submit_len.set(secret.expose_secret().len());
                 });
             }
+        }
+        if fresh || !was_placed {
             window.set_keyboard_mode(KeyboardMode::Exclusive);
             let entry = field.entry().clone();
             glib::idle_add_local_once(move || {

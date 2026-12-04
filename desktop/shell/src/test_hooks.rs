@@ -123,6 +123,7 @@ fn state(host: &Host) -> ShellTestState {
         toplevels: host.toplevels(),
         gamma: host.gamma(),
         idle: idle::state(),
+        first_run: host.first_run_info(),
     }
 }
 

@@ -38,6 +38,30 @@ pub struct ShellTestState {
     /// The idle machine: `active` or `screen_off`.
     #[serde(default)]
     pub idle: String,
+    /// First-run, once the gate has run (`None` while it is suppressed or
+    /// has not run). Never anything typed: only whether the key field is
+    /// empty.
+    #[serde(default)]
+    pub first_run: Option<FirstRunInfo>,
+}
+
+/// The first-run gate as a test sees it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirstRunInfo {
+    /// `steps`, `tour` or `done`.
+    pub phase: String,
+    /// The current screen (`where`, `key`, `model`, `privacy`, `bring_over`).
+    pub step: String,
+    pub key_saved: bool,
+    /// The native key field is empty (or there is none).
+    pub key_field_empty: bool,
+    /// The page's view, as last sent: the screens in this run.
+    pub steps: Vec<String>,
+    /// `Event::TourHint` sent so far, and the chip it last carried.
+    pub tour_hints_sent: u32,
+    pub tour_chip: Option<String>,
+    /// First-run covers on screens other than the page's.
+    pub covers: u32,
 }
 
 /// One output's gamma control, as the Wayland worker last reported it.

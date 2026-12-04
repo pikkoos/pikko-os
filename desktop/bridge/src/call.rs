@@ -197,6 +197,34 @@ pub enum Call {
     /// Put the keyboard back in the native password field (after a click on
     /// the page). Names no field and carries no text.
     GreeterFocusPassword,
+
+    /// First-run: on to the next screen (on the last one, into the tour).
+    FirstRunNext,
+    /// First-run: back one screen. Clears the key field.
+    FirstRunBack,
+    /// First-run: skip this screen (on the last one, into the tour).
+    /// Clears the key field.
+    FirstRunSkip,
+    /// "Where the AI may run" on the first screen.
+    FirstRunSetPlaces {
+        places: AiPlaces,
+    },
+    /// The monthly cloud limit in dollars; only 2, 5 and 10 are accepted.
+    FirstRunSetCap {
+        usd: u32,
+    },
+    /// Save the key: no arguments. The host reads its own native key field,
+    /// clears it and hands the text to agentd; the key never passes through
+    /// the page.
+    FirstRunSaveKey,
+    /// "Use my location for weather": writes only the setting.
+    FirstRunLocation {
+        on: bool,
+    },
+    /// The tour is over (a first reply card, or Skip on the chip). Also the
+    /// dock's call; the host takes it from the dock and nothing else of
+    /// first-run's.
+    FirstRunTourDone,
     /// The app windows open now, as an `Event::Windows` (also the reply):
     /// the command bar's Windows mode. Titles stay in the shell.
     WindowsList,
@@ -390,6 +418,15 @@ pub enum AccessSetting {
     HighContrast,
 }
 
+/// Where the AI may run, as first-run asks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum AiPlaces {
+    DeviceOnly,
+    DeviceAndCloud,
+}
+
 /// The native fields a page may ask the host to place over it: a closed list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -534,6 +571,14 @@ impl Call {
             | Call::GreeterAccess { .. }
             | Call::GreeterForgot { .. }
             | Call::GreeterFocusPassword => Namespace::Greeter,
+            Call::FirstRunNext
+            | Call::FirstRunBack
+            | Call::FirstRunSkip
+            | Call::FirstRunSetPlaces { .. }
+            | Call::FirstRunSetCap { .. }
+            | Call::FirstRunSaveKey
+            | Call::FirstRunLocation { .. }
+            | Call::FirstRunTourDone => Namespace::FirstRun,
             Call::NetWifiList | Call::NetWifiSetEnabled { .. } | Call::NetWifiConnect { .. } => {
                 Namespace::Net
             }

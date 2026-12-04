@@ -64,7 +64,12 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
     use Namespace as N;
     match s {
         Surface::MenuBar => matches!(ns, N::Surface | N::Shell | N::Power | N::Present),
-        Surface::Dock => matches!(ns, N::Surface | N::Shell | N::Agent | N::Apps | N::Windows),
+        // The dock also ends the first-run tour (the host takes only
+        // `FirstRunTourDone` from it).
+        Surface::Dock => matches!(
+            ns,
+            N::Surface | N::Shell | N::Agent | N::Apps | N::Windows | N::FirstRun
+        ),
         Surface::ControlCentre => matches!(
             ns,
             N::Surface | N::Shell | N::Agent | N::Net | N::Bt | N::Sound | N::Display | N::Focus

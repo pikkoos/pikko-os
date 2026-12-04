@@ -1570,7 +1570,14 @@ fn permission_table_matches_spec_7_4() {
         ),
         (
             Surface::Dock,
-            &[N::Surface, N::Shell, N::Agent, N::Apps, N::Windows],
+            &[
+                N::Surface,
+                N::Shell,
+                N::Agent,
+                N::Apps,
+                N::Windows,
+                N::FirstRun,
+            ],
         ),
         (
             Surface::ControlCentre,
@@ -2735,7 +2742,9 @@ fn native_slots_are_a_closed_list_and_signin_surfaces_are_fenced() {
             (Surface::Greeter, Namespace::Greeter),
             (Surface::FirstRun, Namespace::FirstRun),
         ] {
-            assert_eq!(allowed(s, ns), s == own, "{s:?} / {ns:?}");
+            // The dock ends the tour (the host takes only that from it).
+            let dock_tour = s == Surface::Dock && ns == Namespace::FirstRun;
+            assert_eq!(allowed(s, ns), s == own || dock_tour, "{s:?} / {ns:?}");
         }
     }
 }

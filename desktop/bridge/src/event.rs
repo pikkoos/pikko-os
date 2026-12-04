@@ -3,7 +3,7 @@
 
 use pikko_ipc::Where;
 
-use crate::call::{PowerAction, Side};
+use crate::call::{AiPlaces, PowerAction, Side};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -550,6 +550,13 @@ pub enum Event {
     /// greeter's own accessibility switches and the "Forgot password?" steps.
     /// Never any password or why one was wrong.
     Greeter(GreeterState),
+    /// Everything the first-run page shows. Never the key.
+    FirstRun(FirstRunView),
+    /// The dock's first-run chip ("Try: make the text bigger") and a pointer
+    /// at the ask bar; `None` clears it.
+    TourHint {
+        chip: Option<String>,
+    },
     /// The host gave this surface the keyboard (Super+M: the menu bar;
     /// Super+D: the dock): the page puts it on its first control, and gives
     /// it back (`surface_release_keyboard`) on Esc, a click elsewhere or
@@ -650,6 +657,40 @@ pub enum Event {
     /// What the shut-down dialog shows (sent when its page is ready and
     /// whenever it changes, such as an app closing meanwhile).
     Power(PowerView),
+}
+
+/// A first-run screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum FirstRunStep {
+    Where,
+    Key,
+    Model,
+    Privacy,
+    BringOver,
+}
+
+/// Everything the first-run page shows, sent whenever any of it changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct FirstRunView {
+    pub step: FirstRunStep,
+    /// The screens in this run, in order (Key is missing for device-only,
+    /// Bring over when there is no importer).
+    pub steps: Vec<FirstRunStep>,
+    /// Where `step` is in `steps`.
+    pub index: u32,
+    pub places: Option<AiPlaces>,
+    /// A key is stored in agentd (the key itself is never here).
+    pub key_saved: bool,
+    pub cap_usd: Option<u32>,
+    pub model_note: String,
+    pub location: Option<bool>,
+    /// The system's time zone, read-only.
+    pub time_zone: String,
+    pub importer: bool,
+    pub error: Option<String>,
 }
 
 /// The password check on the greeter: the same states as the lock screen.

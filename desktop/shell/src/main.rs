@@ -90,6 +90,9 @@ fn main() -> glib::ExitCode {
         shell.start_control_state();
         shell.arrange_screens(displays);
         shell.watch_outputs(wallpapers, menubars, docks);
+        // First-run (R18): its overlay on every screen until the steps
+        // are over, then the tour's chip.
+        shell.start_first_run();
         // The restart toast (while /run/reboot-required exists) and "Pikko
         // was updated" (this binary replaced on disk).
         shell.start_power_watch();
