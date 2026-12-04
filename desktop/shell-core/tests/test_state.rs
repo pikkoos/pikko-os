@@ -41,6 +41,7 @@ fn state_json_has_the_documented_fields() {
             failed: false,
         }],
         idle: "active".into(),
+        first_run: None,
         protected: vec![ProtectedInfo {
             surface: "dock".into(),
             what: "card".into(),
@@ -59,6 +60,7 @@ fn state_json_has_the_documented_fields() {
             "bridge_errors",
             "cc_bar",
             "cc_calls",
+            "first_run",
             "gamma",
             "held",
             "idle",

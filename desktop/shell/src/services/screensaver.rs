@@ -133,9 +133,9 @@ pub fn start() {
 }
 
 async fn serve(service: ScreenSaver) -> zbus::Result<()> {
-    let mut builder = zbus::connection::Builder::session()?.name(NAME)?;
+    let mut builder = zbus::connection::Builder::session().name(NAME);
     for path in PATHS {
-        builder = builder.serve_at(path, service.clone())?;
+        builder = builder.serve_at(path, service.clone());
     }
     let conn = builder.build().await?;
     // A caller that vanished drops its cookies.

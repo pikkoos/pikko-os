@@ -28,6 +28,7 @@ pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }
 async-trait.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+gio.workspace = true
 gtk4.workspace = true
 serde = "1"
 serde_json = "1"

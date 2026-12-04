@@ -238,14 +238,16 @@ async fn follow_covered_once() -> Option<()> {
         .interface("org.freedesktop.DBus.Properties")
         .member("PropertiesChanged")
         .arg(0, LOCK_NAME)
-        .build();
+        .build()
+        .ok()?;
     let owner = MatchRule::builder()
         .msg_type(MessageType::Signal)
         .sender("org.freedesktop.DBus")
         .interface("org.freedesktop.DBus")
         .member("NameOwnerChanged")
         .arg(0, LOCK_NAME)
-        .build();
+        .build()
+        .ok()?;
     let props = MessageStream::for_match_rule(props, &conn, None).await.ok()?;
     let owner = MessageStream::for_match_rule(owner, &conn, None).await.ok()?;
     set_covered(read_covered_on(&conn).await.unwrap_or(false));

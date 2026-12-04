@@ -349,7 +349,7 @@ async fn approve_unknown_id_falls_through_to_sp1_approvals() {
     let r = rig();
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(&r, &ran);
-    let ask = svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false }).await;
+    let ask = svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false, accept: vec![] }).await;
     let id = approval_id(&ask);
     assert!(r.computer.pending().is_empty(), "not a screen question");
     match svc.handle(Request::Approve { id }).await {

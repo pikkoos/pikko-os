@@ -482,7 +482,7 @@ impl Host {
             if trimmed.is_empty() {
                 return self.first_run_refused(NO_KEY);
             }
-            SecretString::from(trimmed.to_owned())
+            pikko_ipc::SecretString::new(trimmed.to_owned())
         };
         if std::mem::replace(&mut self.first_run.borrow_mut().saving, true) {
             return self.first_run_refused(KEY_BUSY);

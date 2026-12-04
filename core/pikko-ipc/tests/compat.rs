@@ -363,6 +363,7 @@ fn features_list_left_out_when_empty() {
         locked: false,
         cloud_in_use: false,
         features: vec![],
+        cap_usd_per_month: None,
     };
     assert!(!json(&s).contains("features"), "{}", json(&s));
     let with = StatusInfo { features: vec!["suggest".into()], ..s.clone() };

@@ -85,9 +85,9 @@ pub fn state() -> String {
 /// Starts the idle policy. `send` hands commands to the Wayland worker.
 /// Call once, after the worker is running.
 pub fn start(send: impl Fn(WlCommand) + 'static) {
-    let policy = policy(settings().as_ref());
+    let initial = policy(settings().as_ref());
     let mut idle = Idle {
-        machine: IdleMachine::new(policy),
+        machine: IdleMachine::new(initial),
         send: Rc::new(send),
         on_battery: false,
         locked: false,

@@ -312,9 +312,9 @@ pub async fn connect(files: &Files, ctx: &AppCtx, address: &str) -> Result<Drive
 pub async fn disconnect(files: &Files, ctx: &AppCtx, uri: &str) -> Result<(), String> {
     let hub = files.hub(ctx);
     let file = gio::File::for_uri(uri);
+    // GIO has no async form of this lookup; it asks the in-process mount list.
     let mount = file
-        .find_enclosing_mount_future(glib::Priority::DEFAULT)
-        .await
+        .find_enclosing_mount(gio::Cancellable::NONE)
         .map_err(|_| NOT_THERE.to_owned())?;
     mount
         .unmount_with_operation_future(gio::MountUnmountFlags::NONE, gio::MountOperation::NONE)
