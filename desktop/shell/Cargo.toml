@@ -16,6 +16,8 @@ test-hooks = ["pikko-web-host/test-hooks"]
 [dependencies]
 pikko-bridge = { path = "../bridge" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
+pikko-login = { path = "../login" }
+pikko-signin-core = { path = "../signin-core" }
 pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }
 async-channel = "2"
@@ -26,8 +28,6 @@ gtk4.workspace = true
 gtk4-layer-shell.workspace = true
 secrecy.workspace = true
 serde_json = "1"
-# pikko-lock-stopgap: swaylock's child subreaper (prctl, waitpid), and its
-# blocked SIGTERM/SIGINT/SIGCHLD taken with sigtimedwait (libc).
 libc = "0.2"
 rustix = { version = "1", features = ["event", "fs", "process"] }
 uuid = "~1.29"
@@ -62,7 +62,7 @@ shell (menu bar, dock and ask bar), theme, wallpapers and user units. \
 pikko-mem says how much memory the desktop uses."""
 section = "x11"
 priority = "optional"
-depends = "$auto, pikko (>= 0.3.0), labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, gnome-keyring, swaylock, lxpolkit, wl-mirror, wireplumber, pipewire-bin, fonts-inter, fonts-sora, fonts-ibm-plex, librsvg2-common"
+depends = "$auto, pikko (>= 0.3.0), labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, gnome-keyring, lxpolkit, wl-mirror, wireplumber, pipewire-bin, fonts-inter, fonts-sora, fonts-ibm-plex, librsvg2-common"
 recommends = "network-manager, upower, ptyxis | gnome-terminal | foot"
 assets = [
   ["target/release/pikko-shell", "usr/bin/", "755"],
@@ -70,7 +70,6 @@ assets = [
   ["target/release/pikko-session", "usr/bin/", "755"],
   ["target/release/pikko-mem", "usr/bin/", "755"],
   ["target/release/pikko-session-start", "usr/libexec/pikko/", "755"],
-  ["target/release/pikko-lock-stopgap", "usr/libexec/pikko/", "755"],
   ["target/release/pikko-safe", "usr/libexec/pikko/", "755"],
   ["../session/data/libexec/pikko-not-in-pikko", "usr/libexec/pikko/", "755"],
   ["../session/data/wayland-sessions/pikko-preview.desktop", "usr/share/wayland-sessions/", "644"],

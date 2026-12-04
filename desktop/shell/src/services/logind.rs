@@ -6,10 +6,10 @@
 //!   inhibitor or another user's session needs it). Nothing else calls
 //!   them. What holds the computer up comes from `ListInhibitors`;
 //! - Sleep (the command bar's command): the manager's `Suspend`;
-//! - the lock (Task 23, ruling P6): the shell sets the session's
-//!   `LockedHint` itself around its lock screen ([`set_locked_hint`]) and
-//!   answers logind's `Lock` signal for the session, so `loginctl
-//!   lock-session` locks too ([`watch_lock_requests`]);
+//! - the lock: the lock manager sets and reads the session's `LockedHint`
+//!   (through `pikko_login`) and answers logind's `Lock` signal for the
+//!   session, so `loginctl lock-session` locks too
+//!   ([`watch_lock_requests`]);
 //! - whether it is locked: the session's `LockedHint`, followed
 //!   ([`watch_locked`]; notifications are held while it is true).
 
@@ -106,31 +106,10 @@ pub async fn inhibitors() -> Vec<Inhibitor> {
         .collect()
 }
 
-/// Sets this session's `LockedHint` (`SetLockedHint`): agentd's locked
-/// mode follows it.
-pub async fn set_locked_hint(locked: bool) -> Result<(), String> {
-    let id = session_id().ok_or("no session id")?;
-    let conn = Connection::system().await.map_err(|e| e.to_string())?;
-    let path = session_path(&conn, &id)
-        .await
-        .map_err(|e| format!("GetSession: {e}"))?;
-    conn.call_method(
-        Some(LOGIND),
-        path.as_str(),
-        Some(SESSION),
-        "SetLockedHint",
-        &(locked,),
-    )
-    .await
-    .map_err(|e| format!("SetLockedHint: {e}"))?;
-    Ok(())
-}
-
 /// Calls `lock` whenever logind asks this session to lock (its `Lock`
-/// signal: `loginctl lock-session`, `Session.Lock` from anywhere), and once
-/// whenever the watch (re)starts with the session's `LockedHint` already
-/// true (the shell restarted while locked: the lock screen goes up again).
-/// Without a session id it says so once and does nothing.
+/// signal: `loginctl lock-session`, `Session.Lock` from anywhere). (A
+/// session left locked is the lock manager's start-up reconcile.) Without
+/// a session id it says so once and does nothing.
 pub async fn watch_lock_requests(lock: impl Fn()) {
     let Some(id) = session_id() else {
         eprintln!("pikko-shell: no session id; logind can't ask the shell to lock");
@@ -169,9 +148,6 @@ async fn follow_lock(conn: Connection, id: &str, lock: &impl Fn()) -> Follow {
     let Ok(requests) = MessageStream::for_match_rule(rule, &conn, None).await else {
         return Follow::Ended { started: false };
     };
-    if locked_hint(&conn, &path).await == Some(true) {
-        lock();
-    }
     enum News {
         Lock,
         Owner,

@@ -11,11 +11,13 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use pikko_bridge::Surface;
+use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::test_state::ShellTestState;
 
 use crate::host::layer::{Edges, LayerSpec};
 use crate::host::{Host, view};
 use crate::native::wallpaper::Wallpapers;
+use crate::services::idle;
 use crate::wl::WlCommand;
 use pikko_web_host::stats;
 use webkit6::prelude::*;
@@ -55,6 +57,10 @@ const XML: &str = r#"<node>
       <arg name="surface" type="s" direction="in"/>
       <arg name="json" type="s" direction="out"/>
     </method>
+    <method name="SetHold">
+      <arg name="reason" type="s" direction="in"/>
+      <arg name="on" type="b" direction="in"/>
+    </method>
     <method name="CallAs">
       <arg name="surface" type="s" direction="in"/>
       <arg name="envelope" type="s" direction="in"/>
@@ -92,6 +98,7 @@ pub fn register(
             "Notification" => notification(&host, &params, invocation),
             "DropOnBin" => drop_on_bin(&host, &params, invocation),
             "IconKey" => icon_key(&host, &params, invocation),
+            "SetHold" => set_hold(&host, &params, invocation),
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
                 &format!("no method {method}"),
@@ -115,7 +122,37 @@ fn state(host: &Host) -> ShellTestState {
         notifications,
         toplevels: host.toplevels(),
         gamma: host.gamma(),
+        idle: idle::state(),
     }
+}
+
+/// `SetHold(reason, on)`: a notification hold on or off, as the feature
+/// behind it would set it (`Presenting` is turned on this way until the
+/// real thing is used). Reasons: `Focus`, `Locked`, `Presenting`,
+/// `ComputerControl`.
+fn set_hold(host: &Host, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    let Some((reason, on)) = params.get::<(String, bool)>() else {
+        invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "SetHold takes (reason, on)",
+        );
+        return;
+    };
+    let reason = match reason.as_str() {
+        "Focus" => HoldReason::Focus,
+        "Locked" => HoldReason::Locked,
+        "Presenting" => HoldReason::Presenting,
+        "ComputerControl" => HoldReason::ComputerControl,
+        _ => {
+            invocation.return_dbus_error(
+                "org.pikkoos.ShellTest1.Error.UnknownHold",
+                &format!("no hold {reason}"),
+            );
+            return;
+        }
+    };
+    host.notifications().set_hold(reason, on);
+    invocation.return_value(None);
 }
 
 /// `Window(action, id)`: a window command through the Wayland worker, as

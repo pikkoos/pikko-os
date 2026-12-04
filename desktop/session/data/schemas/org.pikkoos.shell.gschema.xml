@@ -43,5 +43,20 @@
       <summary>Night light temperature</summary>
       <description>How warm Night light makes the screens, in kelvin (lower is warmer).</description>
     </key>
+    <key name="idle-screen-off-battery" type="u">
+      <default>300</default>
+      <summary>Screen off after, on battery</summary>
+      <description>Seconds without input, on battery, before the screens turn off. 0 means never.</description>
+    </key>
+    <key name="idle-screen-off-power" type="u">
+      <default>600</default>
+      <summary>Screen off after, on power</summary>
+      <description>Seconds without input, on mains power, before the screens turn off. 0 means never.</description>
+    </key>
+    <key name="idle-lock-after-off" type="u">
+      <default>60</default>
+      <summary>Lock after the screens turn off</summary>
+      <description>Seconds after the screens turn off before the computer locks. 0 means never.</description>
+    </key>
   </schema>
 </schemalist>

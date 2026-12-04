@@ -47,6 +47,10 @@ fn main() -> glib::ExitCode {
                     eprintln!("pikko-shell: org.pikkoos.Shell1 not registered: {e}");
                 }
                 shell.start_notifications(&conn);
+                // The lock screen's one question: how many are held back.
+                if let Err(e) = services::lockinfo::register(&shell, &conn) {
+                    eprintln!("pikko-shell: org.pikkoos.ShellLock1 not registered: {e}");
+                }
             }
             None => eprintln!("pikko-shell: no D-Bus connection for org.pikkoos.Shell1"),
         }
@@ -75,14 +79,9 @@ fn main() -> glib::ExitCode {
         // GNOME's accessibility settings, before any surface opens.
         shell.start_a11y();
         services::nm_agent::start();
-        // The lock holds notifications as soon as it starts, and logind's
-        // Lock signal (and a LockedHint left true) locks.
-        let held = Rc::downgrade(&shell);
-        services::lock::on_hold(move |on| {
-            if let Some(host) = held.upgrade() {
-                host.notifications().lock_service_hold(on);
-            }
-        });
+        // The lock manager: reconciles with logind at start, and logind's
+        // Lock signal locks. (Notifications are held while LockedHint is
+        // true; the notification server follows it itself.)
         services::lock::watch_logind();
         shell.start_assistant();
         // The Bin's 30-day rule: a purge pass now, then daily.
@@ -95,6 +94,8 @@ fn main() -> glib::ExitCode {
         // was updated" (this binary replaced on disk).
         shell.start_power_watch();
         shell.start_wayland_worker();
+        services::screensaver::start();
+        services::sleepgate::start();
         shell.start_lid_watch();
         // The shell runs with no window open until something is opened.
         std::mem::forget(app.hold());

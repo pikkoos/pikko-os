@@ -58,7 +58,7 @@ use crate::native::wallpaper::{self, MENU_BAR_HEIGHT, WallpaperSurface, Wallpape
 use crate::services::clock::{self, ClockNews};
 use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{
-    a11y, apps, bluez, brightness, lock, logind, nm, sound, status, systemd, upower,
+    a11y, apps, bluez, brightness, idle, lock, logind, nm, sound, status, systemd, upower,
 };
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
@@ -895,7 +895,8 @@ impl Host {
         self.emit_to(Surface::Banners, &self.notifications.banners());
         self.emit_to(Surface::NotificationHistory, &self.notifications.history());
         // A hold may have come on or gone (locked, presenting): the
-        // restart toast waits for it.
+        // restart toast waits for it, and presenting keeps the screens on.
+        idle::set_presenting(self.notifications.holding(HoldReason::Presenting));
         self.restart_toast_sync();
     }
 
@@ -3310,6 +3311,10 @@ impl Host {
         };
         let pins = glib::user_data_dir().join(clipboard::PINS_FILE);
         let (handle, events) = Worker::spawn(&display, Some(pins));
+        // Idle: screens off, then the lock, through this worker.
+        let idle_handle = handle.clone();
+        idle::start(move |cmd| idle_handle.send(cmd));
+        idle::set_presenting(self.notifications.holding(HoldReason::Presenting));
         *self.wl.borrow_mut() = Some(handle);
         // Night light that was on stays on.
         if self.control.borrow().night_light {
@@ -3358,6 +3363,7 @@ impl Host {
                         host.cmdbar_list_changed(SearchMode::Clipboard);
                     }
                     WlEvent::Heads(heads) => host.heads_changed(heads),
+                    WlEvent::Idle(idled) => idle::on_wayland(idled),
                     WlEvent::Disconnected => break,
                 }
             }

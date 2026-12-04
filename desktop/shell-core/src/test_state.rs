@@ -35,6 +35,9 @@ pub struct ShellTestState {
     /// Night light's gamma controls, one per output the worker knows.
     #[serde(default)]
     pub gamma: Vec<GammaInfo>,
+    /// The idle machine: `active` or `screen_off`.
+    #[serde(default)]
+    pub idle: String,
 }
 
 /// One output's gamma control, as the Wayland worker last reported it.
