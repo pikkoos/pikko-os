@@ -232,9 +232,23 @@ jobs:
           workspaces: core
       - run: cargo build --release --locked --manifest-path core/Cargo.toml -p pikko-export
       - run: docker build -f core/docker/office.Dockerfile -t pikko-office .
-      - run: |
+      - name: Run the fidelity suite
+        run: |
+          set -o pipefail
           docker run --rm --network none -v "$PWD":/src -w /src pikko-office \
-            core/fidelity/run.sh /src/core/target/release/pikko-export
+            core/fidelity/run.sh --junit /src/fidelity-junit.xml /src/core/target/release/pikko-export \
+            | tee fidelity.log
+      # Fails unless the run printed FIDELITY OK 60/60 (30 office files + 30 PDFs).
+      - name: Fidelity gate
+        run: sh core/fidelity/gate.sh fidelity.log 60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fidelity-report
+          path: |
+            fidelity.log
+            fidelity-junit.xml
+          if-no-files-found: ignore
 
   # Apps from Ubuntu, the Snap Store and Flathub (Task 12): the helper against
   # a fake PackageKit and a real libflatpak on a local file:// repo. Prints

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fidelity harness: run an exporter over the 30-sample corpus and check every output.
-#   core/fidelity/run.sh <exporter-cmd>
+#   core/fidelity/run.sh [--junit <file>] <exporter-cmd>
+# --junit writes a JUnit XML report (one testcase per check) to <file>.
 # The exporter is called as: <exporter-cmd> <in> <fmt> <out> --today 2026-01-15
 # Environment:
 #   FIDELITY_FORMATS  comma list of docx,xlsx,pptx,pdf (default: all four)
@@ -9,7 +10,12 @@
 # Prints one "PASS|FAIL <id> <fmt> <check>" line per check, then "FIDELITY OK n/n" or
 # "FIDELITY FAILED k/n" (k pairs with a failing check, n pairs run), and exits 1 on failure.
 set -u
-[ $# -ge 1 ] || { echo "usage: run.sh <exporter-cmd>" >&2; exit 2; }
+JUNIT=
+if [ "${1:-}" = "--junit" ]; then
+  [ $# -ge 3 ] || { echo "usage: run.sh [--junit <file>] <exporter-cmd>" >&2; exit 2; }
+  JUNIT=$2; shift 2
+fi
+[ $# -ge 1 ] || { echo "usage: run.sh [--junit <file>] <exporter-cmd>" >&2; exit 2; }
 EXPORTER=$1
 HERE=$(cd "$(dirname "$0")" && pwd)
 CORPUS=$HERE/corpus
@@ -20,6 +26,8 @@ CHECKS=${FIDELITY_CHECKS:-O1,O2,O3,O4,P1,P2,P3,P4}
 TODAY=2026-01-15
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+RESULTS=$WORK/results.tsv   # "PASS|FAIL<TAB>id<TAB>fmt<TAB>check", for --junit
+: >"$RESULTS"
 
 want() { case ",$2," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 extract() { python3 -I "$HERE/extract.py" "$@"; }
@@ -38,7 +46,7 @@ total=0; failed=0
 ids=$(python3 -I -c 'import json,sys;[print(e["id"],e["kind"]) for e in json.load(open(sys.argv[1],encoding="utf-8"))]' "$MANIFEST")
 
 report() { # <ok 0|1> <id> <fmt> <check> [detail file]
-  if [ "$1" -eq 0 ]; then echo "PASS $2 $3 $4"; else echo "FAIL $2 $3 $4"; pair_bad=1; [ -n "${5:-}" ] && [ -s "$5" ] && sed 's/^/  /' "$5" | head -n 8; fi
+  if [ "$1" -eq 0 ]; then echo "PASS $2 $3 $4"; printf 'PASS\t%s\t%s\t%s\n' "$2" "$3" "$4" >>"$RESULTS"; else printf 'FAIL\t%s\t%s\t%s\n' "$2" "$3" "$4" >>"$RESULTS"; echo "FAIL $2 $3 $4"; pair_bad=1; [ -n "${5:-}" ] && [ -s "$5" ] && sed 's/^/  /' "$5" | head -n 8; fi
 }
 
 while read -r id kind; do
@@ -56,7 +64,7 @@ while read -r id kind; do
     # shellcheck disable=SC2086
     if ! $EXPORTER "$src" "$fmt" "$out" --today $TODAY >"$d/export.log" 2>&1 || [ ! -s "$out" ]; then
       if [ $fmt = pdf ]; then list="P1 P2 P3 P4"; else list="O1 O2 O3 O4"; fi
-      for c in $list; do want "$c" "$CHECKS" && { echo "FAIL $id $fmt $c"; pair_bad=1; }; done
+      for c in $list; do want "$c" "$CHECKS" && { echo "FAIL $id $fmt $c"; printf 'FAIL\t%s\t%s\t%s\n' "$id" "$fmt" "$c" >>"$RESULTS"; pair_bad=1; }; done
       [ -s "$d/export.log" ] && sed 's/^/  exporter: /' "$d/export.log" | head -n 3
       [ $pair_bad -eq 1 ] && failed=$((failed+1))
       continue
@@ -101,6 +109,23 @@ while read -r id kind; do
     [ $pair_bad -eq 1 ] && failed=$((failed+1))
   done
 done <<<"$ids"
+
+if [ -n "$JUNIT" ]; then
+  python3 -I - "$RESULTS" "$JUNIT" <<'PY'
+import sys
+from xml.sax.saxutils import quoteattr
+rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+bad = sum(1 for r in rows if r[0] == "FAIL")
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+    f.write('<testsuite name="office-fidelity" tests="%d" failures="%d">\n' % (len(rows), bad))
+    for st, i, fmt, c in rows:
+        f.write("  <testcase classname=%s name=%s>" % (quoteattr("fidelity." + fmt), quoteattr(i + " " + c)))
+        f.write('<failure message="check failed"/>' if st == "FAIL" else "")
+        f.write("</testcase>\n")
+    f.write("</testsuite>\n")
+PY
+fi
 
 if [ "$failed" -eq 0 ] && [ "$total" -gt 0 ]; then
   echo "FIDELITY OK $total/$total"
