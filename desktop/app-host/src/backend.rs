@@ -18,6 +18,7 @@ use crate::apps::calculator::Calculator;
 use crate::apps::files::Files;
 use crate::apps::madeapp::MadeApp;
 use crate::apps::notes::Notes;
+use crate::apps::store::StoreApp;
 use crate::window::WindowHandle;
 
 /// Every app's policy unless its backend says otherwise: everything from
@@ -141,6 +142,10 @@ pub fn backend_for(app: AppId, made: Option<&str>) -> Rc<dyn AppBackend> {
             Err(e) => Rc::<NoCalls>::new(NoCalls::because(AppId::Notes, e)) as Rc<dyn AppBackend>,
         },
         AppId::Files => Rc::new(Files::new()),
+        AppId::Store => match StoreApp::new() {
+            Ok(s) => Rc::new(s) as Rc<dyn AppBackend>,
+            Err(e) => Rc::new(NoCalls::because(AppId::Store, e)) as Rc<dyn AppBackend>,
+        },
         other => Rc::new(NoCalls(other, None)),
     }
 }

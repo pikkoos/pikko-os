@@ -11,7 +11,7 @@ publish = false
 default = []
 # Test rig only, never packaged: the org.pikkoos.AppTest1 D-Bus interface
 # (State, CallAs) and the test app page (PIKKO_APP_TEST_PAGE=testapp).
-test-hooks = ["pikko-web-host/test-hooks"]
+test-hooks = ["pikko-web-host/test-hooks", "pikko-store/test-hooks"]
 
 [[bin]]
 name = "pikko-app"
@@ -24,6 +24,7 @@ pikko-apps-core = { path = "../apps-core" }
 pikko-appsrc = { path = "../../core/pikko-appsrc" }
 pikko-genapp = { path = "../../core/pikko-genapp" }
 pikko-madeapp = { path = "../apps/madeapp" }
+pikko-store = { path = "../apps/store" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }

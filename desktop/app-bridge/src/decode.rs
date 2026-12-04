@@ -91,7 +91,42 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     }
     check_calc(&env.body)?;
     check_files(&env.body)?;
+    check_store(&env.body)?;
     Ok(env)
+}
+
+/// The longest search text the Store takes, in characters.
+pub const MAX_STORE_QUERY_CHARS: usize = 100;
+/// The longest app id a Store call carries (a Flatpak id may be 200).
+const MAX_STORE_ID_CHARS: usize = 200;
+/// The most bytes of a typed website address a call may carry.
+const MAX_STORE_SITE_BYTES: usize = 2_048;
+
+/// The Store's size limits. The module checks the values themselves
+/// (`AppRef::parse`, the website rules); this keeps a page from handing it a
+/// huge string to look at.
+fn check_store(call: &AppCall) -> Result<(), AppError> {
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::StoreSearch { query } if query.chars().count() > MAX_STORE_QUERY_CHARS => {
+            bad("search too long")
+        }
+        AppCall::StoreDetail { id, .. }
+        | AppCall::StoreInstall { id, .. }
+        | AppCall::StoreRemove { id, .. }
+        | AppCall::StoreWebAppRemove { id }
+        | AppCall::StoreMadeRemove { id }
+            if id.chars().count() > MAX_STORE_ID_CHARS =>
+        {
+            bad("id too long")
+        }
+        AppCall::StoreWebAppAdd { name, site }
+            if name.len() > 400 || site.len() > MAX_STORE_SITE_BYTES =>
+        {
+            bad("field too long")
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The most items one Files call may name.

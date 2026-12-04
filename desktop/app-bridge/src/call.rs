@@ -6,6 +6,7 @@
 //! `namespace()` maps it; integers only (no f32/f64); no u64 in a call.
 
 use pikko_bridge::{AgentCard, WhereTs};
+use pikko_appsrc::Source;
 use pikko_ipc::Where;
 
 use crate::files::SmartFolder;
@@ -272,6 +273,53 @@ pub enum AppCall {
     /// window, never in the page).
     FilesConnect {
         address: String,
+    },
+    /// Store: get the app list ready (`refresh all` in the module). The reply
+    /// says which sources could not be reached (`{offline, snap_down}`).
+    StoreRefresh,
+    /// Store: one search over Ubuntu, the Snap Store, Flathub, made apps and
+    /// pinned websites. `query` is at most 100 characters; at most 30 rows
+    /// come back, each `{ default, others }`.
+    StoreSearch {
+        query: String,
+    },
+    /// Store: sizes, permission lines and whether the Snap service is
+    /// installed first. `id` is checked with `AppRef::parse` before anything else.
+    StoreDetail {
+        #[ts(type = "\"apt\" | \"snap\" | \"flatpak\"")]
+        source: Source,
+        id: String,
+    },
+    /// Store: ask to install. The question is shown on the shell's dock, never
+    /// in this window; the outcome comes back as a store event.
+    StoreInstall {
+        #[ts(type = "\"apt\" | \"snap\" | \"flatpak\"")]
+        source: Source,
+        id: String,
+    },
+    /// Store: ask to remove an installed app (the same dock question).
+    StoreRemove {
+        #[ts(type = "\"apt\" | \"snap\" | \"flatpak\"")]
+        source: Source,
+        id: String,
+    },
+    /// Store: what is installed, and the pinned websites.
+    StoreInstalled,
+    /// Store: pin a website as an app. `site` is the one address the person
+    /// types (the field is not called `url`); the module validates it.
+    StoreWebAppAdd {
+        name: String,
+        site: String,
+    },
+    /// Store: remove a pinned website (only a launcher Pikko made).
+    StoreWebAppRemove {
+        id: String,
+    },
+    /// Store: the apps Pikko made for the person.
+    StoreMadeApps,
+    /// Store: ask to remove a made app (a dock question).
+    StoreMadeRemove {
+        id: String,
     },
     /// Made app: the value kept under `key` (`{"value": <json or null>}`).
     /// `key` is `^[a-z0-9_-]{1,40}$`; the host checks it.
@@ -565,6 +613,16 @@ impl AppCall {
             | AppCall::FilesMount { .. }
             | AppCall::FilesEject { .. }
             | AppCall::FilesConnect { .. } => AppNs::Files,
+            AppCall::StoreRefresh
+            | AppCall::StoreSearch { .. }
+            | AppCall::StoreDetail { .. }
+            | AppCall::StoreInstall { .. }
+            | AppCall::StoreRemove { .. }
+            | AppCall::StoreInstalled
+            | AppCall::StoreWebAppAdd { .. }
+            | AppCall::StoreWebAppRemove { .. }
+            | AppCall::StoreMadeApps
+            | AppCall::StoreMadeRemove { .. } => AppNs::Store,
             AppCall::MadeDataGet { .. }
             | AppCall::MadeDataSet { .. }
             | AppCall::MadeDataList

@@ -339,6 +339,11 @@ pub async fn handle_message(
                 let roots = env.roots.with_drives(env.shared.drives.borrow().clone());
                 reply["launch"] = crate::apps::files::launch_view(&win.launch, &roots, &win.tokens);
             }
+            // The store learns which app's page it opens on (`--detail`): a
+            // source word and an id that `AppRef::parse` already passed.
+            if env.app == AppId::Store {
+                reply["launch"] = json!({ "detail": win.launch.detail });
+            }
             Reply::ok(id, reply)
         }
         AppCall::AppSetTitle { title } => {

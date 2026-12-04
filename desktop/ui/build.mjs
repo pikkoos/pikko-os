@@ -31,6 +31,7 @@ const TITLES = {
   calculator: "Calculator",
   files: "Files",
   notes: "Notes",
+  store: "App store",
   made: "App",
   testapp: "Pikko test app",
   viewer: "Viewer",
