@@ -99,7 +99,7 @@ pub struct AppEnv {
     /// Everything this process has sent to its pages (kept only in test builds).
     pub events: Rc<EventLog>,
     /// The Settings page last asked for, by id.
-    pub page: Cell<Option<&'static str>>,
+    pub settings_page: Cell<Option<&'static str>>,
     next_id: Cell<u32>,
 }
 
@@ -124,7 +124,7 @@ impl AppEnv {
             windows: RefCell::new(Vec::new()),
             hidden: Cell::new(false),
             events: Rc::new(EventLog::default()),
-            page: Cell::new(None),
+            settings_page: Cell::new(None),
             next_id: Cell::new(1),
         })
     }
@@ -133,7 +133,7 @@ impl AppEnv {
     /// page hears it as the `open_page` event, and a window that is not
     /// loaded (the app is hidden) gets it with its next `app_ready`.
     pub fn open_page(&self, page: &'static str) {
-        self.page.set(Some(page));
+        self.settings_page.set(Some(page));
         let json = json!({ "event": "open_page", "data": { "page": page } }).to_string();
         for w in self.windows.borrow().iter() {
             w.handle().emit_tagged(page, &json);
@@ -157,7 +157,7 @@ impl AppEnv {
             .default_height(h)
             .build();
         if let Some(page) = launch.page {
-            self.page.set(Some(page));
+            self.settings_page.set(Some(page));
         }
         let mut tokens = TokenTable::new();
         if let Some(p) = launch.place {
@@ -397,7 +397,7 @@ pub async fn handle_message(
             // Settings learns which page it was asked to open on, by id (a
             // page asked for since then, while this view was released, wins).
             if env.app == AppId::Settings {
-                reply["launch"] = json!({ "page": env.page.get() });
+                reply["launch"] = json!({ "page": env.settings_page.get() });
             }
             Reply::ok(id, reply)
         }

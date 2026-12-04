@@ -116,7 +116,7 @@ fn state(env: &AppEnv, secret_len: Option<usize>) -> Value {
         "hidden": env.hidden.get(),
         "refused_loads": s.refused_loads,
         "bridge_errors": s.bridge_errors,
-        "page": env.page.get(),
+        "page": env.settings_page.get(),
         "secret_len": secret_len,
         "event_counts": env.events.counts(),
     })
