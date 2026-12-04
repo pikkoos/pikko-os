@@ -64,6 +64,8 @@ pub trait PowerPort {
 /// Full charge over design charge, as a whole percent from 0 to 100; none
 /// when either number is missing or zero (UPower reports 0 for what it
 /// doesn't know).
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // NaN must be refused too
+
 pub fn battery_health(energy_full: f64, energy_full_design: f64) -> Option<u8> {
     if !(energy_full > 0.0) || !(energy_full_design > 0.0) {
         return None;

@@ -262,9 +262,11 @@ pub fn owned_elsewhere(k: PrefKey) -> bool {
 /// A store in memory, for unit tests. A change made through `set` calls the
 /// watchers at once, like a store that is changed from outside.
 #[derive(Default)]
+type Watcher = Rc<dyn Fn(PrefKey)>;
+
 pub struct MemStore {
     values: RefCell<HashMap<PrefKey, PrefValue>>,
-    watchers: RefCell<Vec<Rc<dyn Fn(PrefKey)>>>,
+    watchers: RefCell<Vec<Watcher>>,
 }
 
 impl MemStore {

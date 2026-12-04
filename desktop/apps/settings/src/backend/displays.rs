@@ -401,7 +401,7 @@ impl Displays {
 
     /// `DisplaysSetScale`: 0.5 to 3.0 in quarters, as thousandths.
     pub fn set_scale(&self, head: &str, milli: u32) -> Result<Value, String> {
-        if !(MIN_SCALE_MILLI..=MAX_SCALE_MILLI).contains(&milli) || milli % SCALE_STEP_MILLI != 0 {
+        if !(MIN_SCALE_MILLI..=MAX_SCALE_MILLI).contains(&milli) || !milli.is_multiple_of(SCALE_STEP_MILLI) {
             return Err(BAD_SCALE.to_string());
         }
         self.edit(head, |l, _| {
