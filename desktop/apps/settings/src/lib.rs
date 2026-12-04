@@ -18,6 +18,7 @@ use pikko_app_bridge::{AppCall, PrefValue};
 use serde_json::Value;
 
 pub use backend::EventSink;
+pub use backend::appearance::Appearance;
 pub use backend::displays::Displays;
 pub use backend::net::{Net, NmPort, ProxyStore};
 pub use backend::power::{Power, PowerPort};
@@ -60,6 +61,7 @@ pub struct SettingsBackend {
     displays: Displays,
     sound: Sound,
     power: Power,
+    appearance: Appearance,
 }
 
 impl SettingsBackend {
@@ -69,6 +71,7 @@ impl SettingsBackend {
         let displays = Displays::new(ports.shell.clone(), backend::displays::displays_file());
         let sound = Sound::new(ports.sound.clone());
         let power = Power::new(ports.power.clone());
+        let appearance = Appearance::production();
         SettingsBackend {
             ports,
             prefs,
@@ -76,6 +79,7 @@ impl SettingsBackend {
             displays,
             sound,
             power,
+            appearance,
         }
     }
 
@@ -102,6 +106,28 @@ impl SettingsBackend {
     /// The Settings page is closing: the microphone test must not go on.
     pub fn stop_mic(&self) {
         self.sound.stop_mic();
+    }
+
+    pub fn appearance(&self) -> &Appearance {
+        &self.appearance
+    }
+
+    /// Keeps a copy of the picture the host's own chooser returned
+    /// (`WallpaperPickPhoto`); replies with the photo's name.
+    pub async fn wallpaper_keep(&self, src: std::path::PathBuf) -> Result<Value, String> {
+        let name = self.appearance.add_photo(src).await?;
+        Ok(Value::String(name))
+    }
+
+    /// A theme pack for the host to save (`ThemeExport`).
+    pub fn theme_export_json(&self) -> Result<String, String> {
+        self.appearance.export_theme(&self.prefs)
+    }
+
+    /// Applies a theme pack's text the host read (`ThemeImport`).
+    pub fn theme_import_json(&self, json: &str) -> Result<Value, String> {
+        let name = self.appearance.import_theme(json, &self.prefs)?;
+        Ok(Value::String(name))
     }
 
     pub fn ports(&self) -> &Ports {
@@ -156,6 +182,13 @@ impl SettingsBackend {
             AppCall::PowerInfo => self.power.info().await,
             AppCall::PowerSetProfile { profile } => self.power.set_profile(profile).await,
             AppCall::PowerRestartIntoWindows => self.power.restart_into_windows().await,
+            AppCall::WallpaperList => {
+                serde_json::to_value(self.appearance.list()).map_err(|_| PREFS_FAILED.to_string())
+            }
+            AppCall::WallpaperRemovePhoto { name } => {
+                self.appearance.remove_photo(&name, &self.prefs)?;
+                Ok(Value::Null)
+            }
             _ => Err("That isn't in this preview of Pikko yet.".into()),
         }
     }

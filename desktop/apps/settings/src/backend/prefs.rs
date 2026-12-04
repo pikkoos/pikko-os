@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use pikko_app_bridge::{PrefValue as Wire, SettingsEvent};
 use pikko_syscore::prefs::{KEYS_OWNED_ELSEWHERE, PrefError, PrefKey, PrefValue, validate};
+use pikko_syscore::wallpaper::is_photo_name;
 
 use super::EventSink;
 
@@ -123,6 +124,10 @@ impl Prefs {
     /// motion writes both of its keys (it also turns animations off).
     pub fn set(&self, k: PrefKey, v: PrefValue) -> Result<(), PrefError> {
         validate(k, &v)?;
+        // A photo is only ever named by the host-issued name of a kept one.
+        if k == PrefKey::WallpaperPhoto && !matches!(&v, PrefValue::Str(s) if is_photo_name(s)) {
+            return Err(PrefError::BadName);
+        }
         if k != PrefKey::ReduceMotion {
             return self.inner.write(k, v);
         }

@@ -68,3 +68,38 @@ pub fn resolve(
         WallpaperMode::TimeOfDay => Source::Bundled(time_of_day(now, sun).to_string()),
     }
 }
+
+/// The most photos kept in the wallpapers folder.
+pub const MAX_PHOTOS: usize = 100;
+/// A photo is refused above this many pixels (width x height).
+pub const MAX_PHOTO_PIXELS: u64 = 40_000_000;
+/// A photo is scaled down to at most this many pixels wide.
+pub const MAX_PHOTO_WIDTH: u32 = 3840;
+
+/// Whether `name` is a name the host gives a kept photo: the lower-case
+/// hex SHA-256 of the saved JPEG, then `.jpg`. Nothing else is ever read
+/// from the wallpapers folder, so a name can't carry a path.
+pub fn is_photo_name(name: &str) -> bool {
+    name.len() == 68
+        && name.ends_with(".jpg")
+        && name.as_bytes()[..64]
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+}
+
+/// The photos in `dir` (regular files with host-issued names; links and
+/// anything else are ignored), in name order.
+pub fn list_photos(dir: &std::path::Path) -> Vec<String> {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = read
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| is_photo_name(n))
+        .collect();
+    names.sort();
+    names.truncate(MAX_PHOTOS);
+    names
+}

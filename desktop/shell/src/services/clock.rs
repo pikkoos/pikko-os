@@ -9,6 +9,10 @@
 //! waking with `NO_AUTO_START`, so a wake-up never starts it. While it is
 //! not running the clock keeps the zone it last knew.
 
+use std::io::Read;
+use std::rc::Rc;
+
+use chrono::{DateTime, Local, NaiveTime, Utc};
 use futures_util::StreamExt;
 use zbus::message::Type as MessageType;
 use zbus::proxy::MethodFlags;
@@ -16,6 +20,72 @@ use zbus::wire::OwnedVariant;
 use zbus::{Connection, MatchRule, MessageStream, Proxy};
 
 use crate::services::status::{Follow, system_bus_loop};
+
+/// The one source of "now" for the colour scheme driver and the wallpaper
+/// (Settings, Appearance), so a test can fake noon and midnight.
+pub trait Clock {
+    fn now(&self) -> DateTime<Local>;
+}
+
+/// The system's time.
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> DateTime<Local> {
+        Local::now()
+    }
+}
+
+/// A clock stopped at one moment (test hooks: `PIKKO_NOW=<RFC3339>`).
+#[cfg(feature = "test-hooks")]
+struct FrozenClock(DateTime<Local>);
+
+#[cfg(feature = "test-hooks")]
+impl Clock for FrozenClock {
+    fn now(&self) -> DateTime<Local> {
+        self.0
+    }
+}
+
+/// The clock the shell uses: the system's, except under test hooks with a
+/// valid `PIKKO_NOW` set (then that moment, frozen).
+pub fn system_clock() -> Rc<dyn Clock> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(t) = std::env::var("PIKKO_NOW")
+        .ok()
+        .and_then(|v| DateTime::parse_from_rfc3339(v.trim()).ok())
+    {
+        return Rc::new(FrozenClock(t.with_timezone(&Local)));
+    }
+    Rc::new(SystemClock)
+}
+
+const TIMEZONE_FILE: &str = "/etc/timezone";
+const ZONE_TABLE: &str = "/usr/share/zoneinfo/zone1970.tab";
+/// The most read from either file.
+const MAX_FILE: u64 = 256 * 1024;
+
+fn read_small(path: &str) -> Option<String> {
+    let mut s = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_FILE)
+        .read_to_string(&mut s)
+        .ok()?;
+    Some(s)
+}
+
+/// The time of day at `clock`'s now in the computer's zone, and that day's
+/// sunrise and sunset there (none when the zone or its position is unknown,
+/// or the sun doesn't rise or set that day). Without a known zone, the
+/// local time of day.
+pub fn zone_view(clock: &dyn Clock) -> (NaiveTime, Option<(NaiveTime, NaiveTime)>) {
+    let now = clock.now();
+    let zone = read_small(TIMEZONE_FILE).unwrap_or_default();
+    let table = read_small(ZONE_TABLE).unwrap_or_default();
+    pikko_syscore::sun::zone_clock(&zone, &table, now.with_timezone(&Utc))
+        .unwrap_or_else(|| (now.time(), None))
+}
 
 const TIMEDATED: &str = "org.freedesktop.timedate1";
 const TIMEDATED_PATH: &str = "/org/freedesktop/timedate1";

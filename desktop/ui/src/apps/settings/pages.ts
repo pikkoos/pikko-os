@@ -30,6 +30,10 @@ export interface PageInfo {
   ready: boolean;
 }
 
+/** The lock screen's clock style row on Appearance. Off until the lock screen
+ *  reads `lock-clock-style` (cross-plan request 1, ruling 18). */
+export const LOCK_OPTIONS = false;
+
 export const PAGES: PageInfo[] = [
   { id: "wifi", label: "Wi-Fi & network", icon: "wifi", ready: true },
   { id: "bluetooth", label: "Bluetooth", icon: "bluetooth", ready: false },
@@ -37,7 +41,7 @@ export const PAGES: PageInfo[] = [
   { id: "sound", label: "Sound", icon: "sound", ready: true },
   { id: "power", label: "Power & battery", icon: "battery", ready: true },
   { id: "printers", label: "Printers & scanners", icon: "printer", ready: false },
-  { id: "appearance", label: "Appearance", icon: "palette", ready: false },
+  { id: "appearance", label: "Appearance", icon: "palette", ready: true },
   { id: "notifications", label: "Notifications & Focus", icon: "bell", ready: false },
   { id: "ai", label: "AI & privacy", icon: "sparkle", ready: false },
   { id: "accounts", label: "Accounts & family", icon: "people", ready: false },

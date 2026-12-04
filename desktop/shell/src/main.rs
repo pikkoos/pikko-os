@@ -120,6 +120,10 @@ fn main() -> glib::ExitCode {
         shell.start_power_watch();
         shell.start_wayland_worker();
         shell.start_night_light_schedule();
+        // Settings, Appearance: the colour scheme follows `scheme-mode`.
+        if let Some(driver) = services::scheme::Driver::new(services::clock::system_clock()) {
+            Rc::new(driver).start();
+        }
         services::screensaver::start();
         services::sleepgate::start();
         shell.start_lid_watch();

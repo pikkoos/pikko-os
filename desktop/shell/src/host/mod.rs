@@ -98,6 +98,8 @@ pub struct Host {
     icons: RefCell<Option<DesktopIcons>>,
     /// Kept: the wallpaper picker follows the choice while it lives.
     wallpaper_settings: RefCell<Option<gio::Settings>>,
+    /// Kept: tells the desktop icons when `desktop-icons` changes.
+    icons_setting: RefCell<Option<gio::Settings>>,
     /// The lid inhibitor and Battery saver (started with the lid watch).
     lid_policy: RefCell<Option<Rc<lid::Lid>>>,
     /// App windows, as the Wayland worker reports them.
@@ -308,6 +310,7 @@ impl Host {
             wallpapers: RefCell::new(Vec::new()),
             icons: RefCell::new(None),
             wallpaper_settings: RefCell::new(None),
+            icons_setting: RefCell::new(None),
             lid_policy: RefCell::new(None),
             windows: RefCell::new(Toplevels::default()),
             hidden: RefCell::new(hidden::tracker()),
@@ -1306,6 +1309,7 @@ impl Host {
         Wallpapers::set_dock_height(DOCK_HEIGHT);
         if wallpapers {
             self.watch_wallpaper_choice();
+            self.watch_desktop_icons();
         }
         let Some(display) = gdk::Display::default() else {
             return;
@@ -2010,6 +2014,13 @@ impl Host {
             .find(|w| main.as_ref() == Some(w.monitor()))
             .cloned();
         let mut icons = self.icons.borrow_mut();
+        // Settings, Appearance: the icons can be switched off.
+        if !crate::native::icons::enabled() {
+            if let Some(old) = icons.take() {
+                old.detach();
+            }
+            return;
+        }
         if let (Some(i), Some(t)) = (icons.as_ref(), target.as_ref())
             && i.on(t)
         {
@@ -2033,6 +2044,25 @@ impl Host {
             }
         });
         *icons = Some(DesktopIcons::attach(&target, open_picker, open_bin));
+    }
+
+    /// Puts the desktop icons back or takes them away when Settings
+    /// switches `desktop-icons`.
+    fn watch_desktop_icons(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        let settings = crate::native::icons::watch_enabled(move || {
+            let Some(host) = host.upgrade() else { return };
+            let Some(display) = gdk::Display::default() else {
+                return;
+            };
+            let current: Vec<gdk::Monitor> = display
+                .monitors()
+                .iter::<gdk::Monitor>()
+                .filter_map(Result::ok)
+                .collect();
+            host.sync_icons(&current);
+        });
+        *self.icons_setting.borrow_mut() = settings;
     }
 
     /// The desktop icons (test hooks: `DropOnBin`).
@@ -2122,6 +2152,9 @@ impl Host {
         settings
             .set_value("wallpaper-per-output", &map.to_variant())
             .map_err(|_| NOT_SAVED.to_owned())?;
+        if output.is_none() {
+            wallpaper::use_bundled_mode();
+        }
         Ok(json!(true))
     }
 

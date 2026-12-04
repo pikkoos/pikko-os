@@ -406,6 +406,23 @@ pub enum AppCall {
     /// Restarts the computer into Windows. The page asks first; the host
     /// refuses when the boot loader has no Windows entry.
     PowerRestartIntoWindows,
+    /// Settings, Appearance: the host opens its own picture chooser; the
+    /// picture is checked, shrunk and copied into Pikko's wallpapers folder.
+    /// Replies with the kept photo's host-issued name, or null when the
+    /// person cancelled.
+    WallpaperPickPhoto,
+    /// The kept photos' host-issued names, in name order.
+    WallpaperList,
+    /// Deletes one kept photo (a name from `WallpaperList`).
+    WallpaperRemovePhoto {
+        name: String,
+    },
+    /// Saves the current look as a theme pack through the host's own save
+    /// dialog. Replies with the saved file's name, or null on cancel.
+    ThemeExport,
+    /// Applies a theme pack the person picks in the host's own open dialog.
+    /// Replies with the pack's name, or null on cancel.
+    ThemeImport,
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -774,6 +791,11 @@ impl AppCall {
             AppCall::PowerInfo
             | AppCall::PowerSetProfile { .. }
             | AppCall::PowerRestartIntoWindows => AppNs::Power,
+            AppCall::WallpaperPickPhoto
+            | AppCall::WallpaperList
+            | AppCall::WallpaperRemovePhoto { .. }
+            | AppCall::ThemeExport
+            | AppCall::ThemeImport => AppNs::Wallpaper,
         }
     }
 }

@@ -37,6 +37,27 @@ pub async fn pick_file(_kind: PickKind) -> Option<PathBuf> {
     test_pick()
 }
 
+/// Asks where to save a file, suggesting `name`. `None`: the person
+/// cancelled.
+#[cfg(feature = "test-hooks")]
+pub async fn save_file(_name: &str) -> Option<PathBuf> {
+    test_pick()
+}
+
+/// Asks where to save a file, suggesting `name`. `None`: the person
+/// cancelled.
+#[cfg(not(feature = "test-hooks"))]
+pub async fn save_file(name: &str) -> Option<PathBuf> {
+    let dialog = gtk4::FileDialog::new();
+    dialog.set_title("Save as");
+    dialog.set_initial_name(Some(name));
+    dialog
+        .save_future(None::<&gtk4::Window>)
+        .await
+        .ok()
+        .and_then(|f| f.path())
+}
+
 /// Asks for one folder. `None`: the person cancelled.
 #[cfg(feature = "test-hooks")]
 pub async fn pick_folder() -> Option<PathBuf> {
