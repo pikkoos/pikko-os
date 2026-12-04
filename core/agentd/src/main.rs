@@ -15,7 +15,9 @@ use pikko_agent::paths::{SocketPathError, default_socket};
 use pikko_agent::model::{
     DEFAULT_CLOUD_URL, DEFAULT_LOCAL_URL, ModelChooser, OpenAiCompatClient, SpendTracker,
 };
+use pikko_agent::prefs::Prefs;
 use pikko_agent::secrets::{MemoryStore, SecretStore};
+use pikko_agent::spend_log::CloudLog;
 use pikko_agent::service::{Service, load_device_only};
 use pikko_agent::tools::storage::{STAGING_KEEP_DAYS, purge_staging};
 use pikko_agent::platform::Platform;
@@ -43,6 +45,11 @@ struct Args {
     /// cloud in this process (test builds only; nothing goes over the network).
     #[arg(long, requires = "fake_system", hide = !cfg!(debug_assertions))]
     fake_cloud: bool,
+    /// With --fake-system: a file whose text is the on-device model's answer
+    /// to every window-grouping request (test builds only). There is no
+    /// on-device model in this release, so without it grouping is refused.
+    #[arg(long, requires = "fake_system", hide = !cfg!(debug_assertions))]
+    fake_local_groups: Option<PathBuf>,
 }
 
 /// Settings that could redirect where requests go are honoured in debug builds only.
@@ -117,12 +124,14 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             .with_platform(Platform::Linux)
             .with_runner(runner)
             .with_file_roots_fn(Arc::new(move || pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &fake_home)));
+        let prefs_path = base.join("prefs.toml");
+        let (saved, _) = Prefs::load(&prefs_path);
         let chooser = ModelChooser::new(
             Arc::new(OpenAiCompatClient::local("http://127.0.0.1:1/v1".into(), "none")),
             cloud_url,
-            cloud_model,
+            saved.cloud_model.clone(),
             Arc::new(MemoryStore::default()),
-            Arc::new(SpendTracker::new(0.0)),
+            Arc::new(SpendTracker::new(saved.spend_cap_usd)),
         );
         let chooser = if args.fake_cloud && cfg!(debug_assertions) {
             chooser.with_cloud_client(Arc::new(fake::FakeCloud))
@@ -134,7 +143,13 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         executor.load_history(load_file_snapshots(&staging_for_history));
         // The pretend lock screen: locked while this file exists.
         let lock = Arc::new(FileLock::new(base.join("fake-locked")));
-        return Ok((Service::new(executor, chooser, lock), None));
+        let mut service = Service::new(executor, chooser, lock)
+            .with_prefs_file(prefs_path)
+            .with_cloud_log(CloudLog::load(&base.join("cloud-log.json")));
+        if let Some(file) = args.fake_local_groups.as_ref().filter(|_| cfg!(debug_assertions)) {
+            service = service.with_group_model(Arc::new(fake::ScriptedLocal(std::fs::read_to_string(file)?)));
+        }
+        return Ok((service, None));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -151,12 +166,23 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         home_dir.as_deref().map(pikko_agent::tools::storage::cleanup_roots).unwrap_or_default()
     });
     let undo = detect_undo_store(staging.clone(), roots);
+    // The saved choices win. Before any are saved, the environment's cap and
+    // model (or the usual ones) are what the daemon starts with.
+    let prefs_path = config.join("prefs.toml");
+    let (mut prefs, note) = Prefs::load(&prefs_path);
+    if let Some(n) = note {
+        eprintln!("{n}");
+    }
+    if !prefs_path.exists() {
+        prefs.spend_cap_usd = cap;
+        prefs.cloud_model = cloud_model.clone();
+    }
     let chooser = ModelChooser::new(
         local,
         cloud_url,
-        cloud_model,
+        prefs.cloud_model.clone(),
         secret_store(),
-        Arc::new(SpendTracker::with_file(cap, data.join("spend.json"))),
+        Arc::new(SpendTracker::with_file(prefs.spend_cap_usd, data.join("spend.json"))),
     );
     let chooser = chooser.with_fallback_price(fallback_price);
     let device_only_path = data.join("device_only");
@@ -167,7 +193,9 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         policy_path: Some(policy_path),
         device_only_path: Some(device_only_path),
         ..Service::new(executor, chooser, system_lock())
-    };
+    }
+    .with_prefs(prefs, Some(prefs_path))
+    .with_cloud_log(CloudLog::load(&data.join("cloud-log.json")));
     Ok((service, Some(staging)))
 }
 
@@ -390,6 +418,10 @@ async fn main() -> std::process::ExitCode {
     let args = Args::parse();
     if args.fake_cloud && !cfg!(debug_assertions) {
         eprintln!("--fake-cloud is only available in test builds.");
+        return std::process::ExitCode::from(2);
+    }
+    if args.fake_local_groups.is_some() && !cfg!(debug_assertions) {
+        eprintln!("--fake-local-groups is only available in test builds.");
         return std::process::ExitCode::from(2);
     }
     let socket = match args.socket.clone().map(Ok).unwrap_or_else(default_socket) {

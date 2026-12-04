@@ -319,6 +319,20 @@ fn every_request() -> Vec<Request> {
 }
 
 #[tokio::test]
+async fn locked_refuses_all_four_new_requests() {
+    let e = env();
+    e.lock.set(true);
+    for req in [
+        Request::GetPrefs,
+        Request::SetPref { pref: pikko_ipc::AiPref::WindowSort(false) },
+        Request::Spend,
+        Request::GroupWindows { windows: vec![] },
+    ] {
+        assert_unlock_refusal(&e.svc.handle(req).await);
+    }
+}
+
+#[tokio::test]
 async fn locked_mode_is_an_allow_list() {
     let e = env();
     e.lock.set(true);

@@ -59,3 +59,14 @@ impl MediaControl for FakeMedia {
         Ok(cmd.done_message().into())
     }
 }
+
+/// A pretend on-device model that gives the same answer to every request
+/// (window grouping tests). Nothing is run.
+pub struct ScriptedLocal(pub String);
+
+#[async_trait]
+impl ChatClient for ScriptedLocal {
+    async fn chat(&self, _messages: &[Msg], _tools: &[Value]) -> Result<Reply, ModelError> {
+        Ok(Reply::Text(self.0.clone()))
+    }
+}

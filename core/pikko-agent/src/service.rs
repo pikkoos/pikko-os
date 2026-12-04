@@ -1,17 +1,24 @@
 //! Turns requests into responses. The daemon binary only moves bytes.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::sync::broadcast;
 
 use crate::events::{CloudUse, EventHub};
 use crate::guard::Turn;
 use crate::executor::{Executor, Submit};
-use crate::ipc::{HistoryItem, PROTOCOL_VERSION, Request, Response, SecretString, StatusInfo, TierItem, Where};
+use crate::ipc::{
+    AiPref, CloudLogItem, HistoryItem, PROTOCOL_VERSION, Request, Response, SecretString, SpendView, StatusInfo,
+    TierItem, WindowBrief, Where,
+};
 use crate::lock::{LOCKED_REFUSAL, LOCKED_SAFE_TOOLS, LockWatch};
-use crate::model::{KeySave, ModelChooser, Msg, Reply, Used};
+use crate::model::{ChatClient, KeySave, ModelChooser, Msg, Reply, Used};
+use crate::prefs::{self, Prefs};
+use crate::spend_log::CloudLog;
+use crate::window_group;
 use crate::router::{Route, route};
 use crate::tool::{Outcome, ToolCall};
 
@@ -38,7 +45,22 @@ pub struct Service {
     pub events: Arc<EventHub>,
     /// Whether the screen is locked (see [`crate::lock`]).
     pub lock: Arc<dyn LockWatch>,
+    /// The assistant's saved choices, and where they are kept.
+    pub prefs: Mutex<Prefs>,
+    pub prefs_path: Option<PathBuf>,
+    /// The recent cloud calls (when, which model, what it cost).
+    pub cloud_log: Mutex<CloudLog>,
+    /// The on-device model that sorts windows. `None` in this release: there
+    /// is no on-device model yet. Window sorting uses only this, never the cloud.
+    pub group_model: Option<Arc<dyn ChatClient>>,
+    /// Whether the on-device model answered last time it was asked.
+    pub group_model_ok: AtomicBool,
 }
+
+const NO_LOCAL_MODEL: &str = "I can't sort windows without the on-device model.";
+const SORTING_OFF: &str = "Window sorting is switched off in Settings.";
+/// The most recent cloud calls a `Spend` reply lists.
+const RECENT_CLOUD_CALLS: usize = 50;
 
 /// What a request may do while the screen is locked.
 enum LockedGate {
@@ -110,6 +132,16 @@ fn submit_response(s: Submit) -> Response {
     }
 }
 
+/// Adds the "Show me how" line to a finished action's message.
+fn with_how(resp: Response, how: Option<String>) -> Response {
+    match (resp, how) {
+        (Response::Done { message, place, change_id }, Some(how)) => {
+            Response::Done { message: format!("{message}{how}"), place, change_id }
+        }
+        (other, _) => other,
+    }
+}
+
 fn where_of(used: Used) -> Where {
     match used {
         Used::Local => Where::Device,
@@ -134,7 +166,60 @@ impl Service {
     /// The lock source is required: there is no default to forget.
     pub fn new(executor: Executor, chooser: ModelChooser, lock: Arc<dyn LockWatch>) -> Service {
         let events = executor.events();
-        Service { executor, chooser, policy_path: None, device_only_path: None, events, lock }
+        Service {
+            executor,
+            chooser,
+            policy_path: None,
+            device_only_path: None,
+            events,
+            lock,
+            prefs: Mutex::new(Prefs::default()),
+            prefs_path: None,
+            cloud_log: Mutex::new(CloudLog::in_memory()),
+            group_model: None,
+            group_model_ok: AtomicBool::new(false),
+        }
+    }
+
+    /// Keeps the assistant's choices in `path`, starting from what is there
+    /// (the usual choices when it is missing or damaged).
+    pub fn with_prefs_file(mut self, path: PathBuf) -> Service {
+        let (loaded, note) = Prefs::load(&path);
+        if let Some(n) = note {
+            eprintln!("{n}");
+        }
+        self.prefs = Mutex::new(loaded);
+        self.prefs_path = Some(path);
+        self
+    }
+
+    /// Starts from these choices (and keeps them in `path`).
+    pub fn with_prefs(mut self, prefs: Prefs, path: Option<PathBuf>) -> Service {
+        self.prefs = Mutex::new(prefs);
+        self.prefs_path = path;
+        self
+    }
+
+    pub fn with_cloud_log(mut self, log: CloudLog) -> Service {
+        self.cloud_log = Mutex::new(log);
+        self
+    }
+
+    /// The on-device model that sorts windows. Window sorting never uses any
+    /// other model.
+    pub fn with_group_model(mut self, model: Arc<dyn ChatClient>) -> Service {
+        self.group_model = Some(model);
+        self.group_model_ok = AtomicBool::new(true);
+        self
+    }
+
+    /// The recent cloud calls, newest first.
+    pub fn cloud_log_items(&self) -> Vec<CloudLogItem> {
+        self.cloud_log.lock().unwrap_or_else(|e| e.into_inner()).items()
+    }
+
+    fn prefs_now(&self) -> Prefs {
+        self.prefs.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The fixed-pattern route for `text`. Music words only count as a
@@ -160,8 +245,19 @@ impl Service {
             safe_mode: self.executor.is_safe_mode().then(|| SAFE_MODE_REASON.to_string()),
             locked: self.lock.locked(),
             cloud_in_use: self.events.cloud_in_use(),
-            features: Vec::new(),
+            features: self.features(),
         }
+    }
+
+    /// What this daemon can do beyond the 0.3.0 basics, so a client can tell.
+    /// `local_model` is listed only while an on-device model is set up and
+    /// answered last time it was asked (none exists in this release).
+    fn features(&self) -> Vec<String> {
+        let mut f: Vec<String> = ["prefs", "spend", "window_groups"].map(String::from).into();
+        if self.group_model.is_some() && self.group_model_ok.load(Ordering::SeqCst) {
+            f.push("local_model".into());
+        }
+        f
     }
 
     /// The next line for a subscriber: the next event, or a fresh `Status`
@@ -206,10 +302,13 @@ impl Service {
                 let silent = |_: Response| {};
                 self.ask(&text, if stream { progress } else { &silent }).await
             }
-            Request::Approve { id } => match self.executor.approve(id).await {
-                Ok((o, change_id)) => outcome_response(o, change_id),
-                Err(e) => Response::Error { message: e.to_string() },
-            },
+            Request::Approve { id } => {
+                let how = self.executor.pending_call(id).and_then(|c| self.how_line(&c));
+                match self.executor.approve(id).await {
+                    Ok((o, change_id)) => with_how(outcome_response(o, change_id), how),
+                    Err(e) => Response::Error { message: e.to_string() },
+                }
+            }
             Request::Decline { id } => {
                 self.executor.decline(id).await;
                 Response::Done { message: "Okay, I won't do that.".into(), place: None, change_id: None }
@@ -280,11 +379,77 @@ impl Service {
             // the connection open for events.
             Request::Status | Request::Subscribe => Response::Status(self.status().await),
             Request::SetCloudKey { key } => self.set_cloud_key(key).await,
-            // The settings requests are wired up in a later task.
-            Request::GetPrefs | Request::SetPref { .. } | Request::Spend | Request::GroupWindows { .. } => {
-                Response::Error { message: "That isn't available yet.".into() }
+            Request::GetPrefs => Response::Prefs(self.prefs_now().to_view()),
+            Request::SetPref { pref } => self.set_pref(pref),
+            Request::Spend => self.spend_view(),
+            Request::GroupWindows { windows } => self.group_windows(windows).await,
+        }
+    }
+
+    /// Checks, applies and saves one choice. Nothing changes when it is refused.
+    fn set_pref(&self, pref: AiPref) -> Response {
+        let mut current = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = current.clone();
+        if let Err(e) = prefs::apply(&mut next, pref.clone()) {
+            return Response::Refused { message: e.to_string(), place: None };
+        }
+        *current = next.clone();
+        // The choices that change how the daemon behaves take effect now.
+        match pref {
+            AiPref::SpendCapUsd(c) => self.chooser.set_spend_cap(c),
+            AiPref::CloudModel(m) => self.chooser.set_cloud_model(&m),
+            _ => {}
+        }
+        if let Some(path) = &self.prefs_path
+            && next.save(path).is_err()
+        {
+            return Response::Error { message: "I changed that, but couldn't save it for next time.".into() };
+        }
+        Response::Prefs(next.to_view())
+    }
+
+    /// This month's cloud spend and the recent calls. Never any text sent or received.
+    fn spend_view(&self) -> Response {
+        let (month_usd, cap_usd) = self.chooser.spend_snapshot();
+        let mut recent = self.cloud_log_items();
+        recent.truncate(RECENT_CLOUD_CALLS);
+        Response::Spend(SpendView { month_usd, cap_usd, recent })
+    }
+
+    /// Sorts windows into groups with the on-device model only: this never
+    /// goes through the router or the cloud, and announces no cloud use.
+    async fn group_windows(&self, windows: Vec<WindowBrief>) -> Response {
+        if !self.prefs_now().window_sort {
+            return Response::Refused { message: SORTING_OFF.into(), place: None };
+        }
+        let no_model = || Response::Refused { message: NO_LOCAL_MODEL.into(), place: None };
+        let Some(model) = &self.group_model else { return no_model() };
+        let ids: Vec<u64> = window_group::capped(&windows).iter().map(|w| w.id).collect();
+        let msgs = [Msg::user(&window_group::prompt(&windows))];
+        match model.chat(&msgs, &[]).await {
+            Ok(Reply::Text(raw)) => {
+                self.group_model_ok.store(true, Ordering::SeqCst);
+                Response::WindowGroups(window_group::validate(&ids, &raw))
+            }
+            Ok(Reply::ToolCalls(_)) => no_model(),
+            Err(_) => {
+                self.group_model_ok.store(false, Ordering::SeqCst);
+                no_model()
             }
         }
+    }
+
+    /// Notes a cloud call in the log. `before` is the month's spend when it started.
+    fn log_cloud_call(&self, before: f64) {
+        let (after, _) = self.chooser.spend_snapshot();
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let model = self.chooser.cloud_model();
+        self.cloud_log.lock().unwrap_or_else(|e| e.into_inner()).record(at, &model, (after - before).max(0.0));
+    }
+
+    /// "Show me how": the tool and its arguments, after what was done.
+    fn how_line(&self, call: &ToolCall) -> Option<String> {
+        self.prefs_now().show_me_how.then(|| format!("\nHow: {} {}", call.tool, call.args))
     }
 
     /// Stores the cloud key. The reply only says whether it was saved; the
@@ -342,9 +507,13 @@ impl Service {
         let route = self.route_for(text, false);
         if let Route::Direct(call) = route {
             // Fixed patterns: no model, and the action runs on this device.
-            return placed(submit_response(self.executor.submit(call, false).await), Where::Device);
+            let how = self.how_line(&call);
+            let resp = submit_response(self.executor.submit(call, false).await);
+            return placed(with_how(resp, how), Where::Device);
         }
-        let msgs = [Msg::system(SYSTEM_PROMPT), Msg::user(text)];
+        let system = format!("{SYSTEM_PROMPT} {}", prefs::style_line(&self.prefs_now()));
+        let msgs = [Msg::system(&system), Msg::user(text)];
+        let spent_before = self.chooser.spend_snapshot().0;
         let tools = self.executor.tool_schemas();
         // The same report as `Working`: the cloud is marked in use only once
         // its request is paid for and about to go out, and until it returns
@@ -368,6 +537,9 @@ impl Service {
         // The model that answered decides the place: when the cloud chose
         // actions that then ran here, the reply used both and says cloud.
         let place = where_of(used);
+        if used == Used::Cloud {
+            self.log_cloud_call(spent_before);
+        }
         let prefix = notice.map(|n| format!("{n}\n")).unwrap_or_default();
         let resp = match reply {
             Reply::Text(t) => Response::Done { message: format!("{prefix}{t}"), place: None, change_id: None },
@@ -394,12 +566,13 @@ impl Service {
         let mut rest = calls.into_iter();
         while let Some(call) = rest.next() {
             let reads = self.executor.reads_untrusted(&call.tool);
+            let how = self.how_line(&call);
             match submit_response(self.executor.submit(call, turn.tainted).await) {
                 Response::Done { message, change_id, .. } => {
                     if reads {
                         turn.observe_untrusted();
                     }
-                    messages.push(message);
+                    messages.push(format!("{message}{}", how.as_deref().unwrap_or_default()));
                     changes += 1;
                     change_ids.extend(change_id);
                 }
