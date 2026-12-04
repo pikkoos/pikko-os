@@ -16,6 +16,7 @@ pub mod nm;
 pub mod nm_agent;
 pub mod notifications;
 pub mod packagekit;
+pub mod polkit_ui;
 pub mod screensaver;
 pub mod sleepgate;
 pub mod sound;

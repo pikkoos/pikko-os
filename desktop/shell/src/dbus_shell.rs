@@ -4,6 +4,7 @@
 //! percentage points, bounded by [`Shell1::from_call`]. Served by GIO on
 //! the main loop.
 
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use gtk4::{gio, glib};
@@ -11,6 +12,38 @@ use pikko_shell_core::shellctl::{INTERFACE, PATH, Shell1, XML};
 
 use crate::host::Host;
 use crate::services::lock;
+
+thread_local! {
+    static CONN: RefCell<Option<gio::DBusConnection>> = const { RefCell::new(None) };
+    static PROMPT_OPEN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Sets `SystemPromptOpen` (a native prompt card is open) and emits
+/// `PropertiesChanged` when it changed. Main loop only.
+pub fn set_system_prompt_open(open: bool) {
+    if PROMPT_OPEN.replace(open) == open {
+        return;
+    }
+    let Some(conn) = CONN.with(|c| c.borrow().clone()) else {
+        return;
+    };
+    let changed = glib::VariantDict::new(None);
+    changed.insert("SystemPromptOpen", open);
+    let invalidated: Vec<String> = Vec::new();
+    if let Err(e) = conn.emit_signal(
+        None::<&str>,
+        PATH,
+        "org.freedesktop.DBus.Properties",
+        "PropertiesChanged",
+        Some(&glib::Variant::tuple_from_iter([
+            INTERFACE.to_variant(),
+            changed.end(),
+            invalidated.to_variant(),
+        ])),
+    ) {
+        eprintln!("pikko-shell: PropertiesChanged not sent: {e}");
+    }
+}
 
 pub fn register(
     host: &Rc<Host>,
@@ -21,7 +54,13 @@ pub fn register(
         .lookup_interface(INTERFACE)
         .expect("the interface is in XML");
     let host: Weak<Host> = Rc::downgrade(host);
+    CONN.with(|c| *c.borrow_mut() = Some(conn.clone()));
     conn.register_object(PATH, &iface)
+        .property(|_, _, _, _, name| match name {
+            "SystemPromptOpen" => PROMPT_OPEN.get().to_variant(),
+            // Only the one property is in the interface.
+            _ => false.to_variant(),
+        })
         .method_call(move |_, _, _, _, method, params, invocation| {
             let Some(host) = host.upgrade() else {
                 invocation.return_dbus_error(

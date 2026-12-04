@@ -33,6 +33,7 @@ pub const XML: &str = r#"<node>
     <method name="LogOut"/>
     <method name="FocusDesktop"/>
     <method name="FocusCard"/>
+    <property name="SystemPromptOpen" type="b" access="read"/>
   </interface>
 </node>"#;
 

@@ -17,10 +17,12 @@ test-hooks = ["pikko-web-host/test-hooks"]
 pikko-bridge = { path = "../bridge" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-login = { path = "../login" }
+pikko-polkit = { path = "../polkit" }
 pikko-signin-core = { path = "../signin-core" }
 pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }
 async-channel = "2"
+async-trait.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 gio = "~0.22"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
@@ -62,7 +64,7 @@ shell (menu bar, dock and ask bar), theme, wallpapers and user units. \
 pikko-mem says how much memory the desktop uses."""
 section = "x11"
 priority = "optional"
-depends = "$auto, pikko (>= 0.3.0), labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, gnome-keyring, lxpolkit, wl-mirror, wireplumber, pipewire-bin, fonts-inter, fonts-sora, fonts-ibm-plex, librsvg2-common"
+depends = "$auto, pikko (>= 0.3.0), labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, gnome-keyring, wl-mirror, wireplumber, pipewire-bin, fonts-inter, fonts-sora, fonts-ibm-plex, librsvg2-common"
 recommends = "network-manager, upower, ptyxis | gnome-terminal | foot"
 assets = [
   ["target/release/pikko-shell", "usr/bin/", "755"],
@@ -81,7 +83,6 @@ assets = [
   ["../session/data/units/pikko-session.target", "usr/lib/systemd/user/", "644"],
   ["../session/data/units/pikko-shell.service", "usr/lib/systemd/user/", "644"],
   ["../session/data/units/pikko-safe.service", "usr/lib/systemd/user/", "644"],
-  ["../session/data/units/pikko-polkit-stopgap.service", "usr/lib/systemd/user/", "644"],
   ["../session/data/units/xdg-desktop-portal-wlr.service.d/pikko-trusted.conf", "usr/lib/systemd/user/xdg-desktop-portal-wlr.service.d/", "644"],
   ["../session/data/units/skip/localsearch-3.service.d/pikko-skip.conf", "usr/lib/systemd/user/localsearch-3.service.d/", "644"],
   ["../session/data/units/skip/tracker-miner-fs-3.service.d/pikko-skip.conf", "usr/lib/systemd/user/tracker-miner-fs-3.service.d/", "644"],

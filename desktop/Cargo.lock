@@ -1266,6 +1266,7 @@ name = "pikko-shell"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "async-trait",
  "clap",
  "futures-util",
  "gio",
@@ -1275,6 +1276,7 @@ dependencies = [
  "pikko-bridge",
  "pikko-ipc",
  "pikko-login",
+ "pikko-polkit",
  "pikko-shell-core",
  "pikko-signin-core",
  "pikko-web-host",

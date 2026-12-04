@@ -50,7 +50,7 @@ for f in \
   /usr/share/themes/Pikko/labwc/iconify.svg /usr/share/themes/Pikko/labwc/max.svg \
   /usr/share/themes/Pikko/labwc/max_toggled.svg \
   /usr/lib/systemd/user/pikko-session.target /usr/lib/systemd/user/pikko-shell.service \
-  /usr/lib/systemd/user/pikko-safe.service /usr/lib/systemd/user/pikko-polkit-stopgap.service \
+  /usr/lib/systemd/user/pikko-safe.service \
   /usr/lib/systemd/user/xdg-desktop-portal-wlr.service.d/pikko-trusted.conf \
   /usr/lib/systemd/user/localsearch-3.service.d/pikko-skip.conf \
   /usr/lib/systemd/user/tracker-miner-fs-3.service.d/pikko-skip.conf \
@@ -100,7 +100,7 @@ grep -qx pinned-apps <<<"$keys" || fail "org.pikkoos.shell has no pinned-apps ke
 RUNTIME="$(mktemp -d)"
 chmod 700 "$RUNTIME"
 out="$(XDG_RUNTIME_DIR="$RUNTIME" systemd-analyze verify --user \
-  pikko-session.target pikko-shell.service pikko-safe.service pikko-polkit-stopgap.service \
+  pikko-session.target pikko-shell.service pikko-safe.service \
   xdg-desktop-portal-wlr.service 2>&1)" || fail "systemd-analyze verify: $out"
 [ -z "$out" ] || fail "systemd-analyze verify is not silent: $out"
 grep -qx 'EnvironmentFile=-%t/pikko/trusted.env' \
@@ -114,6 +114,8 @@ python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.a
 # The lock is pikko-lock's now: no swaylock in the dependencies or in any
 # shipped file.
 dpkg-deb -f "$DEB" Depends | grep -qw swaylock && fail "pikko-desktop still depends on swaylock"
+dpkg-deb -f "$DEB" Depends | grep -qw lxpolkit && fail "pikko-desktop still depends on lxpolkit"
+dpkg-deb -c "$DEB" | grep -q pikko-polkit-stopgap.service && fail "the polkit stopgap unit is still shipped"
 if dpkg -L pikko-desktop | while read -r f; do [ -f "$f" ] && echo "$f"; done | xargs -r grep -l swaylock; then
   fail "a shipped file still mentions swaylock"
 fi
