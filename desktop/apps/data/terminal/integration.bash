@@ -55,6 +55,9 @@ __pikko_started=0
 # First in PROMPT_COMMAND, so $? is still the command's exit code.
 __pikko_precmd() {
   local ec=$?
+  # A prompt that ended with no command (empty Enter, Ctrl+C, Ctrl+D) leaves
+  # the trap armed; disarm so it cannot report a command that never ran.
+  __pikko_armed=0
   if [ "$__pikko_ran" = 1 ]; then
     __pikko_now_ms
     local took=$((__pikko_ms - __pikko_started))
@@ -79,7 +82,9 @@ __pikko_arm() {
 # a prompt is the person's command line.
 __pikko_debug() {
   # $1 is the length of the command about to run, taken in the trap itself.
-  if [ "$__pikko_armed" = 1 ] && [ -z "${COMP_LINE-}" ]; then
+  # $2 is the command text, used only to skip our own prompt hook (the trap
+  # fires on the __pikko_precmd call itself, before it can disarm).
+  if [ "$__pikko_armed" = 1 ] && [ -z "${COMP_LINE-}" ] && [ "${2-}" != __pikko_precmd ]; then
     __pikko_armed=0
     __pikko_ran=1
     __pikko_now_ms
@@ -99,13 +104,13 @@ __pikko_grab_trap
 unset -f __pikko_grab_trap
 __pikko_trap() {
   local ec=$?
-  __pikko_debug "$1"
+  __pikko_debug "$1" "$2"
   if [ -n "$__pikko_prev_debug" ]; then
     eval "$__pikko_prev_debug"
   fi
   return "$ec"
 }
-trap '__pikko_trap ${#BASH_COMMAND}' DEBUG
+trap '__pikko_trap ${#BASH_COMMAND} "$BASH_COMMAND"' DEBUG
 
 case "$(declare -p PROMPT_COMMAND 2>/dev/null)" in
   "declare -a"*)

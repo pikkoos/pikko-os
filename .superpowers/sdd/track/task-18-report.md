@@ -23,3 +23,9 @@ Base e9e451b. Branch sp5-track. Status: DONE_WITH_CONCERNS (nothing compiled or 
 4. glib has no unix-fd source in 0.22 and gio-unix is not vendored, so the FIFO is read via GFile read (opening cannot block because the Terminal holds a writer).
 5. Brief said the DEBUG trap writes Command{text_len}: in bash it is the length of the simple command, not of the whole typed line (zsh gives the whole line).
 6. The gutter is drawn, not exposed to screen readers; the exit code is also in the notification and text, but a gutter accessible description is not done.
+
+## Fix round 1
+
+- integration.bash: `__pikko_armed=0` now set at the top of `__pikko_precmd` (after `local ec=$?`).
+- Also: the DEBUG trap fires on the `__pikko_precmd` call itself before the function body can disarm, so the trap now passes `$BASH_COMMAND` and `__pikko_debug` ignores a command equal to `__pikko_precmd`. Without this the spurious `command` event would still fire.
+- Checked with `bash -n` only (no tests, per P36).
