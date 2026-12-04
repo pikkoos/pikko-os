@@ -3,11 +3,11 @@
     "ExtensionSettings": {
       "theme@pikkoos.org": {
         "installation_mode": "force_installed",
-        "install_url": "file:///usr/share/pikko/firefox/theme@pikkoos.org.xpi"
+        "install_url": "file:///usr/share/pikko/firefox/pikko-theme.xpi"
       },
       "browser@pikkoos.org": {
         "installation_mode": "force_installed",
-        "install_url": "file:///usr/share/pikko/firefox/browser@pikkoos.org.xpi"
+        "install_url": "file:///usr/share/pikko/firefox/pikko-browser.xpi"
       }
     },
     "EnableTrackingProtection": {

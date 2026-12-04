@@ -10,7 +10,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential ca-certificates curl pkg-config \
-      libgtk-4-dev libgtk4-layer-shell-dev libwebkitgtk-6.0-dev \
+      libgtk-4-dev libgtk4-layer-shell-dev libwebkitgtk-6.0-dev libflatpak-dev \
       nodejs npm \
  && rm -rf /var/lib/apt/lists/*
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
@@ -21,7 +21,7 @@ WORKDIR /src
 COPY core/ core/
 COPY desktop/ desktop/
 # pikko (agentd and the pikko command), which pikko-desktop depends on.
-RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli \
+RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli -p pikko-export -p pikko-appsrc-helper \
  && cargo deb --manifest-path core/Cargo.toml -p agentd --no-build --output /out/
 # The shipped crates only: never rig-probe, never the test-hooks feature.
 # pikko-shell's build.rs builds the UI (npm ci, node build.mjs) and embeds it.

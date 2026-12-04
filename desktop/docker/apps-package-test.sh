@@ -92,9 +92,10 @@ done
 for s in preinst postinst prerm postrm config triggers; do
   [ ! -e "/var/lib/dpkg/info/pikko-apps.$s" ] || fail "pikko-apps ships a $s script"
 done
-# No software-store dependency (App Store is SP7).
+# snapd is never a dependency (it is installed on the first Snap install,
+# after asking); flatpak is (the App Store's Flathub source).
 deps="$(dpkg-query -W -f='${Depends}\n' pikko-apps)"
-! grep -Eq '(^|[ ,|])(snapd|snap|flatpak)([ ,|(]|$)' <<<"$deps" || fail "pikko-apps depends on a software store: $deps"
+! grep -Eq '(^|[ ,|])(snapd|snap)([ ,|(]|$)' <<<"$deps" || fail "pikko-apps depends on snapd: $deps"
 for want in pikko-desktop libwebkitgtk-6.0-4 libgtk4-layer-shell0 gvfs-backends udisks2 fonts-inter fonts-sora fonts-ibm-plex libvte-2.91-gtk4-0; do
   grep -q "$want" <<<"$deps" || fail "pikko-apps does not depend on $want: $deps"
 done

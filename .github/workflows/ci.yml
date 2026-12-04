@@ -16,6 +16,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.93.1
         with:
           components: clippy
+      # pikko-appsrc-helper links libflatpak on Linux.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libflatpak-dev
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
@@ -173,10 +175,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The pikko-apps .deb (the app host and every built-in app) for each
+  # The pikko-apps and pikko-browser .debs (the app host with every built-in
+  # app and the Firefox add-ons, policy and native-messaging host) for each
   # architecture, built and tested beside pikko and pikko-desktop. A CI
   # artifact only, as pikko-desktop's is in SP1; the test image's /debs holds
-  # all three.
+  # all four.
   desktop-apps-package:
     strategy:
       fail-fast: false
@@ -213,3 +216,44 @@ jobs:
           path: debs/*.deb
           if-no-files-found: error
           retention-days: 7
+
+  # Office fidelity gate (Task 37): every exporter output over the 30-sample
+  # corpus must pass the O and P checks. pikko-export is built on the runner;
+  # the checks (LibreOffice, poppler, the OOXML validator) run in the office
+  # image with no network.
+  core-office:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - run: cargo build --release --locked --manifest-path core/Cargo.toml -p pikko-export
+      - run: docker build -f core/docker/office.Dockerfile -t pikko-office .
+      - run: |
+          docker run --rm --network none -v "$PWD":/src -w /src pikko-office \
+            core/fidelity/run.sh /src/core/target/release/pikko-export
+
+  # Apps from Ubuntu, the Snap Store and Flathub (Task 12): the helper against
+  # a fake PackageKit and a real libflatpak on a local file:// repo. Prints
+  # APPSRC TEST OK.
+  core-appsrc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f core/docker/appsrc.Dockerfile -t pikko-appsrc .
+      - run: docker run --rm --network none pikko-appsrc | tee appsrc.log
+      - run: grep -qx 'APPSRC TEST OK' appsrc.log
+
+  # The Firefox add-ons, policy and native-messaging host against a real
+  # Firefox (Task 17's image).
+  desktop-firefox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f desktop/docker/firefox.Dockerfile -t pikko-firefox .
+      - run: docker run --rm pikko-firefox
