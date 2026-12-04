@@ -72,6 +72,8 @@ pub enum Namespace {
     Spaces,
     /// Screenshots and screen recording (the screenshot bar).
     Capture,
+    /// Crash notices: "Send a report" (banners and the history panel).
+    Crash,
 }
 
 /// Whether surface `s` may make calls in namespace `ns`. Anything not
@@ -90,7 +92,9 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
             ns,
             N::Surface | N::Shell | N::Agent | N::Net | N::Bt | N::Sound | N::Display | N::Focus
         ),
-        Surface::NotificationHistory | Surface::Banners => matches!(ns, N::Surface | N::Notify),
+        Surface::NotificationHistory | Surface::Banners => {
+            matches!(ns, N::Surface | N::Notify | N::Crash)
+        }
         Surface::Osd => matches!(ns, N::Surface),
         Surface::CommandBar => matches!(
             ns,

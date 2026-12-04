@@ -332,6 +332,13 @@ pub enum Call {
     },
     /// The history panel's "Clear all".
     NotifyClearAll,
+    /// "Send a report" on a crash notice, by the notification's id. The
+    /// host builds the report link itself (scrubbed, from the crash it
+    /// kept for that notice) and opens it in the default browser; a page
+    /// never supplies or sees a URL.
+    CrashReport {
+        id: u32,
+    },
 
     /// The command bar's search field: what was typed and the mode it is
     /// in. The host answers with `Event::Results` (also the reply); typed
@@ -706,6 +713,7 @@ impl Call {
             Call::NotifyDismiss { .. } | Call::NotifyAction { .. } | Call::NotifyClearAll => {
                 Namespace::Notify
             }
+            Call::CrashReport { .. } => Namespace::Crash,
             Call::SearchQuery { .. } | Call::SearchOpen { .. } | Call::SearchAction { .. } => {
                 Namespace::Search
             }

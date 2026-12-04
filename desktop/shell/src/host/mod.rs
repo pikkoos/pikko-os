@@ -69,8 +69,8 @@ use crate::services::clock::{self, ClockNews};
 use crate::services::recorder::Recorder;
 use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{
-    a11y, apps, bluez, brightness, idle, lid, lock, logind, nm, night_light, sleep_timer, sound, status, switchuser,
-    systemd, upower,
+    a11y, apps, bluez, brightness, disk, idle, lid, lock, logind, nm, night_light, sleep_timer, sound, status, switchuser,
+    sysnotice, systemd, upower,
 };
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
@@ -201,6 +201,10 @@ pub struct Host {
     night_light_state: Cell<(bool, u32)>,
     /// The `org.freedesktop.Notifications` server and its store.
     notifications: Rc<Notifications>,
+    /// Crash and out-of-memory notices, and the low-disk notice (kept
+    /// while the shell runs).
+    sysnotice: RefCell<Option<Rc<sysnotice::Watcher>>>,
+    disk_monitor: RefCell<Option<Rc<disk::Monitor>>>,
     /// The OSD's last level, whether its page is ready, and the timer
     /// that closes it.
     osd_last: RefCell<Option<Event>>,
@@ -361,6 +365,8 @@ impl Host {
             gamma: RefCell::new(Vec::new()),
             night_light_state: Cell::new((false, 0)),
             notifications: Notifications::new(),
+            sysnotice: RefCell::new(None),
+            disk_monitor: RefCell::new(None),
             osd_last: RefCell::new(None),
             osd_ready: Cell::new(false),
             osd_timer: RefCell::new(None),
@@ -1286,6 +1292,31 @@ impl Host {
         if let Err(e) = self.notifications.start(conn) {
             eprintln!("pikko-shell: {} not served: {e}", notifications::NAME);
         }
+        *self.sysnotice.borrow_mut() = Some(sysnotice::Watcher::start(self.notifications.clone()));
+        // "Free up space" asks agentd through the dock, as Settings' does.
+        let host = Rc::downgrade(self);
+        *self.disk_monitor.borrow_mut() =
+            Some(disk::Monitor::start(self.notifications.clone(), move || {
+                if let Some(host) = host.upgrade()
+                    && let Err(e) = host.canned_ask(CannedAsk::FreeUpSpace)
+                {
+                    eprintln!("pikko-shell: free up space: {e}");
+                }
+            }));
+    }
+
+    /// `Call::CrashReport`: opens the report link for the crash notice
+    /// `id`, then dismisses it. False if `id` isn't a crash notice.
+    pub fn crash_report(&self, id: u32) -> bool {
+        let sent = self
+            .sysnotice
+            .borrow()
+            .as_ref()
+            .is_some_and(|w| w.report(id));
+        if sent {
+            self.notifications.dismiss(id);
+        }
+        sent
     }
 
     /// The notification server (the lock's hold; test hooks).
@@ -4374,6 +4405,16 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.notifications.clear_all();
             Ok(json!(true))
+        }
+        // "Send a report" on a crash notice: the host builds the link from
+        // the crash it kept; the page supplies only the notice's id.
+        Call::CrashReport { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            if host.crash_report(id) {
+                Ok(json!(true))
+            } else {
+                Err(NOTIFICATION_GONE.to_owned())
+            }
         }
         // The command bar: what is typed stays in the shell (AI chat sends
         // its asks with agent_ask, never as a search).
