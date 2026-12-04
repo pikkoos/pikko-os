@@ -319,6 +319,18 @@ impl Deck {
         self.changed();
     }
 
+    /// A copy of the queue as it is now (for showing it and for reshuffling).
+    pub fn queue(&self) -> Queue {
+        self.st.lock().unwrap().queue.clone()
+    }
+
+    /// Swaps the queue without touching what is playing: the song on stays on,
+    /// and the engine moves on from the new queue's current place.
+    pub fn set_queue(&self, q: Queue) {
+        self.st.lock().unwrap().queue = q;
+        self.changed();
+    }
+
     pub fn play_tracks(&self, tracks: Vec<Track>) {
         self.play_queue(Queue::new(tracks));
     }

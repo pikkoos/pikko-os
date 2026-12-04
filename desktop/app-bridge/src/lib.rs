@@ -21,8 +21,8 @@ pub mod token;
 pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
     CalcLoadReply, CalcState, CalcTab, ConvCategory, ConvertState, EvalMode, ExportFormat, FileResultView,
-    GroupingView, HandoffStep, HistoryRow, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary,
-    PasteMode, PhotoCrop, PhotoEdits, PhotoGroupBy, Recovered, SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat, SlideExportFormat, UnitGroup, UnitView, allowed,
+    GroupingView, HandoffStep, HistoryRow, MixName, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary,
+    PasteMode, PhotoCrop, PhotoEdits, PhotoGroupBy, Recovered, Repeat, SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat, SlideExportFormat, UnitGroup, UnitView, allowed,
 };
 pub use files::{
     BinEmptyAsk, BinItem, BinListReply, Crumb, DriveView, Entry, FileKind, FilesDone, Listing, MovedItem,

@@ -610,6 +610,53 @@ pub enum AppCall {
     PhotosRescan,
     /// Photos: stop the look-through; what was found stays.
     PhotosScanCancel,
+    /// Music: the seven mixes, each with how many songs it holds now.
+    /// Mixes are made on this device by rules over the library's tags.
+    MusicMixes,
+    /// Music: start one of the seven mixes. The engine is called directly;
+    /// the page never goes through agentd.
+    MusicPlayMix {
+        mix: MixName,
+    },
+    /// Music: search the library (title, artist, album). `query` is at most
+    /// 100 characters; the answer holds at most 100 songs.
+    MusicSearch {
+        query: String,
+    },
+    /// Music: play this song (a library number, never a path) and queue the
+    /// results that were last listed after it.
+    MusicPlay {
+        #[ts(type = "number")]
+        track: i64,
+    },
+    /// Music: pause.
+    MusicPause,
+    /// Music: carry on after a pause.
+    MusicResume,
+    /// Music: the next song in the queue.
+    MusicNext,
+    /// Music: the song before, or the start of this one a few seconds in.
+    MusicPrevious,
+    /// Music: jump to this many seconds into the song.
+    MusicSeek {
+        seconds: u32,
+    },
+    /// Music: volume, 0 to 100 percent.
+    MusicVolume {
+        percent: u8,
+    },
+    /// Music: what is playing now and the queue after it.
+    MusicQueue,
+    /// Music: shuffle the queue (the current song stays first) or put it back.
+    MusicShuffle {
+        on: bool,
+    },
+    /// Music: repeat mode for the queue.
+    MusicRepeat {
+        mode: Repeat,
+    },
+    /// Music: look through the Music folder again.
+    MusicRescan,
     /// Made app: the value kept under `key` (`{"value": <json or null>}`).
     /// `key` is `^[a-z0-9_-]{1,40}$`; the host checks it.
     MadeDataGet {
@@ -660,6 +707,31 @@ pub enum HandoffStep {
     Open,
     /// Open the App store on OnlyOffice's page, where the normal install runs.
     Install,
+}
+
+/// The seven mixes Music makes, by the names the `org.pikkoos.Music1` door
+/// also accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum MixName {
+    RecentlyAdded,
+    OnRepeat,
+    Focus,
+    Evening,
+    Workout,
+    Tamil,
+    Hindi,
+}
+
+/// What the queue does at its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum Repeat {
+    Off,
+    All,
+    One,
 }
 
 /// How Photos groups the library.
@@ -1080,6 +1152,20 @@ impl AppCall {
             | AppCall::PhotosDelete { .. }
             | AppCall::PhotosRescan
             | AppCall::PhotosScanCancel => AppNs::Photos,
+            AppCall::MusicMixes
+            | AppCall::MusicPlayMix { .. }
+            | AppCall::MusicSearch { .. }
+            | AppCall::MusicPlay { .. }
+            | AppCall::MusicPause
+            | AppCall::MusicResume
+            | AppCall::MusicNext
+            | AppCall::MusicPrevious
+            | AppCall::MusicSeek { .. }
+            | AppCall::MusicVolume { .. }
+            | AppCall::MusicQueue
+            | AppCall::MusicShuffle { .. }
+            | AppCall::MusicRepeat { .. }
+            | AppCall::MusicRescan => AppNs::Music,
             AppCall::MadeDataGet { .. }
             | AppCall::MadeDataSet { .. }
             | AppCall::MadeDataList

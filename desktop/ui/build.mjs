@@ -31,6 +31,7 @@ const TITLES = {
   calculator: "Calculator",
   docs: "Docs",
   files: "Files",
+  music: "Music",
   notes: "Notes",
   photos: "Photos",
   sheets: "Sheets",

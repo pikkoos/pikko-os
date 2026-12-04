@@ -95,6 +95,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_docs(&env.body)?;
     check_sheets(&env.body)?;
     check_photos(&env.body)?;
+    check_music(&env.body)?;
     Ok(env)
 }
 
@@ -380,6 +381,20 @@ fn check_photos(call: &AppCall) -> Result<(), AppError> {
         {
             Err(AppError::Malformed("list too large".into()))
         }
+        _ => Ok(()),
+    }
+}
+
+/// The longest Music search, in characters.
+pub const MAX_MUSIC_QUERY_CHARS: usize = 100;
+
+/// Music's size limits.
+fn check_music(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::MusicSearch { query } if query.chars().count() > MAX_MUSIC_QUERY_CHARS => {
+            Err(AppError::Malformed("search too long".into()))
+        }
+        AppCall::MusicVolume { percent } if *percent > 100 => Err(AppError::Malformed("volume out of range".into())),
         _ => Ok(()),
     }
 }

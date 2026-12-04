@@ -1817,6 +1817,8 @@ dependencies = [
  "pikko-genapp",
  "pikko-ipc",
  "pikko-madeapp",
+ "pikko-music",
+ "pikko-music-core",
  "pikko-office",
  "pikko-photos",
  "pikko-photos-core",
@@ -1949,6 +1951,19 @@ dependencies = [
  "pikko-genapp",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "pikko-music"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "futures-lite",
+ "image",
+ "libc",
+ "lofty",
+ "pikko-music-core",
+ "serde_json",
 ]
 
 [[package]]

@@ -32,6 +32,11 @@ impl Queue {
         &self.tracks
     }
 
+    /// Where the current song sits in the queue.
+    pub fn position(&self) -> usize {
+        self.index
+    }
+
     pub fn current(&self) -> Option<&Track> {
         self.tracks.get(self.index)
     }

@@ -4,6 +4,7 @@ pub mod calculator;
 pub mod docs;
 pub mod files;
 pub mod madeapp;
+pub mod music;
 pub mod notes;
 pub mod photos;
 pub mod sheets;
