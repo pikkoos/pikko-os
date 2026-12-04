@@ -1,4 +1,5 @@
-//! This session in logind, by the id in `$XDG_SESSION_ID`:
+//! This session in logind, found through `pikko_login::session::own_session`
+//! (`$XDG_SESSION_ID`, else the user's Display session; R16):
 //! - Log out, Restart and Shut down, once the shell's flow goes ahead
 //!   (apps asked to close first, the apps still open listed; see
 //!   `pikko_shell_core::power`): `TerminateSession` for this session only,
@@ -16,20 +17,13 @@
 use futures_util::StreamExt;
 use pikko_shell_core::power::Inhibitor;
 use zbus::message::Type as MessageType;
-use zbus::wire::OwnedVariant;
-use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath};
+use pikko_login::session::{self, SessionRef};
+use zbus::{Connection, MatchRule, MessageStream};
 
 use crate::services::status::{Follow, system_bus_loop};
 
 const LOGIND: &str = "org.freedesktop.login1";
 const SESSION: &str = "org.freedesktop.login1.Session";
-
-/// This session's id, when it is a plain one.
-fn session_id() -> Option<String> {
-    std::env::var("XDG_SESSION_ID")
-        .ok()
-        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
-}
 
 /// Why logging out didn't start, in plain words for the page.
 pub const NO_SESSION: &str = "Pikko can't tell which session to end.";
@@ -38,8 +32,14 @@ pub const NOT_ENDED: &str = "Pikko couldn't log you out. Try again.";
 /// Ends this session through logind. Only the shell's Log out flow calls
 /// it, once it goes ahead.
 pub async fn log_out() -> Result<(), &'static str> {
-    let id = session_id().ok_or(NO_SESSION)?;
     let conn = Connection::system().await.map_err(|_| NOT_ENDED)?;
+    let id = session::own_session(&conn)
+        .await
+        .map_err(|e| {
+            eprintln!("pikko-shell: no session to end: {e}");
+            NO_SESSION
+        })?
+        .id;
     conn.call_method(
         Some(LOGIND),
         "/org/freedesktop/login1",
@@ -108,17 +108,14 @@ pub async fn inhibitors() -> Vec<Inhibitor> {
 
 /// Calls `lock` whenever logind asks this session to lock (its `Lock`
 /// signal: `loginctl lock-session`, `Session.Lock` from anywhere). (A
-/// session left locked is the lock manager's start-up reconcile.) Without
-/// a session id it says so once and does nothing.
+/// session left locked is the lock manager's start-up reconcile.) The
+/// session comes from `own_session`; when it can't be found, it is tried
+/// again with a backoff.
 pub async fn watch_lock_requests(lock: impl Fn()) {
-    let Some(id) = session_id() else {
-        eprintln!("pikko-shell: no session id; logind can't ask the shell to lock");
-        return;
-    };
-    system_bus_loop("lock requests", |conn| follow_lock(conn, &id, &lock)).await;
+    system_bus_loop("lock requests", |conn| follow_lock(conn, &lock)).await;
 }
 
-async fn follow_lock(conn: Connection, id: &str, lock: &impl Fn()) -> Follow {
+async fn follow_lock(conn: Connection, lock: &impl Fn()) -> Follow {
     let Ok(owner) = MatchRule::builder()
         .msg_type(MessageType::Signal)
         .sender("org.freedesktop.DBus")
@@ -132,13 +129,17 @@ async fn follow_lock(conn: Connection, id: &str, lock: &impl Fn()) -> Follow {
     let Ok(owner) = MessageStream::for_match_rule(owner, &conn, None).await else {
         return Follow::Ended { started: false };
     };
-    let Ok(path) = session_path(&conn, id).await else {
-        return Follow::Ended { started: false };
+    let sref = match session::own_session(&conn).await {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("pikko-shell: no session for lock requests: {e}");
+            return Follow::Ended { started: false };
+        }
     };
     let Ok(rule) = MatchRule::builder()
         .msg_type(MessageType::Signal)
         .sender(LOGIND)
-        .path(path.as_str())
+        .path(sref.path.as_str())
         .interface(SESSION)
         .member("Lock")
         .build()
@@ -182,18 +183,14 @@ pub async fn suspend() -> Result<(), &'static str> {
 }
 
 /// Calls `send` with whether this session is locked now, then again
-/// whenever logind says the session's properties changed or logind comes
-/// back, for as long as `send` returns true. Without a session id it says
-/// so once and sends nothing (nothing is held for the lock).
+/// whenever its `LockedHint` changes or logind comes back, for as long as
+/// `send` returns true. The session comes from `own_session`; when it can't
+/// be found, it is tried again with a backoff.
 pub async fn watch_locked(send: impl Fn(bool) -> bool) {
-    let Some(id) = session_id() else {
-        eprintln!("pikko-shell: no session id; notifications aren't held while locked");
-        return;
-    };
-    system_bus_loop("the lock state", |conn| follow_locked(conn, &id, &send)).await;
+    system_bus_loop("the lock state", |conn| follow_locked(conn, &send)).await;
 }
 
-async fn follow_locked(conn: Connection, id: &str, send: &impl Fn(bool) -> bool) -> Follow {
+async fn follow_locked(conn: Connection, send: &impl Fn(bool) -> bool) -> Follow {
     // logind leaving or coming back: look the session up again.
     let Ok(owner) = MatchRule::builder()
         .msg_type(MessageType::Signal)
@@ -208,40 +205,32 @@ async fn follow_locked(conn: Connection, id: &str, send: &impl Fn(bool) -> bool)
     let Ok(owner) = MessageStream::for_match_rule(owner, &conn, None).await else {
         return Follow::Ended { started: false };
     };
-    let Ok(path) = session_path(&conn, id).await else {
-        return Follow::Ended { started: false };
+    let sref: SessionRef = match session::own_session(&conn).await {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("pikko-shell: no session for the lock state: {e}");
+            return Follow::Ended { started: false };
+        }
     };
-    let Ok(props) = MatchRule::builder()
-        .msg_type(MessageType::Signal)
-        .sender(LOGIND)
-        .path(path.as_str())
-        .interface("org.freedesktop.DBus.Properties")
-        .member("PropertiesChanged")
-        .build()
-    else {
-        return Follow::Ended { started: false };
-    };
-    let Ok(props) = MessageStream::for_match_rule(props, &conn, None).await else {
-        return Follow::Ended { started: false };
-    };
-    let Some(locked) = locked_hint(&conn, &path).await else {
+    let changes = Box::pin(session::locked_hint_stream(&conn, &sref));
+    let Ok(locked) = session::locked_hint(&conn, &sref).await else {
         return Follow::Ended { started: false };
     };
     if !send(locked) {
         return Follow::Stop;
     }
     enum News {
-        Changed,
+        Locked(bool),
         Owner,
     }
-    let mut news =
-        futures_util::stream::select(props.map(|_| News::Changed), owner.map(|_| News::Owner));
+    let mut news = futures_util::stream::select(
+        changes.map(News::Locked),
+        owner.map(|_| News::Owner),
+    );
     while let Some(n) = news.next().await {
         match n {
-            News::Changed => {
-                if let Some(locked) = locked_hint(&conn, &path).await
-                    && !send(locked)
-                {
+            News::Locked(locked) => {
+                if !send(locked) {
                     return Follow::Stop;
                 }
             }
@@ -250,34 +239,4 @@ async fn follow_locked(conn: Connection, id: &str, send: &impl Fn(bool) -> bool)
         }
     }
     Follow::Ended { started: true }
-}
-
-/// The session's object path (`GetSession`).
-async fn session_path(conn: &Connection, id: &str) -> zbus::Result<OwnedObjectPath> {
-    let reply = conn
-        .call_method(
-            Some(LOGIND),
-            "/org/freedesktop/login1",
-            Some("org.freedesktop.login1.Manager"),
-            "GetSession",
-            &(id,),
-        )
-        .await?;
-    reply.body().deserialize()
-}
-
-/// The session's `LockedHint`, if it can be read.
-async fn locked_hint(conn: &Connection, path: &OwnedObjectPath) -> Option<bool> {
-    let reply = conn
-        .call_method(
-            Some(LOGIND),
-            path.as_str(),
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &(SESSION, "LockedHint"),
-        )
-        .await
-        .ok()?;
-    let value: OwnedVariant = reply.body().deserialize().ok()?;
-    bool::try_from(value).ok()
 }

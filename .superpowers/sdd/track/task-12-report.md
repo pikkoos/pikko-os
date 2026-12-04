@@ -19,3 +19,12 @@
 - `pikko-lock` ships in `pikko-greeter`, which depends on `pikko-desktop`, not the reverse. On a machine with pikko-desktop only, Super+L sets `LockedHint` and then fails to start the unit (logged), leaving the session marked locked with no lock screen. The brief orders the hint first and forbids clearing it, so I kept that; the packaging dependency is the founder's call.
 - If the compositor offers no `zwlr_output_power_manager_v1`, the screens stay on but the idle lock still follows the policy (logged once).
 - Policy edits in settings re-create the machine; a screen that is off then comes back on.
+
+## Fix round 1
+
+Finding 1 fixed in `desktop/shell/src/services/logind.rs`. `watch_locked`, `watch_lock_requests` and `log_out` no longer read `XDG_SESSION_ID` or call `GetSession` themselves. All three resolve the session with `pikko_login::session::own_session` (R16). `session_id()`, `session_path()` and the local `locked_hint()` are removed.
+- `follow_locked` reads the first value with `session::locked_hint` and then follows `session::locked_hint_stream` on the `SessionRef`. A `NameOwnerChanged` signal for logind restarts the follower.
+- `follow_lock` matches the logind `Lock` signal on `sref.path`.
+- If `own_session` fails, the follower returns `Ended { started: false }`, so `system_bus_loop` retries with a backoff. Previously it logged once and returned for good. With `XDG_SESSION_ID` unset, the followers now use the same Display session that lockmgr sets the hint on.
+- Not compiled: the shell crate is Linux-only (no Cargo.toml at the repo root). Diff read by hand. No tests, per P36.
+- Known gap: `locked_hint_stream` subscribes lazily, so a hint change between the initial read and the first poll could be missed. The next change corrects it.
