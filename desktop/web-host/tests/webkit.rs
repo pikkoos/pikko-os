@@ -538,17 +538,15 @@ fn main() {
     // That both share one web process is checked on the shell (t_skeleton).
     println!("ok related");
 
-    // --- never zoomed ----------------------------------------------------
-    // A zoom level that isn't a number lays a page out at an impossible
-    // size and draws nothing (seen in the rig for views after the first):
-    // every view is at 1, and anything that isn't a positive number is put
-    // back.
+    // --- never zoomed -----------------------------------------------------
+    // WebKit scales page zoom by GTK's font DPI; unset, views after the
+    // first came up at zoom NaN and drew nothing. ShellViews gives GTK one.
+    let dpi = gtk4::Settings::default()
+        .map(|s| s.gtk_xft_dpi())
+        .unwrap_or(0);
+    assert!(dpi > 0, "GTK has a font DPI ({dpi})");
     for v in [&view_a, &view_b] {
-        assert_eq!(v.zoom_level(), 1.0, "a view starts unzoomed");
-    }
-    for bad in [f64::NAN, 0.0, -2.0, f64::INFINITY] {
-        view_b.set_zoom_level(bad);
-        assert_eq!(view_b.zoom_level(), 1.0, "zoom {bad} is put back to 1");
+        assert_eq!(v.zoom_level(), 1.0, "a view, first or not, is unzoomed");
     }
     println!("ok zoom");
 

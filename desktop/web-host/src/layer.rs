@@ -3,14 +3,18 @@
 //! surface sits on screen ([`layer_spec`], [`layer_monitor`]).
 
 use std::cell::Cell;
+use std::time::Duration;
 
 use gtk4::prelude::*;
-use gtk4::{cairo, gdk};
+use gtk4::{cairo, gdk, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use pikko_bridge::Rect;
 
 const SPEC_KEY: &str = "pikko-layer-spec";
 const RECTS_KEY: &str = "pikko-input-rects";
+/// An on-demand surface is on demand this long after it maps; see
+/// [`layer_window`].
+pub const ON_DEMAND_AFTER_MAP: Duration = Duration::from_millis(100);
 
 /// Which screen edges a surface is anchored to. None: centred.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -74,6 +78,13 @@ fn ensure_css() {
 
 /// A transparent, undecorated window on `spec`'s layer, anchors, exclusive
 /// zone, keyboard mode, monitor and namespace. Not shown yet.
+///
+/// labwc gives an on-demand surface the keyboard as it maps, taking it from
+/// the window being typed in (a dock or menu bar that comes up after an
+/// app, after a shell restart or on a new screen; the first-plug card).
+/// So an on-demand surface maps with no keyboard and is on demand
+/// [`ON_DEMAND_AFTER_MAP`] later (from then a click gives it the keyboard),
+/// unless the caller gave it the keyboard meanwhile (Task 31).
 pub fn layer_window(app: &gtk4::Application, spec: &LayerSpec) -> gtk4::Window {
     ensure_css();
     let win = gtk4::Window::builder()
@@ -88,7 +99,21 @@ pub fn layer_window(app: &gtk4::Application, spec: &LayerSpec) -> gtk4::Window {
     win.set_anchor(Edge::Left, spec.anchors.left);
     win.set_anchor(Edge::Right, spec.anchors.right);
     win.set_exclusive_zone(spec.exclusive);
-    win.set_keyboard_mode(spec.keyboard);
+    if spec.keyboard == KeyboardMode::OnDemand {
+        win.set_keyboard_mode(KeyboardMode::None);
+        win.connect_map(|w| {
+            let w = w.downgrade();
+            glib::timeout_add_local_once(ON_DEMAND_AFTER_MAP, move || {
+                if let Some(w) = w.upgrade()
+                    && w.keyboard_mode() == KeyboardMode::None
+                {
+                    w.set_keyboard_mode(KeyboardMode::OnDemand);
+                }
+            });
+        });
+    } else {
+        win.set_keyboard_mode(spec.keyboard);
+    }
     win.set_monitor(spec.monitor.as_ref());
     win.set_namespace(Some(spec.namespace));
     // SAFETY: the key is private to this module and always holds a LayerSpec.

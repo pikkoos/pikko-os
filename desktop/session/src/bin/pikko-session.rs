@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use pikko_session::env::{
-    IMPORTED_NAMES, LABWC_CONFIG_DIR, SESSION_START, SESSION_TARGET, ensure_private_dir,
+    IMPORTED_NAMES, LABWC_BIN, LABWC_CONFIG_DIR, SESSION_START, SESSION_TARGET, ensure_private_dir,
     gnome_xkb_layout, session_env, trusted_env_path, wl_dir,
 };
 use pikko_session::systemd::{AutostartDirs, session_manager};
@@ -25,12 +25,14 @@ fn fail(msg: &str) -> ! {
     std::process::exit(1);
 }
 
-/// labwc, its config folder and its startup command. Test builds may take
-/// them from the environment; packaged builds never do.
+/// labwc (by absolute path, never a PATH lookup: a `labwc` earlier on the
+/// user's PATH never becomes the compositor), its config folder and its
+/// startup command. Test builds may take them from the environment;
+/// packaged builds never do.
 fn launch_paths() -> (PathBuf, PathBuf, PathBuf) {
     #[allow(unused_mut)]
     let mut paths = (
-        PathBuf::from("labwc"),
+        PathBuf::from(LABWC_BIN),
         PathBuf::from(LABWC_CONFIG_DIR),
         PathBuf::from(SESSION_START),
     );

@@ -1,5 +1,6 @@
 // The dock, on the main screen: the ask bar (with suggestion chips while it
-// is empty), the microphone, pinned apps and running apps, and above it the
+// is empty), the microphone, pinned apps, running apps and All apps (which
+// opens the command bar), and above it the
 // assistant's card: Working, Done (with Undo), Needs your OK (agentd's exact
 // lists, its approve label and Not now), Refused, an error (Try again), or
 // the assistant being off (Start it) or in safe mode (Check my settings).
@@ -8,8 +9,9 @@
 // page is ready. The answer to the user's ask comes as `agent_card`; the
 // answer to an approve or an undo comes back as that call's reply, in the
 // place of the card clicked; agentd's own cards (pushed approvals, safe
-// mode) come as `agent_card_pushed` and wait in a queue behind the user's
-// answer. No card is ever dropped. Every name, title and word from agentd
+// mode) come as `agent_card_pushed`, and approvals asked for in the command
+// bar's AI chat as `agent_card_queued`; both wait in a queue behind the
+// user's answer. No card is ever dropped or replaced unseen. Every name, title and word from agentd
 // is outside text: text nodes only.
 //
 // Asks-first stays asks-first: one approve per click (a double-click or a
@@ -29,7 +31,8 @@
 // its card, opening an app; or the host takes it back itself:
 // `keyboard_released`), the surface covers the screen with a clear layer
 // that takes that click: windows can't take the keyboard while the dock
-// holds it, and the host can't see clicks on them.
+// holds it, and the host can't see clicks on them. Super+D
+// (`keyboard_focus`) holds the keyboard the same way, on the first app.
 import { render, type ComponentChildren, type RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
@@ -62,13 +65,17 @@ const ALREADY_UNDONE = "That's already being put back.";
 const NOT_STARTED = "Pikko's assistant didn't start. Try again in a moment.";
 /** What a card agentd raised by itself says, in the shell's own words. */
 const PUSHED_ASKER = "Pikko is asking on its own";
+/** What a card asked for in the command bar's AI chat says. */
+const CHAT_ASKER = "You asked in AI chat";
 
 type Busy = "approve" | "undo" | "start" | null;
 /** Where a card came from: the user's ask, an approve's or undo's answer,
- * or agentd by itself. Only an ask's error offers Try again. */
-type Origin = "ask" | "answer" | "push";
-/** `pushed`: agentd raised it (or it answers one it raised). */
-type Shown = { card: AgentCard; key: number; origin: Origin; pushed: boolean };
+ * agentd by itself, or an ask in AI chat. Only an ask's error offers Try
+ * again. */
+type Origin = "ask" | "answer" | "push" | "chat";
+/** `asker`: the shell's words for who raised it when the user didn't ask
+ * here (kept by the card that answers it). */
+type Shown = { card: AgentCard; key: number; origin: Origin; asker: string | undefined };
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -169,18 +176,20 @@ function Dock() {
     quietFocus.current = false;
   };
 
-  const make = (card: AgentCard, origin: Origin, pushed = origin === "push"): Shown => ({
+  const askerOf = (origin: Origin) =>
+    origin === "push" ? PUSHED_ASKER : origin === "chat" ? CHAT_ASKER : undefined;
+  const make = (card: AgentCard, origin: Origin, asker = askerOf(origin)): Shown => ({
     card,
     key: ++keyRef.current,
     origin,
-    pushed,
+    asker,
   });
 
   /** The card with `key` becomes `card` (an approve's or undo's answer); if
    * that card is gone, the answer still shows (in front, or queued). */
   const replace = (key: number, card: AgentCard) => {
     const was = ownRef.current?.key === key ? ownRef.current : queueRef.current.find((s) => s.key === key);
-    const next = make(card, "answer", was?.pushed ?? false);
+    const next = make(card, "answer", was?.asker);
     if (ownRef.current?.key === key) {
       setOwn(next);
     } else if (queueRef.current.some((s) => s.key === key)) {
@@ -206,6 +215,7 @@ function Dock() {
       }),
       on("agent_card", (c) => setOwn(make(c, "ask"))),
       on("agent_card_pushed", (c) => setQueue((q) => [...q, make(c, "push")])),
+      on("agent_card_queued", (c) => setQueue((q) => [...q, make(c, "chat")])),
       on("indicator", (d) => {
         // agentd is back: the "isn't running" cards go by themselves.
         if (d.state.kind === "off") return;
@@ -219,11 +229,15 @@ function Dock() {
         setEngaged(true);
         focusAsk(true);
       }),
-      on("keyboard_released", () => letGo()),
-      on("a11y", (d) => {
-        document.documentElement.classList.toggle("reduce-motion", d.reduce_motion);
-        document.documentElement.classList.toggle("high-contrast", d.high_contrast);
+      // Super+D: the keyboard on the dock's first app (All apps when
+      // there are none), held the same way until it is given back.
+      on("keyboard_focus", () => {
+        engagedRef.current = true;
+        setEngaged(true);
+        const first = dockRef.current?.querySelector<HTMLButtonElement>('[data-part="app"], .all-apps');
+        first?.focus();
       }),
+      on("keyboard_released", () => letGo()),
     ];
     call({ call: "surface_ready" }).catch(() => undefined);
     return () => offs.forEach((off) => off());
@@ -448,6 +462,12 @@ function Dock() {
     }, START_MS);
   };
 
+  /** All apps: the command bar opens (and takes the keyboard). */
+  const openCommandBar = () => {
+    release();
+    call({ call: "shell_open", args: { target: "command_bar" } }).catch((e: unknown) => say(message(e)));
+  };
+
   const openApp = (app: DockApp) => {
     // The app gets the keyboard, not the dock.
     release();
@@ -531,7 +551,7 @@ function Dock() {
               note={note?.key === shown.key ? note.text : null}
               headingRef={headingRef}
               canRetry={shown.origin === "ask" && lastAsk.current !== null}
-              asker={shown.pushed ? PUSHED_ASKER : undefined}
+              asker={shown.asker}
               onDown={() => {
                 downRef.current = shown.key;
               }}
@@ -620,6 +640,20 @@ function Dock() {
             );
           })}
         </ul>
+        <span class="sep" aria-hidden="true" />
+        <button type="button" class="app all-apps" aria-label="All apps" title="All apps" onClick={openCommandBar}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="6" cy="6" r="2" />
+            <circle cx="12" cy="6" r="2" />
+            <circle cx="18" cy="6" r="2" />
+            <circle cx="6" cy="12" r="2" />
+            <circle cx="12" cy="12" r="2" />
+            <circle cx="18" cy="12" r="2" />
+            <circle cx="6" cy="18" r="2" />
+            <circle cx="12" cy="18" r="2" />
+            <circle cx="18" cy="18" r="2" />
+          </svg>
+        </button>
       </nav>
     </>
   );

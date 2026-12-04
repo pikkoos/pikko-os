@@ -314,6 +314,38 @@ test("the keyboard the host gave is given back on Esc or a click outside", async
   expect(await named(page, "surface_release_keyboard")).toHaveLength(0);
 });
 
+test("Super+D puts the keyboard on the first app, and Esc gives it back", async ({ page }) => {
+  await open(page);
+  await emit(page, { event: "keyboard_focus" });
+  await expect(page.getByRole("button", { name: "Firefox, open" })).toBeFocused();
+  // The same hold as the ask bar's: every click comes here, so a click
+  // anywhere else can give the keyboard back.
+  await expect(page.locator('[data-part="catcher"]')).toHaveCount(1);
+  const rects = (await named(page, "surface_set_input_rects")).at(-1);
+  expect(rects).toEqual({
+    call: "surface_set_input_rects",
+    args: { rects: [{ x: 0, y: 0, width: 1440, height: 900 }] },
+  });
+  // The arrows and Tab move along the dock; Esc gives the keyboard back.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Files", exact: true })).toBeFocused();
+  await clearCalls(page);
+  await page.keyboard.press("Escape");
+  expect(await named(page, "surface_release_keyboard")).toHaveLength(1);
+  await expect(page.locator('[data-part="catcher"]')).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Files", exact: true })).not.toBeFocused();
+
+  // With no apps, All apps takes it; a click outside gives it back.
+  await emit(page, { event: "dock", data: { pinned: [], running: [] } });
+  await emit(page, { event: "keyboard_focus" });
+  await expect(page.getByRole("button", { name: "All apps" })).toBeFocused();
+  await clearCalls(page);
+  await page.mouse.click(200, 200);
+  expect(await named(page, "surface_release_keyboard")).toHaveLength(1);
+  // Nothing was sent to the assistant on the way.
+  expect((await calls(page)).filter((c) => c.call.startsWith("agent_"))).toEqual([]);
+});
+
 test("opening an app from the dock gives the keyboard back first", async ({ page }) => {
   await open(page);
   await emit(page, { event: "ask_bar_focus", data: { placeholder: "Ask your computer anything" } });
@@ -527,6 +559,19 @@ test("apps open, raise and minimise", async ({ page }) => {
   ]);
 });
 
+test("All apps opens the command bar", async ({ page }) => {
+  await open(page);
+  await clearCalls(page);
+  // The last thing in the dock, after the apps.
+  const all = page.getByRole("button", { name: "All apps" });
+  await expect(all).toBeVisible();
+  await all.click();
+  expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "command_bar" } }]);
+  // With no apps at all it is still there.
+  await emit(page, { event: "dock", data: { pinned: [], running: [] } });
+  await expect(all).toBeVisible();
+});
+
 test("a launch the host refuses is said in words", async ({ page }) => {
   await open(page, [], { apps_launch: { err: "That app isn't installed." } });
   await page.getByRole("button", { name: "Files", exact: true }).click();
@@ -603,4 +648,31 @@ test("axe: no serious or critical violations", async ({ page }) => {
     const bad = r.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(bad, JSON.stringify(bad, null, 2)).toEqual([]);
   }
+});
+
+const queued = (e: Event): Event => ({ event: "agent_card_queued", data: (e as { data: never }).data });
+
+// Task 22 review I1: an approval asked for in the command bar's AI chat
+// waits in the dock's queue: it never replaces the card shown (an
+// unanswered approval, a Done with Undo), and the dock's own later
+// answers never replace it either.
+test("a chat approval waits its turn and is never replaced", async ({ page }) => {
+  await open(page, [DONE]);
+  await expect(card(page).getByRole("button", { name: "Undo" })).toBeVisible();
+  await emit(page, queued(APPROVAL));
+  // The Done card with Undo stays in front; the approval waits, counted.
+  await expect(card(page)).toContainText("Done. 22 GB is free.");
+  await expect(card(page).getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(page.locator('[data-part="queue-cue"]')).toHaveText("1 more card waiting");
+  // A later answer to the dock's own ask takes the front, not the
+  // approval's place in the queue.
+  await emit(page, { event: "agent_card", data: { kind: "refused", message: "I can't change that." } });
+  await expect(card(page)).toContainText("I can't change that.");
+  await expect(page.locator('[data-part="queue-cue"]')).toHaveText("1 more card waiting");
+  await ready(page);
+  await card(page).getByRole("button", { name: "Close" }).click();
+  // Its turn: it says where it was asked, and is answered here.
+  await expect(card(page)).toContainText("I'll free up 22 GB.");
+  await expect(card(page).locator('[data-part="asker"]')).toHaveText("You asked in AI chat");
+  await expect(page.locator('[data-part="queue-cue"]')).toHaveCount(0);
 });

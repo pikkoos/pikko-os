@@ -3,8 +3,9 @@
 //! (never through a shell; nothing the page sends becomes an argument
 //! except a percentage the host formats itself and a node id the host
 //! itself listed):
-//! - `wpctl get-volume @DEFAULT_AUDIO_SINK@` and
-//!   `wpctl set-volume @DEFAULT_AUDIO_SINK@ <n>% -l 1.0`;
+//! - `wpctl get-volume @DEFAULT_AUDIO_SINK@`,
+//!   `wpctl set-volume @DEFAULT_AUDIO_SINK@ <n>% -l 1.0` and
+//!   `wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle` (the mute key);
 //! - `pw-dump` for the outputs (`media.class == "Audio/Sink"`);
 //! - `wpctl set-default <id>`, only for an id in the latest list.
 //!
@@ -18,7 +19,8 @@ use std::time::Duration;
 use gtk4::{gio, glib};
 use pikko_bridge::SoundOutput;
 use pikko_shell_core::control::{
-    PW_DUMP_ARGS, WPCTL_GET_VOLUME, parse_sinks, parse_volume, set_default_args, set_volume_args,
+    PW_DUMP_ARGS, WPCTL_GET_VOLUME, WPCTL_TOGGLE_MUTE, parse_muted, parse_sinks, parse_volume,
+    set_default_args, set_volume_args,
 };
 
 pub const NOT_SET: &str = "Pikko couldn't change the sound. Try again.";
@@ -72,7 +74,22 @@ async fn run(name: &str, args: &[&str]) -> Option<String> {
 
 /// The volume of the output in use, 0 to 100; `None` without sound.
 pub async fn volume() -> Option<u8> {
-    parse_volume(&run("wpctl", &WPCTL_GET_VOLUME).await?)
+    level().await.map(|(v, _)| v)
+}
+
+/// The volume of the output in use, 0 to 100, and whether it is muted;
+/// `None` without sound.
+pub async fn level() -> Option<(u8, bool)> {
+    let out = run("wpctl", &WPCTL_GET_VOLUME).await?;
+    Some((parse_volume(&out)?, parse_muted(&out)))
+}
+
+/// Mutes the output in use, or unmutes it.
+pub async fn toggle_mute() -> Result<(), &'static str> {
+    run("wpctl", &WPCTL_TOGGLE_MUTE)
+        .await
+        .map(|_| ())
+        .ok_or(NOT_SET)
 }
 
 /// The sound outputs, the one in use marked.

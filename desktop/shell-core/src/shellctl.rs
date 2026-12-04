@@ -1,61 +1,264 @@
 //! `org.pikkoos.Shell1`, the shell's own D-Bus interface (on the shell's
 //! name `org.pikkoos.Shell`, at `/org/pikkoos/Shell1`), and the verbs of
-//! `pikko-shellctl`, one per method. Keyboard shortcuts in labwc's
-//! `rc.xml` run `pikko-shellctl <verb>`; nothing takes free-form input.
-//! Later tasks add one method (and its verb) per shortcut.
+//! `pikko-shellctl`, each one fixed call. Keyboard shortcuts in labwc's
+//! `rc.xml` run `pikko-shellctl <verb>`; nothing takes free-form input
+//! (the volume and brightness keys send a fixed step, which the shell
+//! bounds again). Later tasks add one verb per shortcut.
 
 pub const BUS_NAME: &str = "org.pikkoos.Shell";
 pub const PATH: &str = "/org/pikkoos/Shell1";
 pub const INTERFACE: &str = "org.pikkoos.Shell1";
 
-/// The interface, as the shell registers it.
+/// The interface, as the shell registers it. The two step methods take a
+/// number of percentage points; the shell bounds it to [`MAX_STEP`].
 pub const XML: &str = r#"<node>
   <interface name="org.pikkoos.Shell1">
     <method name="FocusAskBar"/>
     <method name="ToggleControlCentre"/>
+    <method name="ToggleNotifications"/>
+    <method name="VolumeStep">
+      <arg name="step" type="i" direction="in"/>
+    </method>
+    <method name="BrightnessStep">
+      <arg name="step" type="i" direction="in"/>
+    </method>
+    <method name="MuteToggle"/>
+    <method name="ToggleCommandBar"/>
+    <method name="FocusMenuBar"/>
+    <method name="FocusDock"/>
+    <method name="OpenHome"/>
+    <method name="Screenshot"/>
+    <method name="Lock"/>
+    <method name="CloseTopSurface"/>
+    <method name="LogOut"/>
+    <method name="FocusDesktop"/>
+    <method name="FocusCard"/>
   </interface>
 </node>"#;
 
-/// A `pikko-shellctl` verb: exactly one `Shell1` method, no arguments.
+/// The step of a volume or brightness key, in percentage points.
+pub const KEY_STEP: i32 = 5;
+/// The largest step the shell takes, either way.
+pub const MAX_STEP: i32 = 100;
+
+/// One `Shell1` call: a method and its arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Verb {
+pub enum Shell1 {
     /// Super (tap): the keyboard goes to the dock's ask bar.
     FocusAskBar,
     /// Super+C: the control centre opens, or closes when it is open.
     ToggleControlCentre,
+    /// Super+N (and the menu bar's clock): the notification history opens,
+    /// or closes when it is open.
+    ToggleNotifications,
+    /// The volume moves by this many percentage points (OSD shown).
+    VolumeStep(i32),
+    /// The brightness moves by this many percentage points (OSD shown).
+    BrightnessStep(i32),
+    /// The sound is muted, or unmuted (OSD shown).
+    MuteToggle,
+    /// Super+Space: the command bar opens, or closes when it is open.
+    ToggleCommandBar,
+    /// Super+M: the keyboard goes to the menu bar (its Pikko menu), or,
+    /// while the menu bar holds it, comes back.
+    FocusMenuBar,
+    /// Super+D: the keyboard goes to the dock (its first app), or comes
+    /// back. labwc's own show-desktop is not bound.
+    FocusDock,
+    /// Super+E: the home folder opens in the default folder app.
+    OpenHome,
+    /// Print: the screen is saved to Pictures/Screenshots.
+    Screenshot,
+    /// Super+L: the screen locks (the swaylock stopgap).
+    Lock,
+    /// The open shell surface on top closes (what Esc does inside each
+    /// surface); no key is bound to it.
+    CloseTopSurface,
+    /// Log out through the shell's flow (apps asked to close, then the
+    /// apps still open listed): labwc's root menu's Log out.
+    LogOut,
+    /// Super+Shift+D: the keyboard goes into the desktop icons (the first
+    /// one), or, while they hold it, comes back.
+    FocusDesktop,
+    /// Super+P: the keyboard goes into the first-plug card while it is up
+    /// (its Esc closes it), or, while the card holds it, comes back.
+    FocusCard,
+}
+
+impl Shell1 {
+    /// The method's name.
+    pub fn method(&self) -> &'static str {
+        match self {
+            Shell1::FocusAskBar => "FocusAskBar",
+            Shell1::ToggleControlCentre => "ToggleControlCentre",
+            Shell1::ToggleNotifications => "ToggleNotifications",
+            Shell1::VolumeStep(_) => "VolumeStep",
+            Shell1::BrightnessStep(_) => "BrightnessStep",
+            Shell1::MuteToggle => "MuteToggle",
+            Shell1::ToggleCommandBar => "ToggleCommandBar",
+            Shell1::FocusMenuBar => "FocusMenuBar",
+            Shell1::FocusDock => "FocusDock",
+            Shell1::OpenHome => "OpenHome",
+            Shell1::Screenshot => "Screenshot",
+            Shell1::Lock => "Lock",
+            Shell1::CloseTopSurface => "CloseTopSurface",
+            Shell1::LogOut => "LogOut",
+            Shell1::FocusDesktop => "FocusDesktop",
+            Shell1::FocusCard => "FocusCard",
+        }
+    }
+
+    /// The step argument, for the step methods.
+    pub fn step(&self) -> Option<i32> {
+        match self {
+            Shell1::VolumeStep(s) | Shell1::BrightnessStep(s) => Some(*s),
+            _ => None,
+        }
+    }
+
+    /// The call the shell received: `method` with its `step` argument (which
+    /// the step methods need and the others must not have), the step
+    /// bounded to ±[`MAX_STEP`].
+    pub fn from_call(method: &str, step: Option<i32>) -> Option<Shell1> {
+        let bounded = step.map(|s| s.clamp(-MAX_STEP, MAX_STEP));
+        match (method, bounded) {
+            ("FocusAskBar", None) => Some(Shell1::FocusAskBar),
+            ("ToggleControlCentre", None) => Some(Shell1::ToggleControlCentre),
+            ("ToggleNotifications", None) => Some(Shell1::ToggleNotifications),
+            ("VolumeStep", Some(s)) => Some(Shell1::VolumeStep(s)),
+            ("BrightnessStep", Some(s)) => Some(Shell1::BrightnessStep(s)),
+            ("MuteToggle", None) => Some(Shell1::MuteToggle),
+            ("ToggleCommandBar", None) => Some(Shell1::ToggleCommandBar),
+            ("FocusMenuBar", None) => Some(Shell1::FocusMenuBar),
+            ("FocusDock", None) => Some(Shell1::FocusDock),
+            ("OpenHome", None) => Some(Shell1::OpenHome),
+            ("Screenshot", None) => Some(Shell1::Screenshot),
+            ("Lock", None) => Some(Shell1::Lock),
+            ("CloseTopSurface", None) => Some(Shell1::CloseTopSurface),
+            ("LogOut", None) => Some(Shell1::LogOut),
+            ("FocusDesktop", None) => Some(Shell1::FocusDesktop),
+            ("FocusCard", None) => Some(Shell1::FocusCard),
+            _ => None,
+        }
+    }
+}
+
+/// A `pikko-shellctl` verb: exactly one `Shell1` call with fixed arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Verb {
+    FocusAskBar,
+    ToggleControlCentre,
+    ToggleNotifications,
+    /// XF86AudioRaiseVolume.
+    VolumeUp,
+    /// XF86AudioLowerVolume.
+    VolumeDown,
+    /// XF86AudioMute.
+    MuteToggle,
+    /// XF86MonBrightnessUp.
+    BrightnessUp,
+    /// XF86MonBrightnessDown.
+    BrightnessDown,
+    /// Super+Space.
+    ToggleCommandBar,
+    /// Super+M.
+    FocusMenuBar,
+    /// Super+D.
+    FocusDock,
+    /// Super+E.
+    OpenHome,
+    /// Print.
+    Screenshot,
+    /// Super+L.
+    Lock,
+    /// Not bound (Esc is each surface's own).
+    CloseTopSurface,
+    /// labwc's root menu's Log out (never labwc's own Exit).
+    LogOut,
+    /// Super+Shift+D.
+    FocusDesktop,
+    /// Super+P.
+    FocusCard,
 }
 
 impl Verb {
-    pub const ALL: &'static [Verb] = &[Verb::FocusAskBar, Verb::ToggleControlCentre];
+    pub const ALL: &'static [Verb] = &[
+        Verb::FocusAskBar,
+        Verb::ToggleControlCentre,
+        Verb::ToggleNotifications,
+        Verb::VolumeUp,
+        Verb::VolumeDown,
+        Verb::MuteToggle,
+        Verb::BrightnessUp,
+        Verb::BrightnessDown,
+        Verb::ToggleCommandBar,
+        Verb::FocusMenuBar,
+        Verb::FocusDock,
+        Verb::OpenHome,
+        Verb::Screenshot,
+        Verb::Lock,
+        Verb::CloseTopSurface,
+        Verb::LogOut,
+        Verb::FocusDesktop,
+        Verb::FocusCard,
+    ];
 
-    /// The verb as typed: the method's name in kebab case.
+    /// The verb as typed.
     pub fn name(self) -> &'static str {
         match self {
             Verb::FocusAskBar => "focus-ask-bar",
             Verb::ToggleControlCentre => "toggle-control-centre",
+            Verb::ToggleNotifications => "toggle-notifications",
+            Verb::VolumeUp => "volume-up",
+            Verb::VolumeDown => "volume-down",
+            Verb::MuteToggle => "mute-toggle",
+            Verb::BrightnessUp => "brightness-up",
+            Verb::BrightnessDown => "brightness-down",
+            Verb::ToggleCommandBar => "toggle-command-bar",
+            Verb::FocusMenuBar => "focus-menu-bar",
+            Verb::FocusDock => "focus-dock",
+            Verb::OpenHome => "open-home",
+            Verb::Screenshot => "screenshot",
+            Verb::Lock => "lock",
+            Verb::CloseTopSurface => "close-top-surface",
+            Verb::LogOut => "log-out",
+            Verb::FocusDesktop => "focus-desktop",
+            Verb::FocusCard => "focus-card",
         }
     }
 
-    /// The `Shell1` method it calls.
-    pub fn method(self) -> &'static str {
+    /// The `Shell1` call it makes.
+    pub fn call(self) -> Shell1 {
         match self {
-            Verb::FocusAskBar => "FocusAskBar",
-            Verb::ToggleControlCentre => "ToggleControlCentre",
+            Verb::FocusAskBar => Shell1::FocusAskBar,
+            Verb::ToggleControlCentre => Shell1::ToggleControlCentre,
+            Verb::ToggleNotifications => Shell1::ToggleNotifications,
+            Verb::VolumeUp => Shell1::VolumeStep(KEY_STEP),
+            Verb::VolumeDown => Shell1::VolumeStep(-KEY_STEP),
+            Verb::MuteToggle => Shell1::MuteToggle,
+            Verb::BrightnessUp => Shell1::BrightnessStep(KEY_STEP),
+            Verb::BrightnessDown => Shell1::BrightnessStep(-KEY_STEP),
+            Verb::ToggleCommandBar => Shell1::ToggleCommandBar,
+            Verb::FocusMenuBar => Shell1::FocusMenuBar,
+            Verb::FocusDock => Shell1::FocusDock,
+            Verb::OpenHome => Shell1::OpenHome,
+            Verb::Screenshot => Shell1::Screenshot,
+            Verb::Lock => Shell1::Lock,
+            Verb::CloseTopSurface => Shell1::CloseTopSurface,
+            Verb::LogOut => Shell1::LogOut,
+            Verb::FocusDesktop => Shell1::FocusDesktop,
+            Verb::FocusCard => Shell1::FocusCard,
         }
     }
 
     pub fn from_name(name: &str) -> Option<Verb> {
         Verb::ALL.iter().copied().find(|v| v.name() == name)
     }
-
-    pub fn from_method(method: &str) -> Option<Verb> {
-        Verb::ALL.iter().copied().find(|v| v.method() == method)
-    }
 }
 
 /// `pikko-shellctl open-terminal` is not a `Shell1` method: it is the safe
-/// desktop's fallback (labwc's root menu) and must work with the shell dead,
-/// so the tool itself starts the terminal.
+/// desktop's fallback (labwc's root menu, and Ctrl+Alt+T) and must work
+/// with the shell dead, so the tool itself starts the terminal (ruling P13).
 pub const OPEN_TERMINAL: &str = "open-terminal";
 
 /// The terminals `open-terminal` tries, in order, by desktop id.
@@ -68,6 +271,35 @@ pub const TERMINALS: [&str; 3] = [
 /// The first of [`TERMINALS`] that `installed` accepts.
 pub fn first_terminal(installed: impl Fn(&str) -> bool) -> Option<&'static str> {
     TERMINALS.iter().copied().find(|id| installed(id))
+}
+
+/// A terminal's `Exec=` words (already split, as GLib's shell-style
+/// parser does, with no shell run) without the desktop entry's field
+/// codes: a word that is exactly `%f`, `%F`, `%u`, `%U`, `%i`, `%c` or
+/// `%k` goes (no files are opened), `%%` becomes `%`. Any other `%`, or no
+/// program left, is not understood: `None`, and nothing is started.
+pub fn exec_argv(words: &[String]) -> Option<Vec<String>> {
+    const DROPPED: [&str; 7] = ["%f", "%F", "%u", "%U", "%i", "%c", "%k"];
+    let mut out = Vec::new();
+    for w in words {
+        if DROPPED.contains(&w.as_str()) {
+            continue;
+        }
+        let plain = w.replace("%%", "");
+        if plain.contains('%') {
+            return None;
+        }
+        out.push(w.replace("%%", "%"));
+    }
+    out.first().is_some_and(|p| !p.is_empty()).then_some(out)
+}
+
+/// The transient service a terminal runs in (`app-pikko-<id>-<rand>.service`,
+/// the dock's scope name with a service's suffix): systemd starts it inside
+/// its own cgroup, so the terminal's own children are never left in the
+/// unit of whatever asked for it.
+pub fn terminal_unit_name(desktop_id: &str, rand: u32) -> String {
+    crate::appstart::app_unit_name(desktop_id, rand)
 }
 
 /// The apps' socket name in `pikko/apps.env` (`WAYLAND_DISPLAY=wayland-<N>`,
@@ -288,6 +520,33 @@ mod tests {
         ] {
             assert_eq!(apps_display(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn exec_line_words_lose_their_field_codes() {
+        let w = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(exec_argv(&w(&["foot"])), Some(w(&["foot"])));
+        assert_eq!(
+            exec_argv(&w(&["/usr/bin/term", "%U", "--title", "100%%", "%f"])),
+            Some(w(&["/usr/bin/term", "--title", "100%"]))
+        );
+        // Anything else with a % is not understood: nothing is started.
+        assert_eq!(exec_argv(&w(&["term", "--x=%u"])), None);
+        assert_eq!(exec_argv(&w(&["term", "%z"])), None);
+        assert_eq!(exec_argv(&w(&["%U"])), None);
+        assert_eq!(exec_argv(&[]), None);
+    }
+
+    #[test]
+    fn a_terminal_runs_as_an_app_service_of_its_own() {
+        assert_eq!(
+            terminal_unit_name("foot.desktop", 0xab),
+            "app-pikko-foot-000000ab.service"
+        );
+        assert_eq!(
+            terminal_unit_name("org.gnome.Terminal.desktop", 1),
+            "app-pikko-org.gnome.Terminal-00000001.service"
+        );
     }
 
     #[test]

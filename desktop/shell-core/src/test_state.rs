@@ -24,8 +24,12 @@ pub struct ShellTestState {
     pub bridge_errors: u32,
     /// Notification banners on screen.
     pub banners: u32,
-    /// Banners held (pointer over them, or "Using the cloud" held 3 s).
+    /// Notifications in history that arrived while a hold (Focus, the lock,
+    /// presenting, computer control) kept them off the screen.
     pub held: u32,
+    /// Notifications in memory (the history panel's), on screen or not.
+    #[serde(default)]
+    pub notifications: u32,
     /// App windows the Wayland worker reports, in the order first seen.
     pub toplevels: Vec<Toplevel>,
     /// Night light's gamma controls, one per output the worker knows.

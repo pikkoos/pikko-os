@@ -4,7 +4,8 @@
 #   docker build -f desktop/docker/package.Dockerfile -t pikko-desktop-pkg .
 #   docker run --rm pikko-desktop-pkg
 # The test image holds the debs in /debs (CI copies them out and uploads them).
-FROM ubuntu:26.04 AS build
+# Pinned, as ui.Dockerfile's base is (the same digest).
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS build
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -27,12 +28,14 @@ RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p 
 RUN cargo build --release --locked --manifest-path desktop/Cargo.toml -p pikko-shell -p pikko-session \
  && cargo deb --manifest-path desktop/Cargo.toml -p pikko-shell --no-build --output /out/
 
-FROM ubuntu:26.04 AS test
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS test
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       binutils desktop-file-utils libglib2.0-bin lintian procps python3 systemd \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/ /debs/
+# The UI build pikko-shell embedded (package-test.sh checks it has no test page).
+COPY --from=build /src/desktop/ui/dist/ /ui-dist/
 COPY desktop/docker/package-test.sh /package-test.sh
 CMD ["bash", "/package-test.sh"]

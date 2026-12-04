@@ -8,14 +8,16 @@
 //!   cards the host put on the dock) and one undo per change, whatever the
 //!   page sends; which ask is newest, so a late answer never replaces a
 //!   newer one; and whether a card's change is still the latest one
-//!   reported (P4: an old agentd can only undo its latest).
+//!   reported (P4: an old agentd can only undo its latest); and the
+//!   approvals still waiting for an answer, which a new dock page is shown
+//!   again ([`DockAgent::replay`]).
 //!
 //! Window titles and app ids are outside text: they reach the dock only
 //! through [`plain_text`] and are never sent to agentd.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use pikko_bridge::{AgentCard, DEFAULT_APPROVE_LABEL, DockApp};
+use pikko_bridge::{AgentCard, DEFAULT_APPROVE_LABEL, DockApp, Event};
 use pikko_ipc::Response;
 use uuid::Uuid;
 
@@ -118,7 +120,7 @@ pub fn dock_apps(
 
 /// A window's name when no installed app matches: its app id's last
 /// dotted part ("org.example.TestApp" → "TestApp").
-fn fallback_name(app_id: &str) -> String {
+pub(crate) fn fallback_name(app_id: &str) -> String {
     let last = app_id.rsplit('.').next().unwrap_or_default();
     let name = plain_text(last, MAX_APP_NAME);
     if name.is_empty() {
@@ -290,8 +292,14 @@ pub struct DockAgent {
     seq: u64,
     settled: bool,
     /// Approval ids put on the dock (an ask's answer, an approve's answer,
-    /// or pushed by agentd): the only ones the dock may answer.
-    offered: HashSet<Uuid>,
+    /// or pushed by agentd), with where each came from: the only ones the
+    /// dock may answer.
+    offered: HashMap<Uuid, CardOrigin>,
+    /// The approvals on the dock not answered yet, oldest first (at most
+    /// [`MAX_UNANSWERED`]): a dock page made again (the main display
+    /// changed, a screen was plugged in, the web process died) or not
+    /// ready yet when one came is given them again ([`replay`](Self::replay)).
+    unanswered: Vec<(CardOrigin, AgentCard)>,
     /// Approval ids already approved or declined from this shell.
     answered: HashSet<Uuid>,
     /// Change ids an undo was already sent for.
@@ -303,8 +311,31 @@ pub struct DockAgent {
     too_old: bool,
 }
 
+/// [`DockAgent::chat`]'s answer: the chat's card, and the card the dock
+/// queues (an approval), if any.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatAnswer {
+    pub reply: AgentCard,
+    pub queue: Option<AgentCard>,
+}
+
 /// The words when an approval that was never on the dock is answered.
 pub const NOT_OFFERED: &str = "That question isn't on the dock.";
+
+/// How many unanswered approvals the dock is given again, at most (the
+/// oldest go first; one dropped is never approved, only no longer shown).
+pub const MAX_UNANSWERED: usize = 16;
+
+/// Where an approval on the dock came from, which says where the dock
+/// shows it: in front (the answer to the dock's own ask, or to a card
+/// answered there), or queued behind it (agentd's own, or asked for in the
+/// command bar's AI chat or by the Bin's Put back).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardOrigin {
+    Ask,
+    Pushed,
+    Chat,
+}
 
 impl DockAgent {
     pub fn new() -> Self {
@@ -315,6 +346,9 @@ impl DockAgent {
     pub fn begin(&mut self) -> u64 {
         self.seq += 1;
         self.settled = false;
+        // The dock's card in front is the new ask's from now ("Thinking…"
+        // replaces it): an approval there is no longer shown.
+        self.unanswered.retain(|(o, _)| *o != CardOrigin::Ask);
         self.seq
     }
 
@@ -345,25 +379,74 @@ impl DockAgent {
         }
     }
 
-    /// The card for an approve's or an undo's answer, noting a change it
-    /// made (the latest one) or a new question it asks (now on the dock).
+    /// The card for an undo's answer (or an ask's), noting a change it
+    /// made (the latest one) or a new question it asks (now on the dock,
+    /// in front).
     pub fn settle(&mut self, r: Result<Response, AgentDown>) -> AgentCard {
+        self.settle_as(CardOrigin::Ask, r)
+    }
+
+    /// The card for the answer to approve (or decline) of approval `id`:
+    /// it takes that card's place, so a new question it asks is shown
+    /// where that one was.
+    pub fn settle_answer(&mut self, id: Uuid, r: Result<Response, AgentDown>) -> AgentCard {
+        let origin = self.offered.get(&id).copied().unwrap_or(CardOrigin::Ask);
+        self.settle_as(origin, r)
+    }
+
+    fn settle_as(&mut self, origin: CardOrigin, r: Result<Response, AgentDown>) -> AgentCard {
         self.note_change(&r);
         let card = card_for(r);
-        if let AgentCard::NeedsApproval { id, .. } = &card {
-            self.offered.insert(*id);
+        if let AgentCard::NeedsApproval { id, .. } = &card
+            && self.offered.insert(*id, origin).is_none()
+            && !self.answered.contains(id)
+        {
+            self.unanswered.push((origin, card.clone()));
+            if self.unanswered.len() > MAX_UNANSWERED {
+                self.unanswered.remove(0);
+            }
         }
         card
     }
 
     fn answer(&mut self, id: Uuid) -> Result<(), &'static str> {
-        if !self.offered.contains(&id) {
+        if !self.offered.contains_key(&id) {
             return Err(NOT_OFFERED);
         }
         if !self.answered.insert(id) {
             return Err(ALREADY_ANSWERED);
         }
+        self.unanswered
+            .retain(|(_, c)| !matches!(c, AgentCard::NeedsApproval { id: i, .. } if *i == id));
         Ok(())
+    }
+
+    /// What a new dock page is given so that no question waiting for an
+    /// answer is lost: the approvals not answered yet, in the order they
+    /// came. The newest one of the dock's own (an answer to its ask) comes
+    /// first, in front (`AgentCard`); every other one is queued behind it,
+    /// as it was ( `AgentCardPushed` for agentd's own, `AgentCardQueued`
+    /// for the rest). The page arms each card's buttons again, so nothing
+    /// is approved by a click meant for the page before.
+    pub fn replay(&self) -> Vec<Event> {
+        let front = self
+            .unanswered
+            .iter()
+            .rposition(|(o, _)| *o == CardOrigin::Ask);
+        let mut out = Vec::with_capacity(self.unanswered.len());
+        if let Some(i) = front {
+            out.push(Event::AgentCard(self.unanswered[i].1.clone()));
+        }
+        for (i, (origin, card)) in self.unanswered.iter().enumerate() {
+            if Some(i) == front {
+                continue;
+            }
+            out.push(match origin {
+                CardOrigin::Pushed => Event::AgentCardPushed(card.clone()),
+                CardOrigin::Ask | CardOrigin::Chat => Event::AgentCardQueued(card.clone()),
+            });
+        }
+        out
     }
 
     /// Approve approval `id`: allowed once per id, ever (a double-click,
@@ -385,6 +468,19 @@ impl DockAgent {
             return Err(ALREADY_UNDONE);
         }
         Ok(self.latest_change == Some(change_id))
+    }
+
+    /// The answer to an ask from the command bar's AI chat: the card for
+    /// the chat, and the card to queue on the dock when it asks first
+    /// (approvals are answered on the dock only). It goes through the
+    /// queue, like agentd's own cards, never in front of or in place of the
+    /// dock's own card, and never touches the dock's asks' sequence: an ask
+    /// running on the dock still shows its answer, and an older one never
+    /// does. What it says is noted (the latest change; the approval offered).
+    pub fn chat(&mut self, r: Result<Response, AgentDown>) -> ChatAnswer {
+        let reply = self.settle_as(CardOrigin::Chat, r);
+        let queue = matches!(reply, AgentCard::NeedsApproval { .. }).then(|| reply.clone());
+        ChatAnswer { reply, queue }
     }
 
     /// What agentd's event stream means for the dock: a card of agentd's
@@ -418,7 +514,7 @@ impl DockAgent {
                 None
             }
             AgentSignal::Event(r @ Response::NeedsApproval { .. }) => {
-                Some(self.settle(Ok(r.clone())))
+                Some(self.settle_as(CardOrigin::Pushed, Ok(r.clone())))
             }
             AgentSignal::Event(_) => None,
         }

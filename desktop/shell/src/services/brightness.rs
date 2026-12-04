@@ -31,6 +31,13 @@ pub fn backlight() -> Option<Backlight> {
 pub async fn set(percent: u8) -> Result<u8, &'static str> {
     let b = backlight().ok_or(NO_BACKLIGHT)?;
     let value = b.value_for(percent);
+    set_value(b, value).await
+}
+
+/// Sets backlight `b` to the device value `value` (at least 1, at most its
+/// maximum); the percentage it now shows.
+pub async fn set_value(b: Backlight, value: u32) -> Result<u8, &'static str> {
+    let value = value.clamp(1, b.max.max(1));
     let id = std::env::var("XDG_SESSION_ID")
         .ok()
         .filter(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric()))

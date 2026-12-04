@@ -965,6 +965,7 @@ dependencies = [
  "gio",
  "gtk4",
  "gtk4-layer-shell",
+ "libc",
  "pikko-bridge",
  "pikko-ipc",
  "pikko-shell-core",
@@ -974,6 +975,7 @@ dependencies = [
  "tokio",
  "uuid",
  "wayland-client",
+ "wayland-protocols",
  "wayland-protocols-wlr",
  "webkit6",
  "zbus",
@@ -983,9 +985,12 @@ dependencies = [
 name = "pikko-shell-core"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "chrono-tz",
  "futures-util",
  "pikko-bridge",
  "pikko-ipc",
+ "rustix",
  "serde",
  "serde_json",
  "tokio",

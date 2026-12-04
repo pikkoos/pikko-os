@@ -14,10 +14,12 @@
 # shell_build                  cargo build pikko-shell with test hooks. The rig
 #                              has no npm, so the UI comes prebuilt from
 #                              desktop/ui/dist (PIKKO_UI_DIST): build it first
-#                              with `desktop/docker/ui-run.sh npm run build`.
+#                              with `desktop/docker/ui-run.sh npm run build:test`
+#                              (with the test page; a plain build has none).
 # shell_start                  start it (no wallpaper unless PIKKO_TEST_NO_WALLPAPER=0, no
 #                              menu bar unless PIKKO_TEST_NO_MENUBAR=0, no dock unless
-#                              PIKKO_TEST_NO_DOCK=0) (rig_down stops it);
+#                              PIKKO_TEST_NO_DOCK=0, the screens' layout left alone
+#                              unless PIKKO_TEST_NO_DISPLAYS=0) (rig_down stops it);
 #                              SHELL_PID is set
 # shell_test METHOD [ARG…]     call a ShellTest1 method; prints its string reply
 # shell_state                  State() JSON
@@ -25,6 +27,9 @@
 #                              shell_json 'len(s["surfaces"])'
 # shell_call_as SURFACE JSON   CallAs(); prints the Reply JSON
 # json_get JSON EXPR           a Python expression over parsed JSON `j`
+# lock_screens                 pids of the running swaylock lock screens (the
+#                              process that leads its own session; swaylock's
+#                              password helper is not counted)
 # proc_tcp_sockets PID…        TCP sockets (local remote state) those processes
 #                              own, from /proc (what `ss -tnp` shows; the rig
 #                              has no iproute2)
@@ -40,14 +45,19 @@ shell_ui_ready() {
     export PIKKO_UI_DIST="${PIKKO_UI_DIST:-$PWD/desktop/ui/dist}"
     local stamp="$PIKKO_UI_DIST/inputs.sha256" want
     if [ ! -f "$stamp" ]; then
-      echo "shell_build: no UI build at $PIKKO_UI_DIST; run desktop/docker/ui-run.sh npm run build" >&2
+      echo "shell_build: no UI build at $PIKKO_UI_DIST; run desktop/docker/ui-run.sh npm run build:test" >&2
       return 1
     fi
     # The inputs' content, hashed the way build.mjs does.
     want="$(cd desktop/ui && find src build.mjs package-lock.json tsconfig.json -type f |
       LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)"
     if [ "$(cat "$stamp")" != "$want" ]; then
-      echo "shell_build: the UI build at $PIKKO_UI_DIST is stale; run desktop/docker/ui-run.sh npm run build" >&2
+      echo "shell_build: the UI build at $PIKKO_UI_DIST is stale; run desktop/docker/ui-run.sh npm run build:test" >&2
+      return 1
+    fi
+    # The rig's shell has test hooks, which open the test page.
+    if [ ! -f "$PIKKO_UI_DIST/testpage/index.html" ]; then
+      echo "shell_build: the UI build at $PIKKO_UI_DIST has no test page; run desktop/docker/ui-run.sh npm run build:test" >&2
       return 1
     fi
   fi
@@ -65,12 +75,16 @@ shell_bus_up() {
 }
 
 shell_start() {
-  # Wallpapers, menu bars and the dock are off unless a test asks
-  # (PIKKO_TEST_NO_WALLPAPER=0, PIKKO_TEST_NO_MENUBAR=0, PIKKO_TEST_NO_DOCK=0):
-  # other tests count surfaces. Test hooks only.
-  PIKKO_TEST_NO_WALLPAPER="${PIKKO_TEST_NO_WALLPAPER-1}" \
+  # Wallpapers, menu bars, the dock and the screens' layout (profiles and
+  # the first-plug card) are off unless a test asks (PIKKO_TEST_NO_WALLPAPER=0,
+  # PIKKO_TEST_NO_MENUBAR=0, PIKKO_TEST_NO_DOCK=0, PIKKO_TEST_NO_DISPLAYS=0):
+  # other tests count surfaces and plug screens in. Test hooks only.
+  # The lock helper just built (test hooks; shipped: /usr/libexec/pikko).
+  PIKKO_TEST_LOCK_HELPER="${PIKKO_TEST_LOCK_HELPER-$PWD/desktop/target/debug/pikko-lock-stopgap}" \
+    PIKKO_TEST_NO_WALLPAPER="${PIKKO_TEST_NO_WALLPAPER-1}" \
     PIKKO_TEST_NO_MENUBAR="${PIKKO_TEST_NO_MENUBAR-1}" \
     PIKKO_TEST_NO_DOCK="${PIKKO_TEST_NO_DOCK-1}" \
+    PIKKO_TEST_NO_DISPLAYS="${PIKKO_TEST_NO_DISPLAYS-1}" \
     rig_spawn "$SHELL_BIN" >"$RIG_OUT/shell.log" 2>&1
   # shellcheck disable=SC2034 # for tests (rig_mem "$SHELL_PID")
   SHELL_PID="$RIG_LAST_PID"
@@ -139,4 +153,8 @@ for table in ("/proc/net/tcp", "/proc/net/tcp6"):
         if f[9] in inodes:
             print(f[1], f[2], f[3])
 PY
+}
+
+lock_screens() {
+  ps -eo stat=,pid=,sid=,comm= | awk '$1 !~ /^Z/ && $4 == "swaylock" && $2 == $3 {print $2}'
 }
