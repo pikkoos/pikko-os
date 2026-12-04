@@ -101,7 +101,7 @@ fn change_kind(action: &str, snapshot: Option<&Snapshot>) -> ChangeKind {
     match snapshot.map(|s| &s.kind) {
         Some(SnapshotKind::Files { .. } | SnapshotKind::Created { .. } | SnapshotKind::MadeApp { .. }) => ChangeKind::Files,
         Some(SnapshotKind::Setting { .. }) => ChangeKind::Setting,
-        Some(SnapshotKind::System) => ChangeKind::System,
+        Some(SnapshotKind::System | SnapshotKind::SourceApp { .. }) => ChangeKind::System,
         None if action == "storage.delete" => ChangeKind::Files,
         None if action.starts_with("display.") || action.starts_with("audio.") => ChangeKind::Setting,
         None => ChangeKind::System,

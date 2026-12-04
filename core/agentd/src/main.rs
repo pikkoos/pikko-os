@@ -183,6 +183,10 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         made.clone(),
         staging.clone(),
     );
+    // Apps from Ubuntu, the Snap Store and Flathub, through the helper process.
+    let app_sources: Arc<dyn pikko_agent::appsrc_runner::AppSourceRunner> =
+        Arc::new(pikko_agent::appsrc_runner::HelperRunner::new());
+    pikko_agent::tools::apps_install::register(&mut registry, app_sources.clone());
     if let Some(home) = home_dir.clone() {
         pikko_agent::tools::docs::register(
             &mut registry,
@@ -194,7 +198,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     let roots: pikko_agent::undo::RootsFn = Arc::new(move || {
         home_dir.as_deref().map(pikko_agent::tools::storage::cleanup_roots).unwrap_or_default()
     });
-    let undo = detect_undo_store(staging.clone(), roots, Some(made.clone()));
+    let undo = detect_undo_store(staging.clone(), roots, Some(made.clone()), Some(app_sources));
     let chooser = ModelChooser::new(
         local,
         cloud_url,

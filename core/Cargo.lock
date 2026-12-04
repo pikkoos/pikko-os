@@ -2694,6 +2694,7 @@ dependencies = [
  "base64 0.22.1",
  "image",
  "libc",
+ "pikko-appsrc",
  "pikko-doc",
  "pikko-genapp",
  "pikko-ipc",

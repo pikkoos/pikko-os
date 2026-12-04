@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::appsrc_runner::AppSourceRunner;
 use crate::platform::Platform;
 use crate::tool::{ActionPlan, Outcome};
 
@@ -57,6 +58,23 @@ pub enum SnapshotKind {
     Created { created: Vec<PathBuf> },
     /// A change to an app Pikko made. Undo needs the made-apps store.
     MadeApp { app: String, step: MadeAppStep },
+    /// An app installed from Ubuntu, the Snap Store or Flathub (or removed).
+    /// Undo runs `step` through the same backend that did the change.
+    SourceApp { app: pikko_appsrc::AppRef, step: SourceAppStep },
+}
+
+/// How an install or removal of a source app is taken back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum SourceAppStep {
+    /// The app was installed: remove it. Its data and settings are kept.
+    Uninstall,
+    /// The app was removed: install it again.
+    Install,
+}
+
+/// The actions on apps from Ubuntu, the Snap Store and Flathub.
+pub fn is_source_app_action(action: &str) -> bool {
+    matches!(action, "apps.install" | "apps.uninstall")
 }
 
 /// How a made-app change is taken back.
@@ -271,11 +289,18 @@ pub struct FallbackUndo {
     file_roots: Option<RootsFn>,
     platform: Platform,
     made: Option<pikko_genapp::Store>,
+    sources: Option<Arc<dyn AppSourceRunner>>,
 }
 
 impl FallbackUndo {
     pub fn new(staging_dir: PathBuf) -> Self {
-        FallbackUndo { staging_dir, runner: None, file_roots: None, platform: Platform::current(), made: None }
+        FallbackUndo { staging_dir, runner: None, file_roots: None, platform: Platform::current(), made: None, sources: None }
+    }
+
+    /// Lets the store take back installs and removals of apps from the three sources.
+    pub fn with_app_sources(mut self, runner: Arc<dyn AppSourceRunner>) -> Self {
+        self.sources = Some(runner);
+        self
     }
 
     /// Lets the store take back changes to apps Pikko made.
@@ -333,6 +358,7 @@ impl UndoStore for FallbackUndo {
         action == "storage.delete"
             || action.starts_with("docs.")
             || (self.made.is_some() && is_made_app_action(action))
+            || (self.sources.is_some() && is_source_app_action(action))
             || action.starts_with("display.")
             || action.starts_with("audio.")
     }
@@ -377,6 +403,8 @@ impl UndoStore for FallbackUndo {
             a if a.starts_with("docs.") => SnapshotKind::Created { created: Vec::new() },
             // Nothing exists to name yet; `after` says what to put back.
             a if is_made_app_action(a) && self.made.is_some() => SnapshotKind::Created { created: Vec::new() },
+            // Likewise: `after` records what to undo once it really happened.
+            a if is_source_app_action(a) && self.sources.is_some() => SnapshotKind::Created { created: Vec::new() },
             _ => {
                 return Err(UndoError::Unavailable(
                     "This can't be undone on this computer".into(),
@@ -389,6 +417,9 @@ impl UndoStore for FallbackUndo {
     async fn after(&self, plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot> {
         if is_made_app_action(&plan.action) {
             return self.made_app_snapshot(plan, outcome);
+        }
+        if is_source_app_action(&plan.action) {
+            return source_app_snapshot(plan, outcome);
         }
         if !matches!(plan.action.as_str(), "docs.create" | "docs.export") {
             return None;
@@ -457,6 +488,16 @@ impl UndoStore for FallbackUndo {
                     .await
                     .map_err(|_| UndoError::Failed("The file work was interrupted".into()))?
             }
+            SnapshotKind::SourceApp { app, step } => {
+                let runner = self
+                    .sources
+                    .clone()
+                    .ok_or_else(|| UndoError::Unavailable("I can't reach the app sources right now".into()))?;
+                let (app, step) = (app.clone(), step.clone());
+                tokio::task::spawn_blocking(move || restore_source_app(runner.as_ref(), &app, &step))
+                    .await
+                    .map_err(|_| UndoError::Failed("The work was interrupted".into()))?
+            }
             SnapshotKind::System => Err(UndoError::Unavailable(
                 "That restore point belongs to the system snapshots".into(),
             )),
@@ -508,6 +549,42 @@ impl FallbackUndo {
             _ => return None,
         };
         Some(Snapshot { id: snap_id, label, created: SystemTime::now(), kind })
+    }
+}
+
+/// The restore point for an install or removal, built from what the tool reported.
+/// Nothing is kept unless the change really happened.
+fn source_app_snapshot(plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot> {
+    let Outcome::Done { result: Some(r), .. } = outcome else { return None };
+    let source: pikko_appsrc::Source = serde_json::from_value(r.get("source")?.clone()).ok()?;
+    let app = pikko_appsrc::AppRef::parse(source, r.get("id")?.as_str()?).ok()?;
+    let step = match plan.action.as_str() {
+        "apps.install" => SourceAppStep::Uninstall,
+        "apps.uninstall" => SourceAppStep::Install,
+        _ => return None,
+    };
+    Some(Snapshot {
+        id: Uuid::new_v4().simple().to_string(),
+        label: format!("Before: {}", plan.summary),
+        created: SystemTime::now(),
+        kind: SnapshotKind::SourceApp { app, step },
+    })
+}
+
+/// Takes an install or removal back through the same backend. Kept either way:
+/// Flatpak data in `~/.var/app`, a Snap's data snapshot, apt configuration files,
+/// and any program an install pulled in.
+fn restore_source_app(runner: &dyn AppSourceRunner, app: &pikko_appsrc::AppRef, step: &SourceAppStep) -> Result<(), UndoError> {
+    let (res, installing) = match step {
+        SourceAppStep::Uninstall => (runner.uninstall(app), false),
+        SourceAppStep::Install => (runner.install(app, &mut |_| {}), true),
+    };
+    match res {
+        Ok(()) => Ok(()),
+        Err(pikko_appsrc::SourceError::NotFound) if !installing => Err(UndoError::Unrecoverable(
+            "That app is already gone, so there is nothing to put back.".into(),
+        )),
+        Err(e) => Err(UndoError::Failed(crate::tools::apps_install::words(&e, installing))),
     }
 }
 
@@ -912,7 +989,7 @@ pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 
 fn is_system_action(action: &str) -> bool {
     // Made apps live in the person's own folders and have their own restore points.
-    !is_made_app_action(action) && ["apps.", "system.", "packages."].iter().any(|p| action.starts_with(p))
+    !is_made_app_action(action) && !is_source_app_action(action) && ["apps.", "system.", "packages."].iter().any(|p| action.starts_with(p))
 }
 
 /// Picks the undo method per action: system snapshots only for system-level
@@ -975,6 +1052,7 @@ pub fn detect_undo_store(
     staging: PathBuf,
     file_roots: RootsFn,
     made_apps: Option<Arc<pikko_genapp::Store>>,
+    app_sources: Option<Arc<dyn AppSourceRunner>>,
 ) -> Box<dyn UndoStore> {
     let is_btrfs = SystemRunner
         .run(&["findmnt", "-no", "FSTYPE", "/"])
@@ -985,6 +1063,9 @@ pub fn detect_undo_store(
         .with_file_roots_fn(file_roots);
     if let Some(store) = made_apps {
         fallback = fallback.with_made_apps(store);
+    }
+    if let Some(sources) = app_sources {
+        fallback = fallback.with_app_sources(sources);
     }
     if is_btrfs && on_path("snapper") {
         Box::new(RoutedUndo::new(

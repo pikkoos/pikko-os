@@ -1,3 +1,4 @@
+pub mod appsrc_runner;
 pub mod computer;
 pub mod events;
 pub mod executor;
