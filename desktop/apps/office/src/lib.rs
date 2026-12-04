@@ -8,6 +8,7 @@
 //!   `docs.rewrite` (through the locked-down `Invoker`).
 //! - A page never names a path. Files arrive as host tokens that the host
 //!   turns into paths (checked against the window's roots) before calling in.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
 
 pub mod docs;
 pub mod onlyoffice;

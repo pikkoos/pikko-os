@@ -10,6 +10,7 @@
 //!
 //! The page never sees a path. It names songs by library number, and album art is read from
 //! the song's own embedded tags and handed out as a small JPEG.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
 
 use pikko_music_core::engine::{Deck, Engine, Sink};
 use pikko_music_core::mpris::{self, Status, Transport};

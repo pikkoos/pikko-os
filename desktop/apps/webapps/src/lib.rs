@@ -3,6 +3,7 @@
 //! A pinned web app is a Desktop Entry that opens one https site in a new
 //! Firefox window. Every entry we write carries `X-Pikko-WebApp=true`; we
 //! never overwrite or remove a file without that key.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
 
 use std::fmt;
 use std::io;

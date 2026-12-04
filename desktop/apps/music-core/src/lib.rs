@@ -1,5 +1,6 @@
 //! Pikko Music core: a small SQLite library index, local rule-based mixes
 //! (no model) and a play queue. Pure logic, no GTK, no network.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
 
 pub mod library;
 pub mod mixes;

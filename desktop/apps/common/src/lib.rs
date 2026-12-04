@@ -14,6 +14,7 @@
 //!   goes up, in order, with every limit checked before bytes are kept.
 //!
 //! Nothing here is given to a web page: pages hold tokens and ids only.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
 
 pub mod approval;
 pub mod chunks;

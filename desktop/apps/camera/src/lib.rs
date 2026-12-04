@@ -6,6 +6,7 @@
 //!
 //! Photos go to ~/Pictures/Camera, videos (WebM) to ~/Videos, scans (PDF) to
 //! ~/Documents. Nothing leaves the device. Linux only.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
 
 mod meter;
 

@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity)]
 //! The Snap Store source, against `fake_snapd.py` on a temp socket, recorded fixtures for the
 //! store's public endpoint, a stub for the apt side and a stub for the network.
 #[path = "../src/protocol.rs"]

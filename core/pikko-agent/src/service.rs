@@ -664,6 +664,7 @@ impl Service {
     }
 }
 
+#[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod place_tests {
     use super::*;

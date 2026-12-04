@@ -1,5 +1,6 @@
 //! Pikko Camera core: straighten a photo of a page and save it as PDF.
 //! GTK-free; heavy work runs in the `pikko-scan` helper, never in the UI.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
 
 #[cfg(feature = "capture")]
 mod pipeline;

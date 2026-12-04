@@ -1,5 +1,6 @@
 //! Pikko Photos core: scan `~/Pictures`, read EXIF, keep a SQLite index and make thumbnails.
 //! GTK-free. Never writes to the photo folder.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
 
 pub mod edits;
 pub mod exif;

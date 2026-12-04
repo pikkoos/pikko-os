@@ -78,7 +78,7 @@ impl EditStack {
     }
 
     pub fn is_identity(&self) -> bool {
-        self.rotate_quarters % 4 == 0
+        self.rotate_quarters.is_multiple_of(4)
             && self.crop.is_none()
             && self.brightness == 0
             && self.contrast == 0

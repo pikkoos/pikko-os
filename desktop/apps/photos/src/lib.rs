@@ -5,6 +5,7 @@
 //!
 //! The page never sees a path. It names photos by index id, and every id is resolved to a file
 //! under the Pictures root again before it is read or moved to the Bin.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
 
 use pikko_photos_core::edits::{EditStack, save_copy, preview, view_jpeg};
 use pikko_photos_core::{

@@ -137,6 +137,7 @@ impl SlidesApp {
     /// and the one Invoke. What comes back is a token for the new file; the
     /// page decides when to open it, so a late answer can never replace what
     /// the person is editing.
+    #[allow(clippy::wrong_self_convention)]
     async fn from_document(&self, token: String, ctx: &AppCtx) -> Result<Value, String> {
         let args = docs_create_args(ctx, DocKind::Deck, FROM_DOCUMENT_PROMPT, &[token])?;
         let module = self.module.clone();

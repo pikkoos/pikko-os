@@ -13,6 +13,7 @@
 //!   and shown as text, and never trigger anything.
 //! - Pinned websites only write or delete a launcher file carrying
 //!   `X-Pikko-WebApp`, so they need no approval and never touch other files.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
 
 pub mod helper;
 pub mod icons;
