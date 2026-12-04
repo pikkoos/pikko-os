@@ -1,0 +1,20 @@
+#!/usr/bin/python3 -I
+"""Stand-in for PipeWire's pw-dump in the rig: two sinks (57 Speakers, the
+default; 61 HDMI), a microphone and an app's stream."""
+import json
+
+print(json.dumps([
+    {"id": 30, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"},
+     "metadata": [{"subject": 0, "key": "default.audio.sink", "type": "Spa:String:JSON",
+                   "value": {"name": "alsa_output.analog"}}]},
+    {"id": 57, "type": "PipeWire:Interface:Node",
+     "info": {"props": {"media.class": "Audio/Sink", "node.name": "alsa_output.analog",
+                        "node.description": "Speakers"}}},
+    {"id": 61, "type": "PipeWire:Interface:Node",
+     "info": {"props": {"media.class": "Audio/Sink", "node.name": "alsa_output.hdmi",
+                        "node.description": "HDMI"}}},
+    {"id": 70, "type": "PipeWire:Interface:Node",
+     "info": {"props": {"media.class": "Audio/Source", "node.name": "alsa_input.mic"}}},
+    {"id": 80, "type": "PipeWire:Interface:Node",
+     "info": {"props": {"media.class": "Stream/Output/Audio", "node.name": "firefox"}}},
+], indent=1))

@@ -1,0 +1,37 @@
+//! Pure, GTK-free logic for the Pikko shell and session. Everything here
+//! builds and tests on any host (macOS included).
+
+pub mod a11y;
+pub mod agent;
+pub mod appmatch;
+pub mod appstart;
+pub mod autostart;
+pub mod bin;
+pub mod calc;
+pub mod clip;
+pub mod cmdbar;
+pub mod control;
+pub mod dock;
+pub mod glass;
+pub mod hidden;
+pub mod icons;
+pub mod indicator;
+pub mod launcher;
+pub mod layout;
+pub mod lock;
+pub mod mem;
+pub mod menubar;
+pub mod notify;
+pub mod osd;
+pub mod outputs;
+pub mod power;
+pub mod recent;
+pub mod safe;
+pub mod screenshot;
+pub mod shellctl;
+pub mod snippets;
+pub mod test_state;
+pub mod toplevel;
+pub mod wallpaper;
+pub mod webproc;
+pub mod wifi;

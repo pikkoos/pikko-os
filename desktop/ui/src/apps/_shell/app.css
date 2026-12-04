@@ -1,0 +1,13 @@
+/* The common frame of every built-in app. The window's title bar is the
+   compositor's, so the frame is the whole page: ink behind everything, so
+   nothing flashes white while the page starts. */
+.app-frame {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ink);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: 1rem;
+}

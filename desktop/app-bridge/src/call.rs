@@ -1,0 +1,578 @@
+//! What an app page may ask its host to do.
+//!
+//! Rules for every call added here (and in later tasks), the same as SP1's:
+//! no field names a command, program, path or URL (files are tokens); no field
+//! carries a secret; the variant name starts with its namespace and
+//! `namespace()` maps it; integers only (no f32/f64); no u64 in a call.
+
+use pikko_bridge::{AgentCard, WhereTs};
+use pikko_ipc::Where;
+
+use crate::files::SmartFolder;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+use uuid::Uuid;
+
+/// A built-in app with a web page. The Terminal is native and has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AppId {
+    Calculator,
+    Notes,
+    Files,
+    Viewer,
+}
+
+impl AppId {
+    /// The app's id on the bus and in its `.desktop` file.
+    pub fn app_id(&self) -> &'static str {
+        match self {
+            AppId::Calculator => "org.pikkoos.Calculator",
+            AppId::Notes => "org.pikkoos.Notes",
+            AppId::Files => "org.pikkoos.Files",
+            AppId::Viewer => "org.pikkoos.Viewer",
+        }
+    }
+}
+
+/// One request from an app page: `{"id": 1, "body": {"call": "...", "args": {...}}}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct AppEnvelope {
+    /// Chosen by the page; the reply carries it back.
+    pub id: u32,
+    pub body: AppCall,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "call",
+    content = "args",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AppCall {
+    /// The page has drawn its first frame and may be shown. The reply is
+    /// `{"state": <text or null>}`: what `app_save_state` last kept for this
+    /// window.
+    AppReady,
+    /// The window title (at most 120 characters).
+    AppSetTitle {
+        title: String,
+    },
+    /// The page asks to close its window.
+    AppRequestClose,
+    /// The page's state as text (at most 32 KB), kept by the host with the
+    /// window. When the window's web process is released (the app is hidden)
+    /// the page is gone, and the next `app_ready` reply hands this text back.
+    AppSaveState {
+        state: String,
+    },
+    /// Ask the assistant (Files only).
+    AgentAsk {
+        text: String,
+    },
+    /// Approve the card agentd showed, once.
+    AgentApprove {
+        id: Uuid,
+    },
+    AgentDecline {
+        id: Uuid,
+    },
+    AgentUndo {
+        change_id: Uuid,
+    },
+    /// Calculator: work out `expr` in Rust. The page never evaluates. The
+    /// reply is a [`CalcEvalReply`]; a good answer is also added to the
+    /// history the backend keeps.
+    CalcEval {
+        expr: String,
+        mode: EvalMode,
+        angle: Angle,
+    },
+    /// Calculator: convert a typed number. The reply is `{ text, error }`
+    /// ([`CalcEvalReply`] with no history change).
+    CalcConvert {
+        category: ConvCategory,
+        from: String,
+        to: String,
+        value: String,
+    },
+    /// Calculator: what was saved last (a [`CalcLoadReply`]). Asked at start
+    /// and again after the app was hidden.
+    CalcLoadState,
+    /// Calculator: keep this (written to the app's state file). The history
+    /// the page sends replaces the backend's, so Clear is one save.
+    CalcSaveState {
+        state: CalcState,
+    },
+    /// Calculator: how numbers are grouped here (a [`CalcGroupingReply`]).
+    CalcGrouping,
+    /// Notes: every note's title, pinned first (a [`NotesListReply`]). The
+    /// first one after the app starts also says what start-up recovery kept.
+    NotesList,
+    /// Notes: one note's text (a [`NoteView`]).
+    NotesGet {
+        id: Uuid,
+    },
+    /// Notes: a new, empty note, written to disk at once so a draft always
+    /// names a file that exists (a [`NoteView`]).
+    NotesNew,
+    /// Notes: the text as typed so far, kept in a draft (the page sends at
+    /// most one every 300 ms). The host commits it to the note after 2 s
+    /// without another, and says so with a [`NotesEvent::Saved`].
+    NotesDraft {
+        id: Uuid,
+        body: String,
+    },
+    /// Notes: commit now (blur, pinning). The reply is a [`NoteView`].
+    NotesSave {
+        id: Uuid,
+        body: String,
+        pinned: bool,
+    },
+    /// Notes: move the note to the bin.
+    NotesDelete {
+        id: Uuid,
+    },
+    /// Notes: take a note back out of the bin (the 10 seconds Undo).
+    NotesRestore {
+        id: Uuid,
+    },
+    /// Notes: ask the assistant for a short summary of this note, once, when
+    /// the person presses Summarise (a [`NotesSummary`]).
+    NotesSummarise {
+        id: Uuid,
+    },
+    /// Notes: flip the check box on this line of the note (a [`NoteView`]).
+    NotesToggleItem {
+        id: Uuid,
+        line: u32,
+    },
+    /// Files: the sidebar (a `Vec<Place>`).
+    FilesPlaces,
+    /// Files: one page of 500 entries of a folder (a [`Listing`]).
+    FilesList {
+        token: String,
+        offset: u32,
+    },
+    /// Files: open a file with its default program; a folder is for the page
+    /// to show (an [`OpenReply`]).
+    FilesOpen {
+        token: String,
+    },
+    /// Files: the programs that can open this file (a `Vec<OpenWithApp>`).
+    FilesOpenWithList {
+        token: String,
+    },
+    /// Files: open it with one of the programs `FilesOpenWithList` gave.
+    FilesOpenWith {
+        token: String,
+        desktop_id: String,
+    },
+    /// Files: a new folder in `parent` (the new [`Entry`]).
+    FilesNewFolder {
+        parent: String,
+        name: String,
+    },
+    /// Files: rename in place (the renamed [`Entry`]).
+    FilesRename {
+        token: String,
+        name: String,
+    },
+    /// Files: Ctrl+C / Ctrl+X. Replaces what was held.
+    FilesClipboardSet {
+        items: Vec<String>,
+        mode: PasteMode,
+    },
+    /// Files: paste what was held into `dest` (a [`FilesDone`]).
+    FilesPaste {
+        dest: String,
+    },
+    /// Files: a drag starts (the same payload as the clipboard's, held by the
+    /// host so a drag between two Files windows works).
+    FilesDragStart {
+        items: Vec<String>,
+        mode: PasteMode,
+    },
+    /// Files: dropped on `dest`. With no drag in progress it does nothing.
+    FilesDrop {
+        dest: String,
+        copy: bool,
+    },
+    FilesDragEnd,
+    /// Files: move to the Bin (a [`FilesDone`]).
+    FilesTrash {
+        tokens: Vec<String>,
+    },
+    /// Files: delete for good. Only in the Bin, or on a drive with no Bin.
+    FilesDeleteForever {
+        tokens: Vec<String>,
+    },
+    /// Files: take back the last thing done (a [`FilesDone`]).
+    FilesUndo,
+    /// Files: the Bin and "Moved by Pikko" (a [`BinListReply`]).
+    FilesBinList,
+    /// Files: put a Bin item back where it came from.
+    FilesBinRestore {
+        token: String,
+    },
+    /// Files: how many items Empty Bin would delete (a [`BinEmptyAsk`]).
+    FilesBinEmptyRequest,
+    /// Files: delete the items the last request counted.
+    FilesBinEmptyConfirm,
+    /// Files: the start of a file, or a small picture of it (a [`Preview`]).
+    FilesPreview {
+        token: String,
+    },
+    /// Files: names under this folder that contain `text` (a [`Listing`]).
+    FilesSearch {
+        token: String,
+        text: String,
+    },
+    /// Files: a smart folder (a [`Listing`]).
+    FilesSmart {
+        which: SmartFolder,
+    },
+    /// Files: the drives and network folders (a `Vec<DriveView>`).
+    FilesDrives,
+    /// Files: mount a drive that is plugged in but not open yet (a
+    /// [`DriveView`]). `token` is the one `FilesDrives` gave.
+    FilesMount {
+        token: String,
+    },
+    /// Files: eject a drive, or disconnect a network folder (a [`FilesDone`]).
+    FilesEject {
+        token: String,
+    },
+    /// Files: connect to a network folder (a [`DriveView`]). The one call
+    /// that takes text the person typed: an `smb://`, `sftp://` or `davs://`
+    /// address, without a password (the host asks for that in its own
+    /// window, never in the page).
+    FilesConnect {
+        address: String,
+    },
+}
+
+/// One line of Notes' list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct NoteRow {
+    pub id: Uuid,
+    /// The first line of the note, at most 80 characters (empty for a blank note).
+    pub title: String,
+    /// Unix seconds; plain number on the wire.
+    #[ts(type = "number")]
+    pub updated: i64,
+    pub pinned: bool,
+}
+
+/// What start-up recovery did for one note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct Recovered {
+    pub id: Uuid,
+    /// The title of the text that was replaced; empty when there was none
+    /// (the note's file was gone and was made again from the draft).
+    pub earlier_title: String,
+    /// Whether `NotesGet` on this id carries the earlier text as `backup`.
+    pub has_backup: bool,
+}
+
+/// The reply to `NotesList`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct NotesListReply {
+    pub notes: Vec<NoteRow>,
+    pub recovered: Vec<Recovered>,
+}
+
+/// One note, as the editor shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct NoteView {
+    pub id: Uuid,
+    pub body: String,
+    pub pinned: bool,
+    #[ts(type = "number")]
+    pub updated: i64,
+    /// The text a start-up recovery replaced, for a read-only look.
+    pub backup: Option<String>,
+}
+
+/// The reply to `NotesSummarise`. The words are the host's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum NotesSummary {
+    /// The assistant's text and where it was worked out.
+    Done {
+        message: String,
+        #[ts(as = "Option<WhereTs>")]
+        place: Option<Where>,
+    },
+    /// The assistant wanted to do something instead; nothing was changed.
+    Stopped { message: String },
+    /// The assistant isn't running.
+    Down { message: String },
+}
+
+/// What the host tells a Notes page on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "event", content = "data", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum NotesEvent {
+    /// The draft of this note was committed to its file (at Unix seconds).
+    Saved {
+        id: Uuid,
+        #[ts(type = "number")]
+        at: i64,
+    },
+}
+
+/// The Calculator's tabs. There is no currency tab (ruling 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum CalcTab {
+    Standard,
+    Scientific,
+    Convert,
+}
+
+/// How `CalcEval` reads `%` and which functions it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum EvalMode {
+    Standard,
+    Scientific,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum Angle {
+    Degrees,
+    Radians,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum ConvCategory {
+    Length,
+    Mass,
+    Temperature,
+    Volume,
+    Area,
+    Speed,
+    Data,
+}
+
+/// One line of the Calculator's history, as shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct HistoryRow {
+    pub expr: String,
+    pub result: String,
+}
+
+/// What the Convert tab shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct ConvertState {
+    pub category: ConvCategory,
+    pub from: String,
+    pub to: String,
+    /// What was typed in the `from` field.
+    pub value: String,
+}
+
+/// Everything the Calculator keeps between runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct CalcState {
+    pub mode: CalcTab,
+    pub angle: Angle,
+    /// Newest first, at most 30.
+    pub history: Vec<HistoryRow>,
+    pub convert: Option<ConvertState>,
+}
+
+/// The reply to `CalcEval` and `CalcConvert`: the answer as the person reads
+/// it, or the plain words for what went wrong (then `text` is empty).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct CalcEvalReply {
+    pub text: String,
+    pub error: Option<String>,
+    /// The backend's history after this call, newest first.
+    pub history: Vec<HistoryRow>,
+}
+
+/// One unit the Convert tab offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct UnitView {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct UnitGroup {
+    pub category: ConvCategory,
+    pub units: Vec<UnitView>,
+}
+
+/// The reply to `CalcLoadState`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct CalcLoadReply {
+    /// `None` the first time (or when the file can't be read).
+    pub state: Option<CalcState>,
+    /// What each category offers; the units come from the engine, not the page.
+    pub units: Vec<UnitGroup>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum GroupingView {
+    Western,
+    Indian,
+}
+
+/// The reply to `CalcGrouping`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct CalcGroupingReply {
+    pub grouping: GroupingView,
+}
+
+/// The group a call belongs to; permissions are granted per app and namespace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AppNs {
+    App,
+    Calc,
+    Notes,
+    Files,
+    Viewer,
+    Agent,
+}
+
+impl AppCall {
+    pub fn namespace(&self) -> AppNs {
+        match self {
+            AppCall::AppReady
+            | AppCall::AppSetTitle { .. }
+            | AppCall::AppRequestClose
+            | AppCall::AppSaveState { .. } => AppNs::App,
+            AppCall::AgentAsk { .. }
+            | AppCall::AgentApprove { .. }
+            | AppCall::AgentDecline { .. }
+            | AppCall::AgentUndo { .. } => AppNs::Agent,
+            AppCall::CalcEval { .. }
+            | AppCall::CalcConvert { .. }
+            | AppCall::CalcLoadState
+            | AppCall::CalcSaveState { .. }
+            | AppCall::CalcGrouping => AppNs::Calc,
+            AppCall::NotesList
+            | AppCall::NotesGet { .. }
+            | AppCall::NotesNew
+            | AppCall::NotesDraft { .. }
+            | AppCall::NotesSave { .. }
+            | AppCall::NotesDelete { .. }
+            | AppCall::NotesRestore { .. }
+            | AppCall::NotesSummarise { .. }
+            | AppCall::NotesToggleItem { .. } => AppNs::Notes,
+            AppCall::FilesPlaces
+            | AppCall::FilesList { .. }
+            | AppCall::FilesOpen { .. }
+            | AppCall::FilesOpenWithList { .. }
+            | AppCall::FilesOpenWith { .. }
+            | AppCall::FilesNewFolder { .. }
+            | AppCall::FilesRename { .. }
+            | AppCall::FilesClipboardSet { .. }
+            | AppCall::FilesPaste { .. }
+            | AppCall::FilesDragStart { .. }
+            | AppCall::FilesDrop { .. }
+            | AppCall::FilesDragEnd
+            | AppCall::FilesTrash { .. }
+            | AppCall::FilesDeleteForever { .. }
+            | AppCall::FilesUndo
+            | AppCall::FilesBinList
+            | AppCall::FilesBinRestore { .. }
+            | AppCall::FilesBinEmptyRequest
+            | AppCall::FilesBinEmptyConfirm
+            | AppCall::FilesPreview { .. }
+            | AppCall::FilesSearch { .. }
+            | AppCall::FilesSmart { .. }
+            | AppCall::FilesDrives
+            | AppCall::FilesMount { .. }
+            | AppCall::FilesEject { .. }
+            | AppCall::FilesConnect { .. } => AppNs::Files,
+        }
+    }
+}
+
+/// Whether app `a` may call namespace `ns`.
+pub fn allowed(a: AppId, ns: AppNs) -> bool {
+    match a {
+        AppId::Calculator => matches!(ns, AppNs::App | AppNs::Calc),
+        AppId::Notes => matches!(ns, AppNs::App | AppNs::Notes),
+        AppId::Files => matches!(ns, AppNs::App | AppNs::Files | AppNs::Agent),
+        AppId::Viewer => matches!(ns, AppNs::App | AppNs::Viewer),
+    }
+}
+
+/// How Files pastes what was copied or cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum PasteMode {
+    Copy,
+    Move,
+}
+
+/// The reply to `AgentAsk`. Every app shows `Card` as the dock does; only
+/// Files ever receives `Files`. (Adjacent tagging: `AgentCard` has its own
+/// `kind` tag, which an internal tag here would collide with.)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AppAgentReply {
+    Card(AgentCard),
+    Files {
+        message: String,
+        #[ts(as = "Option<WhereTs>")]
+        place: Option<Where>,
+        results: Vec<FileResultView>,
+        /// Results dropped because they were outside home and drives.
+        hidden: u32,
+    },
+}
+
+/// One file agentd found, as Files shows it: a host-issued token, never a path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct FileResultView {
+    pub token: String,
+    pub name: String,
+    pub folder: String,
+    // u64/i64 in Rust; plain numbers on the wire (sizes and times fit in 2^53),
+    // and `bigint` would break JSON.stringify in the page (ruling P10).
+    #[ts(type = "number | null")]
+    pub size: Option<u64>,
+    #[ts(type = "number | null")]
+    pub modified: Option<i64>,
+}

@@ -325,3 +325,113 @@ fn a_subscriber_does_not_block_restart() {
     let mut rest = String::new();
     assert_eq!(sub.read.read_line(&mut rest).unwrap(), 0, "{rest:?}");
 }
+
+#[test]
+fn fake_locked_file_locks_agentd() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let marker = dir.path().join("fake-locked");
+    let _d = Guard(spawn(&socket));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    let refused = serde_json::json!({"type":"refused","data":{"message":"I can do that after you unlock."}});
+
+    c.send(r#"{"type":"status"}"#);
+    assert_eq!(c.line()["data"]["locked"], false);
+
+    std::fs::write(&marker, "1").unwrap();
+    c.send(r#"{"type":"status"}"#);
+    assert_eq!(c.line()["data"]["locked"], true);
+    c.send(r#"{"type":"ask","text":"free up space"}"#);
+    assert_eq!(c.line(), refused);
+    c.send(r#"{"type":"set_cloud_key","key":"sk-or-v1-fake"}"#);
+    assert_eq!(c.line(), refused);
+    c.send(r#"{"type":"history"}"#);
+    assert_eq!(c.line(), refused);
+    // Music still works on the lock screen (pretend player).
+    c.send(r#"{"type":"ask","text":"pause the music"}"#);
+    let paused = c.line();
+    assert_eq!(paused["type"], "done", "{paused}");
+    assert_eq!(paused["data"]["message"], "Paused.");
+    assert_eq!(paused["data"]["where"], "device");
+
+    std::fs::remove_file(&marker).unwrap();
+    c.send(r#"{"type":"status"}"#);
+    assert_eq!(c.line()["data"]["locked"], false);
+    c.send(r#"{"type":"ask","text":"free up space"}"#);
+    assert_eq!(c.line()["type"], "needs_approval");
+}
+
+#[test]
+fn set_cloud_key_over_the_socket_says_only_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn(&socket));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    c.send(r#"{"type":"set_cloud_key","key":"sk-or-v1-0123456789"}"#);
+    assert_eq!(
+        c.line(),
+        serde_json::json!({"type":"done","data":{"message":"Saved your OpenRouter key."}})
+    );
+    c.send(r#"{"type":"status"}"#);
+    assert_eq!(c.line()["data"]["cloud_configured"], true);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn socket_answers_suggest_with_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn_with(&socket, &["--fake-system", "--fake-cloud"]));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    c.send(r##"{"type":"suggest_command","text":"# find big files"}"##);
+    let s = c.line();
+    assert_eq!(s["type"], "suggestion", "{s}");
+    assert_eq!(s["data"]["command"], "du -ah ~/Downloads | sort -rh | head -n 10", "{s}");
+    assert_eq!(s["data"]["where"], "cloud");
+    assert!(s["data"]["parts"].as_array().is_some_and(|p| !p.is_empty()), "{s}");
+    // Without the pretend cloud the same canned answer is tagged as this device.
+    let dir2 = tempfile::tempdir().unwrap();
+    let socket2 = dir2.path().join("agentd.sock");
+    let _d2 = Guard(spawn_with(&socket2, &["--fake-system"]));
+    wait_for(&socket2);
+    let mut c2 = Conn::open(&socket2);
+    c2.send(r#"{"type":"suggest_command","text":"find big files"}"#);
+    let s2 = c2.line();
+    assert_eq!(s2["type"], "suggestion", "{s2}");
+    assert_eq!(s2["data"]["where"], "device");
+}
+
+#[test]
+fn socket_answers_file_results_when_accepted_and_text_when_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn_with(&socket, &["--fake-system"]));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    c.send(r#"{"type":"ask","text":"find my pdfs","accept":["file_results"]}"#);
+    let r = c.line();
+    assert_eq!(r["type"], "file_results", "{r}");
+    let files = r["data"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "{r}");
+    let home = dir.path().join("fake-home");
+    for f in files {
+        let p = std::path::PathBuf::from(f["path"].as_str().unwrap());
+        assert!(p.starts_with(&home) && p.extension().is_some_and(|e| e == "pdf"), "{f}");
+        assert!(f["size"].is_u64() && f["modified"].is_i64(), "{f}");
+    }
+    assert_eq!(r["data"]["where"], "device");
+    // A 0.3.0 style ask gets today's plain answer.
+    c.send(r#"{"type":"ask","text":"find my pdfs"}"#);
+    let d = c.line();
+    assert_eq!(d["type"], "done", "{d}");
+    assert!(d["data"]["message"].as_str().unwrap().contains(".pdf"), "{d}");
+    assert!(d["data"]["change_id"].is_null(), "{d}");
+    // Status lists the new features.
+    c.send(r#"{"type":"status"}"#);
+    let s = c.line();
+    let feats: Vec<_> = s["data"]["features"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(feats.contains(&"suggest") && feats.contains(&"file_results"), "{s}");
+}

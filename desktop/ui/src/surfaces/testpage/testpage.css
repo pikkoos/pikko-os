@@ -1,0 +1,28 @@
+.testpage {
+  position: fixed;
+  inset: 0;
+  background: var(--peach);
+  color: var(--ink);
+  font: 0.75rem var(--font-mono);
+}
+.testpage.ready {
+  background: var(--ink);
+  color: var(--mist);
+}
+.testpage.failed {
+  background: var(--coral);
+}
+.testpage-label {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  margin: 0;
+}
+.testpage-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}

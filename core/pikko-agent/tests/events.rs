@@ -75,6 +75,7 @@ fn service_with(e: &Env, policy: Policy, secrets: Arc<dyn SecretStore>) -> Servi
             secrets,
             Arc::new(SpendTracker::new(0.0)),
         ),
+        Arc::new(pikko_agent::lock::NeverLocked),
     )
 }
 
@@ -102,7 +103,7 @@ fn cloud_uses(events: &[Response]) -> Vec<bool> {
 }
 
 fn ask(text: &str) -> Request {
-    Request::Ask { text: text.into(), stream: false }
+    Request::Ask { text: text.into(), stream: false, accept: vec![] }
 }
 
 #[tokio::test]
@@ -120,6 +121,7 @@ async fn status_reports_protocol_2_and_no_key() {
             safe_mode: None,
             locked: false,
             cloud_in_use: false,
+            features: vec!["suggest".into(), "file_results".into()],
         }
     );
     assert_eq!(s.protocol, 2);

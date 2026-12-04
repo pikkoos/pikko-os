@@ -1,6 +1,7 @@
 # Headless test rig for the Pikko desktop: labwc on the wlroots headless
 # backend, GTK 4 + gtk4-layer-shell + WebKitGTK 6, grim, wtype, wlr-randr,
-# AT-SPI and python3-dbusmock. No GPU and no screen.
+# wl-clipboard, swaylock, wl-mirror, AT-SPI and python3-dbusmock. No GPU and
+# no screen.
 # Nothing is copied in: desktop/docker/rig-run.sh mounts the repository at /src.
 #   desktop/docker/rig-run.sh desktop/docker/rig/selftest.sh
 FROM ubuntu:26.04
@@ -19,6 +20,40 @@ RUN apt-get update \
       shellcheck \
  && rm -rf /var/lib/apt/lists/*
 
+# Sign-in work (sub-project 3): session lock, PAM, gcr prompts, D-Bus mocks.
+# (resolute has no libgcr-base-3-dev; libgcr-3-dev ships gcr-base-3.pc.)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libgtk4-layer-shell-dev wayland-utils \
+      libpam0g-dev libpam-modules \
+      libgcr-3-dev gir1.2-gcr-3 \
+      python3-dbusmock python3-dbus \
+ && rm -rf /var/lib/apt/lists/*
+
+# A PAM service whose only secret is the passphrase a test wrote this run
+# (never committed): pikko-test-auth exits 0 only if the typed text equals the
+# contents of /etc/pikko-test/passphrase, byte for byte. An empty or missing
+# file authenticates nobody.
+RUN install -d -o ubuntu -g ubuntu -m 0755 /etc/pikko-test \
+ && install -d -m 0755 /usr/local/libexec \
+ && printf '%s\n' \
+      'auth    required pam_exec.so expose_authtok quiet /usr/local/libexec/pikko-test-auth' \
+      'account required pam_permit.so' > /etc/pam.d/pikko-test
+RUN printf '%s\n' \
+      '#!/usr/bin/python3 -I' \
+      'import hmac, sys' \
+      'typed = sys.stdin.buffer.read()' \
+      'if typed.endswith(b"\0"):' \
+      '    typed = typed[:-1]' \
+      'try:' \
+      '    with open("/etc/pikko-test/passphrase", "rb") as f:' \
+      '        want = f.read()' \
+      'except OSError:' \
+      '    sys.exit(1)' \
+      'sys.exit(0 if want and hmac.compare_digest(typed, want) else 1)' \
+      > /usr/local/libexec/pikko-test-auth \
+ && chmod 0755 /usr/local/libexec/pikko-test-auth
+
 # Tests run as the image's unprivileged `ubuntu` user (rig-run.sh), so the
 # toolchain lives outside /root and cargo's home belongs to that user.
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
@@ -27,6 +62,38 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.93.1 \
            --component rustfmt,clippy \
  && chown -R ubuntu:ubuntu "$CARGO_HOME"
+
+# Session plumbing (SP1 Task 6): desktop-file-validate for the login-screen
+# entry (systemd-analyze and wayland-info are already in the image).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends desktop-file-utils \
+ && rm -rf /var/lib/apt/lists/*
+
+# Built-in apps (sub-project 5): VTE for the Terminal, zsh for its shell
+# integration, gvfs for Files (trash, drives, network folders), desktop-file-utils
+# for the app entries.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libvte-2.91-gtk4-dev zsh gvfs-backends gvfs-daemons desktop-file-utils \
+ && rm -rf /var/lib/apt/lists/*
+
+# The command bar's clipboard history (SP1 Task 22): wl-copy and wl-paste
+# drive and read the selection through data control.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends wl-clipboard \
+ && rm -rf /var/lib/apt/lists/*
+
+# The lock screen stopgap (SP1 Task 23): the shell runs swaylock with
+# Pikko's colours; tests unlock it with SIGUSR1, swaylock's own unlock.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends swaylock \
+ && rm -rf /var/lib/apt/lists/*
+
+# Mirroring (SP1 Task 26): the shell runs wl-mirror while a screen mirrors
+# another.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends wl-mirror \
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
 CMD ["bash"]

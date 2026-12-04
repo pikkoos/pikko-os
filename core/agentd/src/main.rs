@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use clap::Parser;
-use pikko_agent::ipc::{Request, Response};
+use pikko_agent::ipc::{Request, Response, wipe};
+use pikko_agent::lock::{FileLock, LockWatch};
 use pikko_agent::paths::{SocketPathError, default_socket};
 use pikko_agent::model::{
     DEFAULT_CLOUD_URL, DEFAULT_LOCAL_URL, ModelChooser, OpenAiCompatClient, SpendTracker,
@@ -23,7 +24,7 @@ use pikko_agent::updates::{self, GithubLatest, ProcessRunner, Updater, Version};
 use pikko_agent::tools::{default_registry, registry_for};
 use pikko_agent::undo::{load_file_snapshots, CommandRunner, FallbackUndo, SystemRunner, detect_undo_store};
 use pikko_agent::{Executor, Policy};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader, ReadBuf};
 use tokio::net::{UnixListener, UnixStream};
 
 #[derive(Parser)]
@@ -76,6 +77,18 @@ fn secret_store() -> Arc<dyn SecretStore> {
     }
 }
 
+/// The session lock: logind on Linux. The Mac's lock isn't watched.
+fn system_lock() -> Arc<dyn LockWatch> {
+    #[cfg(target_os = "linux")]
+    {
+        pikko_agent::lock::LogindLock::spawn()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Arc::new(pikko_agent::lock::NeverLocked)
+    }
+}
+
 /// The service, and the staging folder to tidy (if any).
 fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option<PathBuf>)> {
     let cap: f64 = env_or("PIKKO_MONTHLY_CAP_USD", "5").parse().unwrap_or(5.0);
@@ -96,7 +109,9 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         fake::seed_home(&home)?;
         let runner: Arc<dyn CommandRunner> = Arc::new(fake::FakeSystem);
         let fake_home = home.clone();
-        let registry = registry_for(Platform::Linux, runner.clone(), staging.clone(), Some(home));
+        let home_for_files = home.clone();
+        let mut registry = registry_for(Platform::Linux, runner.clone(), staging.clone(), Some(home));
+        pikko_agent::tools::media::register(&mut registry, Arc::new(fake::FakeMedia));
         let staging_for_history = staging.clone();
         // The pretend system answers in the Linux formats on every machine.
         let undo = FallbackUndo::new(staging)
@@ -104,7 +119,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             .with_runner(runner)
             .with_file_roots_fn(Arc::new(move || pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &fake_home)));
         let chooser = ModelChooser::new(
-            Arc::new(OpenAiCompatClient::local("http://127.0.0.1:1/v1".into(), "none")),
+            Arc::new(fake::FakeLocal),
             cloud_url,
             cloud_model,
             Arc::new(MemoryStore::default()),
@@ -118,7 +133,10 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         };
         let executor = Executor::new(Policy::defaults(), registry, Box::new(undo));
         executor.load_history(load_file_snapshots(&staging_for_history));
-        return Ok((Service::new(executor, chooser), None));
+        // The pretend lock screen: locked while this file exists.
+        let lock = Arc::new(FileLock::new(base.join("fake-locked")));
+        let service = Service { files_home: Some(home_for_files), ..Service::new(executor, chooser, lock) };
+        return Ok((service, None));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -150,26 +168,88 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     let service = Service {
         policy_path: Some(policy_path),
         device_only_path: Some(device_only_path),
-        ..Service::new(executor, chooser)
+        files_home: std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from),
+        ..Service::new(executor, chooser, system_lock())
     };
     Ok((service, Some(staging)))
 }
 
+/// The bytes one request line may take.
+const LINE_LIMIT: usize = 64 * 1024;
+
+/// The connection's reader under its `BufReader`: the socket, with each
+/// request's byte budget. Asked to ([`wipe_buffered`]), it gives zeros
+/// once, then the bytes that were waiting behind the wiped line, then the
+/// socket again: that is how the `BufReader`'s own buffer, which a cloud
+/// key passed through, is overwritten.
+struct Wipeable<R> {
+    inner: R,
+    zeros: bool,
+    replay: Vec<u8>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Wipeable<R> {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let me = self.get_mut();
+        if std::mem::take(&mut me.zeros) {
+            let n = buf.remaining();
+            buf.initialize_unfilled().fill(0);
+            buf.advance(n);
+            return std::task::Poll::Ready(Ok(()));
+        }
+        if !me.replay.is_empty() {
+            let n = me.replay.len().min(buf.remaining());
+            buf.put_slice(&me.replay[..n]);
+            me.replay.drain(..n);
+            return std::task::Poll::Ready(Ok(()));
+        }
+        std::pin::Pin::new(&mut me.inner).poll_read(cx, buf)
+    }
+}
+
+/// Overwrites everything `reader` buffered (a line that carried a cloud
+/// key went through it) with zeros. Bytes already waiting behind that line
+/// (a client that sent its next request at once) are kept and read next.
+async fn wipe_buffered<R: AsyncRead + Unpin>(reader: &mut BufReader<Wipeable<R>>) {
+    let waiting = reader.buffer().to_vec();
+    reader.consume(waiting.len());
+    reader.get_mut().zeros = true;
+    if let Ok(zeros) = reader.fill_buf().await {
+        let n = zeros.len();
+        reader.consume(n);
+    }
+    reader.get_mut().zeros = false;
+    reader.get_mut().replay = waiting;
+}
+
 async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, stream: UnixStream) {
     let (read, mut write) = stream.into_split();
-    let mut reader = BufReader::new(read.take(64 * 1024));
+    let mut reader = BufReader::new(Wipeable { inner: read.take(LINE_LIMIT as u64), zeros: false, replay: Vec::new() });
     loop {
-        let mut line = String::new();
+        // Room for the longest line up front, so the line is never moved
+        // (a move would leave a copy of a cloud key behind, unwiped).
+        let mut line = String::with_capacity(LINE_LIMIT);
         match reader.read_line(&mut line).await {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
         let request = serde_json::from_str::<Request>(line.trim());
+        // The line a cloud key arrived in is wiped at once, and so is the
+        // reader's buffer it passed through; the key itself is wiped when
+        // the request is done with it.
+        if let Ok(Request::SetCloudKey { .. }) = request {
+            wipe(std::mem::take(&mut line));
+            wipe_buffered(&mut reader).await;
+        }
         if let Ok(Request::Subscribe) = request {
             // From here on the connection only carries events. It never
             // counts as in flight: an open subscriber must not hold back a
             // restart, and the client reconnects after one.
-            reader.get_mut().set_limit(64 * 1024);
+            reader.get_mut().inner.set_limit(LINE_LIMIT as u64);
             serve_subscriber(&service, &mut reader, &mut write).await;
             return;
         }
@@ -191,7 +271,7 @@ async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, st
         }
         drop(busy);
         // Allow the next request on this connection its own byte budget.
-        reader.get_mut().set_limit(64 * 1024);
+        reader.get_mut().inner.set_limit(LINE_LIMIT as u64);
     }
 }
 
@@ -435,6 +515,49 @@ fn start_mac_updater(upgrading: Arc<AtomicBool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Final review (core m3): after a cloud key's line the reader's own
+    /// buffer is overwritten, and a request already waiting behind it is
+    /// still read whole, then the socket again.
+    #[tokio::test]
+    async fn the_buffer_a_cloud_key_passed_through_is_wiped() {
+        let (a, mut b) = tokio::io::duplex(4096);
+        let mut reader = BufReader::with_capacity(
+            256,
+            Wipeable { inner: a.take(LINE_LIMIT as u64), zeros: false, replay: Vec::new() },
+        );
+        b.write_all(b"{\"type\":\"set_cloud_key\",\"key\":\"sk-secret\"}\n{\"type\":\"status\"}\n")
+            .await
+            .unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        assert!(line.contains("sk-secret"));
+        wipe_buffered(&mut reader).await;
+        // What the BufReader holds now: zeros, then (once read) the next line.
+        let mut next = String::new();
+        reader.read_line(&mut next).await.unwrap();
+        assert_eq!(next, "{\"type\":\"status\"}\n");
+        b.write_all(b"{\"type\":\"history\"}\n").await.unwrap();
+        let mut last = String::new();
+        reader.read_line(&mut last).await.unwrap();
+        assert_eq!(last, "{\"type\":\"history\"}\n");
+    }
+
+    #[tokio::test]
+    async fn wiping_fills_the_whole_buffer_with_zeros() {
+        let (a, mut b) = tokio::io::duplex(4096);
+        let mut reader = BufReader::with_capacity(
+            64,
+            Wipeable { inner: a.take(LINE_LIMIT as u64), zeros: false, replay: Vec::new() },
+        );
+        b.write_all(b"secret\n").await.unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        // The wipe's own read: a whole buffer of zeros.
+        reader.get_mut().zeros = true;
+        let got = reader.fill_buf().await.unwrap().to_vec();
+        assert_eq!(got, vec![0u8; 64]);
+    }
 
     #[tokio::test]
     async fn the_socket_is_born_private_even_with_a_wide_open_umask() {

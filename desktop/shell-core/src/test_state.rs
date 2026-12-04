@@ -1,0 +1,66 @@
+//! What pikko-shell's test hooks report (`org.pikkoos.ShellTest1.State()`,
+//! built only with `--features test-hooks`). Rig tests read it as JSON.
+
+use serde::{Deserialize, Serialize};
+
+use crate::toplevel::Toplevel;
+
+/// The shell as a test sees it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellTestState {
+    /// Every surface that exists now (surfaces exist only while open).
+    pub surfaces: Vec<SurfaceInfo>,
+    /// The AI indicator's label as shown ("" until the indicator exists).
+    pub indicator: String,
+    /// The ask bar's placeholder as last given to the dock ("Ask to change
+    /// Firefox" after the menu bar's "Ask to change").
+    pub ask_placeholder: String,
+    /// WebKit web processes serving the shell's views (one, or none before
+    /// the first view).
+    pub web_process_pids: Vec<u32>,
+    /// URIs a view tried to navigate to or open and was refused.
+    pub refused_loads: Vec<String>,
+    /// Bridge messages refused as too big, malformed or not allowed.
+    pub bridge_errors: u32,
+    /// Notification banners on screen.
+    pub banners: u32,
+    /// Notifications in history that arrived while a hold (Focus, the lock,
+    /// presenting, computer control) kept them off the screen.
+    pub held: u32,
+    /// Notifications in memory (the history panel's), on screen or not.
+    #[serde(default)]
+    pub notifications: u32,
+    /// App windows the Wayland worker reports, in the order first seen.
+    pub toplevels: Vec<Toplevel>,
+    /// Night light's gamma controls, one per output the worker knows.
+    #[serde(default)]
+    pub gamma: Vec<GammaInfo>,
+}
+
+/// One output's gamma control, as the Wayland worker last reported it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GammaInfo {
+    /// The output's connector name (`HEADLESS-1`).
+    pub output: String,
+    /// A `zwlr_gamma_control_v1` is bound for it (Night light is on).
+    pub bound: bool,
+    /// The compositor's gamma table size for it (0 until it says).
+    pub size: u32,
+    /// A ramp was handed to the compositor.
+    pub applied: bool,
+    /// The compositor refused the control (`failed`): no Night light there.
+    pub failed: bool,
+}
+
+/// One surface.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SurfaceInfo {
+    /// The bridge surface name, as serde writes it (`test_page`, `dock`…).
+    pub kind: String,
+    /// The output's connector name (`HEADLESS-1`), or "" while unknown.
+    pub output: String,
+    /// Mapped on screen.
+    pub visible: bool,
+    /// Has a web view (false for native surfaces).
+    pub has_view: bool,
+}

@@ -4,6 +4,8 @@
 
 **A free, open-source, Linux-based desktop where you ask and the computer does it.**
 
+**Website: [pikkoos.github.io](https://pikkoos.github.io)**. Try the interactive desktop mock-up, watch the real `pikko` command, and see how it compares with Windows.
+
 Windows makes everyday people fight settings, installers, updates and file formats. Pikko OS puts an AI in the dock. You say what you need:
 
 - "My Wi-Fi keeps dropping." It finds the cause and fixes it after you say OK.
@@ -28,6 +30,7 @@ It still feels like a real operating system: wallpaper, windows, a dock, a contr
 - AI core: [`core/`](core/)
 - Design: [`docs/design/2026-11-27-pikko-os-design.md`](docs/design/2026-11-27-pikko-os-design.md)
 - Concept page: open [`prototype/concept.html`](prototype/concept.html) in a browser
+- Website: [pikkoos.github.io](https://pikkoos.github.io), from [pikkoos/pikkoos.github.io](https://github.com/pikkoos/pikkoos.github.io)
 
 ## Install on Ubuntu (early preview)
 
@@ -43,9 +46,8 @@ sudo apt update && sudo apt install pikko
 Then log out and in again (or run `systemctl --user start pikko-agentd`) and try:
 
 ```sh
-pikko ask "brightness up"
 pikko ask "free up space"     # shows exactly what it would move and waits for: pikko approve <id>
-pikko undo
+pikko undo                    # after approving: puts it all back
 ```
 
 Removing Pikko (`sudo apt purge pikko`) never touches your files or settings.
@@ -58,7 +60,7 @@ On a Mac, Pikko runs as an assistant beside macOS: volume, brightness, "free up 
 brew install pikkoos/tap/pikko
 brew services start pikko        # starts now and at every login
 brew install brightness          # optional: lets Pikko change screen brightness
-pikko ask "turn the volume down"
+pikko ask "free up space"
 ```
 
 ## Automatic updates

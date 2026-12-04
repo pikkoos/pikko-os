@@ -168,6 +168,8 @@ fn show(resp: Response) -> u8 {
         | Response::Status(_)
         | Response::CloudUse { .. }
         | Response::DeviceOnly { .. }
+        | Response::Suggestion { .. }
+        | Response::FileResults { .. }
         | Response::Changed { .. } => {
             eprintln!("I got an answer I wasn't expecting.");
             1
@@ -198,7 +200,7 @@ fn main() -> ExitCode {
         }
     };
     let req = match cli.command {
-        Cmd::Ask { text } => Request::Ask { text: text.join(" "), stream: false },
+        Cmd::Ask { text } => Request::Ask { text: text.join(" "), stream: false, accept: vec![] },
         Cmd::Approve { id } => Request::Approve { id },
         Cmd::Decline { id } => Request::Decline { id },
         Cmd::Undo => Request::Undo { change_id: None },

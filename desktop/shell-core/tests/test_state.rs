@@ -1,0 +1,85 @@
+use pikko_shell_core::test_state::{GammaInfo, ShellTestState, SurfaceInfo};
+use pikko_shell_core::toplevel::Toplevel;
+use serde_json::{Value, json};
+
+fn keys(v: &Value) -> Vec<&str> {
+    let mut k: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    k.sort_unstable();
+    k
+}
+
+/// Rig tests read `ShellTest1.State()` as JSON by these exact names.
+#[test]
+fn state_json_has_the_documented_fields() {
+    let state = ShellTestState {
+        surfaces: vec![SurfaceInfo {
+            kind: "test_page".into(),
+            output: "HEADLESS-1".into(),
+            visible: true,
+            has_view: true,
+        }],
+        indicator: String::new(),
+        ask_placeholder: "Ask to change TestApp".into(),
+        web_process_pids: vec![42],
+        refused_loads: vec!["file:///etc/passwd".into()],
+        bridge_errors: 1,
+        banners: 0,
+        held: 0,
+        notifications: 3,
+        toplevels: vec![Toplevel {
+            id: 1,
+            app_id: "org.pikkoos.TestApp".into(),
+            title: "Tax \u{202e}gpj.exe".into(),
+            activated: true,
+            ..Toplevel::default()
+        }],
+        gamma: vec![GammaInfo {
+            output: "HEADLESS-1".into(),
+            bound: true,
+            size: 256,
+            applied: true,
+            failed: false,
+        }],
+    };
+    let v = serde_json::to_value(&state).unwrap();
+    assert_eq!(
+        keys(&v),
+        [
+            "ask_placeholder",
+            "banners",
+            "bridge_errors",
+            "gamma",
+            "held",
+            "indicator",
+            "notifications",
+            "refused_loads",
+            "surfaces",
+            "toplevels",
+            "web_process_pids"
+        ]
+    );
+    assert_eq!(
+        v["surfaces"][0],
+        json!({"kind": "test_page", "output": "HEADLESS-1", "visible": true, "has_view": true})
+    );
+    assert_eq!(v["toplevels"][0]["title"], "Tax \u{202e}gpj.exe");
+    assert_eq!(
+        v["gamma"][0],
+        json!({"output": "HEADLESS-1", "bound": true, "size": 256, "applied": true, "failed": false})
+    );
+    let back: ShellTestState = serde_json::from_value(v).unwrap();
+    assert_eq!(back, state);
+}
+
+#[test]
+fn default_state_is_empty() {
+    let v = serde_json::to_value(ShellTestState::default()).unwrap();
+    assert_eq!(
+        v,
+        json!({
+            "surfaces": [], "indicator": "", "ask_placeholder": "", "web_process_pids": [],
+            "refused_loads": [], "bridge_errors": 0, "banners": 0, "held": 0,
+            "notifications": 0, "toplevels": [], "gamma": []
+        })
+    );
+}

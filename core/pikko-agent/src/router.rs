@@ -22,6 +22,9 @@ struct Patterns {
     mute: Regex,
     cleanup: Regex,
     making: Regex,
+    play: Regex,
+    pause: Regex,
+    next: Regex,
 }
 
 fn patterns() -> &'static Patterns {
@@ -51,6 +54,9 @@ fn patterns() -> &'static Patterns {
             r"(?i)\b(make|create|write|draft|build|generate)\b(?:\W+\w+){0,2}?\W+(slides?|presentation|deck|document|doc|letter|report|spreadsheet|sheet|table|app|tool|tracker|timetable|poster|email)\b",
         )
         .unwrap(),
+        play: Regex::new(r"(?i)^(?:please\s+)?(?:play|resume)(?:\s+(?:the\s+)?music)?$").unwrap(),
+        pause: Regex::new(r"(?i)^(?:please\s+)?(?:pause|stop)(?:\s+the)?\s+music$|^pause$").unwrap(),
+        next: Regex::new(r"(?i)^(?:please\s+)?(?:next|skip)(?:\s+(?:this|the))?\s+(?:song|track)$").unwrap(),
     })
 }
 
@@ -64,7 +70,16 @@ fn adjust_call(what: &str, dir: &str) -> ToolCall {
     ToolCall { tool: tool.into(), args: json!({ "delta": delta }) }
 }
 
+/// The fixed first line the Notes app puts on its Summarise request. Only this
+/// exact text, at the very start, sends a request to the cloud: the user pressed
+/// Summarise on that one note. (desktop/app-host/src/apps/notes.rs has the same
+/// text; keep them equal.)
+pub const SUMMARISE_NOTE_MARKER: &str = "[pikko:summarise-note]\n";
+
 pub fn route(text: &str, device_only: bool) -> Route {
+    if text.starts_with(SUMMARISE_NOTE_MARKER) {
+        return if device_only { Route::Local } else { Route::Cloud };
+    }
     let p = patterns();
     let t = text.trim().trim_end_matches(['.', '!']).trim();
 
@@ -90,6 +105,11 @@ pub fn route(text: &str, device_only: bool) -> Route {
     }
     if p.cleanup.is_match(t) {
         return Route::Direct(ToolCall { tool: "storage.cleanup".into(), args: json!({}) });
+    }
+    for (re, tool) in [(&p.play, "media.play"), (&p.pause, "media.pause"), (&p.next, "media.next")] {
+        if re.is_match(t) {
+            return Route::Direct(ToolCall { tool: tool.into(), args: json!({}) });
+        }
     }
     if p.making.is_match(t) && !device_only {
         return Route::Cloud;

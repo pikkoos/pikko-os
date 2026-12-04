@@ -228,6 +228,11 @@ impl Executor {
         self.pending.lock().unwrap().retain(|_, p| p.created.elapsed() <= ttl);
     }
 
+    /// True when a tool with this name is registered.
+    pub fn has_tool(&self, tool: &str) -> bool {
+        self.registry.get(tool).is_some()
+    }
+
     pub fn reads_untrusted(&self, tool: &str) -> bool {
         self.registry.get(tool).map(|t| t.reads_untrusted()).unwrap_or(false)
     }
@@ -269,6 +274,13 @@ impl Executor {
             Ok(p) => p,
             Err(e) => return Submit::Refused(e.to_string()),
         };
+        // A read-only tool changes nothing: no yes, no snapshot, no change record.
+        if tool.read_only() {
+            return match tool.apply(&plan, &call.args).await {
+                Ok(outcome) => Submit::Done { outcome, change_id: None },
+                Err(e) => Submit::Refused(e.to_string()),
+            };
+        }
         // Whatever the policy says, a change that needs an undo path is never silent.
         if tier == Tier::JustDoesIt && (plan.needs_undo || tool.irreversible()) {
             tier = Tier::AsksFirst;

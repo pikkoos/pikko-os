@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Look at your files and folders
+Exec=pikko-app files %U
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileManager;
+Keywords=files;folders;documents;downloads;bin;trash;
+MimeType=inode/directory;
+StartupNotify=true
+StartupWMClass=org.pikkoos.Files
+DBusActivatable=false
