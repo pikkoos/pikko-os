@@ -49,7 +49,6 @@ export function OnlyOfficeButton(p: Props) {
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (!available) return null;
