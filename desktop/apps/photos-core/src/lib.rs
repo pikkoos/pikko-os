@@ -1,6 +1,7 @@
 //! Pikko Photos core: scan `~/Pictures`, read EXIF, keep a SQLite index and make thumbnails.
 //! GTK-free. Never writes to the photo folder.
 
+pub mod edits;
 pub mod exif;
 mod index;
 mod places;

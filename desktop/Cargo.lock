@@ -1584,6 +1584,8 @@ dependencies = [
  "kamadak-exif",
  "libheif-rs",
  "rusqlite",
+ "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror",
