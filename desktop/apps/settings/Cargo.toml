@@ -19,6 +19,7 @@ async-trait.workspace = true
 gdk-pixbuf = "~0.22"
 gio = "~0.22"
 pikko-app-bridge = { path = "../../app-bridge" }
+pikko-session = { path = "../../session" }
 pikko-shell-core = { path = "../../shell-core" }
 pikko-syscore = { path = "../../syscore" }
 serde_json = "1"

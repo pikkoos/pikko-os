@@ -406,6 +406,10 @@ pub enum AppCall {
     /// Restarts the computer into Windows. The page asks first; the host
     /// refuses when the boot loader has no Windows entry.
     PowerRestartIntoWindows,
+    /// Settings, Accessibility: what this computer offers (an
+    /// [`AccessReply`](crate::access::AccessReply)): whether the running
+    /// compositor has sticky keys. Everything else on the page is a `PrefsSet`.
+    AccessInfo,
     /// Settings, Appearance: the host opens its own picture chooser; the
     /// picture is checked, shrunk and copied into Pikko's wallpapers folder.
     /// Replies with the kept photo's host-issued name, or null when the
@@ -763,7 +767,7 @@ impl AppCall {
             | AppCall::FilesMount { .. }
             | AppCall::FilesEject { .. }
             | AppCall::FilesConnect { .. } => AppNs::Files,
-            AppCall::PrefsGet { .. } | AppCall::PrefsSet { .. } => AppNs::Prefs,
+            AppCall::PrefsGet { .. } | AppCall::PrefsSet { .. } | AppCall::AccessInfo => AppNs::Prefs,
             AppCall::NetWifiList
             | AppCall::NetWifiSetEnabled { .. }
             | AppCall::NetWifiConnect { .. }

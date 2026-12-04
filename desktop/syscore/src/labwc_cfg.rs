@@ -292,6 +292,11 @@ pub fn apply_libinput(rc: &str, l: &LibinputPrefs) -> String {
     out
 }
 
+/// Whether `text` is well-formed XML.
+pub fn is_well_formed(text: &str) -> bool {
+    Document::parse(text).is_ok()
+}
+
 /// Sets `<magnifier><initScale>`.
 pub fn apply_magnifier(rc: &str, scale: f64) -> String {
     if !scale.is_finite() {

@@ -124,6 +124,8 @@ fn main() -> glib::ExitCode {
         if let Some(driver) = services::scheme::Driver::new(services::clock::system_clock()) {
             Rc::new(driver).start();
         }
+        services::orca::start();
+        services::osk::start();
         services::screensaver::start();
         services::sleepgate::start();
         shell.start_lid_watch();

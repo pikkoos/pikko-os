@@ -19,6 +19,8 @@ pub mod night_light;
 pub mod nm;
 pub mod nm_agent;
 pub mod notifications;
+pub mod orca;
+pub mod osk;
 pub mod overview;
 pub mod packagekit;
 pub mod recorder;

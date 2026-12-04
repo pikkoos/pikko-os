@@ -62,6 +62,7 @@ pub struct SettingsBackend {
     sound: Sound,
     power: Power,
     appearance: Appearance,
+    access: backend::access::Access,
 }
 
 impl SettingsBackend {
@@ -72,6 +73,7 @@ impl SettingsBackend {
         let sound = Sound::new(ports.sound.clone());
         let power = Power::new(ports.power.clone());
         let appearance = Appearance::production();
+        let access = backend::access::Access::production();
         SettingsBackend {
             ports,
             prefs,
@@ -80,6 +82,7 @@ impl SettingsBackend {
             sound,
             power,
             appearance,
+            access,
         }
     }
 
@@ -144,11 +147,20 @@ impl SettingsBackend {
                 serde_json::to_value(PrefValue::from_sys(&v)).map_err(|_| PREFS_FAILED.to_string())
             }
             AppCall::PrefsSet { pref, value } => {
-                self.prefs
-                    .set(pref, value.to_sys())
-                    .map_err(|e| e.to_string())?;
+                let value = value.to_sys();
+                let scale = match value {
+                    pikko_syscore::prefs::PrefValue::Double(d) => Some(d),
+                    _ => None,
+                };
+                self.prefs.set(pref, value).map_err(|e| e.to_string())?;
+                // The compositor hears of the few that are its own; the
+                // setting is saved either way.
+                if backend::access::needs_compositor(pref) {
+                    let _ = self.access.apply(pref, scale).await;
+                }
                 Ok(Value::Null)
             }
+            AppCall::AccessInfo => self.access.info().await,
             AppCall::NetWifiList => self.net.wifi_list().await,
             AppCall::NetWifiSetEnabled { on } => self.net.wifi_set_enabled(on).await,
             AppCall::NetWifiConnect { token } => self.net.wifi_connect(&token).await,

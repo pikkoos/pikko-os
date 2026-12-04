@@ -1,27 +1,50 @@
-# Task 19 report: first-run host in the shell
+# Task 19 report: Accessibility page, Orca and on-screen keyboard
 
-Base: 549cc9b
+Base: 3b68619. No tests written or run (ruling P36). `cargo check` for
+pikko-app-bridge and pikko-syscore passes; `npx tsc --noEmit` in desktop/ui
+passes. pikko-settings and pikko-shell cannot be checked on this Mac (no
+pkg-config/GTK; pikko-session is Linux-only), so those diffs were read, not compiled.
 
 ## Built
-- Gate (R18) in `desktop/shell/src/host/first_run.rs`, started from `main.rs` after the screens are watched. It loads the saved state; `Steps` opens the overlay on every output, `Tour` sends the dock chip (`Event::TourHint`, sent again after a restart and again whenever the dock page becomes ready), `Done` does nothing. Under `test-hooks`, `PIKKO_NO_FIRST_RUN=1` suppresses all of it. The screens hook (`sync_outputs`) re-runs it on hotplug.
-- Overlay: main output gets a layer Overlay surface, anchored on all edges, keyboard Exclusive, namespace `pikko-first-run`, with the page and the native key slot. Every other output gets a native wallpaper cover (`Wallpapers::attach_cover`, Overlay layer, namespace `pikko-first-run-cover`, no web view, no keyboard, takes clicks). If the main output goes, the page is closed and opened on the new main output at the saved step.
-- Store: `services/firstrun_store.rs` (`load`, `save`; `$XDG_STATE_HOME/pikko/first-run.json`, dir 0700, file 0600, temp file + fsync + rename) written after every step and phase change. `services/timezone.rs` reads `org.freedesktop.timedate1` `Timezone` (read-only).
-- Bridge: `Call::FirstRun{Next,Back,Skip,SetPlaces,SetCap,SaveKey,Location,TourDone}`, `AiPlaces`, `FirstRunStep`, `FirstRunView`, `Event::FirstRun`, `Event::TourHint`. The Dock surface may reach the FirstRun namespace (Task 20's dock ends the tour); the host takes only `FirstRunTourDone` from it. TypeScript types in `ui/src/gen` were written by hand (no tests run).
-- Behaviour as briefed: `SetPlaces` sends `SetDeviceOnly` and keeps the choice only once agentd accepts; `SetCap` accepts only 2, 5, 10 (default 5); `SaveKey` has no arguments, reads and clears the native field, sends `SetCloudKey` then `SetCloudCap`, and returns the reply's message (refusals show in `FirstRunView.error`); Next, Skip and Back clear the field and take the slot off the page; Model makes no agentd request; Location writes only `org.pikkoos.shell location-for-weather` (gschema key added, `'unset'|'yes'|'no'`, default `'unset'`); `BringOver` only with `/usr/libexec/pikko/pikko-import`; Next or Skip on the last screen enters the tour (overlay, covers and view freed, one `TourHint`); `FirstRunTourDone` sets `Done`, saves, sends `TourHint { chip: None }`.
-- Security: the page cannot close itself (`SurfaceClose` refused); it may place only the Key slot, only on the Key screen; calls are refused outside the right phase; `TourDone` is refused during `Steps`. The key lives only in the request (SecretString), trimmed, never stored, logged or evented. Test state reports only `key_field_empty`.
-- Test hooks: `ShellTestState.first_run` (phase, step, key_saved, key_field_empty, steps, tour hints sent, chip, cover count) and `first_run_cover` surfaces.
-
-## Files
-New: `desktop/shell/src/host/first_run.rs`, `desktop/shell/src/surfaces/firstrun.rs`, `desktop/shell/src/services/{firstrun_store.rs,timezone.rs}`, `desktop/ui/src/gen/{AiPlaces,FirstRunStep,FirstRunView}.ts`.
-Changed: `desktop/bridge/src/{call,event,lib,surface}.rs`, `desktop/bridge/tests/decode.rs` (two existing permission tables updated for Dock, nothing added), `desktop/shell/src/{main.rs,test_hooks.rs}`, `desktop/shell/src/host/{mod.rs,native.rs}`, `desktop/shell/src/native/wallpaper.rs`, `desktop/shell/src/services/{clock,mod}.rs`, `desktop/shell/src/surfaces/mod.rs`, `desktop/shell-core/src/test_state.rs`, the gschema, `desktop/ui/src/gen/{Call,Event}.ts`.
+- `desktop/ui/src/apps/settings/pages/Accessibility.tsx` (+ `accessibility.css`),
+  page enabled in `pages.ts`, mounted in `index.tsx`. Rows: Screen reader,
+  Magnifier (1.5 to 8, step 0.5, Super+Plus/Minus hint), High contrast, Bigger
+  text, Bigger pointer (with the "Apps change now..." sentence), Reduce motion,
+  Sticky keys (only when `access_info` says the compositor has it), On-screen
+  keyboard. All are `usePref` switches/sliders. Captions omitted (no voice yet).
+- `app-bridge`: `AppCall::AccessInfo` (namespace Prefs) and `AccessReply
+  { sticky_keys }`; generated TS (`AccessReply.ts`, `AppCall.ts`) edited by hand.
+- `apps/settings/src/backend/access.rs`: after a `PrefsSet` of magnifier step,
+  pointer size or sticky keys: writes the magnifier into
+  `~/.config/pikko/rc.override.xml` (keeps other content; a malformed file is
+  left alone), calls `pikko_session::compose::compose_user_config` (the single
+  `compose_dir` caller, into `$XDG_RUNTIME_DIR/pikko/labwc`), then runs
+  `labwc --reconfigure`. `AccessInfo` reads `labwc --version` for `+stickykeys`.
+  Test hook `PIKKO_TEST_LABWC_BIN`. `pikko-settings` now depends on `pikko-session`.
+- `shell/src/services/orca.rs`: runs `orca` (fixed argv) in transient scope
+  `pikko-orca.scope` while `screen-reader-enabled`; stop via StopUnit. Apps'
+  restricted socket only, never the real one. `systemd.rs` gained `scope_fixed`
+  and `stop_scope` with an allow-list of that one name.
+- `shell/src/services/osk.rs`: runs `wvkbd-mobintl -L 300` on the shell's own
+  (trusted) `WAYLAND_DISPLAY` while `screen-keyboard-enabled` and no CC session;
+  `CcActive`, `NeverActive`, and `FileCcActive` (test-hooks, `PIKKO_CC_ACTIVE_FILE`).
+  Re-checked every 2 s, so a CC session starting stops it. Hooks
+  `PIKKO_TEST_ORCA_BIN`, `PIKKO_TEST_OSK_BIN`. Both started from `main.rs`.
+- `syscore::labwc_cfg::is_well_formed` (small helper).
+- Packaging: `recommends` += `orca, speech-dispatcher, espeak-ng` (and `wvkbd`,
+  which the keyboard needs); `rig.Dockerfile` installs `wvkbd`.
 
 ## Left out
-- Everything test-related (P36): `t_firstrun.sh`, RED/GREEN, rig and memory-gate runs.
-- `FirstRunView` has no field for "Crash reports stay on this computer."; the brief's struct is exact, so the Privacy page (Task 20) shows that sentence itself (Task 20's brief lists it as page text).
+- All tests, goldens, rig script `t_access.sh`, Playwright spec (P36).
+- A separate cursor "environment override" file: `compose_dir` reads none; the
+  cursor lines come from the stored `cursor-size` through compose, so only the
+  pref and the compose are needed.
+- The "sentence dropped if VM run shows live pointer" branch (Task 21 skipped):
+  the sentence always shows.
 
 ## Concerns
-- `cargo check` passes for pikko-bridge and pikko-shell-core; pikko-shell is Linux-only (no GTK on this Mac) so it was reviewed by reading, not compiled. Expect a possible small compile fix on the first Linux build.
-- The page's overlay is transparent unless Task 20's page paints an opaque background (the sunrise wallpaper); otherwise the menu bar and dock show through on the main output.
-- `ui/src/gen` was hand-written; the first `cargo test -p pikko-bridge` may rewrite comments/ordering.
-- `NativeSurface::set_slot` now also takes the keyboard when a removed field is drawn again (needed for Back to the Key screen); lock and greeter never remove fields, so they are unaffected.
-- An overlay closed by the compositor is re-made after 500 ms if the screens did not already do it.
+- Not compiled for Linux crates; a Linux build should confirm access.rs, orca.rs, osk.rs.
+- The cursor-size change reaches the desktop pointer only at next sign-in (labwc reads its environment at start).
+- Orca "Basic" vs keyboard-monitor behaviour depends on Task 20A.
+- CC guard wiring (`NeverActive` to the real bar state) is the listed follow-up.
+- Sticky keys row stays hidden until the pikko-labwc build with Task 20 is installed.

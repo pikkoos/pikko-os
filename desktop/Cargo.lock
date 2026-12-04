@@ -1329,6 +1329,7 @@ dependencies = [
  "gdk-pixbuf",
  "gio",
  "pikko-app-bridge",
+ "pikko-session",
  "pikko-shell-core",
  "pikko-syscore",
  "serde_json",

@@ -118,5 +118,11 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends wf-recorder \
  && rm -rf /var/lib/apt/lists/*
 
+# The on-screen keyboard (SP4 Task 19): the shell runs wvkbd-mobintl. The
+# rig's tests may replace it with a stand-in.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends wvkbd \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /src
 CMD ["bash"]

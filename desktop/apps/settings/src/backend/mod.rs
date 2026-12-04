@@ -1,6 +1,7 @@
 //! The page backends: one module per Settings page group, each answering its
 //! own namespace's calls. Task 10 adds the typed preferences ([`prefs`]).
 
+pub mod access;
 pub mod appearance;
 pub mod displays;
 pub mod net;
