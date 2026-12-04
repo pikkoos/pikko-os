@@ -2,11 +2,13 @@
 // added by its own task; the host already answers `app_ready` (with the page
 // asked for on the command line, in `launch`) and sends `open_page` events.
 import { startApp } from "../_shell";
+import { Displays } from "./pages/Displays";
 import { Wifi } from "./pages/Wifi";
 
 startApp(() => (
   <div class="settings-page">
     <h1>Settings</h1>
     <Wifi />
+    <Displays />
   </div>
 ));

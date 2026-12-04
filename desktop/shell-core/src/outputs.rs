@@ -68,6 +68,9 @@ pub const MAX_LABEL: usize = 40;
 
 /// The words for a call about a screen that isn't plugged in now.
 pub const NOT_CONNECTED: &str = "That screen isn't connected any more.";
+/// Why [`Screens::reload`] ignored the profiles file (for the log).
+pub const DISPLAYS_UNREADABLE: &str = "the screen layouts file can't be read";
+pub const DISPLAYS_NO_LAYOUT: &str = "the screen layouts file has no layout for these screens";
 /// The words for a change that can't be made to the screens as they are.
 pub const CANT_ARRANGE: &str = "Pikko can't arrange that screen that way.";
 
@@ -251,6 +254,102 @@ pub fn set_key(heads: &[Head]) -> String {
     let mut keys: Vec<String> = head_keys(heads).into_iter().map(|(_, k)| k).collect();
     keys.sort();
     keys.join(";")
+}
+
+/// The most heads and modes per head `Shell1.Heads()` carries or Settings
+/// accepts back.
+pub const MAX_WIRE_HEADS: usize = 16;
+pub const MAX_WIRE_MODES: usize = 256;
+
+/// A mode on the wire (`Shell1.Heads()`): unlike [`Mode`] in the profiles
+/// file, it carries what the compositor says now (`preferred`, `current`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireMode {
+    width: u32,
+    height: u32,
+    refresh_mhz: u32,
+    preferred: bool,
+    current: bool,
+}
+
+/// A head on the wire. Text fields are outside text (a monitor's EDID) and
+/// are made plain again on the way in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireHead {
+    name: String,
+    make: String,
+    model: String,
+    serial: String,
+    phys_mm: (u32, u32),
+    modes: Vec<WireMode>,
+    internal: bool,
+}
+
+/// The heads as `Shell1.Heads()` returns them: a JSON array.
+pub fn heads_to_json(heads: &[Head]) -> String {
+    let wire: Vec<WireHead> = heads
+        .iter()
+        .take(MAX_WIRE_HEADS)
+        .map(|h| WireHead {
+            name: h.name.clone(),
+            make: h.make.clone(),
+            model: h.model.clone(),
+            serial: h.serial.clone(),
+            phys_mm: h.phys_mm,
+            modes: h
+                .modes
+                .iter()
+                .take(MAX_WIRE_MODES)
+                .map(|m| WireMode {
+                    width: m.width,
+                    height: m.height,
+                    refresh_mhz: m.refresh_mhz,
+                    preferred: m.preferred,
+                    current: m.current,
+                })
+                .collect(),
+            internal: h.internal,
+        })
+        .collect();
+    serde_json::to_string(&wire).unwrap_or_else(|_| "[]".to_owned())
+}
+
+/// The heads in `Shell1.Heads()`'s reply. `None` when it isn't the array
+/// [`heads_to_json`] writes (or has too many heads or modes); names and
+/// EDID text are made plain and short, as the shell's own are.
+pub fn heads_from_json(json: &str) -> Option<Vec<Head>> {
+    if json.len() > MAX_FILE {
+        return None;
+    }
+    let wire: Vec<WireHead> = serde_json::from_str(json).ok()?;
+    if wire.len() > MAX_WIRE_HEADS || wire.iter().any(|h| h.modes.len() > MAX_WIRE_MODES) {
+        return None;
+    }
+    Some(
+        wire.into_iter()
+            .map(|h| Head {
+                name: plain_text(&h.name, MAX_FIELD),
+                make: plain_text(&h.make, MAX_FIELD),
+                model: plain_text(&h.model, MAX_FIELD),
+                serial: plain_text(&h.serial, MAX_FIELD),
+                phys_mm: h.phys_mm,
+                modes: h
+                    .modes
+                    .into_iter()
+                    .map(|m| Mode {
+                        width: m.width,
+                        height: m.height,
+                        refresh_mhz: m.refresh_mhz,
+                        preferred: m.preferred,
+                        current: m.current,
+                    })
+                    .collect(),
+                internal: h.internal,
+            })
+            .collect(),
+    )
 }
 
 /// How one head is set up in a layout (what is remembered for it).
@@ -1111,6 +1210,34 @@ impl Screens {
         if self.profiles.remember(&self.heads, l) && self.profiles.save(&self.path).is_err() {
             self.unsaved = true;
         }
+    }
+
+    /// The profiles file was written by another program (Settings): read
+    /// it again and, when it holds a layout for the screens connected now,
+    /// take it as the layout. The layout to apply comes back (`None`: no
+    /// screens). A file that can't be read, isn't profiles, or has no
+    /// layout for these screens is refused and nothing changes (the host
+    /// logs it). Nothing is written: the file is already what is wanted.
+    pub fn reload(&mut self) -> Result<Option<Layout>, &'static str> {
+        let bytes = read_capped(&self.path, MAX_FILE, false).ok_or(DISPLAYS_UNREADABLE)?;
+        if serde_json::from_slice::<Profiles>(&bytes).is_err() {
+            return Err(DISPLAYS_UNREADABLE);
+        }
+        let profiles = Profiles::parse(&bytes);
+        if self.heads.is_empty() {
+            self.profiles = profiles;
+            return Ok(None);
+        }
+        let Plan::Apply(layout) = profiles.plan(&self.heads) else {
+            return Err(DISPLAYS_NO_LAYOUT);
+        };
+        if self.layout.is_none() {
+            return Err(DISPLAYS_NO_LAYOUT);
+        }
+        self.profiles = profiles;
+        self.set_layout(Some(layout));
+        self.end_stale_presenting();
+        Ok(self.applied.clone())
     }
 
     /// True once (then false) when the profiles file couldn't be written.

@@ -10,6 +10,7 @@ pub mod clock;
 pub mod computer_control;
 pub mod lock;
 pub mod logind;
+pub mod night_light;
 pub mod nm;
 pub mod nm_agent;
 pub mod notifications;

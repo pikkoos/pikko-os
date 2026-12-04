@@ -32,7 +32,7 @@ use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::osd::{OSD_SHOWN, osd_event, stepped, volume_kind};
 use pikko_shell_core::outputs::{
     DISPLAYS_FILE, Head, Layout, MirrorRestarts, MirrorWindows, NOT_CONNECTED, Screens,
-    WindowMoves, moved_toast, moved_windows,
+    WindowMoves, heads_to_json, moved_toast, moved_windows,
 };
 use pikko_shell_core::protected::{self as protected_core, Rect as ProtectedRect, Snapshot};
 use pikko_shell_core::recent::{self, SearchBudget};
@@ -67,7 +67,7 @@ use crate::services::clock::{self, ClockNews};
 use crate::services::recorder::Recorder;
 use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{
-    a11y, apps, bluez, brightness, lock, logind, nm, sound, status, systemd, upower,
+    a11y, apps, bluez, brightness, lock, logind, nm, night_light, sound, status, systemd, upower,
 };
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
@@ -188,6 +188,8 @@ pub struct Host {
     control_settings: RefCell<Option<gio::Settings>>,
     /// Night light's gamma controls, as the Wayland worker last reported.
     gamma: RefCell<Vec<GammaInfo>>,
+    /// Night light as last handed to the Wayland worker (test hooks).
+    night_light_state: Cell<(bool, u32)>,
     /// The `org.freedesktop.Notifications` server and its store.
     notifications: Rc<Notifications>,
     /// The OSD's last level, whether its page is ready, and the timer
@@ -344,6 +346,7 @@ impl Host {
             control: RefCell::new(ControlState::default()),
             control_settings: RefCell::new(None),
             gamma: RefCell::new(Vec::new()),
+            night_light_state: Cell::new((false, 0)),
             notifications: Notifications::new(),
             osd_last: RefCell::new(None),
             osd_ready: Cell::new(false),
@@ -1132,7 +1135,55 @@ impl Host {
     fn apply_night_light(&self) {
         let on = self.control.borrow().night_light;
         let temperature = on.then(|| self.night_light_temperature());
+        // Recorded at the same call that programs the ramp (the rig's
+        // headless output has no usable ramp to read back).
+        self.night_light_state.set((on, temperature.unwrap_or(0)));
         self.window_command(WlCommand::NightLight(temperature));
+    }
+
+    /// Night light as the schedule says (see `services::night_light`):
+    /// nothing is stored, the control centre shows it and the screens
+    /// follow. Switching it by hand afterwards still works.
+    fn set_night_light_scheduled(&self, on: bool) {
+        self.control.borrow_mut().night_light = on;
+        self.apply_night_light();
+        self.control_changed();
+    }
+
+    /// Follows the night light schedule: looked at now (after the Wayland
+    /// worker started, so the screens follow at once) and then every
+    /// minute, and whenever a schedule setting changes.
+    pub fn start_night_light_schedule(self: &Rc<Self>) {
+        let Some(driver) = night_light::Driver::new() else {
+            return;
+        };
+        let driver = Rc::new(driver);
+        let look = {
+            let host = Rc::downgrade(self);
+            let driver = driver.clone();
+            move || {
+                if let (Some(on), Some(host)) = (driver.tick(), host.upgrade()) {
+                    host.set_night_light_scheduled(on);
+                }
+            }
+        };
+        look();
+        let timer = look.clone();
+        glib::timeout_add_local(night_light::tick_period(), move || {
+            timer();
+            glib::ControlFlow::Continue
+        });
+        let changed = driver.clone();
+        driver.settings().connect_changed(None, move |_, _| {
+            changed.reset();
+            look();
+        });
+    }
+
+    /// Night light as last programmed (test hooks).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn night_light_state(&self) -> (bool, u32) {
+        self.night_light_state.get()
     }
 
     fn set_night_light(&self, on: bool) {
@@ -1580,6 +1631,42 @@ impl Host {
             glib::idle_add_local_once(move || card.close());
         }
         Ok(reply)
+    }
+
+    /// `Shell1.Heads()`: the screens connected now, as JSON (`[]` when the
+    /// shell doesn't arrange screens or none is connected).
+    pub fn heads_json(&self) -> String {
+        heads_to_json(self.screens.borrow().as_ref().map_or(&[][..], Screens::heads))
+    }
+
+    /// `Shell1.ReapplyDisplays()`: Settings wrote `displays.json`. It is
+    /// read again and checked against the screens connected now; a file
+    /// that isn't a layout for them is ignored and logged. Otherwise the
+    /// layout is applied (test then apply, through the Wayland worker) and
+    /// the surfaces follow the main display.
+    pub fn reapply_displays(self: &Rc<Self>) {
+        let before = self.main_name();
+        let layout = {
+            let mut screens = self.screens.borrow_mut();
+            let Some(screens) = screens.as_mut() else {
+                return;
+            };
+            match screens.reload() {
+                Ok(layout) => layout,
+                Err(why) => {
+                    eprintln!("pikko-shell: displays not changed: {why}");
+                    return;
+                }
+            }
+        };
+        let Some(layout) = layout else { return };
+        self.window_command(WlCommand::ApplyLayout(layout));
+        if self.main_name() != before {
+            self.resync_outputs();
+        }
+        self.card_changed();
+        self.sync_mirrors();
+        self.presenting_changed();
     }
 
     /// The lid closed or opened: with another screen on, the laptop's own

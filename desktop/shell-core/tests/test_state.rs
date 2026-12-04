@@ -1,4 +1,4 @@
-use pikko_shell_core::test_state::{GammaInfo, ProtectedInfo, ShellTestState, SurfaceInfo};
+use pikko_shell_core::test_state::{GammaInfo, NightLightInfo, ProtectedInfo, ShellTestState, SurfaceInfo};
 use pikko_shell_core::toplevel::Toplevel;
 use serde_json::{Value, json};
 
@@ -49,6 +49,10 @@ fn state_json_has_the_documented_fields() {
         cc_bar: "looking".into(),
         cc_calls: 2,
         looking: true,
+        night_light: NightLightInfo {
+            on: true,
+            kelvin: 4500,
+        },
     };
     let v = serde_json::to_value(&state).unwrap();
     assert_eq!(
@@ -64,6 +68,7 @@ fn state_json_has_the_documented_fields() {
             "held",
             "indicator",
             "looking",
+            "night_light",
             "notifications",
             "protected",
             "refused_loads",

@@ -33,7 +33,7 @@ export interface PageInfo {
 export const PAGES: PageInfo[] = [
   { id: "wifi", label: "Wi-Fi & network", icon: "wifi", ready: true },
   { id: "bluetooth", label: "Bluetooth", icon: "bluetooth", ready: false },
-  { id: "displays", label: "Displays", icon: "display", ready: false },
+  { id: "displays", label: "Displays", icon: "display", ready: true },
   { id: "sound", label: "Sound", icon: "sound", ready: false },
   { id: "power", label: "Power & battery", icon: "battery", ready: false },
   { id: "printers", label: "Printers & scanners", icon: "printer", ready: false },

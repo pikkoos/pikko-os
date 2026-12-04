@@ -10,6 +10,7 @@ use pikko_ipc::Where;
 pub use pikko_syscore::prefs::PrefKey;
 use pikko_syscore::prefs::PrefValue as SysValue;
 
+use crate::displays::DisplayHeadView;
 use crate::files::SmartFolder;
 use crate::net::{HiddenSecurity, ProxyMode};
 use serde::{Deserialize, Serialize};
@@ -341,6 +342,29 @@ pub enum AppCall {
         token: String,
         on: bool,
     },
+    /// Settings, Displays: the screens plugged in and how they are laid out
+    /// (a [`DisplaysReply`]).
+    DisplaysList,
+    /// A screen's top left corner after it was dragged. The host snaps it so
+    /// the screens touch and never overlap.
+    DisplaysSetLayout {
+        head: String,
+        x: i32,
+        y: i32,
+    },
+    DisplaysMakeMain {
+        head: String,
+    },
+    /// `mode_id` is one of the ids `DisplaysList` gave for that screen.
+    DisplaysSetMode {
+        head: String,
+        mode_id: String,
+    },
+    /// The scale in thousandths (1500 is 1.5): 500 to 3000 in steps of 250.
+    DisplaysSetScale {
+        head: String,
+        scale_milli: u32,
+    },
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -391,6 +415,11 @@ pub enum SettingsEvent {
     Wired,
     Vpn,
     Proxy,
+    /// The screens or their layout changed: the new list.
+    Displays {
+        heads: Vec<DisplayHeadView>,
+        main: Option<String>,
+    },
 }
 
 /// One line of Notes' list.
@@ -687,6 +716,11 @@ impl AppCall {
             | AppCall::NetProxyGet
             | AppCall::NetProxySet { .. }
             | AppCall::NetMeteredSet { .. } => AppNs::Net,
+            AppCall::DisplaysList
+            | AppCall::DisplaysSetLayout { .. }
+            | AppCall::DisplaysMakeMain { .. }
+            | AppCall::DisplaysSetMode { .. }
+            | AppCall::DisplaysSetScale { .. } => AppNs::Display,
         }
     }
 }

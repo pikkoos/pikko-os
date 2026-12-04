@@ -6,9 +6,12 @@
 
 use std::rc::{Rc, Weak};
 
+use gtk4::glib::ToVariant;
 use gtk4::{gio, glib};
 use pikko_bridge::CannedAsk;
-use pikko_shell_core::shellctl::{CANNED_ASK, INTERFACE, PATH, Shell1, XML};
+use pikko_shell_core::shellctl::{
+    CANNED_ASK, HEADS, INTERFACE, PATH, REAPPLY_DISPLAYS, Shell1, XML,
+};
 
 use crate::host::Host;
 use crate::services::lock;
@@ -51,6 +54,16 @@ pub fn register(
                         }
                     },
                 }
+                return;
+            }
+            // Settings' two display calls: neither takes anything.
+            if method == HEADS {
+                invocation.return_value(Some(&(host.heads_json(),).to_variant()));
+                return;
+            }
+            if method == REAPPLY_DISPLAYS {
+                host.reapply_displays();
+                invocation.return_value(None);
                 return;
             }
             let step = params.try_child_value(0).and_then(|v| v.get::<i32>());

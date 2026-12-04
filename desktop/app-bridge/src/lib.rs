@@ -14,6 +14,7 @@
 
 mod call;
 mod decode;
+mod displays;
 mod files;
 mod net;
 pub mod roots;
@@ -29,6 +30,7 @@ pub use files::{
     BinEmptyAsk, BinItem, BinListReply, Crumb, DriveView, Entry, FileKind, FilesDone, Listing, MovedItem,
     OpenReply, OpenWithApp, Place, PlaceKind, Preview, SmartFolder,
 };
+pub use displays::{DisplayHeadView, DisplayModeView, DisplaysReply};
 pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};
 pub use decode::{
     AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_STATE_BYTES, MAX_TITLE_CHARS, decode,

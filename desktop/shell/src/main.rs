@@ -104,6 +104,7 @@ fn main() -> glib::ExitCode {
         // was updated" (this binary replaced on disk).
         shell.start_power_watch();
         shell.start_wayland_worker();
+        shell.start_night_light_schedule();
         shell.start_lid_watch();
         // The shell runs with no window open until something is opened.
         std::mem::forget(app.hold());

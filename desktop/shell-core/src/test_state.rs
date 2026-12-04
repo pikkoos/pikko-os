@@ -54,6 +54,19 @@ pub struct ShellTestState {
     /// The menu bar's "Pikko is looking at your screen" dot is on.
     #[serde(default)]
     pub looking: bool,
+    /// Night light as last programmed (set at the same call that hands the
+    /// gamma ramp to the Wayland worker); the headless rig output has no
+    /// usable ramp, so tests read this.
+    #[serde(default)]
+    pub night_light: NightLightInfo,
+}
+
+/// Night light's state (`State().night_light`): `kelvin` is the ramp's
+/// temperature while it is on, 0 while it is off.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NightLightInfo {
+    pub on: bool,
+    pub kelvin: u32,
 }
 
 /// One protected rectangle (`State().protected`).

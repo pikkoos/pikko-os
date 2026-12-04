@@ -5,7 +5,8 @@
 //! plain sentence [`UNREACHABLE`], never a hang or a technical message.
 
 use gio::glib::ToVariant;
-use pikko_shell_core::shellctl::{BUS_NAME, CANNED_ASK, INTERFACE, PATH};
+use pikko_shell_core::outputs::{Head, heads_from_json};
+use pikko_shell_core::shellctl::{BUS_NAME, CANNED_ASK, HEADS, INTERFACE, PATH, REAPPLY_DISPLAYS};
 use pikko_syscore::canned::CannedAsk;
 
 use crate::ports::ShellPort;
@@ -40,6 +41,36 @@ impl Default for ZbusShell {
     }
 }
 
+impl ZbusShell {
+    /// One fixed method of `Shell1`, with the arguments given (never free
+    /// text of the page's), answered within [`TIMEOUT_MS`].
+    fn call(
+        &self,
+        method: &str,
+        params: Option<&gio::glib::Variant>,
+    ) -> Result<gio::glib::Variant, String> {
+        let unreachable = |why: gio::glib::Error| {
+            // For whoever debugs it; never shown, and holds no user text.
+            gio::glib::g_debug!("pikko-settings", "Shell1.{method}: {why}");
+            UNREACHABLE.to_owned()
+        };
+        let conn = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+            .map_err(unreachable)?;
+        conn.call_sync(
+            Some(BUS_NAME),
+            PATH,
+            INTERFACE,
+            method,
+            params,
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            TIMEOUT_MS,
+            gio::Cancellable::NONE,
+        )
+        .map_err(unreachable)
+    }
+}
+
 impl ShellPort for ZbusShell {
     fn canned_ask(&self, kind: CannedAsk) -> Result<(), String> {
         let unreachable = |why: gio::glib::Error| {
@@ -62,5 +93,17 @@ impl ShellPort for ZbusShell {
         )
         .map(|_| ())
         .map_err(unreachable)
+    }
+
+    fn heads(&self) -> Result<Vec<Head>, String> {
+        let reply = self.call(HEADS, None)?;
+        let (json,) = reply
+            .get::<(String,)>()
+            .ok_or_else(|| UNREACHABLE.to_owned())?;
+        heads_from_json(&json).ok_or_else(|| UNREACHABLE.to_owned())
+    }
+
+    fn reapply_displays(&self) -> Result<(), String> {
+        self.call(REAPPLY_DISPLAYS, None).map(|_| ())
     }
 }

@@ -38,6 +38,10 @@ pub const XML: &str = r#"<node>
     <method name="CannedAsk">
       <arg name="kind" type="s" direction="in"/>
     </method>
+    <method name="Heads">
+      <arg name="heads" type="s" direction="out"/>
+    </method>
+    <method name="ReapplyDisplays"/>
   </interface>
 </node>"#;
 
@@ -46,6 +50,16 @@ pub const XML: &str = r#"<node>
 /// backend calls it, and the shell accepts only a kind in
 /// [`pikko_bridge::CannedAsk`]; anything else is `InvalidArgs`.
 pub const CANNED_ASK: &str = "CannedAsk";
+
+/// `Heads() -> s` returns the screens connected now as JSON
+/// (`pikko_shell_core::outputs::heads_to_json`); `ReapplyDisplays()` makes
+/// the shell read `~/.config/pikko/displays.json` again and apply it. Like
+/// [`CANNED_ASK`] they are Settings' calls, not keys or shellctl verbs.
+/// Neither takes free-form input: `Heads` takes nothing and changes
+/// nothing, `ReapplyDisplays` takes nothing, and a file that does not hold
+/// a layout the screens can have is ignored and logged.
+pub const HEADS: &str = "Heads";
+pub const REAPPLY_DISPLAYS: &str = "ReapplyDisplays";
 
 /// The step of a volume or brightness key, in percentage points.
 pub const KEY_STEP: i32 = 5;

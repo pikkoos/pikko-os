@@ -18,6 +18,7 @@ use pikko_app_bridge::{AppCall, PrefValue};
 use serde_json::Value;
 
 pub use backend::EventSink;
+pub use backend::displays::Displays;
 pub use backend::net::{Net, NmPort, ProxyStore};
 pub use backend::prefs::{GSettingsStore, MemStore, PrefStore, Prefs};
 pub use ports::ShellPort;
@@ -50,19 +51,27 @@ pub struct SettingsBackend {
     ports: Ports,
     prefs: Prefs,
     net: Net,
+    displays: Displays,
 }
 
 impl SettingsBackend {
     pub fn new(ports: Ports) -> SettingsBackend {
         let prefs = Prefs::new(ports.prefs.clone());
         let net = Net::new(ports.nm.clone(), ports.proxy.clone());
-        SettingsBackend { ports, prefs, net }
+        let displays = Displays::new(ports.shell.clone(), backend::displays::displays_file());
+        SettingsBackend {
+            ports,
+            prefs,
+            net,
+            displays,
+        }
     }
 
     /// Where this backend's events (`Pref`) go: the current window's page.
     /// The host sets it before it passes a call on.
     pub fn set_sink(&self, sink: Rc<dyn EventSink>) {
         self.net.set_sink(sink.clone());
+        self.displays.set_sink(sink.clone());
         self.prefs.set_sink(sink);
     }
 
@@ -110,6 +119,13 @@ impl SettingsBackend {
             AppCall::NetProxyGet => self.net.proxy_get(),
             AppCall::NetProxySet { mode } => self.net.proxy_set(&mode),
             AppCall::NetMeteredSet { token, on } => self.net.metered_set(&token, on).await,
+            AppCall::DisplaysList => self.displays.list(),
+            AppCall::DisplaysSetLayout { head, x, y } => self.displays.set_layout(&head, x, y),
+            AppCall::DisplaysMakeMain { head } => self.displays.make_main(&head),
+            AppCall::DisplaysSetMode { head, mode_id } => self.displays.set_mode(&head, &mode_id),
+            AppCall::DisplaysSetScale { head, scale_milli } => {
+                self.displays.set_scale(&head, scale_milli)
+            }
             _ => Err("That isn't in this preview of Pikko yet.".into()),
         }
     }

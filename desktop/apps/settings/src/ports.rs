@@ -3,13 +3,21 @@
 //! implementation of each (D-Bus, gsettings, files) and a unit test gets a
 //! fake, so no page's logic needs a bus or a screen.
 
+use pikko_shell_core::outputs::Head;
 use pikko_syscore::canned::CannedAsk;
 
-/// The desktop shell (`org.pikkoos.Shell1`). Task 14 adds `heads` and
-/// `reapply_displays`.
+/// The desktop shell (`org.pikkoos.Shell1`).
 pub trait ShellPort {
     /// Asks the dock to send the assistant one of the fixed asks, as if the
     /// person had typed it. Only the ask's wire name travels; the shell
     /// accepts nothing outside the closed list.
     fn canned_ask(&self, kind: CannedAsk) -> Result<(), String>;
+
+    /// The screens connected now (`Shell1.Heads()`): the only way Settings
+    /// learns what is plugged in, since it never talks to Wayland.
+    fn heads(&self) -> Result<Vec<Head>, String>;
+
+    /// Tells the shell `displays.json` changed (`Shell1.ReapplyDisplays()`,
+    /// no arguments): it reads the file again, checks it and applies it.
+    fn reapply_displays(&self) -> Result<(), String>;
 }
