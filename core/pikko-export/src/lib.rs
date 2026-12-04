@@ -1,10 +1,11 @@
-//! Pikko export: turns a validated container into a Word (.docx) or Excel (.xlsx) file.
+//! Pikko export: turns a validated container into a Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) file.
 //!
 //! The writers are small and hand-made on `zip`, so the output is byte-for-byte the same for
 //! the same input and `today_days` (fixed entry order, fixed entry dates, no clock reads).
-//! PowerPoint and PDF come with later tasks and say so plainly until then.
+//! PDF comes with a later task and says so plainly until then.
 
 mod docx;
+mod pptx;
 mod xlsx;
 
 use pikko_doc::{Body, Container, DocError};
@@ -78,14 +79,13 @@ pub fn export(c: &Container, fmt: Format, o: &ExportOptions) -> Result<Vec<u8>, 
     match (fmt, &c.body) {
         (Format::Docx, Body::Doc(d)) => docx::write(c, d),
         (Format::Xlsx, Body::Sheet(w)) => xlsx::write(w, o.today_days),
-        (Format::Pptx, _) | (Format::Pdf, _) => Err(ExportError::Unsupported(format!(
-            "Saving as {} is not available yet.",
-            if fmt == Format::Pptx {
-                "PowerPoint"
-            } else {
-                "PDF"
-            }
-        ))),
+        (Format::Pptx, Body::Deck(_)) => pptx::pptx(c),
+        (Format::Pptx, _) => Err(ExportError::Unsupported(
+            "Only presentations can be saved as PowerPoint files.".into(),
+        )),
+        (Format::Pdf, _) => Err(ExportError::Unsupported(
+            "Saving as PDF is not available yet.".into(),
+        )),
         (Format::Docx, _) => Err(ExportError::Unsupported(
             "Only documents can be saved as Word files.".into(),
         )),

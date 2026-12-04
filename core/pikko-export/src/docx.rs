@@ -24,7 +24,7 @@ fn page_dxa(p: Page) -> (u32, u32) {
     }
 }
 
-fn font_name(f: Font) -> &'static str {
+pub(crate) fn font_name(f: Font) -> &'static str {
     match f {
         Font::Calibri => "Calibri",
         Font::Cambria => "Cambria",
@@ -35,7 +35,7 @@ fn font_name(f: Font) -> &'static str {
 }
 
 /// The language tag for complex-script text: Tamil first, then Devanagari.
-fn complex_lang(text: &str) -> Option<&'static str> {
+pub(crate) fn complex_lang(text: &str) -> Option<&'static str> {
     let mut found = None;
     for ch in text.chars() {
         match ch as u32 {
@@ -198,7 +198,7 @@ fn jc(a: Align) -> &'static str {
 }
 
 /// (width, height, extension) of a PNG or JPEG. The validator has already accepted the bytes.
-fn image_info(bytes: &[u8]) -> Option<(u32, u32, &'static str)> {
+pub(crate) fn image_info(bytes: &[u8]) -> Option<(u32, u32, &'static str)> {
     const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     if bytes.starts_with(PNG) && bytes.len() >= 24 {
         let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
