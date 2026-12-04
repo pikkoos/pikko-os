@@ -106,6 +106,8 @@ impl PowerFlow {
         apps: &[AppEntry],
         now: Instant,
     ) -> (PowerFlow, Vec<ToplevelId>) {
+        // Switch user never asks an app to close: the session stays as it is.
+        let windows = if action == PowerAction::SwitchUser { &[][..] } else { windows };
         let open: Vec<(ToplevelId, String)> =
             windows.iter().map(|w| (w.id, app_name(w, apps))).collect();
         let ask = open.iter().map(|(id, _)| *id).collect();

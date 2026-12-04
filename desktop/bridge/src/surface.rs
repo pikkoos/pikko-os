@@ -30,6 +30,12 @@ pub enum Surface {
     /// screen. Its folder and test-hook name are `ccbar`.
     #[serde(rename = "ccbar")]
     ComputerControlBar,
+    /// The lock screen, one per output (SP3).
+    Lock,
+    /// The login greeter (SP3).
+    Greeter,
+    /// First-run, a full-screen surface of the shell (SP3).
+    FirstRun,
     TestPage,
 }
 
@@ -57,6 +63,9 @@ pub enum Namespace {
     Wallpaper,
     /// Pause, resume or stop a computer-control session (the bar's buttons).
     Cc,
+    Lock,
+    Greeter,
+    FirstRun,
     /// Presenting on another screen (the menu bar's item).
     Present,
     /// Spaces and the timeline (the overview).
@@ -71,7 +80,12 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
     use Namespace as N;
     match s {
         Surface::MenuBar => matches!(ns, N::Surface | N::Shell | N::Power | N::Present),
-        Surface::Dock => matches!(ns, N::Surface | N::Shell | N::Agent | N::Apps | N::Windows),
+        // The dock also ends the first-run tour (the host takes only
+        // `FirstRunTourDone` from it).
+        Surface::Dock => matches!(
+            ns,
+            N::Surface | N::Shell | N::Agent | N::Apps | N::Windows | N::FirstRun
+        ),
         Surface::ControlCentre => matches!(
             ns,
             N::Surface | N::Shell | N::Agent | N::Net | N::Bt | N::Sound | N::Display | N::Focus
@@ -96,6 +110,11 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
         Surface::AppsGrid => matches!(ns, N::Surface | N::Apps | N::Agent),
         Surface::ScreenshotBar => matches!(ns, N::Surface | N::Capture),
         Surface::ComputerControlBar => matches!(ns, N::Surface | N::Cc),
+        // The sign-in surfaces reach only their own namespace: the host, not
+        // the page, talks to PAM, greetd and agentd.
+        Surface::Lock => matches!(ns, N::Surface | N::Lock),
+        Surface::Greeter => matches!(ns, N::Surface | N::Greeter),
+        Surface::FirstRun => matches!(ns, N::Surface | N::FirstRun),
         Surface::TestPage => matches!(ns, N::Surface),
     }
 }

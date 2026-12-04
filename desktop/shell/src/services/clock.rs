@@ -32,7 +32,7 @@ pub enum ClockNews {
 
 /// timedated's `Timezone`. `Err(())` when it can't be read; with `start`
 /// false the bus is asked not to start timedated for it.
-async fn timezone(conn: &Connection, start: bool) -> Result<Option<String>, ()> {
+pub(crate) async fn timezone(conn: &Connection, start: bool) -> Result<Option<String>, ()> {
     let props = Proxy::new(
         conn,
         TIMEDATED,

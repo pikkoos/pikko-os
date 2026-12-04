@@ -134,6 +134,8 @@ pub enum Request {
     /// model is offered no tools and nothing is run. An older agentd answers
     /// `Error` to this unknown type.
     SuggestCommand { text: String },
+    /// Set the monthly cloud spending limit, in whole US dollars (1 to 1000).
+    SetCloudCap { usd_per_month: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -268,7 +270,7 @@ pub struct TierItem {
     pub tier: Tier,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StatusInfo {
     pub protocol: u32,
     pub version: String,
@@ -285,6 +287,10 @@ pub struct StatusInfo {
     /// client can detect them. Left out when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
+    /// The monthly cloud spending limit in US dollars. Left out by an older
+    /// agentd, which has a fixed limit it doesn't report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap_usd_per_month: Option<f64>,
 }
 
 /// One piece of a suggested command and what it means, in plain words.

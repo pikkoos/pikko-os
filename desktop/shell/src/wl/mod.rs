@@ -3,7 +3,9 @@
 //! not speak. It binds `zwlr_foreign_toplevel_manager_v1` (app windows,
 //! [`toplevel`]), `zwlr_gamma_control_manager_v1` (Night light,
 //! [`gamma`]), data control (the clipboard history, [`clip`]) and
-//! `zwlr_output_manager_v1` (the screens and their layout, [`outputs`]).
+//! `zwlr_output_manager_v1` (the screens and their layout, [`outputs`]),
+//! `ext_idle_notifier_v1` and `zwlr_output_power_manager_v1` (idle and the
+//! screens' power, [`idle`]).
 //! Print's screencopy ([`capture`]) opens a short connection of its own
 //! for each screenshot.
 //!
@@ -24,6 +26,7 @@
 pub mod capture;
 pub mod clip;
 pub mod gamma;
+pub mod idle;
 pub mod outputs;
 pub mod toplevel;
 
@@ -58,6 +61,9 @@ pub enum WlEvent {
     /// The screens connected now (on or off), by connector name, after
     /// each change the compositor reports.
     Heads(Vec<Head>),
+    /// The idle notification fired (`true`: no input for the registered
+    /// time) or input came back (`false`).
+    Idle(bool),
     /// The worker has ended (the compositor went away or the connection
     /// failed). No `Closed` follows for the windows it reported: forget
     /// them all. Commands sent from now on go nowhere.
@@ -95,6 +101,11 @@ pub enum WlCommand {
     /// `pikko_shell_control_v1`. Only the placement actions; ignored when
     /// the compositor has no such global.
     Action(ToplevelId, WindowAction),
+    /// Registers the idle notification for this long (`None`: none), in
+    /// place of the one registered now.
+    IdleTimeout(Option<std::time::Duration>),
+    /// Every output's power: off (`false`) or on.
+    ScreenPower(bool),
 }
 
 /// Sends commands to the worker thread. Cheap to clone.
@@ -206,6 +217,8 @@ pub(crate) struct State {
     pub(crate) clip: clip::Clipboard,
     /// The screens' layout (output management).
     pub(crate) screens: outputs::Outputs,
+    /// Idle notification and screen power.
+    pub(crate) idle: idle::Idle,
 }
 
 impl State {
@@ -234,6 +247,8 @@ impl State {
             WlCommand::ClipCopy(id) => clip::copy_item(self, id),
             WlCommand::CopyText(text) => clip::copy_text(self, text),
             WlCommand::ApplyLayout(layout) => outputs::apply(self, layout),
+            WlCommand::IdleTimeout(timeout) => idle::set_timeout(self, timeout),
+            WlCommand::ScreenPower(on) => idle::screen_power(self, on),
             _ => self.toplevels.command(cmd, self.seat.as_ref()),
         }
     }
@@ -269,6 +284,7 @@ fn run(
         gamma: gamma::Gamma::default(),
         clip: clip::Clipboard::new(pins),
         screens: outputs::Outputs::default(),
+        idle: idle::Idle::default(),
     };
     state.seat = globals.bind::<wl_seat::WlSeat, _, _>(&qh, 1..=1, ()).ok();
     let outputs: Vec<(u32, u32)> = globals.contents().with_list(|list| {
@@ -291,6 +307,7 @@ fn run(
     toplevel::bind_control(&mut state, &globals, &qh);
     let can_place = state.toplevels.can_place();
     state.emit(WlEvent::CanPlace(can_place));
+    idle::bind(&mut state, &globals, &qh);
 
     loop {
         queue
@@ -408,6 +425,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
                 bind_output(state, registry, qh, name, version);
                 if let Some(output) = state.outputs.get(&name).cloned() {
                     gamma::output_added(state, &output);
+                    idle::output_added(state, &output);
                 }
             }
             wl_registry::Event::GlobalRemove { name } => {
@@ -417,6 +435,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
                     state.output_modes.remove(&output.id());
                     state.toplevels.output_gone(&output.id());
                     gamma::output_gone(state, &output.id());
+                    idle::output_gone(state, &output.id());
                     if output.version() >= 3 {
                         output.release();
                     }

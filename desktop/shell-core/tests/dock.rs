@@ -49,6 +49,7 @@ fn status(safe_mode: Option<&str>) -> StatusInfo {
         locked: false,
         cloud_in_use: false,
         features: vec![],
+        cap_usd_per_month: None,
     }
 }
 

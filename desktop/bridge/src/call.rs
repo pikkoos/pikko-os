@@ -75,6 +75,13 @@ pub enum Call {
     /// puts it in the dock's ask bar until Esc or a click elsewhere). A page
     /// can only give the keyboard up, never take it.
     SurfaceReleaseKeyboard,
+    /// Where the page wants a native field drawn over it (the password or the
+    /// key). The host draws and places the widget; the page never sees what
+    /// is typed into it. The rectangle is clamped into the window.
+    SurfaceSetNativeSlot {
+        slot: NativeSlot,
+        rect: Rect,
+    },
     /// The page opened (or closed) a menu of its own, such as the command
     /// bar's Actions menu or snippet editor. While one is open the host lets
     /// Esc reach the page to close it; if the page doesn't say it closed
@@ -123,6 +130,10 @@ pub enum Call {
     PowerRequest {
         action: PowerAction,
     },
+    /// The Pikko menu asks, each time it opens, whether to show **Switch
+    /// user** (or **Log out to switch**) and in which words. The host
+    /// answers `null` (fewer than two people) or `{ label, closes_apps }`.
+    PowerSwitchItem,
     /// "Shut down anyway" (or "Restart anyway", "Log out anyway") on the
     /// shut-down dialog: once per dialog. The host takes it only from the
     /// dialog it opened for the flow under way.
@@ -193,6 +204,71 @@ pub enum Call {
         id: u32,
         action: WindowAction,
     },
+
+    /// The lock page asks the host to put the keyboard back in its password
+    /// field (after a click on the page). It names no field and carries no text.
+    LockFocusPassword,
+    /// The lock page's ask box: what the person typed while locked. agentd
+    /// limits what it will do then (no cloud, no approval cards); the answer
+    /// comes back as `Event::LockReply`.
+    LockAsk {
+        text: String,
+    },
+
+    /// The greeter page picks a person's tile. `uid` must be one the host
+    /// listed; anything else is refused. No name or text is sent.
+    GreeterSelect {
+        uid: u32,
+    },
+    /// Back from the password step to the list of people (cancels the
+    /// half-open sign-in).
+    GreeterBack,
+    /// Sleep, restart or shut down from the sign-in screen. logind decides;
+    /// a refusal comes back as a notice in the greeter's state.
+    GreeterPower {
+        action: GreeterPowerAction,
+    },
+    /// One of the greeter's own accessibility switches. Applies to the
+    /// greeter only; the person's own settings apply after sign-in.
+    GreeterAccess {
+        setting: AccessSetting,
+        on: bool,
+    },
+    /// Show or hide the "Forgot password?" steps.
+    GreeterForgot {
+        open: bool,
+    },
+    /// Put the keyboard back in the native password field (after a click on
+    /// the page). Names no field and carries no text.
+    GreeterFocusPassword,
+
+    /// First-run: on to the next screen (on the last one, into the tour).
+    FirstRunNext,
+    /// First-run: back one screen. Clears the key field.
+    FirstRunBack,
+    /// First-run: skip this screen (on the last one, into the tour).
+    /// Clears the key field.
+    FirstRunSkip,
+    /// "Where the AI may run" on the first screen.
+    FirstRunSetPlaces {
+        places: AiPlaces,
+    },
+    /// The monthly cloud limit in dollars; only 2, 5 and 10 are accepted.
+    FirstRunSetCap {
+        usd: u32,
+    },
+    /// Save the key: no arguments. The host reads its own native key field,
+    /// clears it and hands the text to agentd; the key never passes through
+    /// the page.
+    FirstRunSaveKey,
+    /// "Use my location for weather": writes only the setting.
+    FirstRunLocation {
+        on: bool,
+    },
+    /// The tour is over (a first reply card, or Skip on the chip). Also the
+    /// dock's call; the host takes it from the dock and nothing else of
+    /// first-run's.
+    FirstRunTourDone,
     /// The app windows open now, as an `Event::Windows` (also the reply):
     /// the command bar's Windows mode. Titles stay in the shell.
     WindowsList,
@@ -392,6 +468,44 @@ pub enum Call {
     },
 }
 
+/// What [`Call::GreeterPower`] may ask for: a closed list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum GreeterPowerAction {
+    Sleep,
+    Restart,
+    ShutDown,
+}
+
+/// The greeter's accessibility switches: a closed list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum AccessSetting {
+    ScreenReader,
+    BiggerText,
+    HighContrast,
+}
+
+/// Where the AI may run, as first-run asks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum AiPlaces {
+    DeviceOnly,
+    DeviceAndCloud,
+}
+
+/// The native fields a page may ask the host to place over it: a closed list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum NativeSlot {
+    Password,
+    Key,
+}
+
 /// The first-plug card's three answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -515,6 +629,9 @@ pub enum PowerAction {
     ShutDown,
     Lock,
     Sleep,
+    /// Switch user (fast switching): the lock first, then a second sign-in
+    /// screen on the next VT. Never asks an app to close.
+    SwitchUser,
 }
 
 /// The restart toast's answers (design 9.5.2). "Tonight at 1 AM" is not
@@ -536,6 +653,7 @@ impl Call {
             | Call::SurfaceRequestHeight { .. }
             | Call::SurfaceClose
             | Call::SurfaceReleaseKeyboard
+            | Call::SurfaceSetNativeSlot { .. }
             | Call::SurfaceMenu { .. } => Namespace::Surface,
             Call::AgentAsk { .. }
             | Call::AgentApprove { .. }
@@ -547,6 +665,7 @@ impl Call {
             | Call::AgentHistory => Namespace::Agent,
             Call::ShellOpen { .. } => Namespace::Shell,
             Call::PowerRequest { .. }
+            | Call::PowerSwitchItem
             | Call::PowerConfirm
             | Call::PowerCancel
             | Call::PowerUpdateAnd { .. }
@@ -560,6 +679,21 @@ impl Call {
             | Call::CaptureRect { .. }
             | Call::CaptureStopRecording => Namespace::Capture,
             Call::WindowsAct { .. } | Call::WindowsList => Namespace::Windows,
+            Call::LockFocusPassword | Call::LockAsk { .. } => Namespace::Lock,
+            Call::GreeterSelect { .. }
+            | Call::GreeterBack
+            | Call::GreeterPower { .. }
+            | Call::GreeterAccess { .. }
+            | Call::GreeterForgot { .. }
+            | Call::GreeterFocusPassword => Namespace::Greeter,
+            Call::FirstRunNext
+            | Call::FirstRunBack
+            | Call::FirstRunSkip
+            | Call::FirstRunSetPlaces { .. }
+            | Call::FirstRunSetCap { .. }
+            | Call::FirstRunSaveKey
+            | Call::FirstRunLocation { .. }
+            | Call::FirstRunTourDone => Namespace::FirstRun,
             Call::NetWifiList | Call::NetWifiSetEnabled { .. } | Call::NetWifiConnect { .. } => {
                 Namespace::Net
             }

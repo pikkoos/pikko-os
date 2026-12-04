@@ -75,6 +75,15 @@ def _no_such(kind, what):
     )
 
 
+def _deny_power():
+    """A test makes logind refuse PowerOff, Reboot and Suspend (other people
+    signed in, an inhibitor) by creating /etc/pikko-test/power-deny."""
+    if os.path.exists("/etc/pikko-test/power-deny"):
+        raise dbus.exceptions.DBusException(
+            "Access denied (a rig test asked for it)", name="org.freedesktop.DBus.Error.AccessDenied"
+        )
+
+
 def load(mock, parameters):
     mock.AddProperties(
         MAIN_IFACE,
@@ -165,16 +174,19 @@ def TerminateSession(self, session_id):
 @dbus.service.method(MAIN_IFACE, in_signature="b", out_signature="")
 def PowerOff(self, interactive):
     _call_log(self, "PowerOff", bool(interactive))
+    _deny_power()
 
 
 @dbus.service.method(MAIN_IFACE, in_signature="b", out_signature="")
 def Reboot(self, interactive):
     _call_log(self, "Reboot", bool(interactive))
+    _deny_power()
 
 
 @dbus.service.method(MAIN_IFACE, in_signature="b", out_signature="")
 def Suspend(self, interactive):
     _call_log(self, "Suspend", bool(interactive))
+    _deny_power()
 
 
 @dbus.service.signal(MAIN_IFACE, signature="b")

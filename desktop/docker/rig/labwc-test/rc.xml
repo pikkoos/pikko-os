@@ -6,40 +6,42 @@
      W-F11/W-F12 are the short forms for HEADLESS-2. Unnamed virtual outputs are not
      used: labwc 0.9.3 starts their numbers at HEADLESS-3, and an unnamed remove
      takes HEADLESS-1 once it is the last output. -->
+<!-- allowWhenLocked="yes" on every binding: they still work while an ext-session-lock
+     is active, which is how the rig plugs an output while locked (RIG_HOTPLUG_LOCKED=keybind). -->
 <labwc_config>
   <keyboard>
     <!-- Root menu without a pointer click (rig_key cannot click). -->
     <keybind key="W-F10">
       <action name="ShowMenu" menu="root-menu" />
     </keybind>
-    <keybind key="W-F11">
+    <keybind key="W-F11" allowWhenLocked="yes">
       <action name="VirtualOutputAdd" output_name="HEADLESS-2" />
     </keybind>
-    <keybind key="W-F12">
+    <keybind key="W-F12" allowWhenLocked="yes">
       <action name="VirtualOutputRemove" output_name="HEADLESS-2" />
     </keybind>
-    <keybind key="W-A-F1">
+    <keybind key="W-A-F1" allowWhenLocked="yes">
       <action name="VirtualOutputAdd" output_name="HEADLESS-1" />
     </keybind>
-    <keybind key="W-A-S-F1">
+    <keybind key="W-A-S-F1" allowWhenLocked="yes">
       <action name="VirtualOutputRemove" output_name="HEADLESS-1" />
     </keybind>
-    <keybind key="W-A-F2">
+    <keybind key="W-A-F2" allowWhenLocked="yes">
       <action name="VirtualOutputAdd" output_name="HEADLESS-2" />
     </keybind>
-    <keybind key="W-A-S-F2">
+    <keybind key="W-A-S-F2" allowWhenLocked="yes">
       <action name="VirtualOutputRemove" output_name="HEADLESS-2" />
     </keybind>
-    <keybind key="W-A-F3">
+    <keybind key="W-A-F3" allowWhenLocked="yes">
       <action name="VirtualOutputAdd" output_name="HEADLESS-3" />
     </keybind>
-    <keybind key="W-A-S-F3">
+    <keybind key="W-A-S-F3" allowWhenLocked="yes">
       <action name="VirtualOutputRemove" output_name="HEADLESS-3" />
     </keybind>
-    <keybind key="W-A-F4">
+    <keybind key="W-A-F4" allowWhenLocked="yes">
       <action name="VirtualOutputAdd" output_name="HEADLESS-4" />
     </keybind>
-    <keybind key="W-A-S-F4">
+    <keybind key="W-A-S-F4" allowWhenLocked="yes">
       <action name="VirtualOutputRemove" output_name="HEADLESS-4" />
     </keybind>
     <keybind key="W-C-F1">

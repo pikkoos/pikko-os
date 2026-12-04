@@ -140,7 +140,7 @@ pub fn register(
                     host.toggle_shotbar();
                     invocation.return_value(None);
                 }
-                // Super+L: the swaylock stopgap (ruling P6).
+                // Super+L: the lock manager.
                 Some(Shell1::Lock) => {
                     lock::lock_now();
                     invocation.return_value(None);

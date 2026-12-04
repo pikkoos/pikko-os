@@ -193,6 +193,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -f desktop/docker/package.Dockerfile -t pikko-desktop-pkg .
       - run: docker run --rm pikko-desktop-pkg
+      - run: docker run --rm pikko-desktop-pkg bash /pikko-greeter-package-test.sh
       - run: |
           mkdir -p debs
           id="$(docker create pikko-desktop-pkg)"

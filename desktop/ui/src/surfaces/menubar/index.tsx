@@ -81,6 +81,8 @@ function MenuBar() {
   const [popup, setPopup] = useState<Popup | null>(null);
   const [glassVersion, setGlassVersion] = useState(0);
   const [present, setPresent] = useState({ available: false, on: false });
+  /** The host's Switch user item (null: hidden, fewer than two people). */
+  const [switchLabel, setSwitchLabel] = useState<string | null>(null);
   const markRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const grown = useRef(false);
@@ -282,7 +284,7 @@ function MenuBar() {
 
   // Log out, Restart and Shut down: the host asks apps to close first and
   // lists the ones still open; the page only names the action.
-  const power = async (action: "log_out" | "restart" | "shut_down") => {
+  const power = async (action: "log_out" | "restart" | "shut_down" | "switch_user") => {
     setPopup(null);
     release();
     const r = await settle(call({ call: "power_request", args: { action } }));
@@ -297,6 +299,22 @@ function MenuBar() {
   };
 
   const menuOpen = popup?.kind === "menu";
+
+  // Asked each time the menu opens; the host decides whether the item shows
+  // and what it says (Switch user, or Log out to switch).
+  useEffect(() => {
+    if (!menuOpen) return;
+    let live = true;
+    setSwitchLabel(null);
+    void settle(call({ call: "power_switch_item" })).then((r) => {
+      if (!live) return;
+      const item = "ok" in r ? (r.ok as { label?: unknown } | null) : null;
+      setSwitchLabel(typeof item?.label === "string" ? item.label : null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [menuOpen]);
   const glass = glassUrl(glassVersion);
   const front = bar.front_app ?? "Desktop";
   const network = (() => {
@@ -415,6 +433,9 @@ function MenuBar() {
                     ]
                   : []),
                 { label: "Lock", onSelect: () => void lock() },
+                ...(switchLabel
+                  ? [{ label: switchLabel, onSelect: () => void power("switch_user") }]
+                  : []),
                 { label: "Log out", onSelect: () => void power("log_out") },
                 { label: "Restart", onSelect: () => void power("restart") },
                 { label: "Shut down", onSelect: () => void power("shut_down") },

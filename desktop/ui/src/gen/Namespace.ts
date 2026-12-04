@@ -3,4 +3,4 @@
 /**
  * The group a call belongs to; permissions are granted per namespace.
  */
-export type Namespace = "surface" | "shell" | "agent" | "apps" | "windows" | "net" | "bt" | "sound" | "display" | "focus" | "notify" | "search" | "clip" | "snippets" | "power" | "displays" | "wallpaper" | "cc" | "present" | "spaces" | "capture";
+export type Namespace = "surface" | "shell" | "agent" | "apps" | "windows" | "net" | "bt" | "sound" | "display" | "focus" | "notify" | "search" | "clip" | "snippets" | "power" | "displays" | "wallpaper" | "cc" | "lock" | "greeter" | "first_run" | "present" | "spaces" | "capture";

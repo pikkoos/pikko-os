@@ -94,7 +94,7 @@ pub enum Shell1 {
     OpenHome,
     /// Print: the screen is saved to Pictures/Screenshots.
     Screenshot,
-    /// Super+L: the screen locks (the swaylock stopgap).
+    /// Super+L: the screen locks (the lock manager starts pikko-lock).
     Lock,
     /// The open shell surface on top closes (what Esc does inside each
     /// surface); no key is bound to it.

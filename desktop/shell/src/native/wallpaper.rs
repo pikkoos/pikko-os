@@ -117,13 +117,35 @@ impl Wallpapers {
     /// on every edge, with the picture drawn for the screen's size. It
     /// follows the GSettings choice and the screen's size and scale.
     pub fn attach(app: &gtk4::Application, monitor: &gdk::Monitor) -> WallpaperSurface {
+        Self::attach_as(app, monitor, Layer::Background, "pikko-wallpaper")
+    }
+
+    /// A first-run cover: the same picture on the overlay layer, hiding
+    /// whatever is under it on that screen. It takes every click (nothing
+    /// goes through to the desktop) and never the keyboard. It is not a
+    /// source of glass slices: the screen's own wallpaper is.
+    pub fn attach_cover(
+        app: &gtk4::Application,
+        monitor: &gdk::Monitor,
+        namespace: &'static str,
+    ) -> WallpaperSurface {
+        Self::attach_as(app, monitor, Layer::Overlay, namespace)
+    }
+
+    fn attach_as(
+        app: &gtk4::Application,
+        monitor: &gdk::Monitor,
+        layer: Layer,
+        namespace: &'static str,
+    ) -> WallpaperSurface {
+        let cover = layer == Layer::Overlay;
         let spec = LayerSpec {
-            layer: Layer::Background,
+            layer,
             anchors: Edges::ALL,
             exclusive: -1,
             keyboard: KeyboardMode::None,
             monitor: Some(monitor.clone()),
-            namespace: "pikko-wallpaper",
+            namespace,
         };
         let window = layer_window(app, &spec);
         let picture = gtk4::Picture::new();
@@ -133,8 +155,10 @@ impl Wallpapers {
         overlay.set_child(Some(&picture));
         window.set_child(Some(&overlay));
         // Clicks go through (to the compositor's desktop) until icons are
-        // put here.
-        set_input_rects(&window, &[]);
+        // put here; a cover takes them all.
+        if !cover {
+            set_input_rects(&window, &[]);
+        }
 
         let inner = Rc::new(Inner {
             monitor: monitor.clone(),
@@ -178,10 +202,12 @@ impl Wallpapers {
 
         inner.refresh();
         inner.window.present();
-        SURFACES.with_borrow_mut(|v| {
-            v.retain(|w| w.strong_count() > 0);
-            v.push(Rc::downgrade(&inner));
-        });
+        if !cover {
+            SURFACES.with_borrow_mut(|v| {
+                v.retain(|w| w.strong_count() > 0);
+                v.push(Rc::downgrade(&inner));
+            });
+        }
         surface
     }
 

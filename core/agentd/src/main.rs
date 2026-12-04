@@ -266,6 +266,13 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         Arc::new(SpendTracker::with_file(prefs.spend_cap_usd, data.join("spend.json"))),
     );
     let chooser = chooser.with_fallback_price(fallback_price);
+    // A saved cap beats the PIKKO_MONTHLY_CAP_USD default.
+    let cap_path = data.join("cap_usd");
+    if !prefs_path.exists()
+        && let Some(saved) = pikko_agent::service::load_cap(&cap_path)
+    {
+        chooser.spend().set_cap(saved);
+    }
     let device_only_path = data.join("device_only");
     chooser.set_device_only(args.device_only || load_device_only(&device_only_path));
     let executor = Executor::new(policy, registry, undo);
@@ -274,6 +281,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         policy_path: Some(policy_path),
         device_only_path: Some(device_only_path),
         files_home: std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from),
+        cap_path: Some(cap_path),
         ..Service::new(executor, chooser, system_lock())
     }
     .with_prefs(prefs, Some(prefs_path))

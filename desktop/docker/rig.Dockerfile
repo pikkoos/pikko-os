@@ -31,19 +31,29 @@ RUN apt-get update \
       python3-dbusmock python3-dbus \
  && rm -rf /var/lib/apt/lists/*
 
+# pam-client's pam-sys generates its bindings with bindgen, which needs libclang.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libclang-dev \
+ && rm -rf /var/lib/apt/lists/*
+
 # A PAM service whose only secret is the passphrase a test wrote this run
 # (never committed): pikko-test-auth exits 0 only if the typed text equals the
 # contents of /etc/pikko-test/passphrase, byte for byte. An empty or missing
-# file authenticates nobody.
+# file authenticates nobody. pam_exec fails with PAM_SYSTEM_ERR, so the stack
+# turns a failed script into PAM_AUTH_ERR (pam_deny), like a real password check.
 RUN install -d -o ubuntu -g ubuntu -m 0755 /etc/pikko-test \
  && install -d -m 0755 /usr/local/libexec \
  && printf '%s\n' \
-      'auth    required pam_exec.so expose_authtok quiet /usr/local/libexec/pikko-test-auth' \
+      'auth    [success=1 default=ignore] pam_exec.so expose_authtok quiet /usr/local/libexec/pikko-test-auth' \
+      'auth    requisite pam_deny.so' \
+      'auth    required pam_permit.so' \
       'account required pam_permit.so' > /etc/pam.d/pikko-test
 RUN printf '%s\n' \
       '#!/usr/bin/python3 -I' \
-      'import hmac, sys' \
+      'import hmac, os, sys, time' \
       'typed = sys.stdin.buffer.read()' \
+      'if os.path.exists("/etc/pikko-test/slow"):' \
+      '    time.sleep(3)' \
       'if typed.endswith(b"\0"):' \
       '    typed = typed[:-1]' \
       'try:' \

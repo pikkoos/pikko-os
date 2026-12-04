@@ -296,7 +296,8 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::Do { .. }
         | Request::Stop
         | Request::Pending
-        | Request::SuggestCommand { .. } => false,
+        | Request::SuggestCommand { .. }
+        | Request::SetCloudCap { .. } => false,
     }
 }
 

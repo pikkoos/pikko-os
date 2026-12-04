@@ -17,6 +17,16 @@ pub const SESSION_TARGET: &str = "pikko-session.target";
 pub const LABWC_BIN: &str = "/usr/bin/labwc";
 
 /// Where labwc's config lives, and the startup command labwc runs.
+/// Where `pikko-session` leaves a `started-<uid>` marker while a session runs
+/// (a tmpfs, so a power cut clears it). The greeter reads it to show the crash
+/// notice once; the folder is made by the greeter package (1777), never here.
+pub const GREETER_RUN_DIR: &str = "/run/pikko-greeter";
+
+/// The marker file for `uid` in `dir`.
+pub fn greeter_marker(dir: &Path, uid: u32) -> PathBuf {
+    dir.join(format!("started-{uid}"))
+}
+
 pub const LABWC_CONFIG_DIR: &str = "/usr/share/pikko/labwc";
 pub const SESSION_START: &str = "/usr/libexec/pikko/pikko-session-start";
 

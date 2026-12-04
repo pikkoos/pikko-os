@@ -12,11 +12,9 @@
 //!   (no image is ever read or loaded).
 //! - Outside text is made plain and short by the store; here it is only
 //!   bounded before it is copied ([`MAX_TEXT_BYTES`], [`MAX_ACTION_PAIRS`]).
-//! - Holds: Focus (GSettings `focus`, followed by the host) and the lock:
-//!   the lock service's own hold ([`Server::lock_service_hold`]) and
-//!   logind's `LockedHint` on this session ([`logind::watch_locked`]),
-//!   which can add a hold but never clear the lock service's
-//!   ([`LockedHold`]).
+//! - Holds: Focus (GSettings `focus`, followed by the host) and the lock,
+//!   which follows logind's `LockedHint` on this session
+//!   ([`logind::watch_locked`], [`LockedHold`]).
 //!
 //! Every change is reported to the host ([`Server::on_change`]), which
 //! draws the banners and the history panel from [`Server::banners`] and
@@ -261,14 +259,6 @@ impl Server {
     /// Whether the hold `reason` is on.
     pub fn holding(&self, reason: HoldReason) -> bool {
         self.store.borrow().holding(reason)
-    }
-
-    /// The lock service holds notifications (from before swaylock starts
-    /// until the user unlocks) or lets go. Only it clears its own hold:
-    /// logind's `LockedHint` going false doesn't.
-    pub fn lock_service_hold(self: &Rc<Self>, on: bool) {
-        let held = self.locked.borrow_mut().service(on);
-        self.set_hold(HoldReason::Locked, held);
     }
 
     /// Banners on screen, notifications held, and notifications in

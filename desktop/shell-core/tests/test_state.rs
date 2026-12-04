@@ -53,6 +53,8 @@ fn state_json_has_the_documented_fields() {
             on: true,
             kelvin: 4500,
         },
+        idle: "active".into(),
+        first_run: None,
     };
     let v = serde_json::to_value(&state).unwrap();
     assert_eq!(
@@ -66,6 +68,7 @@ fn state_json_has_the_documented_fields() {
             "cc_calls",
             "gamma",
             "held",
+            "idle",
             "indicator",
             "looking",
             "night_light",

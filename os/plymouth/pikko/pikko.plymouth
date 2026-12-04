@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Pikko
+Description=Pikko OS boot, shutdown and update screen
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/pikko
+ScriptFile=/usr/share/plymouth/themes/pikko/pikko.script

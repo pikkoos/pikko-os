@@ -4,7 +4,7 @@
 use pikko_ipc::Where;
 use pikko_syscore::canned::CannedAsk;
 
-use crate::call::{PowerAction, Side};
+use crate::call::{AiPlaces, PowerAction, Side};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -536,6 +536,38 @@ pub enum Event {
     /// The host took back the keyboard it gave the dock (Esc, a second
     /// Super tap): the page stops holding it.
     KeyboardReleased,
+    /// What the lock screen's password check is doing or came to. It never
+    /// says why a password was wrong, and never carries the text.
+    LockAuth {
+        state: LockAuthState,
+    },
+    /// Caps Lock changed (the lock page shows a plain warning).
+    LockCaps {
+        on: bool,
+    },
+    /// What the lock page shows besides the password: the clock, the "While
+    /// you slept" cards and, when the shell holds notifications back, one
+    /// count sentence (`held`). Never any notification text.
+    LockView {
+        time: String,
+        date: String,
+        cards: Vec<SleptCardView>,
+        held: Option<String>,
+    },
+    /// The answer to an ask made on the lock page.
+    LockReply(LockCard),
+    /// Everything the greeter page shows: the people, who is picked, what
+    /// the password check is doing, notices, the menu-bar-style status, the
+    /// greeter's own accessibility switches and the "Forgot password?" steps.
+    /// Never any password or why one was wrong.
+    Greeter(GreeterState),
+    /// Everything the first-run page shows. Never the key.
+    FirstRun(FirstRunView),
+    /// The dock's first-run chip ("Try: make the text bigger") and a pointer
+    /// at the ask bar; `None` clears it.
+    TourHint {
+        chip: Option<String>,
+    },
     /// The host gave this surface the keyboard (Super+M: the menu bar;
     /// Super+D: the dock): the page puts it on its first control, and gives
     /// it back (`surface_release_keyboard`) on Esc, a click elsewhere or
@@ -727,6 +759,131 @@ pub struct TimelineEntry {
     pub summary: String,
     pub change_id: Option<Uuid>,
     pub undoable: bool,
+}
+
+/// A first-run screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum FirstRunStep {
+    Where,
+    Key,
+    Model,
+    Privacy,
+    BringOver,
+}
+
+/// Everything the first-run page shows, sent whenever any of it changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct FirstRunView {
+    pub step: FirstRunStep,
+    /// The screens in this run, in order (Key is missing for device-only,
+    /// Bring over when there is no importer).
+    pub steps: Vec<FirstRunStep>,
+    /// Where `step` is in `steps`.
+    pub index: u32,
+    pub places: Option<AiPlaces>,
+    /// A key is stored in agentd (the key itself is never here).
+    pub key_saved: bool,
+    pub cap_usd: Option<u32>,
+    pub model_note: String,
+    pub location: Option<bool>,
+    /// The system's time zone, read-only.
+    pub time_zone: String,
+    pub importer: bool,
+    pub error: Option<String>,
+}
+
+/// The password check on the greeter: the same states as the lock screen.
+pub type GreeterAuth = LockAuthState;
+
+/// One person on the greeter. `avatar` is a `pikko://` address the host
+/// issued (never a path); `display` is outside text, made plain and short.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct UserTile {
+    pub uid: u32,
+    pub display: String,
+    pub avatar: Option<String>,
+    pub signed_in: bool,
+}
+
+/// The greeter's own accessibility switches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct AccessView {
+    pub screen_reader: bool,
+    pub bigger_text: bool,
+    pub high_contrast: bool,
+}
+
+/// The greeter's whole state, sent whenever any of it changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct GreeterState {
+    pub users: Vec<UserTile>,
+    /// The uid whose password is being asked for, if any.
+    pub selected: Option<u32>,
+    pub auth: GreeterAuth,
+    /// One plain sentence (no one can sign in, a crash notice, a refused
+    /// power action), or none.
+    pub notice: Option<String>,
+    pub wifi: Option<WifiView>,
+    pub battery: Option<BatteryView>,
+    pub access: AccessView,
+    /// The "Forgot password?" steps when they are open.
+    pub forgot_steps: Option<Vec<String>>,
+    /// The keyboard layout name, when known.
+    pub layout: Option<String>,
+    /// How many keyboard layouts are set up (the page shows the
+    /// "Alt+Shift changes the keyboard layout" hint only for two or more).
+    pub layout_count: u32,
+}
+
+/// What kind of "While you slept" card this is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum SleptKind {
+    Updates,
+    Unfinished,
+    Weather,
+}
+
+/// One "While you slept" card: the host's own sentence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct SleptCardView {
+    pub kind: SleptKind,
+    pub text: String,
+}
+
+/// The answer to a lock-screen ask. There is no where-tag (nothing runs in
+/// the cloud while locked) and no approval card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum LockCard {
+    Working,
+    Done { message: String },
+    Refused { message: String },
+}
+
+/// The lock screen's password check, as the page shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum LockAuthState {
+    Idle,
+    Checking,
+    /// `attempts` counts the wrong passwords since the screen was locked.
+    Wrong {
+        attempts: u32,
+    },
+    TooManyTries,
+    NeedsNewPassword,
+    Unavailable,
 }
 
 /// The shut-down dialog (design 9.5.3) for `action` (shut down, restart

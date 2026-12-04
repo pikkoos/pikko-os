@@ -52,6 +52,10 @@ fn main() -> glib::ExitCode {
                 }
                 shell.start_notifications(&conn);
                 shell.start_share_dot();
+                // The lock screen's one question: how many are held back.
+                if let Err(e) = services::lockinfo::register(&shell, &conn) {
+                    eprintln!("pikko-shell: org.pikkoos.ShellLock1 not registered: {e}");
+                }
             }
             None => eprintln!("pikko-shell: no D-Bus connection for org.pikkoos.Shell1"),
         }
@@ -80,19 +84,27 @@ fn main() -> glib::ExitCode {
         // GNOME's accessibility settings, before any surface opens.
         shell.start_a11y();
         services::nm_agent::start();
-        // The lock holds notifications as soon as it starts, and logind's
-        // Lock signal (and a LockedHint left true) locks.
-        let held = Rc::downgrade(&shell);
-        services::lock::on_hold(move |on| {
-            if let Some(host) = held.upgrade() {
-                // A recording never goes on behind a locked screen.
-                if on {
+        // The lock manager: reconciles with logind at start, and logind's
+        // Lock signal locks. (Notifications are held while LockedHint is
+        // true; the notification server follows it itself.)
+        services::lock::watch_logind();
+        // A recording never goes on behind a locked screen: it stops when
+        // the lock screen covers the session.
+        {
+            let host = Rc::downgrade(&shell);
+            let (covered, changes) = services::lockmgr::subscribe_covered();
+            glib::MainContext::default().spawn_local(async move {
+                if covered && let Some(host) = host.upgrade() {
                     host.stop_recording_for_lock();
                 }
-                host.notifications().lock_service_hold(on);
-            }
-        });
-        services::lock::watch_logind();
+                while let Ok(on) = changes.recv().await {
+                    let Some(host) = host.upgrade() else { break };
+                    if on {
+                        host.stop_recording_for_lock();
+                    }
+                }
+            });
+        }
         shell.start_assistant();
         // The Bin's 30-day rule: a purge pass now, then daily.
         shell.start_bin_purge();
@@ -100,11 +112,16 @@ fn main() -> glib::ExitCode {
         shell.start_control_state();
         shell.arrange_screens(displays);
         shell.watch_outputs(wallpapers, menubars, docks);
+        // First-run (R18): its overlay on every screen until the steps
+        // are over, then the tour's chip.
+        shell.start_first_run();
         // The restart toast (while /run/reboot-required exists) and "Pikko
         // was updated" (this binary replaced on disk).
         shell.start_power_watch();
         shell.start_wayland_worker();
         shell.start_night_light_schedule();
+        services::screensaver::start();
+        services::sleepgate::start();
         shell.start_lid_watch();
         // The shell runs with no window open until something is opened.
         std::mem::forget(app.hold());

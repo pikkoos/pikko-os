@@ -204,6 +204,7 @@ fn status_round_trips() {
         locked: false,
         cloud_in_use: true,
         features: vec!["suggest".into(), "file_results".into()],
+        cap_usd_per_month: None,
     });
     let back: Response = serde_json::from_str(&json(&s)).unwrap();
     assert_eq!(back, s);
@@ -505,6 +506,7 @@ fn features_list_left_out_when_empty() {
         locked: false,
         cloud_in_use: false,
         features: vec![],
+        cap_usd_per_month: None,
     };
     assert!(!json(&s).contains("features"), "{}", json(&s));
     let with = StatusInfo { features: vec!["suggest".into()], ..s.clone() };

@@ -58,6 +58,8 @@ pub struct Service {
     pub policy_path: Option<PathBuf>,
     /// Where the "This device only" switch is remembered.
     pub device_only_path: Option<PathBuf>,
+    /// Where the monthly cloud spending cap is remembered.
+    pub cap_path: Option<PathBuf>,
     /// Events for subscribers. The executor announces changes here too, so
     /// this is always the executor's own hub (see [`Service::new`]).
     pub events: Arc<EventHub>,
@@ -131,6 +133,21 @@ pub fn save_device_only(path: &std::path::Path, on: bool) -> std::io::Result<()>
     crate::text::write_atomic(path, if on { b"on\n" } else { b"off\n" })
 }
 
+/// The saved monthly cap in whole dollars. A missing, unreadable or
+/// out-of-range file means no saved cap (the default applies).
+pub fn load_cap(path: &std::path::Path) -> Option<f64> {
+    let usd: u32 = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
+    (CAP_RANGE.contains(&usd)).then_some(f64::from(usd))
+}
+
+/// Saves the monthly cap atomically.
+pub fn save_cap(path: &std::path::Path, usd: u32) -> std::io::Result<()> {
+    crate::text::write_atomic(path, format!("{usd}\n").as_bytes())
+}
+
+/// The monthly cap a person may choose, in whole US dollars.
+const CAP_RANGE: std::ops::RangeInclusive<u32> = 1..=1000;
+
 fn outcome_response(o: Outcome, change_id: Option<uuid::Uuid>) -> Response {
     match o {
         Outcome::Done { message } => Response::Done { message, place: None, change_id },
@@ -203,6 +220,7 @@ impl Service {
             group_model_ok: AtomicBool::new(false),
             computer: None,
             files_home: None,
+            cap_path: None,
         }
     }
 
@@ -283,6 +301,7 @@ impl Service {
             locked: self.lock.locked(),
             cloud_in_use: self.events.cloud_in_use(),
             features: self.features(),
+            cap_usd_per_month: Some(self.chooser.spend().cap()).filter(|c| c.is_finite() && *c > 0.0),
         }
     }
 
@@ -446,6 +465,37 @@ impl Service {
                 Some(c) => c.stop().await,
                 None => Response::Refused { message: NO_SESSIONS.into(), place: None },
             },
+            Request::SetCloudCap { usd_per_month } => self.set_cloud_cap(usd_per_month),
+        }
+    }
+
+    /// Changes the monthly cloud spending limit and remembers it.
+    fn set_cloud_cap(&self, usd: u32) -> Response {
+        if !CAP_RANGE.contains(&usd) {
+            return Response::Refused { message: "That limit isn't allowed.".into(), place: None };
+        }
+        self.chooser.spend().set_cap(f64::from(usd));
+        // Keep the saved choices in step, so the settings page shows the same limit.
+        let prefs_saved = {
+            let mut current = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+            current.spend_cap_usd = f64::from(usd);
+            match &self.prefs_path {
+                Some(p) => current.save(p).is_ok(),
+                None => true,
+            }
+        };
+        if !prefs_saved {
+            return Response::Error { message: "I changed that, but couldn't save it for next time.".into() };
+        }
+        if let Some(path) = &self.cap_path
+            && save_cap(path, usd).is_err()
+        {
+            return Response::Error { message: "I changed that, but couldn't save it for next time.".into() };
+        }
+        Response::Done {
+            message: format!("Okay, the monthly cloud limit is now ${usd}."),
+            place: None,
+            change_id: None,
         }
     }
 

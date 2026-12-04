@@ -6,6 +6,7 @@ pub mod ccbar;
 pub mod cmdbar;
 pub mod dialog;
 pub mod dock;
+pub mod firstrun;
 pub mod history;
 pub mod menubar;
 pub mod osd;
