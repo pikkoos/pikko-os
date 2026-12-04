@@ -31,12 +31,14 @@ use crate::toplevel::Toplevel;
 pub const DOCK_HEIGHT: u32 = 96;
 
 /// `org.pikkoos.shell pinned-apps` by default. Ids that aren't installed
-/// are skipped (Firefox is one or the other of the first two).
-pub const DEFAULT_PINNED: [&str; 4] = [
+/// are skipped (Firefox is one or the other of the third and fourth).
+pub const DEFAULT_PINNED: [&str; 6] = [
+    "org.pikkoos.Files.desktop",
+    "org.pikkoos.Terminal.desktop",
     "firefox_firefox.desktop",
     "firefox.desktop",
-    "org.gnome.Nautilus.desktop",
-    "org.gnome.Ptyxis.desktop",
+    "org.pikkoos.Notes.desktop",
+    "org.pikkoos.Calculator.desktop",
 ];
 
 /// A card's message (graphemes).

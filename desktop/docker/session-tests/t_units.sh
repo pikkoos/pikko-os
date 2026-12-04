@@ -120,7 +120,7 @@ for b in 'W-n:toggle-notifications' 'XF86AudioRaiseVolume:volume-up' 'XF86AudioL
 done
 glib-compile-schemas --strict --dry-run "$D/schemas" ||
   rig_assert_eq "invalid" "valid" "the shell's schema compiles"
-grep -q "<default>\['firefox_firefox.desktop', 'firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Ptyxis.desktop'\]</default>" \
+grep -q "<default>\['org.pikkoos.Files.desktop', 'org.pikkoos.Terminal.desktop', 'firefox_firefox.desktop', 'firefox.desktop', 'org.pikkoos.Notes.desktop', 'org.pikkoos.Calculator.desktop'\]</default>" \
   "$D/schemas/org.pikkoos.shell.gschema.xml" || rig_assert_eq "missing" "pinned-apps" "the dock's default pins"
 for b in A-Tab A-S-Tab A-F4 W-Left W-Right W-Up W-S-Left W-S-Right W-h W-plus W-minus; do
   grep -q "<keybind key=\"$b\">" "$D/labwc/rc.xml" || rig_assert_eq "missing" "$b" "rc.xml lists the window keybinds"

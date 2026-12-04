@@ -35,3 +35,37 @@ webkit6.workspace = true
 [dev-dependencies]
 pikko-bridge = { path = "../bridge" }
 tempfile = "3"
+
+# The pikko-apps package (cargo-deb ~2.12): the app host and every built-in
+# app (Calculator, Notes, Files, Viewer, Terminal), for amd64 and arm64.
+# Built from the shipped crates only: `cargo build --release --locked -p
+# pikko-app-host -p pikko-terminal` (never the test-hooks feature), then
+# `cargo deb -p pikko-app-host --no-build`. See
+# desktop/docker/apps-package.Dockerfile. No maintainer scripts: installing,
+# upgrading or removing it never touches a home folder or restarts a running
+# app, and purge removes the package's own files only.
+[package.metadata.deb]
+name = "pikko-apps"
+maintainer = "Arunachalam Kalimuthu <arunabimanyu7@gmail.com>"
+copyright = "2026 Pikko OS contributors"
+license-file = ["../../core/packaging/copyright", "0"]
+changelog = "../packaging/changelog-apps"
+extended-description = """\
+Pikko's built-in apps: Calculator, Notes, Files, Viewer and Terminal. They \
+run as one small process each and release their web view when hidden."""
+section = "x11"
+priority = "optional"
+depends = "$auto, pikko-desktop, libwebkitgtk-6.0-4, libgtk4-layer-shell0, gvfs-backends, udisks2, fonts-inter, fonts-sora, fonts-ibm-plex, libvte-2.91-gtk4-0"
+assets = [
+  ["target/release/pikko-app", "usr/bin/", "755"],
+  ["target/release/pikko-terminal", "usr/bin/", "755"],
+  ["../apps/data/org.pikkoos.Calculator.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Files.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Notes.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Terminal.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Viewer.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/pikko-mimeapps.list", "usr/share/applications/", "644"],
+  ["../terminal/data/bashrc", "usr/share/pikko/terminal/", "644"],
+  ["../terminal/data/zdotdir/.zshrc", "usr/share/pikko/terminal/zdotdir/", "644"],
+  ["../terminal/data/zdotdir/.zshenv", "usr/share/pikko/terminal/zdotdir/", "644"],
+]

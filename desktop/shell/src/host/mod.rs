@@ -48,6 +48,7 @@ use webkit6::prelude::*;
 pub use pikko_web_host::{layer, scheme, view};
 
 mod bin;
+mod hidden;
 mod power;
 
 use crate::assistant::{self, Assistant};
@@ -85,6 +86,9 @@ pub struct Host {
     wallpaper_settings: RefCell<Option<gio::Settings>>,
     /// App windows, as the Wayland worker reports them.
     windows: RefCell<Toplevels>,
+    /// Built-in apps minimised long enough to release their web process.
+    hidden: RefCell<pikko_shell_core::hidden::HiddenTracker>,
+    hidden_ticking: Cell<bool>,
     wl: RefCell<Option<WorkerHandle>>,
     /// Which kinds of per-screen surface [`Host::watch_outputs`] keeps.
     wallpapers_on: Cell<bool>,
@@ -265,6 +269,8 @@ impl Host {
             icons: RefCell::new(None),
             wallpaper_settings: RefCell::new(None),
             windows: RefCell::new(Toplevels::default()),
+            hidden: RefCell::new(hidden::tracker()),
+            hidden_ticking: Cell::new(false),
             wl: RefCell::new(None),
             wallpapers_on: Cell::new(false),
             menubars_on: Cell::new(false),
@@ -3317,6 +3323,7 @@ impl Host {
                             _ => None,
                         };
                         host.windows.borrow_mut().apply(ev);
+                        host.hidden_windows_changed();
                         host.front_changed();
                         host.cmdbar_list_changed(SearchMode::Windows);
                         if let Some(id) = closed {

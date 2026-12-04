@@ -1,0 +1,42 @@
+# Builds the pikko, pikko-desktop and pikko-apps .debs inside Ubuntu 26.04,
+# then installs and tests them in a clean image (desktop/docker/apps-package-test.sh).
+# From the repository root:
+#   docker build -f desktop/docker/apps-package.Dockerfile -t pikko-apps-pkg .
+#   docker run --rm pikko-apps-pkg
+# The test image holds the debs in /debs (CI copies them out and uploads them).
+# Same pinned base as package.Dockerfile.
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS build
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates curl pkg-config \
+      libgtk-4-dev libgtk4-layer-shell-dev libwebkitgtk-6.0-dev libvte-2.91-gtk4-dev \
+      nodejs npm \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --profile minimal --default-toolchain 1.93.1
+ENV PATH=/root/.cargo/bin:$PATH
+RUN cargo install cargo-deb --version ~2.12 --locked
+WORKDIR /src
+COPY core/ core/
+COPY desktop/ desktop/
+# pikko (agentd and the pikko command), which pikko-desktop depends on.
+RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli \
+ && cargo deb --manifest-path core/Cargo.toml -p agentd --no-build --output /out/
+# The shipped crates only: never rig-probe, never the test-hooks feature.
+# The shell's and the app host's build.rs build the UI (npm ci, node build.mjs)
+# and embed it.
+RUN cargo build --release --locked --manifest-path desktop/Cargo.toml \
+      -p pikko-shell -p pikko-session -p pikko-app-host -p pikko-terminal \
+ && cargo deb --manifest-path desktop/Cargo.toml -p pikko-shell --no-build --output /out/ \
+ && cargo deb --manifest-path desktop/Cargo.toml -p pikko-app-host --no-build --output /out/
+
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS test
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      binutils desktop-file-utils libglib2.0-bin lintian procps python3 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/ /debs/
+COPY desktop/docker/apps-package-test.sh /apps-package-test.sh
+CMD ["bash", "/apps-package-test.sh"]

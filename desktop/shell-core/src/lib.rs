@@ -13,6 +13,7 @@ pub mod cmdbar;
 pub mod control;
 pub mod dock;
 pub mod glass;
+pub mod hidden;
 pub mod icons;
 pub mod indicator;
 pub mod launcher;

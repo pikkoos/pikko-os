@@ -18,10 +18,12 @@ cd "$(dirname "$0")/../../.."
 shell_ui_ready
 
 M=(--manifest-path desktop/Cargo.toml --locked)
-CRATES=(-p pikko-session -p pikko-web-host -p pikko-shell)
-cargo clippy "${M[@]}" "${CRATES[@]}" --all-targets -- -D warnings
-cargo clippy "${M[@]}" -p pikko-shell -p pikko-session -p pikko-web-host --features \
-  pikko-shell/test-hooks,pikko-session/test-hooks,pikko-web-host/test-hooks --all-targets -- -D warnings
+CRATES=(-p pikko-session -p pikko-web-host -p pikko-shell -p pikko-app-host -p pikko-terminal)
+# pikko-terminal without test-hooks has methods only the hooks use (dead code);
+# it is linted with them below.
+cargo clippy "${M[@]}" -p pikko-session -p pikko-web-host -p pikko-shell -p pikko-app-host --all-targets -- -D warnings
+cargo clippy "${M[@]}" -p pikko-shell -p pikko-session -p pikko-web-host -p pikko-app-host -p pikko-terminal --features \
+  pikko-shell/test-hooks,pikko-session/test-hooks,pikko-web-host/test-hooks,pikko-app-host/test-hooks,pikko-terminal/test-hooks --all-targets -- -D warnings
 
 trap rig_down EXIT
 rig_up
