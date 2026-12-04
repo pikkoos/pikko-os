@@ -17,3 +17,8 @@ Tests (`capture.rs`, `t_camera.sh`) and all rig runs.
 - Missing mic: `open` succeeds and `mic_problem()` returns `Some(NoMic)`; video records silent. The brief's `no_mic` test would use this.
 - `simulate_unplug()` (doc-hidden) added so the unplug case can be exercised.
 - Recording bin is added to a live pipeline, so muxer timestamps start at the pipeline running time; players should cope, unchecked.
+
+## Fix round 1
+- Ghost pad on the recording bin is now built with `GhostPad::builder_with_target(&sink_pad)?.name("sink").build()`, so it really is called "sink".
+- `finish_recording` now takes the pad to unlink and send EOS on from `rec.tee_pad.peer()` (falling back to `bin.static_pad("sink")`), so the video branch gets EOS on stop_video, unplug and Drop, the muxer finalises the WebM, and the `done` probe fires instead of timing out after 5 s.
+- Not compiled (Linux-only, gstreamer 0.25 API: `builder_with_target` returns Result, `build()` returns the pad). No tests run, per P36.

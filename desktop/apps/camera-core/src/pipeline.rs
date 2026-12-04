@@ -325,7 +325,10 @@ fn build_recording(inner: &Arc<Inner>, path: PathBuf) -> Result<Recording> {
     }
 
     let sink_pad = q_in.static_pad("sink").ok_or_else(|| other("no pad"))?;
-    let ghost = gst::GhostPad::with_target(&sink_pad).map_err(other)?;
+    let ghost = gst::GhostPad::builder_with_target(&sink_pad)
+        .map_err(other)?
+        .name("sink")
+        .build();
     bin.add_pad(&ghost).map_err(other)?;
 
     // Tell me when the file has seen the end of the stream.
@@ -360,7 +363,7 @@ fn build_recording(inner: &Arc<Inner>, path: PathBuf) -> Result<Recording> {
 
 /// Send EOS through the clip's bin, wait for the file to see it, then tidy up.
 fn finish_recording(inner: &Inner, rec: Recording) -> Result<PathBuf> {
-    if let Some(sink) = rec.bin.static_pad("sink") {
+    if let Some(sink) = rec.tee_pad.peer().or_else(|| rec.bin.static_pad("sink")) {
         let _ = rec.tee_pad.unlink(&sink);
         sink.send_event(gst::event::Eos::new());
     }
