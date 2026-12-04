@@ -13,6 +13,7 @@
 // none, so it can't be embedded even by mistake.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import * as esbuild from "esbuild";
 
 // Each page's title (what assistive technology calls the surface).
@@ -34,6 +35,7 @@ const TITLES = {
   notes: "Notes",
   testapp: "Pikko test app",
   viewer: "Viewer",
+  convert: "Make Pikko your desktop",
 };
 
 const withTestPage = process.env.PIKKO_UI_TESTPAGE === "1";
@@ -51,11 +53,16 @@ const apps = folders(
   (name) => !name.startsWith("_") && (withTestPage || name !== "testapp") && existsSync(`src/apps/${name}/index.tsx`),
 );
 
+// Apps whose page lives with their feature, outside src/apps (read by
+// inputsHash too): "Make Pikko your desktop", built into dist/apps/convert.
+const EXTERNAL_APPS = [{ name: "convert", dir: "../apps/convert/ui" }].filter((a) => existsSync(`${a.dir}/index.tsx`));
+
 rmSync("dist", { recursive: true, force: true });
 
 const pages = [
   ...surfaces.map((name) => ({ name, entry: `src/surfaces/${name}/index.tsx`, outdir: `dist/${name}` })),
   ...apps.map((name) => ({ name, entry: `src/apps/${name}/index.tsx`, outdir: `dist/apps/${name}` })),
+  ...EXTERNAL_APPS.map(({ name, dir }) => ({ name, entry: `${dir}/index.tsx`, outdir: `dist/apps/${name}` })),
 ];
 
 for (const { name, entry, outdir } of pages) {
@@ -69,6 +76,9 @@ for (const { name, entry, outdir } of pages) {
     minify: true,
     jsx: "automatic",
     jsxImportSource: "preact",
+    // The convert page lives outside this folder: its bare imports (preact)
+    // resolve here too.
+    nodePaths: [resolve("node_modules")],
     legalComments: "none",
     charset: "utf8",
     logLevel: "warning",
@@ -90,11 +100,11 @@ for (const { name, entry, outdir } of pages) {
   writeFileSync(`${outdir}/index.html`, html);
 }
 writeFileSync("dist/inputs.sha256", `${inputsHash()}\n`);
-console.log(`built ${surfaces.length} surface(s): ${surfaces.join(", ")}; ${apps.length} app(s): ${apps.join(", ")}`);
+console.log(`built ${surfaces.length} surface(s): ${surfaces.join(", ")}; ${apps.length + EXTERNAL_APPS.length} app(s): ${[...apps, ...EXTERNAL_APPS.map((a) => a.name)].join(", ")}`);
 
 // sha256 of `sha256sum` over the inputs in C-locale path order, the same as
-// `find src build.mjs package-lock.json tsconfig.json -type f | LC_ALL=C sort
-//  | xargs sha256sum | sha256sum`.
+// `find src ../apps/convert/ui build.mjs package-lock.json tsconfig.json -type f
+//  | LC_ALL=C sort | xargs sha256sum | sha256sum` (the convert folder only when it exists).
 function inputsHash() {
   const files = [];
   const walk = (dir) => {
@@ -105,6 +115,7 @@ function inputsHash() {
     }
   };
   walk("src");
+  for (const { dir } of EXTERNAL_APPS) walk(dir);
   files.push("build.mjs", "package-lock.json", "tsconfig.json");
   files.sort((a, b) => (Buffer.from(a) < Buffer.from(b) ? -1 : 1));
   const lines = files

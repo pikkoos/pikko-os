@@ -946,7 +946,9 @@ dependencies = [
  "pikko-app-bridge",
  "pikko-apps-core",
  "pikko-bridge",
+ "pikko-convert",
  "pikko-ipc",
+ "pikko-os-core",
  "pikko-shell-core",
  "pikko-web-host",
  "serde",
@@ -983,6 +985,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-convert"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "pikko-os-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pikko-ipc"
 version = "0.3.0"
 dependencies = [
@@ -993,6 +1005,15 @@ dependencies = [
 [[package]]
 name = "pikko-login"
 version = "0.1.0"
+
+[[package]]
+name = "pikko-os-core"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "pikko-polkit"

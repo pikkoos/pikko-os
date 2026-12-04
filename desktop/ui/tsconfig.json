@@ -13,7 +13,8 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": []
+    "types": [],
+    "paths": { "*": ["./node_modules/*"] }
   },
-  "include": ["src"]
+  "include": ["src", "../apps/convert/ui"]
 }

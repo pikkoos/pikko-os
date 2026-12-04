@@ -21,6 +21,9 @@ pub enum AppId {
     Notes,
     Files,
     Viewer,
+    /// "Make Pikko your desktop" (`pikko-app convert`, started by
+    /// `pikko-convert`). Its only permission is the `convert` namespace.
+    Convert,
 }
 
 impl AppId {
@@ -31,6 +34,7 @@ impl AppId {
             AppId::Notes => "org.pikkoos.Notes",
             AppId::Files => "org.pikkoos.Files",
             AppId::Viewer => "org.pikkoos.Viewer",
+            AppId::Convert => "org.pikkoos.Convert",
         }
     }
 }
@@ -110,6 +114,11 @@ pub enum AppCall {
     },
     /// Calculator: how numbers are grouped here (a [`CalcGroupingReply`]).
     CalcGrouping,
+    /// "Make Pikko your desktop" (the Convert app only): one of the fixed
+    /// [`ConvertCall`]s. None carries a path, a command or a package name.
+    Convert {
+        call: ConvertCall,
+    },
     /// Notes: every note's title, pinned first (a [`NotesListReply`]). The
     /// first one after the app starts also says what start-up recovery kept.
     NotesList,
@@ -467,6 +476,23 @@ pub enum AppNs {
     Files,
     Viewer,
     Agent,
+    /// Only the Convert app's.
+    Convert,
+}
+
+/// What the Convert app's page may ask for: a fixed list, mirroring
+/// `pikko_convert::ui_backend::ConvertCall` one for one (the host maps each
+/// to it). Nothing here names a path, a command, a package or a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum ConvertCall {
+    Preflight,
+    Start,
+    Status,
+    Undo,
+    RemoveOldDesktop,
+    Restart,
 }
 
 impl AppCall {
@@ -485,6 +511,7 @@ impl AppCall {
             | AppCall::CalcLoadState
             | AppCall::CalcSaveState { .. }
             | AppCall::CalcGrouping => AppNs::Calc,
+            AppCall::Convert { .. } => AppNs::Convert,
             AppCall::NotesList
             | AppCall::NotesGet { .. }
             | AppCall::NotesNew
@@ -531,6 +558,9 @@ pub fn allowed(a: AppId, ns: AppNs) -> bool {
         AppId::Notes => matches!(ns, AppNs::App | AppNs::Notes),
         AppId::Files => matches!(ns, AppNs::App | AppNs::Files | AppNs::Agent),
         AppId::Viewer => matches!(ns, AppNs::App | AppNs::Viewer),
+        // The convert bundle may make a ConvertCall and the host's own calls,
+        // nothing else: no Files, Agent, Notes, Calc or Viewer call.
+        AppId::Convert => matches!(ns, AppNs::App | AppNs::Convert),
     }
 }
 

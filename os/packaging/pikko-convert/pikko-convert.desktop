@@ -5,4 +5,6 @@ Comment=Switch this Ubuntu computer to the Pikko OS desktop, or go back
 Exec=pikko-convert
 Icon=preferences-desktop
 Terminal=false
+Keywords=pikko;convert;switch;undo;go back;
+StartupWMClass=org.pikkoos.Convert
 Categories=System;Settings;

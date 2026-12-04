@@ -5,7 +5,8 @@
 //! A native GTK card on a layer-shell surface (no WebKit, nothing from the
 //! shell), at the bottom centre of the screen where the dock was, above
 //! the windows. Its words are fixed plain text ([`COPY`]); its three
-//! buttons are fixed calls (`pikko_shell_core::safe`):
+//! buttons (four on a converted machine) are fixed calls
+//! (`pikko_shell_core::safe`):
 //!
 //! - **Try again**: systemd `ResetFailedUnit("pikko-shell.service")`, then
 //!   `StartUnit("pikko-shell.service", "replace")`; then the card exits.
@@ -15,9 +16,13 @@
 //! - **Log out** asks a second time ([`LOG_OUT_QUESTION`], Cancel focused,
 //!   the confirm armed after 600 ms); its Log out is logind
 //!   `TerminateSession($XDG_SESSION_ID)`, once.
+//! - **Go back to the Ubuntu desktop** (only when `pikko-convert --status
+//!   --json` says `can_undo`, asked once at start without blocking the card):
+//!   `pkexec` on the conversion helper's `undo` ([`GO_BACK_ARGV`]); Ubuntu's
+//!   own polkit prompt asks for the password.
 //!
-//! No command, no shell, no agentd, no network. A failure is said on the
-//! card, which stays.
+//! No shell string, no agentd, no network; the only programs are the two
+//! fixed argvs above. A failure is said on the card, which stays.
 //!
 //! **Keyboard.** The card never takes the keyboard by itself. labwc gives
 //! an `OnDemand` top-layer surface the keyboard when it maps (not when an
@@ -53,8 +58,9 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use pikko_shell_core::safe::{
-    CANCEL, COPY, Choice, LOG_OUT_QUESTION, NAMESPACE, NOT_LOGGED_OUT, NOT_RESTARTED,
-    SAFE_BUS_NAME, SystemdCall, TRY_AGAIN_CALLS, armed, terminal_failure, valid_session_id,
+    CANCEL, COPY, Choice, GO_BACK_ARGV, LOG_OUT_QUESTION, NAMESPACE, NOT_GONE_BACK,
+    NOT_LOGGED_OUT, NOT_RESTARTED, SAFE_BUS_NAME, STATUS_ARGV, SystemdCall, TRY_AGAIN_CALLS,
+    armed, can_undo_from, terminal_failure, valid_session_id,
 };
 
 #[path = "../services/a11y.rs"]
@@ -129,6 +135,8 @@ struct Card {
     try_again: gtk4::Button,
     cancel: gtk4::Button,
     confirm: gtk4::Button,
+    /// "Go back to the Ubuntu desktop": hidden unless going back is possible.
+    go_back: gtk4::Button,
     /// When the card showed, and when the question did (arming).
     shown: Cell<Option<Instant>>,
     asked: Cell<Option<Instant>>,
@@ -270,11 +278,16 @@ fn build(app: &gtk4::Application) -> Rc<Card> {
     card_box.append(&question);
     window.set_child(Some(&card_box));
 
+    // The fourth button is built with the others, in Tab order, but only
+    // shows once the status says going back is possible.
     let mut buttons = Vec::new();
-    for choice in Choice::ALL {
+    for choice in Choice::shown(true) {
         let b = gtk4::Button::with_label(choice.label());
         if choice == Choice::TryAgain {
             b.add_css_class("suggested-action");
+        }
+        if choice == Choice::GoBack {
+            b.set_visible(false);
         }
         choices.append(&b);
         buttons.push((choice, b));
@@ -287,6 +300,7 @@ fn build(app: &gtk4::Application) -> Rc<Card> {
         try_again: buttons[0].1.clone(),
         cancel: cancel.clone(),
         confirm: confirm.clone(),
+        go_back: buttons[3].1.clone(),
         shown: Cell::new(None),
         asked: Cell::new(None),
         busy: Cell::new(false),
@@ -329,7 +343,29 @@ fn build(app: &gtk4::Application) -> Rc<Card> {
 
     window.present();
     card.try_again.grab_focus();
+    show_go_back_if_possible(&card);
     card
+}
+
+/// Asks `pikko-convert --status --json` once; shows the fourth button only
+/// when it says `can_undo`. Any failure (not installed, no journal) leaves
+/// the card with its three buttons.
+fn show_go_back_if_possible(card: &Rc<Card>) {
+    let card = card.clone();
+    glib::spawn_future_local(async move {
+        let argv: Vec<&std::ffi::OsStr> = STATUS_ARGV.iter().map(std::ffi::OsStr::new).collect();
+        let Ok(child) = gio::Subprocess::newv(
+            &argv,
+            gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
+        ) else {
+            return;
+        };
+        if let Ok((Some(out), _)) = child.communicate_utf8_future(None::<String>).await
+            && can_undo_from(&out)
+        {
+            card.go_back.set_visible(true);
+        }
+    });
 }
 
 /// A key on the card (capture phase).
@@ -425,6 +461,23 @@ fn pressed(card: &Rc<Card>, app: &gtk4::Application, choice: Choice) {
                 }
             });
         }
+        Choice::GoBack => {
+            if !card.begin(card.shown.get()) {
+                return;
+            }
+            // The keyboard goes back at once, for Ubuntu's password window.
+            card.release_keyboard();
+            let card = card.clone();
+            glib::spawn_future_local(async move {
+                match go_back().await {
+                    Ok(()) => card.end(None),
+                    Err(e) => {
+                        eprintln!("pikko-safe: going back: {e}");
+                        card.end(Some(NOT_GONE_BACK));
+                    }
+                }
+            });
+        }
         // Asks a second time; nothing ends yet.
         Choice::LogOut => {
             if card.shown.get().is_some_and(|t| armed(t, Instant::now())) && !card.busy.get() {
@@ -513,6 +566,26 @@ async fn log_out() -> Result<(), String> {
     .await
     .map(|_| ())
     .map_err(|e| e.to_string())
+}
+
+/// [`GO_BACK_ARGV`], run to the end with no input and no output. A prompt
+/// that was closed or refused (pkexec 126, 127) is the person's answer, not
+/// a failure.
+async fn go_back() -> Result<(), String> {
+    let argv: Vec<&std::ffi::OsStr> = GO_BACK_ARGV.iter().map(std::ffi::OsStr::new).collect();
+    let child = gio::Subprocess::newv(
+        &argv,
+        gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
+    )
+    .map_err(|e| e.to_string())?;
+    child
+        .wait_future()
+        .await
+        .map_err(|e| e.to_string())?;
+    match child.exit_status() {
+        0 | 126 | 127 => Ok(()),
+        code => Err(format!("pkexec exited with {code}")),
+    }
 }
 
 fn add_css() {

@@ -199,12 +199,14 @@ fn title_of(app: AppId) -> &'static str {
         AppId::Notes => "Notes",
         AppId::Files => "Files",
         AppId::Viewer => "Viewer",
+        AppId::Convert => "Make Pikko your desktop",
     }
 }
 
 fn default_size(app: AppId) -> (i32, i32) {
     match app {
         AppId::Calculator => (380, 600),
+        AppId::Convert => (720, 560),
         _ => (960, 640),
     }
 }

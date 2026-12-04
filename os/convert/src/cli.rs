@@ -1,5 +1,5 @@
 //! `/usr/bin/pikko-convert`.
-//!   pikko-convert                  the guided app (Task 13)
+//!   pikko-convert                  the guided app (`pikko-app convert`)
 //!   pikko-convert --undo           go back; asks for the password through polkit
 //!   pikko-convert --status [--json]
 
@@ -9,7 +9,8 @@ use crate::status::{self, load_status};
 use std::io::Write;
 use std::path::PathBuf;
 
-/// The guided app's entry point. Task 13 wires the app and owns the final argv.
+/// The guided app's entry point: the `convert` app of the `pikko-app` host
+/// (`pikko-apps`), whose backend is `ui_backend`.
 const GUIDED_APP: &[&str] = &["pikko-app", "convert"];
 
 pub struct CliEnv<'a> {

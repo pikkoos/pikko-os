@@ -1,5 +1,5 @@
 // Mirrors pikko_convert::status::ConvertStatus and the types it holds
-// (pikko_os_core::JournalState, RemovalOffer). Kept by hand, as ConvertCall.ts.
+// (pikko_os_core::JournalState, RemovalOffer). Kept by hand.
 export type JournalState = "Applying" | "Applied" | "Undoing" | "Undone" | "GnomeRemoved";
 
 export type RemovalOffer = { size_mb: number; words: string };

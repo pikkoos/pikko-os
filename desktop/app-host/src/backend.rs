@@ -15,6 +15,7 @@ use pikko_shell_core::agent::AgentClient;
 use pikko_web_host::scheme::Dynamic;
 
 use crate::apps::calculator::Calculator;
+use crate::apps::convert::Convert;
 use crate::apps::files::Files;
 use crate::apps::notes::Notes;
 use crate::window::WindowHandle;
@@ -120,6 +121,7 @@ pub fn backend_for(app: AppId) -> Rc<dyn AppBackend> {
             Err(e) => Rc::<NoCalls>::new(NoCalls::because(AppId::Notes, e)) as Rc<dyn AppBackend>,
         },
         AppId::Files => Rc::new(Files::new()),
+        AppId::Convert => Rc::new(Convert),
         other => Rc::new(NoCalls(other, None)),
     }
 }

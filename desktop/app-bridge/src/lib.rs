@@ -1,4 +1,5 @@
-//! The typed bridge for the built-in apps (Calculator, Notes, Files, Viewer).
+//! The typed bridge for the built-in apps (Calculator, Notes, Files, Viewer,
+//! and the Convert app).
 //!
 //! Like the shell's bridge it is a security boundary: a message is at most
 //! [`MAX_MESSAGE_BYTES`], decodes into a Rust enum with unknown fields
@@ -20,7 +21,7 @@ pub mod token;
 
 pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
-    CalcLoadReply, CalcState, CalcTab, ConvCategory, ConvertState, EvalMode, FileResultView,
+    CalcLoadReply, CalcState, CalcTab, ConvCategory, ConvertCall, ConvertState, EvalMode, FileResultView,
     GroupingView, HistoryRow, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary,
     PasteMode, Recovered, UnitGroup, UnitView, allowed,
 };

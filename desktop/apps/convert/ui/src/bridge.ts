@@ -4,7 +4,7 @@
 // may ask is a ConvertCall, sent in the `convert` namespace; the host refuses
 // everything else from this bundle. No call carries a path, a command or a
 // password: Ubuntu's own window asks for the password.
-import type { ConvertCall } from "./gen/ConvertCall";
+import type { ConvertCall } from "../../../../ui/src/gen/apps/ConvertCall";
 
 interface PikkoHandler {
   postMessage(message: string): Promise<unknown>;

@@ -12,9 +12,14 @@
 //!   `pikko-shellctl open-terminal` does;
 //! - **Log out**: logind's `TerminateSession($XDG_SESSION_ID)`.
 //!
-//! "Go back to the Ubuntu desktop" is for converted machines (not SP1).
-//! The card runs no command and reads nothing but the apps' socket name; it
-//! needs no agentd and no network.
+//! A fourth button, **Go back to the Ubuntu desktop** ([`Choice::GoBack`]),
+//! shows only on a converted machine where going back is still possible
+//! (`pikko-convert --status --json` says `can_undo`: [`can_undo_from`]). It
+//! runs `pkexec` on the conversion helper's `undo` ([`GO_BACK_ARGV`], a fixed
+//! argv, never a shell string); Ubuntu's own polkit prompt asks for the
+//! password, never the card.
+//! Apart from that fixed status read, the card runs no command and reads
+//! nothing but the apps' socket name; it needs no agentd and no network.
 //!
 //! labwc's root menu still offers Terminal and Log out (ruling P31): its
 //! Log out goes through the shell's question while the shell runs, and
@@ -42,6 +47,26 @@ pub const ARMED_AFTER: Duration = Duration::from_millis(600);
 pub const NOT_RESTARTED: &str = "Pikko couldn't restart the desktop. Try again in a moment.";
 pub const NO_TERMINAL: &str = "Pikko couldn't open a terminal.";
 pub const NOT_LOGGED_OUT: &str = "Pikko couldn't log you out. Try again.";
+pub const NOT_GONE_BACK: &str = "Pikko couldn't start going back to the Ubuntu desktop.";
+
+/// What tells the card whether going back is possible: fixed argv, its
+/// stdout is JSON with a `can_undo` boolean (`pikko-convert --status --json`).
+pub const STATUS_ARGV: [&str; 3] = ["pikko-convert", "--status", "--json"];
+/// Go back: polkit's prompt, then the helper's fixed `undo` subcommand.
+pub const GO_BACK_ARGV: [&str; 3] = [
+    "pkexec",
+    "/usr/libexec/pikko/pikko-convert-helper",
+    "undo",
+];
+
+/// Whether `pikko-convert --status --json` said going back is possible.
+/// Anything else (no program, no journal, not JSON, no field) is no.
+pub fn can_undo_from(status_json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(status_json)
+        .ok()
+        .and_then(|v| v.get("can_undo").and_then(serde_json::Value::as_bool))
+        .unwrap_or(false)
+}
 
 /// Log out's second step: nothing asks apps to close here, so the card
 /// says what may be lost. Cancel is focused; the confirm arms after
@@ -92,11 +117,23 @@ pub enum Choice {
     TryAgain,
     OpenTerminal,
     LogOut,
+    /// Only where [`can_undo_from`] said so; always last.
+    GoBack,
 }
 
 impl Choice {
-    /// The buttons, in the card's (and Tab's) order.
+    /// The buttons every card has, in the card's (and Tab's) order.
     pub const ALL: [Choice; 3] = [Choice::TryAgain, Choice::OpenTerminal, Choice::LogOut];
+
+    /// The buttons, in order, for a machine where going back is (or is not)
+    /// possible.
+    pub fn shown(can_undo: bool) -> Vec<Choice> {
+        let mut v = Choice::ALL.to_vec();
+        if can_undo {
+            v.push(Choice::GoBack);
+        }
+        v
+    }
 
     /// The button's words (and its accessible name).
     pub const fn label(self) -> &'static str {
@@ -104,11 +141,13 @@ impl Choice {
             Choice::TryAgain => "Try again",
             Choice::OpenTerminal => "Open Terminal",
             Choice::LogOut => "Log out",
+            Choice::GoBack => "Go back to the Ubuntu desktop",
         }
     }
 }
 
-/// The buttons' words, in order.
+/// The buttons' words, in order (the fourth shows only when going back is
+/// possible).
 pub const BUTTONS: [&str; 3] = [
     Choice::TryAgain.label(),
     Choice::OpenTerminal.label(),

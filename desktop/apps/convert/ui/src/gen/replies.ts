@@ -1,4 +1,4 @@
-// The shapes pikko_convert::ui_backend answers with. Kept by hand, as ConvertCall.ts.
+// The shapes pikko_convert::ui_backend answers with. Kept by hand.
 import type { ConvertStatus } from "./ConvertStatus";
 
 /** `refusals` are Refusal::words(): plain words ending with what to do. */
