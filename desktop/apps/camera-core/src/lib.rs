@@ -1,8 +1,17 @@
 //! Pikko Camera core: straighten a photo of a page and save it as PDF.
 //! GTK-free; heavy work runs in the `pikko-scan` helper, never in the UI.
 
+#[cfg(feature = "capture")]
+mod pipeline;
+#[cfg(feature = "capture")]
+mod portal;
 mod pdf;
 mod scan;
+
+#[cfg(feature = "capture")]
+pub use pipeline::{Capture, CaptureEvent, CameraSource};
+#[cfg(feature = "capture")]
+pub use portal::{map_portal_error, request_camera, request_camera_via, CameraError, CameraPortal, Portal};
 
 pub use pdf::{pages_to_pdf, MAX_PAGES};
 pub use scan::{enhance, find_page, flatten, Enhance, Point};
