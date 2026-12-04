@@ -50,7 +50,7 @@ export const PAGES: PageInfo[] = [
   { id: "input", label: "Keyboard, mouse & touchpad", icon: "keyboard", ready: true },
   { id: "apps", label: "Apps", icon: "apps", ready: true },
   { id: "storage", label: "Storage & Bin", icon: "drive", ready: true },
-  { id: "updates", label: "Updates & recovery", icon: "update", ready: false },
+  { id: "updates", label: "Updates & recovery", icon: "update", ready: true },
   { id: "security", label: "Security", icon: "lock", ready: true },
   { id: "time", label: "Date & time", icon: "clock", ready: true },
   { id: "about", label: "About", icon: "info", ready: true },

@@ -17,6 +17,7 @@ use crate::language::LangSource;
 use crate::files::SmartFolder;
 use crate::net::{HiddenSecurity, ProxyMode};
 use crate::notify::NotifyRule;
+use crate::updates::UpdateMode;
 use pikko_syscore::shortcuts::ShortcutId;
 use crate::power::Profile;
 use crate::sound::AlertSound;
@@ -622,6 +623,25 @@ pub enum AppCall {
     /// Settings, Security: firewall, disk encryption and Secure Boot, read
     /// only (a `SecurityInfoReply`).
     SecurityInfo,
+    /// Settings, Updates & recovery: the page as it stands (an
+    /// `UpdatesReply`).
+    UpdatesInfo,
+    /// Chooses how updates are installed. Replies like `UpdatesInfo`.
+    UpdatesSetMode {
+        mode: UpdateMode,
+    },
+    /// Sets the overnight window, whole hours; the start must be at least an
+    /// hour before the end. Replies like `UpdatesInfo`.
+    UpdatesSetWindow {
+        from_hour: u8,
+        to_hour: u8,
+    },
+    /// Goes back to before an installed update from the latest history (the
+    /// page asks first; the computer restarts once). Replies like
+    /// `UpdatesInfo`.
+    UpdatesRollback {
+        id: String,
+    },
     /// Settings, Accounts: the people on this computer (an
     /// `AccountsListReply`).
     AccountsList,
@@ -1048,7 +1068,11 @@ impl AppCall {
             | AppCall::DevInfo
             | AppCall::DevSetSsh { .. }
             | AppCall::DevAskTools
-            | AppCall::SecurityInfo => AppNs::Sys,
+            | AppCall::SecurityInfo
+            | AppCall::UpdatesInfo
+            | AppCall::UpdatesSetMode { .. }
+            | AppCall::UpdatesSetWindow { .. }
+            | AppCall::UpdatesRollback { .. } => AppNs::Sys,
             AppCall::AccountsList
             | AppCall::AccountsSetName { .. }
             | AppCall::AccountsPickPicture

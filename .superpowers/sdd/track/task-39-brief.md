@@ -1,14 +1,16 @@
-### Task 39: Shell: command-bar window actions
+### Task 39: Updates & recovery page (UI against a port)
 
-**Where:** Docker UI and Docker rig.
+Runs in the UI image and the rig.
 
-**Files:** Modify `desktop/bridge/src/call.rs` (`WindowAction` gains `SnapLeftHalf, SnapRightHalf, ThirdLeft, ThirdMiddle, ThirdRight, Centre, NextScreen`), `desktop/shell/src/wl/mod.rs` (`WlCommand::Action(u64, WindowAction)` using P3 with the stored `zwlr_foreign_toplevel_handle_v1`), the command bar's Windows mode UI, `desktop/ui/tests/cmdbar-modes.spec.ts`; Create `desktop/docker/cc-tests/t_window_actions.sh`.
+**Files:** Create `desktop/apps/settings/src/backend/updates.rs`, `desktop/ui/src/apps/settings/pages/Updates.tsx`; Modify `app-bridge`, `pages.ts`; Test `desktop/apps/settings/tests/updates.rs`, `desktop/ui/tests/settings-updates.spec.ts`, `desktop/docker/settings-tests/t_updates_page.sh`.
 
-**Interfaces:** Consumes SP1 Task 22's Windows mode and `WindowsAct { id, action }`, Task 11's `WorkerHandle::send`. On a Pikko session the Windows mode shows the new actions as an Actions-menu group "Place" (halves, thirds, centre, next screen); on stock labwc (the P3 global absent) those entries are hidden.
-
-- [ ] **Step 1: Failing tests:** Playwright: `windows_mode_actions_menu_lists_place_actions_by_keyboard`; `place_actions_hidden_when_the_host_says_unsupported`; golden `cmdbar-windows-place`; axe clean. Rig: `left_half_via_the_command_bar_moves_the_window` (open with Super+Space, type, choose "Left half"; the `probe toplevels` geometry is the left half); `next_screen_moves_to_the_other_output`; `place_actions_unsupported_on_stock_labwc` (run once with `RIG_LABWC` unset).
-- [ ] **Step 2:** `ui-run.sh npx playwright test cmdbar-modes` and `rig-run.sh desktop/docker/cc-tests/run.sh window_actions`. Expected: FAIL.
+**Interfaces:**
+- **Produces:**
+  - `trait UpdatesPort { fn state(&self) -> UpdatesState; fn set_mode(&self, m: UpdateMode) -> Result<(), String>; fn set_window(&self, from: NaiveTime, to: NaiveTime) -> Result<(), String>; fn history(&self) -> Vec<UpdateRecord>; fn rollback(&self, id: &str) -> Result<(), String>; }` (SP6 implements it); `enum UpdateMode { Automatic, TellMe, Manual }`. `UnavailablePort` (SP4's real impl): `state()` = `Unavailable { words: "Pikko's updater arrives with Pikko OS 1.0. Until then Ubuntu updates this computer." }`.
+  - The page follows the Updates board when the port reports `Available`: mode choice, overnight window (default 1–5 AM, steppers), update list with sizes and "What's new", history with **Go back to before this update** (confirm in-page: "Your files and apps stay as they are. Only the system goes back. You will restart once."), "Why updates are safe here" steps, major upgrade card. **Go back to the Ubuntu desktop** is hidden (SP6). The page says which kind of safety this machine has (snapshot or package history) from the port.
+- [ ] **Step 1: Failing tests:** Playwright with a mock port: `unavailable_shows_the_plain_sentence_only`; `rollback_asks_first_and_sends_one_request`; `window_steppers_keep_start_before_end_by_at_least_1_hour`; golden `settings-updates` (available) and `settings-updates-unavailable`; axe clean. `updates.rs`: `unavailable_port_refuses_writes_in_plain_words`. `t_updates_page.sh`: the real page under `UnavailablePort` shows exactly the sentence.
+- [ ] **Step 2:** Run the three. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Rerun. Expected: PASS.
-- [ ] **Step 5: Commit** `desktop: command-bar window placement (halves, thirds, centre, next screen)`.
+- [ ] **Step 5: Commit** `desktop: Settings Updates & recovery page against an updater port`.
 

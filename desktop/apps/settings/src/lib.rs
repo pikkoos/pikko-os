@@ -79,6 +79,7 @@ pub struct SettingsBackend {
     print: backend::print::Print,
     storage: backend::storage::Storage,
     security: backend::security::Security,
+    updates: backend::updates::Updates,
 }
 
 impl SettingsBackend {
@@ -102,6 +103,7 @@ impl SettingsBackend {
         let print = backend::print::Print::new();
         let storage = backend::storage::Storage::production(ports.shell.clone());
         let security = backend::security::Security::production();
+        let updates = backend::updates::Updates::production();
         SettingsBackend {
             ports,
             prefs,
@@ -123,6 +125,7 @@ impl SettingsBackend {
             print,
             storage,
             security,
+            updates,
         }
     }
 
@@ -320,6 +323,12 @@ impl SettingsBackend {
             AppCall::StorageBinEmptyRequest => self.storage.empty_request(),
             AppCall::StorageBinEmptyConfirm => self.storage.empty_confirm(),
             AppCall::SecurityInfo => self.security.info(),
+            AppCall::UpdatesInfo => self.updates.info(),
+            AppCall::UpdatesSetMode { mode } => self.updates.set_mode(mode),
+            AppCall::UpdatesSetWindow { from_hour, to_hour } => {
+                self.updates.set_window(from_hour, to_hour)
+            }
+            AppCall::UpdatesRollback { id } => self.updates.rollback(&id),
             AppCall::AccountsList => self.accounts.list().await,
             AppCall::AccountsSetName { name } => self.accounts.set_name(&name).await,
             AppCall::PrintList => self.print.list().await,

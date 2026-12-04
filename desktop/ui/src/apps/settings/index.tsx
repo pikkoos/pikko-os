@@ -19,6 +19,7 @@ import { Security } from "./pages/Security";
 import { Sound } from "./pages/Sound";
 import { Storage } from "./pages/Storage";
 import { Time } from "./pages/Time";
+import { Updates } from "./pages/Updates";
 import { Wifi } from "./pages/Wifi";
 
 startApp(() => (
@@ -38,6 +39,7 @@ startApp(() => (
     <Apps />
     <Accessibility />
     <Storage />
+    <Updates />
     <Security />
     <Time />
     <About />

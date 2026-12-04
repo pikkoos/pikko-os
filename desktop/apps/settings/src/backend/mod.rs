@@ -23,6 +23,7 @@ pub mod sound;
 pub mod sound_sys;
 pub mod storage;
 pub mod time;
+pub mod updates;
 
 /// Where a backend's events go: the window's page. The host implements this
 /// over its tagged emit (the tag is a short, non-secret label that the test

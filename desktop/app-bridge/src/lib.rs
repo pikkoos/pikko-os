@@ -30,6 +30,7 @@ pub mod roots;
 mod sound;
 mod storage;
 mod system;
+mod updates;
 pub mod token;
 
 pub use call::{
@@ -62,6 +63,9 @@ pub use language::{
 pub use storage::{
     BinEmptyDone, BinInfoReply, OldDesktopView, SecurityInfoReply, SecurityRow, StorageDriveView,
     StorageInfoReply,
+};
+pub use updates::{
+    MajorUpgradeView, UpdateItemView, UpdateMode, UpdateRecordView, UpdatesReply,
 };
 pub use system::{AboutInfoReply, DevInfoReply, SshState, TimeInfoReply};
 pub use notify::{NotifyAppView, NotifyRule, NotifyRulesReply};

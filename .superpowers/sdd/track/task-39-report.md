@@ -1,20 +1,20 @@
-# Task 39 report: command-bar window placement
+# Task 39 report: Updates & recovery page
 
-Base: eb280a9. Branch: sp2-track.
+Base: 69bfdcf.
 
-## Built
-- bridge: `WindowAction` gains SnapLeftHalf, SnapRightHalf, ThirdLeft, ThirdMiddle, ThirdRight, Centre, NextScreen (+ `is_place()`). `Event::Windows` gains `place: bool` (the host says whether the compositor can place windows); the `windows_list` and `search_query` (Windows) replies carry `place` too. Generated TS (`WindowAction.ts`, `Event.ts`) edited by hand to match.
-- shell wl worker: binds `pikko_shell_control_manager_v1` (optional), emits `WlEvent::CanPlace`, and `WlCommand::Action(id, WindowAction)` sends `window_action` with the stored foreign-toplevel handle (closed/unknown id = silent no-op, P15; NextScreen = action 7). Dependency on `pikko-wl-protocols` added to `desktop/shell` (Cargo.lock updated: that crate and wayland-protocols-misc only).
-- host: `can_place` state; `window_act` refuses placements with words when unsupported; the Windows event/replies carry `place`.
-- UI: Menu items can have a `group`; the command bar's Actions menu shows a "Place" group (Left half, Right half, Left third, Middle third, Right third, Centre, Next screen) only when `place === true`, so stock labwc (global absent) and old mocks show none.
-- `package.Dockerfile` and its dockerignore now copy `os/pikko-labwc/protocols` (the bindings read those XML files at build).
-- Existing bridge decode assertions updated for the new variants and field (not new tests).
+Built
+- `UpdatesPort` trait, `UpdateMode`, `UnavailablePort` (real SP4 port: the plain sentence, every write refused in plain words) in `desktop/apps/settings/src/backend/updates.rs`. The backend validates the window (whole hours, start at least 1 hour before end, same day) and only rolls back an id that the port's own history lists with `can_go_back`.
+- Bridge: `UpdatesInfo`, `UpdatesSetMode`, `UpdatesSetWindow`, `UpdatesRollback` calls (namespace Sys) and reply types in `desktop/app-bridge/src/updates.rs`; ts-rs files written by hand in `ui/src/gen/apps/` to match.
+- Page `desktop/ui/src/apps/settings/pages/Updates.tsx`: unavailable shows only the sentence; available shows mode choice, 1-5 AM window steppers (clamped so start stays at least 1 hour before end), waiting list with "What's new", history with "Go back to before this update" and the in-page confirm with the exact sentence, safety kind from the port, safe steps, major upgrade card. "Go back to the Ubuntu desktop" is not shown (SP6). Page switched on in `pages.ts`, mounted in `index.tsx`.
+- `chrono` added to pikko-settings (Cargo.toml, Cargo.lock).
 
-## Left out (P36)
-Playwright specs, golden, axe, `t_window_actions.sh`, rig runs, RED/GREEN steps.
+Left out
+- All tests, goldens, rig script (ruling P36).
+- Default window 1-5 AM is what a port should report; the page shows whatever the port reports.
 
-## Concerns
-- Shell crate cannot compile on macOS (gtk pkg-config); the shell/UI changes are read-checked only. `cargo check -p pikko-bridge` passes; `tsc` not run (no node_modules).
-- Brief says `Action(u64, ...)`; ids in the codebase are `ToplevelId = u32`, so used that.
-- Action 8 (previous output) is in the protocol but the brief lists no UI entry; not exposed.
-- Placement while window is maximised/fullscreen is left to the compositor (patch 0007).
+Checks
+- `cargo check -p pikko-app-bridge` and `npx tsc --noEmit` pass. pikko-settings can't build on macOS (no pkg-config/gio); diff read by eye.
+
+Concerns
+- The Gen TS files were hand-written, not exported by ts-rs; regenerate on Linux to confirm they match.
+- Window is whole hours on the wire; a port with minute-level windows would lose the minutes in the page.
