@@ -588,6 +588,7 @@ async fn notify_saved(path: PathBuf, name: String) {
     }
     {
         let (id, subs) = (id.clone(), subs.clone());
+        let subs_cb = subs.clone();
         let s = conn.signal_subscribe(
             None,
             Some(DEST),
@@ -600,7 +601,7 @@ async fn notify_saved(path: PathBuf, name: String) {
                     .get::<(u32, u32)>()
                     .is_some_and(|(nid, _)| nid == id.get() && nid != 0)
                 {
-                    for s in subs.borrow_mut().drain(..) {
+                    for s in subs_cb.borrow_mut().drain(..) {
                         c.signal_unsubscribe(s);
                     }
                 }
