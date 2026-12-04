@@ -83,7 +83,12 @@ impl UiBackend<'_> {
         let facts = facts_from_root(&self.facts_root, self.runner)
             .map_err(|e| format!("Pikko could not look at this computer: {e}"))?;
         let words: Vec<String> = preflight(&facts).iter().map(|r| r.words()).collect();
-        Ok(json!({"ok": words.is_empty(), "refusals": words}))
+        // `snapshots`: the disk can take one (the helper takes it first when so).
+        Ok(json!({
+            "ok": words.is_empty(),
+            "refusals": words,
+            "snapshots": facts.root_fstype == "btrfs",
+        }))
     }
 
     fn status(&self) -> Result<Value, String> {
