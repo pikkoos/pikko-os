@@ -3,7 +3,7 @@
 # build stage of os/docker/release-package.Dockerfile (repo at /src):
 #   bash os/docker/release-build.sh VERSION OUTDIR
 #   pikko, pikko-desktop, pikko-apps, pikko-greeter  cargo-deb, --deb-version VERSION
-#   pikko-labwc                                      SP2: Ubuntu's labwc source rebuilt
+#   pikko-labwc                                      SP2: Ubuntu's labwc source rebuilt, repacked at VERSION
 #   pikko-branding                                   SP3: arch-all, dpkg-deb
 #   pikko-convert, pikko-system, pikko-live,
 #   pikko-os, pikko-os-image                         os/packaging/build-debs.sh
@@ -38,11 +38,19 @@ for crate in pikko-shell pikko-app-host pikko-greeter; do
   cargo deb --manifest-path desktop/Cargo.toml -p "$crate" --no-build --deb-version "$VERSION" --output "$OUT/"
 done
 
-# pikko-labwc (SP2). Its version comes from the Ubuntu source package it rebuilds
-# (<upstream>pikko1), so it is the one package that does not carry the tag.
+# pikko-labwc (SP2). The builder names it <upstream>pikko1 after the Ubuntu source
+# package; R6 wants one version for all eleven, so the built deb is repacked with
+# the tag's version (only the Version field of control changes).
 need os/pikko-labwc/build.sh "pikko-labwc (SP2)"
 PIKKO_LABWC_WORK=/tmp/labwc-work bash os/pikko-labwc/build.sh
-cp os/pikko-labwc/out/pikko-labwc_*.deb "$OUT/"
+labwc_deb="$(ls os/pikko-labwc/out/pikko-labwc_*.deb)"
+[ "$(printf '%s\n' "$labwc_deb" | wc -l)" = 1 ] || { echo "release-build: want exactly one pikko-labwc deb" >&2; exit 1; }
+labwc_tmp="$(mktemp -d)"
+dpkg-deb -R "$labwc_deb" "$labwc_tmp/pkg"
+sed -i "s/^Version: .*/Version: $VERSION/" "$labwc_tmp/pkg/DEBIAN/control"
+[ "$(sed -n 's/^Version: //p' "$labwc_tmp/pkg/DEBIAN/control")" = "$VERSION" ] || { echo "release-build: could not set the pikko-labwc version" >&2; exit 1; }
+dpkg-deb --root-owner-group --build "$labwc_tmp/pkg" "$OUT/pikko-labwc_${VERSION}_$(dpkg --print-architecture).deb"
+rm -rf "$labwc_tmp"
 
 # pikko-branding (SP3, arch-all)
 need os/branding/build-package.sh "pikko-branding (SP3)"

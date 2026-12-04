@@ -4,8 +4,7 @@
 # - exactly the eleven packages are there, each with the right Architecture
 #   (all for pikko-os, pikko-branding and pikko-os-image, the build architecture
 #   for the rest);
-# - they all carry one version (R6); pikko-labwc is the one exception, it takes
-#   its version from the Ubuntu source package it rebuilds;
+# - they all carry one version (R6), pikko-labwc included;
 # - no package owns a path under /home;
 # - rollback: when the previous release's debs are mounted at /prev-debs, an
 #   `apt-get -s install pkg=<prev> ...` for all of them can be satisfied;
@@ -44,7 +43,6 @@ done
 VERSION="$(dpkg-deb -f "$(deb_of pikko)" Version)"
 [ -n "$VERSION" ] || fail "no version on pikko"
 for p in $ELEVEN; do
-  [ "$p" = pikko-labwc ] && continue
   v="$(dpkg-deb -f "$(deb_of "$p")" Version)"
   [ "$v" = "$VERSION" ] || fail "$p is version $v, pikko is $VERSION"
 done
@@ -85,7 +83,6 @@ for p in $SET10; do debs+=("$(deb_of "$p")"); done
 apt-get install -y -qq "${debs[@]}" >/tmp/install.log 2>&1 || { cat /tmp/install.log; fail "installing the converted-machine set"; }
 for p in $SET10; do
   [ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || fail "$p is not installed"
-  [ "$p" = pikko-labwc ] && continue
   [ "$(dpkg-query -W -f='${Version}' "$p")" = "$VERSION" ] || fail "$p installed at another version"
 done
 [ "$(sha256sum /etc/os-release | cut -d' ' -f1)" = "$before" ] || fail "/etc/os-release changed"
