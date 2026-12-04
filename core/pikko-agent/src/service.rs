@@ -189,8 +189,8 @@ fn submit_response(s: Submit) -> Response {
 /// Adds the "Show me how" line to a finished action's message.
 fn with_how(resp: Response, how: Option<String>) -> Response {
     match (resp, how) {
-        (Response::Done { message, place, change_id }, Some(how)) => {
-            Response::Done { message: format!("{message}{how}"), place, change_id }
+        (Response::Done { message, place, change_id, result }, Some(how)) => {
+            Response::Done { message: format!("{message}{how}"), place, change_id, result }
         }
         (other, _) => other,
     }

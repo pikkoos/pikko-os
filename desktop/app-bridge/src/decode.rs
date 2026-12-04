@@ -181,6 +181,12 @@ fn check_docs(call: &AppCall) -> Result<(), AppError> {
             if sources.len() > MAX_DOCS_SOURCES || sources.iter().any(|t| t.chars().count() > 255)
             {
                 return bad("too many files");
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
 
 /// A `PrefsSet` whose value is the wrong kind, or out of the key's range or
 /// choices, is refused here, before any backend sees it.

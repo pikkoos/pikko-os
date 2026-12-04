@@ -753,161 +753,6 @@ pub enum AppCall {
     MadeNotify {
         text: String,
     },
-}
-
-/// The Office-style copies an app can write beside a document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub enum ExportFormat {
-    Docx,
-    Pdf,
-}
-
-/// The copies Slides can write beside a deck.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub enum SlideExportFormat {
-    Pptx,
-    Pdf,
-}
-
-/// The steps of the OnlyOffice hand-off. The page names a step and nothing
-/// else; the module picks the file, the programs and their arguments.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub enum HandoffStep {
-    /// Is OnlyOffice offered here (x86_64) and is it installed?
-    Check,
-    /// Open a copy of the saved document in OnlyOffice (or say it is not installed).
-    Open,
-    /// Open the App store on OnlyOffice's page, where the normal install runs.
-    Install,
-}
-
-/// The seven mixes Music makes, by the names the `org.pikkoos.Music1` door
-/// also accepts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub enum MixName {
-    RecentlyAdded,
-    OnRepeat,
-    Focus,
-    Evening,
-    Workout,
-    Tamil,
-    Hindi,
-}
-
-/// What the queue does at its end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub enum Repeat {
-    Off,
-    All,
-    One,
-}
-
-/// What the Camera is for just now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub enum CamMode {
-    Photo,
-    Video,
-    Scan,
-    Call,
-}
-
-/// How a scanned page is cleaned up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub enum ScanEnhance {
-    Colour,
-    Grey,
-    Bw,
-}
-
-/// How Photos groups the library.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub enum PhotoGroupBy {
-    Place,
-    Month,
-}
-
-/// A crop as hundredths of a percent of the rotated photo (0 to 10,000), so
-/// no number on the wire is a fraction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub struct PhotoCrop {
-    pub x: u16,
-    pub y: u16,
-    pub w: u16,
-    pub h: u16,
-}
-
-/// The edits Photos can make, each of brightness, contrast and saturation
-/// from -100 to 100. The module checks the ranges again.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub struct PhotoEdits {
-    pub rotate_quarters: u8,
-    pub crop: Option<PhotoCrop>,
-    pub brightness: i8,
-    pub contrast: i8,
-    pub saturation: i8,
-    pub auto: bool,
-}
-
-/// How a Sheets cell's number is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub enum SheetFormat {
-    General,
-    Number2,
-    Percent,
-    Rupee,
-    RupeeLakh,
-    Date,
-}
-
-/// The copies Sheets can write beside a workbook.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub enum SheetExportFormat {
-    Xlsx,
-    Pdf,
-}
-
-/// The kinds of chart Sheets draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub enum SheetChartKind {
-    Bar,
-    Line,
-    Pie,
-}
-
-/// One cell edit (0-based row and column).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-#[ts(export, export_to = "../../ui/src/gen/apps/")]
-pub struct SheetEdit {
-    pub row: u32,
-    pub col: u32,
-    pub input: String,
     /// Settings: one setting's value (a [`PrefValue`]). `pref` (not `key`: the
     /// bridge test bans secret-sounding field names) is one of the
     /// closed list; the page never names a schema or a key string.
@@ -1270,6 +1115,162 @@ pub struct SheetEdit {
     AccountsChangePassword,
 }
 
+/// The Office-style copies an app can write beside a document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum ExportFormat {
+    Docx,
+    Pdf,
+}
+
+/// The copies Slides can write beside a deck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum SlideExportFormat {
+    Pptx,
+    Pdf,
+}
+
+/// The steps of the OnlyOffice hand-off. The page names a step and nothing
+/// else; the module picks the file, the programs and their arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum HandoffStep {
+    /// Is OnlyOffice offered here (x86_64) and is it installed?
+    Check,
+    /// Open a copy of the saved document in OnlyOffice (or say it is not installed).
+    Open,
+    /// Open the App store on OnlyOffice's page, where the normal install runs.
+    Install,
+}
+
+/// The seven mixes Music makes, by the names the `org.pikkoos.Music1` door
+/// also accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum MixName {
+    RecentlyAdded,
+    OnRepeat,
+    Focus,
+    Evening,
+    Workout,
+    Tamil,
+    Hindi,
+}
+
+/// What the queue does at its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum Repeat {
+    Off,
+    All,
+    One,
+}
+
+/// What the Camera is for just now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum CamMode {
+    Photo,
+    Video,
+    Scan,
+    Call,
+}
+
+/// How a scanned page is cleaned up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum ScanEnhance {
+    Colour,
+    Grey,
+    Bw,
+}
+
+/// How Photos groups the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum PhotoGroupBy {
+    Place,
+    Month,
+}
+
+/// A crop as hundredths of a percent of the rotated photo (0 to 10,000), so
+/// no number on the wire is a fraction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct PhotoCrop {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+/// The edits Photos can make, each of brightness, contrast and saturation
+/// from -100 to 100. The module checks the ranges again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct PhotoEdits {
+    pub rotate_quarters: u8,
+    pub crop: Option<PhotoCrop>,
+    pub brightness: i8,
+    pub contrast: i8,
+    pub saturation: i8,
+    pub auto: bool,
+}
+
+/// How a Sheets cell's number is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum SheetFormat {
+    General,
+    Number2,
+    Percent,
+    Rupee,
+    RupeeLakh,
+    Date,
+}
+
+/// The copies Sheets can write beside a workbook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum SheetExportFormat {
+    Xlsx,
+    Pdf,
+}
+
+/// The kinds of chart Sheets draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum SheetChartKind {
+    Bar,
+    Line,
+    Pie,
+}
+
+/// One cell edit (0-based row and column).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct SheetEdit {
+    pub row: u32,
+    pub col: u32,
+    pub input: String,
+}
+
+
 /// A setting's value on the wire. Numbers with a fraction travel as whole
 /// thousandths (`Milli(1250)` is 1.25), because a call carries integers only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1552,6 +1553,24 @@ pub enum AppNs {
     Music,
     MadeApp,
     Camera,
+    /// Settings' own calls, and the namespaces each of its pages uses (every
+    /// later Settings task adds its calls inside one of these).
+    Settings,
+    Prefs,
+    Net,
+    Bt,
+    Sound,
+    Display,
+    Power,
+    Notify,
+    Apps,
+    Lang,
+    Wallpaper,
+    Ai,
+    Print,
+    Storage,
+    Account,
+    Sys,
 }
 
 /// What the Convert app's page may ask for: a fixed list, mirroring
@@ -1581,24 +1600,6 @@ pub enum HwCall {
     Run,
     RunSleepTest,
     SaveResults,
-    /// Settings' own calls, and the namespaces each of its pages uses (every
-    /// later Settings task adds its calls inside one of these).
-    Settings,
-    Prefs,
-    Net,
-    Bt,
-    Sound,
-    Display,
-    Power,
-    Notify,
-    Apps,
-    Lang,
-    Wallpaper,
-    Ai,
-    Print,
-    Storage,
-    Account,
-    Sys,
 }
 
 impl AppCall {

@@ -38,6 +38,7 @@ pub struct ShellTestState {
     pub toplevels: Vec<Toplevel>,
     /// Night light's gamma controls, one per output the worker knows.
     #[serde(default)]
+    pub gamma: Vec<GammaInfo>,
     /// What computer control must never touch, as the registry holds it
     /// now (layout points).
     #[serde(default)]

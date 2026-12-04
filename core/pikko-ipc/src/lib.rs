@@ -178,12 +178,6 @@ pub enum Request {
     Stop,
     /// List the questions still waiting for an answer.
     Pending,
-    /// Ask for one single-line shell command and what each part means. The
-    /// model is offered no tools and nothing is run. An older agentd answers
-    /// `Error` to this unknown type.
-    SuggestCommand { text: String },
-    /// Set the monthly cloud spending limit, in whole US dollars (1 to 1000).
-    SetCloudCap { usd_per_month: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

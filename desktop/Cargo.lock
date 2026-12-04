@@ -1996,6 +1996,7 @@ dependencies = [
  "pikko-appsrc",
  "pikko-bridge",
  "pikko-ipc",
+ "pikko-syscore",
  "serde",
  "serde_json",
  "ts-rs",
@@ -2010,6 +2011,7 @@ dependencies = [
  "futures-util",
  "gio",
  "gtk4",
+ "pam-client",
  "pikko-app-bridge",
  "pikko-apps-common",
  "pikko-apps-core",
@@ -2026,6 +2028,7 @@ dependencies = [
  "pikko-os-core",
  "pikko-photos",
  "pikko-photos-core",
+ "pikko-settings",
  "pikko-shell-core",
  "pikko-store",
  "pikko-web-host",
@@ -2088,6 +2091,7 @@ name = "pikko-bridge"
 version = "0.1.0"
 dependencies = [
  "pikko-ipc",
+ "pikko-syscore",
  "serde",
  "serde_json",
  "ts-rs",
@@ -2353,6 +2357,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "pikko-shell-core",
+ "pikko-syscore",
  "serde",
  "signal-hook",
  "wayland-client",
@@ -2361,10 +2366,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-settings"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "gdk-pixbuf",
+ "gio",
+ "pikko-app-bridge",
+ "pikko-ipc",
+ "pikko-session",
+ "pikko-shell-core",
+ "pikko-syscore",
+ "rustix",
+ "serde_json",
+ "toml",
+ "zbus",
+]
+
+[[package]]
 name = "pikko-shell"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "chrono",
  "clap",
  "futures-util",
  "gio",
@@ -2376,6 +2401,7 @@ dependencies = [
  "pikko-login",
  "pikko-shell-core",
  "pikko-signin-core",
+ "pikko-syscore",
  "pikko-web-host",
  "pikko-wl-protocols",
  "rustix",
@@ -2399,6 +2425,7 @@ dependencies = [
  "futures-util",
  "pikko-bridge",
  "pikko-ipc",
+ "pikko-syscore",
  "rustix",
  "serde",
  "serde_json",
@@ -2429,6 +2456,23 @@ dependencies = [
  "pikko-webapps",
  "serde_json",
  "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "pikko-syscore"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "pikko-ipc",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sunrise",
+ "tempfile",
+ "ts-rs",
+ "unicode-segmentation",
  "uuid",
 ]
 
@@ -2686,6 +2730,15 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-wlr",
  "webkit6",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -3008,6 +3061,15 @@ name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+[[package]]
+name = "sunrise"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15eecb5ec59a060dd9fe8f88c48b701abecd6be9d9c28d55081b80bdda73981c"
+dependencies = [
+ "chrono",
+]
 
 [[package]]
 name = "syn"

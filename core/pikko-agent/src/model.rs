@@ -701,7 +701,7 @@ impl ModelChooser {
     pub fn for_job(&self, job: Job) -> JobClient {
         JobClient {
             job,
-            model: self.job_model(job).unwrap_or_else(|| self.cloud_model.clone()),
+            model: self.job_model(job).unwrap_or_else(|| self.cloud_model()),
             device_only: self.is_device_only(),
             local: self.local.clone(),
             cloud_base_url: self.cloud_base_url.clone(),
@@ -765,10 +765,6 @@ impl ModelChooser {
         self
     }
 
-    /// The spending tracker, so the monthly cap can be changed.
-    pub fn spend(&self) -> &Arc<SpendTracker> {
-        &self.spend
-    }
 
     /// Where the on-device assistant listens (for screen-reading).
     pub fn with_local_url(mut self, url: String) -> Self {
