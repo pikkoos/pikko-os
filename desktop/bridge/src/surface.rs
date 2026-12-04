@@ -25,6 +25,10 @@ pub enum Surface {
     Greeter,
     /// First-run, a full-screen surface of the shell (SP3).
     FirstRun,
+    /// The "Pikko is using your computer" bar (computer control), one per
+    /// screen. Its folder and test-hook name are `ccbar`.
+    #[serde(rename = "ccbar")]
+    ComputerControlBar,
     TestPage,
 }
 
@@ -54,6 +58,8 @@ pub enum Namespace {
     Lock,
     Greeter,
     FirstRun,
+    /// Pause, resume or stop a computer-control session (the bar's buttons).
+    Cc,
     /// Presenting on another screen (the menu bar's item).
     Present,
 }
@@ -97,6 +103,7 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
         Surface::Lock => matches!(ns, N::Surface | N::Lock),
         Surface::Greeter => matches!(ns, N::Surface | N::Greeter),
         Surface::FirstRun => matches!(ns, N::Surface | N::FirstRun),
+        Surface::ComputerControlBar => matches!(ns, N::Surface | N::Cc),
         Surface::TestPage => matches!(ns, N::Surface),
     }
 }

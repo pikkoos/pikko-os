@@ -64,7 +64,7 @@ sed -i "s#command=\"/usr/bin/pikko-shellctl #command=\"$SHELLCTL #" "$LABWC_DIR/
 rig_up --labwc-config "$LABWC_DIR"
 
 rig_mock_systemd
-ln -s "$RIG_RUNTIME/wayland-0" "$RIG_RUNTIME/wayland-1"
+ln -s "$(rig_real_display)" "$RIG_RUNTIME/wayland-1"
 # An app's own service runs from the mock, as systemd starts it.
 rig_mock_systemd_units
 gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \

@@ -6,11 +6,15 @@
 
 use std::collections::HashMap;
 
+use pikko_bridge::WindowAction;
 use pikko_shell_core::toplevel::{ToplevelEvent, ToplevelId, ToplevelTracker};
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_seat;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
+use pikko_wl_protocols::shell_control::client::pikko_shell_control_manager_v1::{
+    self, Action, PikkoShellControlManagerV1,
+};
 use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
@@ -22,6 +26,9 @@ use super::{State, WlCommand, WlEvent};
 #[derive(Default)]
 pub struct Windows {
     manager: Option<ZwlrForeignToplevelManagerV1>,
+    /// Pikko's window placement (absent on stock labwc and on the apps'
+    /// socket).
+    control: Option<PikkoShellControlManagerV1>,
     tracker: ToplevelTracker,
     handles: HashMap<ToplevelId, ZwlrForeignToplevelHandleV1>,
     ids: HashMap<ObjectId, ToplevelId>,
@@ -51,6 +58,12 @@ impl Windows {
         self.unnamed.retain(|(_, o)| o != output);
     }
 
+    /// Whether windows can be placed: the compositor offers placement and
+    /// the window list to name windows with.
+    pub fn can_place(&self) -> bool {
+        self.control.is_some() && self.manager.is_some()
+    }
+
     /// The manager finished: every handle is destroyed and forgotten, with
     /// `Closed` for each window reported.
     fn finish(&mut self) -> Vec<ToplevelEvent> {
@@ -72,7 +85,8 @@ impl Windows {
             | WlCommand::Unminimise(id)
             | WlCommand::Maximise(id)
             | WlCommand::Unmaximise(id)
-            | WlCommand::Close(id) => *id,
+            | WlCommand::Close(id)
+            | WlCommand::Action(id, _) => *id,
             WlCommand::NightLight(_)
             | WlCommand::ClipPin(..)
             | WlCommand::ClipCopy(_)
@@ -94,6 +108,13 @@ impl Windows {
             WlCommand::Maximise(_) => handle.set_maximized(),
             WlCommand::Unmaximise(_) => handle.unset_maximized(),
             WlCommand::Close(_) => handle.close(),
+            WlCommand::Action(_, action) => {
+                // A window that closed meanwhile is no error: the
+                // compositor ignores a closed handle.
+                if let (Some(control), Some(action)) = (&self.control, place_number(action)) {
+                    control.window_action(handle, action);
+                }
+            }
             WlCommand::NightLight(_)
             | WlCommand::ClipPin(..)
             | WlCommand::ClipCopy(_)
@@ -102,6 +123,45 @@ impl Windows {
             | WlCommand::IdleTimeout(_)
             | WlCommand::ScreenPower(_) => {}
         }
+    }
+}
+
+/// The protocol's action for a placement (`None` for the window actions
+/// that are not placements).
+fn place_number(action: WindowAction) -> Option<Action> {
+    match action {
+        WindowAction::SnapLeftHalf => Some(Action::SnapLeft),
+        WindowAction::SnapRightHalf => Some(Action::SnapRight),
+        WindowAction::ThirdLeft => Some(Action::ThirdLeft),
+        WindowAction::ThirdMiddle => Some(Action::ThirdMiddle),
+        WindowAction::ThirdRight => Some(Action::ThirdRight),
+        WindowAction::Centre => Some(Action::Centre),
+        WindowAction::NextScreen => Some(Action::NextOutput),
+        WindowAction::Activate
+        | WindowAction::Minimise
+        | WindowAction::Maximise
+        | WindowAction::Close => None,
+    }
+}
+
+/// Binds Pikko's window placement when the compositor offers it (labwc on
+/// its trusted socket, built with patch 0007). Stock labwc does not: the
+/// command bar then hides the placement actions.
+pub(super) fn bind_control(state: &mut State, globals: &GlobalList, qh: &QueueHandle<State>) {
+    if let Ok(control) = globals.bind::<PikkoShellControlManagerV1, _, _>(qh, 1..=1, ()) {
+        state.toplevels.control = Some(control);
+    }
+}
+
+impl Dispatch<PikkoShellControlManagerV1, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &PikkoShellControlManagerV1,
+        _: pikko_shell_control_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
     }
 }
 

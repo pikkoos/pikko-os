@@ -9,6 +9,7 @@ mod dbus_shell;
 mod hc;
 mod host;
 mod native;
+mod protect;
 mod services;
 mod surfaces;
 #[cfg(feature = "test-hooks")]
@@ -45,6 +46,9 @@ fn main() -> glib::ExitCode {
             Some(conn) => {
                 if let Err(e) = dbus_shell::register(&shell, &conn) {
                     eprintln!("pikko-shell: org.pikkoos.Shell1 not registered: {e}");
+                }
+                if let Err(e) = services::computer_control::register(&shell, &conn) {
+                    eprintln!("pikko-shell: ComputerControl1 not registered: {e}");
                 }
                 shell.start_notifications(&conn);
                 // The lock screen's one question: how many are held back.

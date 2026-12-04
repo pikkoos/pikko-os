@@ -289,7 +289,11 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::SetDeviceOnly { .. }
         | Request::SetCloudKey { .. }
         | Request::SuggestCommand { .. }
-        | Request::SetCloudCap { .. } => false,
+        | Request::SetCloudCap { .. }
+        | Request::Look { .. }
+        | Request::Do { .. }
+        | Request::Stop
+        | Request::Pending => false,
     }
 }
 
@@ -310,6 +314,10 @@ fn every_request() -> Vec<Request> {
         Request::Subscribe,
         Request::SetCloudKey { key: SecretString::new("sk-or-v1-abcdef") },
         Request::SuggestCommand { text: "find big files".into() },
+        Request::Look { window: None },
+        Request::Do { goal: "open it".into(), allow_while_shared: false },
+        Request::Stop,
+        Request::Pending,
     ]
 }
 

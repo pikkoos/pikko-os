@@ -194,7 +194,7 @@ fn where_is_spelled_where_on_the_wire() {
 
 #[test]
 fn status_round_trips() {
-    assert_eq!(PROTOCOL_VERSION, 2);
+    assert_eq!(PROTOCOL_VERSION, 3);
     let s = Response::Status(StatusInfo {
         protocol: PROTOCOL_VERSION,
         version: "0.4.0".into(),
@@ -376,5 +376,83 @@ fn features_list_left_out_when_empty() {
 /// started from, so a stray bump shows up here.
 #[test]
 fn protocol_version_is_not_bumped_by_additive_messages() {
-    assert_eq!(PROTOCOL_VERSION, 2);
+    assert_eq!(PROTOCOL_VERSION, 3);
+}
+
+// ------------------------------------------------------------ protocol 3
+
+#[test]
+fn old_client_lines_still_parse_with_v3_types() {
+    // Every line a 0.3.0 client sends is read exactly as before.
+    for line in [
+        r#"{"type":"ask","text":"hi"}"#,
+        r#"{"type":"undo"}"#,
+        r#"{"type":"history"}"#,
+        r#"{"type":"set_device_only","on":true}"#,
+    ] {
+        assert!(serde_json::from_str::<Request>(line).is_ok(), "{line}");
+    }
+    // The new requests need no optional field.
+    assert_eq!(serde_json::from_str::<Request>(r#"{"type":"look"}"#).unwrap(), Request::Look { window: None });
+    assert_eq!(
+        serde_json::from_str::<Request>(r#"{"type":"do","goal":"g"}"#).unwrap(),
+        Request::Do { goal: "g".into(), allow_while_shared: false }
+    );
+    assert_eq!(PROTOCOL_VERSION, 3);
+    // Optional fields at their defaults are left out of the JSON.
+    assert_eq!(json(&Request::Look { window: None }), r#"{"type":"look"}"#);
+    assert_eq!(json(&Request::Do { goal: "g".into(), allow_while_shared: false }), r#"{"type":"do","goal":"g"}"#);
+    // A v3 reply to a 0.3.0 reader is an unknown kind, which it reports as an error.
+    assert!(serde_json::from_str::<v030::Response>(&json(&Response::Pending(vec![]))).is_err());
+}
+
+#[test]
+fn look_do_stop_pending_round_trip() {
+    let id = Uuid::new_v4();
+    for r in [
+        Request::Look { window: Some("Files".into()) },
+        Request::Look { window: None },
+        Request::Do { goal: "open the thing".into(), allow_while_shared: true },
+        Request::Stop,
+        Request::Pending,
+    ] {
+        assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
+    }
+    let q = PendingQuestion {
+        id,
+        summary: "s".into(),
+        details: vec!["d".into()],
+        approve_label: Some("Look".into()),
+        place: Some(Where::Cloud),
+    };
+    let view = SessionView {
+        phase: SessionPhase::LimitReached,
+        text: "t".into(),
+        step: 3,
+        place: Some(Where::Cloud),
+        estimate: Some("about ₹4–8 for this task".into()),
+    };
+    for r in [
+        Response::Looked { description: "a window".into(), place: Some(Where::Cloud) },
+        Response::Session(view),
+        Response::Pending(vec![q]),
+        Response::Pending(vec![]),
+    ] {
+        assert_eq!(serde_json::from_str::<Response>(&json(&r)).unwrap(), r);
+    }
+    assert_eq!(json(&SessionPhase::HandedOver), r#""handed_over""#);
+}
+
+#[test]
+fn where_spelled_where_on_looked() {
+    let looked = Response::Looked { description: "d".into(), place: Some(Where::Cloud) };
+    assert!(json(&looked).contains(r#""where":"cloud""#), "{}", json(&looked));
+    assert!(!json(&looked).contains("place"));
+    let view = SessionView { phase: SessionPhase::Running, text: "t".into(), step: 1, place: Some(Where::Device), estimate: None };
+    assert!(json(&Response::Session(view)).contains(r#""where":"device""#));
+    let q = PendingQuestion { id: Uuid::new_v4(), summary: "s".into(), details: vec![], approve_label: None, place: Some(Where::Cloud) };
+    assert!(json(&Response::Pending(vec![q])).contains(r#""where":"cloud""#));
+    // A reply without the place still reads.
+    let back: Response = serde_json::from_str(r#"{"type":"looked","data":{"description":"d"}}"#).unwrap();
+    assert_eq!(back, Response::Looked { description: "d".into(), place: None });
 }

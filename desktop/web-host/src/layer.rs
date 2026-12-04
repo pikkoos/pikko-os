@@ -139,6 +139,87 @@ pub fn layer_monitor(win: &gtk4::Window) -> Option<gdk::Monitor> {
     surface.display().monitor_at_surface(&surface)
 }
 
+/// A place on the screen in layout points (the compositor's output
+/// coordinates, one point per logical pixel).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// The one screen edge a surface's exclusive zone applies to: the single
+/// edge it is anchored to, or the edge a bar spans (anchored to it and
+/// both neighbours). `None` for anything else.
+fn exclusive_edge(a: Edges) -> Option<Edge> {
+    match (a.top, a.bottom, a.left, a.right) {
+        (true, false, false, false) | (true, false, true, true) => Some(Edge::Top),
+        (false, true, false, false) | (false, true, true, true) => Some(Edge::Bottom),
+        (false, false, true, false) | (true, true, true, false) => Some(Edge::Left),
+        (false, false, false, true) | (true, true, false, true) => Some(Edge::Right),
+        _ => None,
+    }
+}
+
+/// Where `win`'s top left corner is on the screen, in layout points: its
+/// output's position (`gdk::Monitor::geometry()`), the space other layer
+/// surfaces on that output reserve (for a surface with no exclusive zone of
+/// its own, as the compositor lays it out), its anchors and margins, and
+/// its allocated size. `None` until it is mapped on a known output. The
+/// window keeps its [`LayerSpec`]; nothing here changes it.
+pub fn surface_origin(win: &gtk4::Window) -> Option<Point> {
+    if !win.is_mapped() {
+        return None;
+    }
+    let spec = layer_spec(win)?;
+    let monitor = layer_monitor(win)?;
+    let g = monitor.geometry();
+    let (mut left, mut top) = (f64::from(g.x()), f64::from(g.y()));
+    let (mut right, mut bottom) = (left + f64::from(g.width()), top + f64::from(g.height()));
+    // A surface with no zone of its own sits in what the others left.
+    if spec.exclusive == 0
+        && let Some(app) = win.application()
+    {
+        for other in app.windows() {
+            if &other == win || !other.is_mapped() {
+                continue;
+            }
+            let Some(o) = layer_spec(&other) else { continue };
+            if o.exclusive <= 0 || layer_monitor(&other).as_ref() != Some(&monitor) {
+                continue;
+            }
+            let zone = f64::from(o.exclusive);
+            match exclusive_edge(o.anchors) {
+                Some(Edge::Top) => top += zone,
+                Some(Edge::Bottom) => bottom -= zone,
+                Some(Edge::Left) => left += zone,
+                Some(Edge::Right) => right -= zone,
+                _ => {}
+            }
+        }
+    }
+    let (w, h) = (f64::from(win.width()), f64::from(win.height()));
+    let m = |e| f64::from(win.margin(e));
+    let a = spec.anchors;
+    let x = match (a.left, a.right) {
+        (true, _) => left + m(Edge::Left),
+        (false, true) => right - m(Edge::Right) - w,
+        (false, false) => left + (right - left - w) / 2.0,
+    };
+    let y = match (a.top, a.bottom) {
+        (true, _) => top + m(Edge::Top),
+        (false, true) => bottom - m(Edge::Bottom) - h,
+        (false, false) => top + (bottom - top - h) / 2.0,
+    };
+    Some(Point { x, y })
+}
+
+/// Whether the page ever set `win`'s input rectangles (until it does, the
+/// whole window takes clicks).
+pub fn input_rects_set(win: &gtk4::Window) -> bool {
+    // SAFETY: RECTS_KEY is only ever set to a Vec<Rect>, in set_input_rects.
+    unsafe { win.data::<Vec<Rect>>(RECTS_KEY).is_some() }
+}
+
 /// Clicks land on `rects` (window-local logical pixels) and pass through
 /// everywhere else. Kept with the window and re-applied when it is mapped
 /// again. An empty list lets every click through.

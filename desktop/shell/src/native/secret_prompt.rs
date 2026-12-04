@@ -20,6 +20,8 @@ use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer};
 
 use crate::host::layer::{self, Edges, LayerSpec};
+use crate::protect;
+use pikko_shell_core::protected::Rect;
 use pikko_shell_core::wifi::prompt_label;
 
 /// The prompt's layer-shell namespace.
@@ -34,6 +36,31 @@ thread_local! {
 /// registration and the test hooks).
 pub fn current() -> Option<gtk4::Window> {
     CURRENT.with(|c| c.borrow().as_ref().and_then(glib::WeakRef::upgrade))
+}
+
+/// The registry id and name of the prompt: a protected surface, so computer
+/// control never reads, captures or types into it. Its show-text toggle
+/// makes the password readable through AT-SPI, so nothing may read it.
+const PROTECTED_ID: &str = "secret_prompt";
+const PROTECTED_WHAT: &str = "secret prompt";
+
+/// The prompt's rectangle in layout points. Where the output is unknown the
+/// whole plane counts: protecting too much is the safe way to be wrong.
+fn protected_rect(win: &gtk4::Window) -> Rect {
+    match layer::surface_origin(win) {
+        Some(o) if win.width() > 0 && win.height() > 0 => {
+            Rect::new(o.x, o.y, f64::from(win.width()), f64::from(win.height()))
+        }
+        _ => Rect::new(-100_000.0, -100_000.0, 200_000.0, 200_000.0),
+    }
+}
+
+/// Re-reads the open prompt's place (before a snapshot).
+pub fn refresh_protected() {
+    if let Some(w) = current().filter(gtk4::prelude::WidgetExt::is_mapped) {
+        let rect = protected_rect(&w);
+        protect::with(|r| r.set_native(PROTECTED_ID, PROTECTED_WHAT, rect));
+    }
 }
 
 /// Shows the prompt for `network_name` under `title`. Resolves to the
@@ -181,6 +208,17 @@ fn build(
         });
         glib::Propagation::Proceed
     });
+
+    // Registered when it maps, dropped when it unmaps; the keyboard is
+    // its while it shows (Exclusive).
+    window.connect_map(|w| {
+        let rect = protected_rect(w);
+        protect::with(|r| {
+            r.set_native(PROTECTED_ID, PROTECTED_WHAT, rect);
+            r.set_keyboard_focus(PROTECTED_ID, true);
+        });
+    });
+    window.connect_unmap(|_| protect::with(|r| r.remove(PROTECTED_ID)));
 
     CURRENT.with(|c| *c.borrow_mut() = Some(window.downgrade()));
     window.present();

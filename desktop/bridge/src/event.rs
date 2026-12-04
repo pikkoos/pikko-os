@@ -504,6 +504,9 @@ pub enum Event {
         wifi: Option<WifiView>,
         network: NetworkKind,
         battery: Option<BatteryView>,
+        /// Pikko is looking at the screen (computer control): the bar
+        /// shows a small dot labelled "Pikko is looking at your screen".
+        looking: bool,
     },
     /// The wallpaper was drawn again: glass slices
     /// (`pikko://shell/glass/<output>/<region>.png`) are new. `version`
@@ -596,6 +599,16 @@ pub enum Event {
         kind: OsdKind,
         percent: u8,
     },
+    /// The computer-control bar: what to show. `kind` is `working`,
+    /// `paused` or `needs_you` (the bar is freed on `hidden`, which is
+    /// never sent). `text` is the line that names the state ("Pikko is
+    /// using your computer", or what Pikko needs you for), `step` what it
+    /// is doing now. Both are plain, short text from outside.
+    CcBar {
+        kind: String,
+        text: String,
+        step: String,
+    },
     /// The command bar's results, replacing any shown before (their tokens
     /// stop working). `query_id` grows with each search; 0 means the bar
     /// was closed: the field empties (and the menu closes) so it opens
@@ -616,9 +629,12 @@ pub enum Event {
     },
     /// The command bar's Windows mode: the app windows that match, in the
     /// order they opened. Sent again when windows change while that mode
-    /// is shown.
+    /// is shown. `place` is true when the compositor can place windows
+    /// (Pikko's own: halves, thirds, centre, next screen); the bar hides
+    /// those actions otherwise.
     Windows {
         windows: Vec<WindowView>,
+        place: bool,
     },
     /// The first-plug card's monitor (sent when the card's page is ready,
     /// and again after each change it makes).

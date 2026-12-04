@@ -16,8 +16,8 @@ use pikko_agent::computer::{
 };
 
 use crate::logic::{
-    EventQueue, Op, PermissionStatus, app_name_ok, centre, key_stroke, on_a_screen, type_chunks,
-    was_active,
+    EventQueue, Op, PermissionStatus, app_name_ok, centre, key_stroke, on_a_screen,
+    refuse_hidden_target, type_chunks, was_active, window_named,
 };
 
 /// Reads the three privacy permissions. None of these calls prompts.
@@ -84,13 +84,15 @@ impl MacHelper {
     fn point_for(&self, target: &Target) -> Result<Point, HelperError> {
         match target {
             Target::Point(p) => Ok(*p),
-            Target::Element(id) => self
-                .st()
-                .last
-                .iter()
-                .find(|e| &e.id == id)
-                .map(|e| centre(&e.frame))
-                .ok_or_else(|| HelperError::Failed(NOT_FOUND.into())),
+            Target::Element(id) => {
+                let st = self.st();
+                let e = st.last.iter().find(|e| &e.id == id).ok_or_else(|| HelperError::Failed(NOT_FOUND.into()))?;
+                // M3: never an act on something that must be hidden, whatever was asked.
+                match refuse_hidden_target(e, &self.never_show) {
+                    Some(refused) => Err(refused),
+                    None => Ok(centre(&e.frame)),
+                }
+            }
         }
     }
 }
@@ -130,12 +132,19 @@ impl InputHelper for MacHelper {
     async fn capture(&self, window: Option<&str>) -> Result<Capture, HelperError> {
         // Checked first: without the permission, ScreenCaptureKit would ask the person.
         Self::check(Op::Capture)?;
+        // M3: never a picture of a never-show window, by whatever title it was asked for.
+        if let Some(title) = window
+            && let Some(refused) = refuse_hidden_target(&window_named(title), &self.never_show)
+        {
+            return Err(refused);
+        }
         let window = window.map(str::to_string);
+        let never_show = self.never_show.clone();
         // The window list just before and just after the picture, so the
         // next element list accounts for every window the picture can show.
         let (seen, capture) = off_thread(move || {
             let mut seen = ax::on_screen_windows();
-            let capture = screen::capture(window.as_deref());
+            let capture = screen::capture(window.as_deref(), &never_show);
             seen.extend(ax::on_screen_windows());
             Ok((seen, capture))
         })
@@ -222,6 +231,8 @@ impl InputHelper for MacHelper {
     async fn bar(&self, state: BarState) -> Result<(), HelperError> {
         Self::check(Op::Bar)?;
         // Shown on screen by the session bar (Task 6); kept here until then.
+        // There is no look dot on the Mac: Looking shows nothing, like Hidden.
+        let state = if state == BarState::Looking { BarState::Hidden } else { state };
         self.st().bar = Some(state);
         Ok(())
     }

@@ -1,6 +1,7 @@
 *
 !core
 !desktop
+!os/pikko-labwc/protocols
 core/target
 desktop/target
 desktop/ui/node_modules

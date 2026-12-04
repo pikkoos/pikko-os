@@ -7,7 +7,15 @@
 #   rig_up
 # rig_down then rig_up again in one script starts from a clean state.
 #
-# rig_up [--outputs N] [--labwc-config DIR]   start dbus + labwc (1440x900 outputs)
+# rig_up [--outputs N] [--labwc-config DIR] [--trusted]
+#                                              start dbus + labwc (1440x900 outputs).
+#   RIG_LABWC=PATH starts that labwc binary. --trusted (or RIG_TRUSTED=1) needs
+#   the pikko-labwc patch: labwc then serves the trusted socket at
+#   $RIG_RUNTIME/pikko-wl/wayland-0, WAYLAND_DISPLAY is its absolute path and
+#   $RIG_RUNTIME/pikko/trusted.env says so, as pikko-session-start does.
+#   GSettings use the keyfile backend under $RIG_RUNTIME/config, with the
+#   session schemas compiled into $RIG_RUNTIME/schemas.
+# rig_real_display                             path of the real display socket, either layout
 # rig_down                                     stop everything rig_* started
 # rig_shot NAME                                grim to $RIG_OUT/NAME.png
 # rig_shot_output NAME OUTPUT                  grim -o OUTPUT to $RIG_OUT/NAME.png
@@ -122,11 +130,12 @@ rig_output_names() {
 }
 
 rig_up() {
-  local outputs=1 config=""
+  local outputs=1 config="" trusted="${RIG_TRUSTED:-}" labwc="${RIG_LABWC:-labwc}"
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --outputs) outputs="$2"; shift 2 ;;
       --labwc-config) config="$2"; shift 2 ;;
+      --trusted) trusted=1; shift ;;
       *) rig_log "rig_up: unknown option $1"; return 2 ;;
     esac
   done
@@ -154,15 +163,49 @@ rig_up() {
   rig_wait '[ -S "$RIG_RUNTIME/bus" ]' 10 || { rig_log "session bus did not start"; return 1; }
 
   rig_labwc_config "$config" "$RIG_RUNTIME/labwc"
-  rig_spawn labwc -C "$RIG_RUNTIME/labwc" >"$RIG_OUT/labwc.log" 2>&1
+  # One settings store for every child (agentd, the CLI, the shell, gsettings).
+  export GSETTINGS_BACKEND=keyfile
+  export XDG_CONFIG_HOME="$RIG_RUNTIME/config"
+  mkdir -p "$XDG_CONFIG_HOME"
+  local schemas="$RIG_DIR/../../session/data/schemas"
+  if [ -d "$schemas" ]; then
+    mkdir -p "$RIG_RUNTIME/schemas"
+    cp "$schemas"/*.gschema.xml "$RIG_RUNTIME/schemas/"
+    glib-compile-schemas "$RIG_RUNTIME/schemas"
+    export GSETTINGS_SCHEMA_DIR="$RIG_RUNTIME/schemas"
+  fi
+
+  # `display` is what WAYLAND_DISPLAY gets; `sock` is the socket file to wait for.
+  local display="wayland-0" sock="$RIG_RUNTIME/wayland-0"
+  if [ -n "$trusted" ]; then
+    display="$RIG_RUNTIME/pikko-wl/wayland-0"
+    sock="$display"
+    mkdir -p "$RIG_RUNTIME/pikko-wl" "$RIG_RUNTIME/pikko"
+    chmod 700 "$RIG_RUNTIME/pikko-wl"
+  fi
+  # PIKKO_WL_DIR only in the trusted layout: with it set, the patched labwc
+  # leaves the stock wayland-0 in XDG_RUNTIME_DIR.
+  local wl_env=()
+  if [ -n "$trusted" ]; then
+    wl_env=("PIKKO_WL_DIR=$RIG_RUNTIME/pikko-wl")
+  fi
+  rig_spawn env ${wl_env[@]+"${wl_env[@]}"} "$labwc" -C "$RIG_RUNTIME/labwc" >"$RIG_OUT/labwc.log" 2>&1
   # shellcheck disable=SC2034 # for tests (rig_mem "$RIG_LABWC_PID")
   RIG_LABWC_PID="$RIG_LAST_PID"
-  if ! rig_wait '[ -S "$RIG_RUNTIME/wayland-0" ] && WAYLAND_DISPLAY=wayland-0 wlr-randr' 15; then
-    rig_log "labwc did not start:"
+  if ! rig_wait "[ -S '$sock' ] && WAYLAND_DISPLAY='$display' wlr-randr" 15; then
+    if [ -n "$trusted" ]; then
+      rig_log "labwc did not create the trusted socket; is RIG_LABWC the pikko-labwc build?"
+    else
+      rig_log "labwc did not start:"
+    fi
     cat "$RIG_OUT/labwc.log" >&2
     return 1
   fi
-  export WAYLAND_DISPLAY=wayland-0
+  export WAYLAND_DISPLAY="$display"
+  if [ -n "$trusted" ]; then
+    export RIG_REAL_DISPLAY="$display"
+    echo "WAYLAND_DISPLAY=$display" >"$RIG_RUNTIME/pikko/trusted.env"
+  fi
 
   # Hold one virtual keyboard for the whole run (50 min), so the seat always
   # has a keyboard. Otherwise clients bind wl_keyboard only when the first
@@ -205,7 +248,8 @@ rig_down() {
   while IFS= read -r var; do
     unset "$var"
   done < <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$RIG_DIR/rig.env")
-  unset RIG_RUNTIME RIG_LAST_PID RIG_LABWC_PID RIG_SYSTEM_BUS RIG_SYSTEMD_CALLS \
+  unset RIG_REAL_DISPLAY GSETTINGS_BACKEND XDG_CONFIG_HOME GSETTINGS_SCHEMA_DIR \
+    RIG_RUNTIME RIG_LAST_PID RIG_LABWC_PID RIG_SYSTEM_BUS RIG_SYSTEMD_CALLS \
     XDG_RUNTIME_DIR XDG_SESSION_ID XDG_STATE_HOME WAYLAND_DISPLAY GDK_BACKEND \
     DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS
 }

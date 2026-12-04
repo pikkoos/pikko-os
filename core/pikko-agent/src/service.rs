@@ -6,6 +6,7 @@ use std::time::UNIX_EPOCH;
 
 use tokio::sync::broadcast;
 
+use crate::computer::service::ComputerService;
 use crate::events::{CloudUse, EventHub};
 use crate::guard::Turn;
 use crate::executor::{Executor, Submit};
@@ -37,6 +38,9 @@ const MAX_PART_CHARS: usize = 200;
 const ACCEPT_FILE_RESULTS: &str = "file_results";
 
 /// The most tool calls run from a single model reply.
+const NO_SCREEN: &str = "I can't look at the screen on this computer.";
+const NO_SESSIONS: &str = "Working on the screen for you isn't ready yet.";
+
 const MAX_CALLS_PER_REPLY: usize = 5;
 
 const SAFE_MODE_REASON: &str =
@@ -59,6 +63,8 @@ pub struct Service {
     /// The home folder the structured file results are read from (the same
     /// one `files.find` searches). Without it file searches answer in text.
     pub files_home: Option<PathBuf>,
+    /// Screen looking and doing, where this computer has it.
+    pub computer: Option<Arc<ComputerService>>,
 }
 
 /// What a request may do while the screen is locked.
@@ -170,7 +176,13 @@ impl Service {
     /// The lock source is required: there is no default to forget.
     pub fn new(executor: Executor, chooser: ModelChooser, lock: Arc<dyn LockWatch>) -> Service {
         let events = executor.events();
-        Service { executor, chooser, policy_path: None, device_only_path: None, cap_path: None, events, lock, files_home: None }
+        Service { executor, chooser, policy_path: None, device_only_path: None, cap_path: None, events, lock, files_home: None, computer: None }
+    }
+
+    /// Adds screen looking.
+    pub fn with_computer(mut self, computer: Arc<ComputerService>) -> Service {
+        self.computer = Some(computer);
+        self
     }
 
     /// The fixed-pattern route for `text`. Music words only count as a
@@ -251,11 +263,23 @@ impl Service {
                 self.ask(&text, files, if stream { progress } else { &silent }).await
             }
             Request::SuggestCommand { text } => self.suggest(&text).await,
-            Request::Approve { id } => match self.executor.approve(id).await {
-                Ok((o, change_id)) => outcome_response(o, change_id),
-                Err(e) => Response::Error { message: e.to_string() },
-            },
+            Request::Approve { id } => {
+                if let Some(computer) = &self.computer
+                    && let Some(answer) = computer.approve(id).await
+                {
+                    return answer;
+                }
+                match self.executor.approve(id).await {
+                    Ok((o, change_id)) => outcome_response(o, change_id),
+                    Err(e) => Response::Error { message: e.to_string() },
+                }
+            }
             Request::Decline { id } => {
+                if let Some(computer) = &self.computer
+                    && let Some(answer) = computer.decline(id)
+                {
+                    return answer;
+                }
                 self.executor.decline(id).await;
                 Response::Done { message: "Okay, I won't do that.".into(), place: None, change_id: None }
             }
@@ -326,6 +350,19 @@ impl Service {
             Request::Status | Request::Subscribe => Response::Status(self.status().await),
             Request::SetCloudKey { key } => self.set_cloud_key(key).await,
             Request::SetCloudCap { usd_per_month } => self.set_cloud_cap(usd_per_month),
+            Request::Look { window } => match &self.computer {
+                Some(c) => c.look(window).await,
+                None => Response::Refused { message: NO_SCREEN.into(), place: None },
+            },
+            Request::Pending => Response::Pending(self.computer.as_ref().map(|c| c.pending()).unwrap_or_default()),
+            Request::Do { goal, allow_while_shared } => match &self.computer {
+                Some(c) => c.start(goal, allow_while_shared).await,
+                None => Response::Refused { message: NO_SESSIONS.into(), place: None },
+            },
+            Request::Stop => match &self.computer {
+                Some(c) => c.stop().await,
+                None => Response::Refused { message: NO_SESSIONS.into(), place: None },
+            },
         }
     }
 

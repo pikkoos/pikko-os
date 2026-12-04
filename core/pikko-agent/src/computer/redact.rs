@@ -8,14 +8,20 @@ use super::action::{Element, Rect};
 use super::helper::Capture;
 use super::rules::NeverShow;
 
-pub const NOTIFICATION_CENTER: &str = "com.apple.notificationcenterui";
+/// Apps whose windows are notification banners: always blacked out.
+pub const NOTIFICATION_OWNERS: &[&str] = &["com.apple.notificationcenterui", "org.pikkoos.shell.banner"];
+
+/// True when `bundle` is one of the banner owners (any capitals).
+pub fn is_notification_owner(bundle: &str) -> bool {
+    NOTIFICATION_OWNERS.iter().any(|o| o.eq_ignore_ascii_case(bundle))
+}
 
 /// True for what is always blacked out: password boxes, never-show windows
 /// and notification banners.
 pub fn must_hide(e: &Element, never_show: &NeverShow) -> bool {
     e.secure
         || e.role == "AXSecureTextField"
-        || e.app_bundle.eq_ignore_ascii_case(NOTIFICATION_CENTER)
+        || is_notification_owner(&e.app_bundle)
         || never_show.hides(e)
 }
 

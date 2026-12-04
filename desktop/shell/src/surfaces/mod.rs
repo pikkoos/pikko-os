@@ -2,6 +2,7 @@
 
 pub mod banners;
 pub mod binwin;
+pub mod ccbar;
 pub mod cmdbar;
 pub mod dialog;
 pub mod dock;

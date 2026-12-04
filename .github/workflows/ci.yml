@@ -3,10 +3,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Mondays: only the labwc-upstream job runs (the others skip on schedule).
+  schedule:
+    - cron: '17 6 * * 1'
 permissions:
   contents: read
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -20,9 +24,12 @@ jobs:
         with:
           workspaces: core
       - run: cargo test --workspace --locked
+      # The helper's own tests, with the test seams its integration tests use.
+      - run: cargo test -p pikko-input-helper --features test-hooks --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test-macos:
+    if: github.event_name != 'schedule'
     runs-on: macos-15
     defaults:
       run:
@@ -38,7 +45,38 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  # The pikko .deb (agentd, pikko and pikko-input-helper) for each
+  # architecture, installed and checked in a clean Ubuntu 26.04.
+  core-package:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f core/docker/package.Dockerfile -t pikko-pkg .
+      - run: docker run --rm pikko-pkg
+
+  # No tool attribution in commit messages or tracked files.
+  no-attribution:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sh core/docker/no-attribution-test.sh
+      - run: core/docker/no-attribution.sh "origin/${{ github.base_ref }}..HEAD"
+
   packaging-scripts:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +94,7 @@ jobs:
   # The Pikko desktop (desktop/). Pure logic on the hosts; everything that
   # links GTK, WebKit or Wayland runs in Ubuntu 26.04 containers.
   desktop-logic:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +117,7 @@ jobs:
       - run: bash desktop/bridge/run-tests.sh
 
   desktop-ui:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -99,6 +139,7 @@ jobs:
           if-no-files-found: ignore
 
   desktop-session:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -142,6 +183,7 @@ jobs:
   # The pikko-desktop .deb for each architecture. In SP1 it is a CI artifact
   # only (not in the apt pool or release.yml); testers install it from here.
   desktop-package:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -219,3 +261,68 @@ jobs:
           path: debs/*.deb
           if-no-files-found: error
           retention-days: 7
+
+  # pikko-labwc (os/pikko-labwc): Ubuntu's labwc plus Pikko's patches. Built
+  # without test hooks (the .deb, which must carry no test code) and with them
+  # (the binary the rig runs), then every cc-test runs on it, which includes
+  # SP1's whole session suite and the 40 MB compositor check.
+  os-labwc:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        if: matrix.arch == 'amd64'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      # WebKit's bubblewrap sandbox needs unprivileged user namespaces, which
+      # Ubuntu's AppArmor restricts by default (see desktop/docker/rig-run.sh).
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build without test hooks (the shipped .deb)
+        run: |
+          os/pikko-labwc/build-run.sh
+          mkdir -p debs
+          cp os/pikko-labwc/out/pikko-labwc_*.deb debs/
+          # The shipped package has no test code in it.
+          dpkg-deb -x debs/pikko-labwc_*.deb "$RUNNER_TEMP/deb"
+          if grep -q PIKKO_LABWC_TEST_SOCK "$RUNNER_TEMP/deb/usr/bin/labwc"; then
+            echo "the shipped labwc contains the test hooks" >&2
+            exit 1
+          fi
+      - name: Build with test hooks (the rig's labwc)
+        run: os/pikko-labwc/build-run.sh --test-hooks
+      - run: chmod -R a+rwX desktop/ui && mkdir -m 777 test-artifacts
+      - run: desktop/docker/ui-run.sh npm ci
+      - run: desktop/docker/ui-run.sh npm run build
+      # Every cc-test, on the test-hook build.
+      - run: RIG_OUT=/src/test-artifacts/rig desktop/docker/rig-run.sh desktop/docker/cc-tests/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-labwc-output-${{ matrix.arch }}
+          path: test-artifacts/rig
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pikko-labwc-${{ matrix.arch }}
+          path: debs/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  # Weekly: has Ubuntu's labwc moved past the version pikko-labwc is cut from?
+  # Fails (exit 1) when it has, so the maintainer is told.
+  labwc-upstream:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: os/pikko-labwc/check-upstream.sh

@@ -1,4 +1,4 @@
-use pikko_shell_core::test_state::{GammaInfo, ShellTestState, SurfaceInfo};
+use pikko_shell_core::test_state::{GammaInfo, ProtectedInfo, ShellTestState, SurfaceInfo};
 use pikko_shell_core::toplevel::Toplevel;
 use serde_json::{Value, json};
 
@@ -41,6 +41,14 @@ fn state_json_has_the_documented_fields() {
             failed: false,
         }],
         idle: "active".into(),
+        protected: vec![ProtectedInfo {
+            surface: "dock".into(),
+            what: "card".into(),
+            rect: [10.0, 20.0, 300.0, 120.0],
+        }],
+        cc_bar: "looking".into(),
+        cc_calls: 2,
+        looking: true,
     };
     let v = serde_json::to_value(&state).unwrap();
     assert_eq!(
@@ -49,11 +57,15 @@ fn state_json_has_the_documented_fields() {
             "ask_placeholder",
             "banners",
             "bridge_errors",
+            "cc_bar",
+            "cc_calls",
             "gamma",
             "held",
             "idle",
             "indicator",
+            "looking",
             "notifications",
+            "protected",
             "refused_loads",
             "surfaces",
             "toplevels",
@@ -69,6 +81,18 @@ fn state_json_has_the_documented_fields() {
         v["gamma"][0],
         json!({"output": "HEADLESS-1", "bound": true, "size": 256, "applied": true, "failed": false})
     );
+    assert_eq!(
+        v["protected"][0],
+        json!({"surface": "dock", "what": "card", "rect": [10.0, 20.0, 300.0, 120.0]})
+    );
+    assert_eq!(
+        (
+            v["cc_bar"].clone(),
+            v["cc_calls"].clone(),
+            v["looking"].clone()
+        ),
+        (json!("looking"), json!(2), json!(true))
+    );
     let back: ShellTestState = serde_json::from_value(v).unwrap();
     assert_eq!(back, state);
 }
@@ -81,7 +105,7 @@ fn default_state_is_empty() {
         json!({
             "surfaces": [], "indicator": "", "ask_placeholder": "", "web_process_pids": [],
             "refused_loads": [], "bridge_errors": 0, "banners": 0, "held": 0,
-            "notifications": 0, "toplevels": [], "gamma": []
+            "notifications": 0, "toplevels": [], "gamma": [], "protected": [], "cc_bar": "", "cc_calls": 0, "looking": false
         })
     );
 }

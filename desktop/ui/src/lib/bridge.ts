@@ -7,6 +7,7 @@ import type { Call } from "../gen/Call";
 import type { Envelope } from "../gen/Envelope";
 import type { Event } from "../gen/Event";
 import type { Reply } from "../gen/Reply";
+import { startProtectReporter } from "./protect";
 import { applyA11y } from "./a11y";
 
 interface PikkoHandler {
@@ -38,6 +39,11 @@ export async function call<C extends Call>(c: C): Promise<unknown> {
   const reply = (await handler.postMessage(JSON.stringify(envelope))) as Reply;
   if (reply.err !== null && reply.err !== undefined) {
     throw new Error(reply.err);
+  }
+  if (c.call === "surface_ready") {
+    // The surface is on screen: from here it says where its protected
+    // elements are (the surface is named by the folder the page lives in).
+    startProtectReporter(location.pathname.split("/").find((p) => p !== "") ?? "page");
   }
   return reply.ok;
 }

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Bumped whenever the protocol gains something a client may want to detect.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -111,6 +111,60 @@ pub enum Request {
     SuggestCommand { text: String },
     /// Set the monthly cloud spending limit, in whole US dollars (1 to 1000).
     SetCloudCap { usd_per_month: u32 },
+    /// Look at the screen (or one window) and describe it. Asks first, with
+    /// the per-look cloud sentence.
+    Look {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<String>,
+    },
+    /// Work towards a goal on the screen, step by step.
+    Do {
+        goal: String,
+        /// Allow this session while the screen is shared or a call is on.
+        #[serde(default, skip_serializing_if = "is_false")]
+        allow_while_shared: bool,
+    },
+    /// Stop the running screen session.
+    Stop,
+    /// List the questions still waiting for an answer.
+    Pending,
+}
+
+/// A question waiting for `approve <id>` or `decline <id>`, from any connection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingQuestion {
+    pub id: Uuid,
+    pub summary: String,
+    pub details: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approve_label: Option<String>,
+    #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Where>,
+}
+
+/// Where a screen session is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionPhase {
+    Starting,
+    Running,
+    Paused,
+    HandedOver,
+    Done,
+    GaveUp,
+    Stopped,
+    LimitReached,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionView {
+    pub phase: SessionPhase,
+    pub text: String,
+    pub step: u32,
+    #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Where>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<String>,
 }
 
 /// What kind of thing a recorded change touched.
@@ -241,4 +295,14 @@ pub enum Response {
         change_id: Option<Uuid>,
         summary: String,
     },
+    /// What the screen looked like, in words.
+    Looked {
+        description: String,
+        #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+        place: Option<Where>,
+    },
+    /// Where a screen session is.
+    Session(SessionView),
+    /// The questions waiting for an answer.
+    Pending(Vec<PendingQuestion>),
 }

@@ -58,6 +58,7 @@ export function Card({ kind, place, heading, headingRef, children, actions, arme
     <section
       class={asker ? "card pushed" : "card"}
       data-part="card"
+      data-pikko-protected=""
       data-kind={kind}
       data-armed={armed ? "true" : "false"}
       aria-labelledby={asker ? `${askerId} ${id}` : id}

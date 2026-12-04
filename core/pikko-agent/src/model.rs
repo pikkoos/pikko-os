@@ -462,7 +462,7 @@ pub struct ModelChooser {
     cloud_model: String,
     secrets: Arc<dyn SecretStore>,
     spend: Arc<SpendTracker>,
-    device_only: AtomicBool,
+    device_only: Arc<AtomicBool>,
     fallback_usd_per_token: f64,
     secret_timeout: Duration,
     key_save_timeout: Duration,
@@ -497,6 +497,69 @@ pub struct VisionRoute {
     pub used: Used,
 }
 
+/// See [`ModelChooser::vision_handle`].
+#[derive(Clone)]
+pub struct VisionHandle {
+    secrets: Arc<dyn SecretStore>,
+    spend: Arc<SpendTracker>,
+    device_only: Arc<AtomicBool>,
+    cloud_base_url: String,
+    local_url: String,
+    models_file: Option<PathBuf>,
+    fallback_usd_per_token: f64,
+    secret_timeout: Duration,
+}
+
+impl VisionHandle {
+    pub fn is_device_only(&self) -> bool {
+        self.device_only.load(Ordering::SeqCst)
+    }
+
+    fn configured_model(&self, key: &str) -> Option<String> {
+        let m = crate::models_cmd::read_models(self.models_file.as_ref()?).ok()?;
+        if key == "local_vision_model" { m.local_vision_model } else { m.cloud_vision_model }
+    }
+
+    /// The cloud model with its spending check (`local` false), whatever the switch says.
+    pub async fn route(&self, local: bool) -> Result<VisionRoute, VisionSetupError> {
+        let key_name = if local { "local_vision_model" } else { "cloud_vision_model" };
+        let Some(model) = self.configured_model(key_name) else {
+            return Err(VisionSetupError(format!(
+                "I don't know which {} model to use for reading the screen yet. Choose one with: pikko models set {key_name} <id>",
+                if local { "on-device" } else { "cloud" },
+            )));
+        };
+        if local {
+            let client = OpenAiCompatClient::local(self.local_url.clone(), &model);
+            return Ok(VisionRoute {
+                model: Arc::new(OpenAiVisionModel::new(Arc::new(client))),
+                budget: Arc::new(NoBudget),
+                used: Used::Local,
+            });
+        }
+        let secrets = self.secrets.clone();
+        let lookup = tokio::task::spawn_blocking(move || secrets.get(OPENROUTER_KEY));
+        let key = match tokio::time::timeout(self.secret_timeout, lookup).await {
+            Ok(joined) => joined.ok().flatten().filter(|k| !k.trim().is_empty()),
+            Err(_) => None,
+        };
+        let Some(key) = key else {
+            return Err(VisionSetupError(
+                "To read the screen with the cloud, add your OpenRouter key in Settings (or unlock the keyring). Or switch on \"This device only\"."
+                    .into(),
+            ));
+        };
+        let client = OpenAiCompatClient::cloud(self.cloud_base_url.clone(), &model, key, self.spend.clone())
+            .with_fallback_price(self.fallback_usd_per_token);
+        Ok(VisionRoute {
+            model: Arc::new(OpenAiVisionModel::new(Arc::new(client))),
+            budget: Arc::new(SpendBudget::new(self.spend.clone(), self.fallback_usd_per_token)),
+            used: Used::Cloud,
+        })
+    }
+
+}
+
 impl ModelChooser {
     pub fn new(
         local: Arc<dyn ChatClient>,
@@ -511,7 +574,7 @@ impl ModelChooser {
             cloud_model,
             secrets,
             spend,
-            device_only: AtomicBool::new(false),
+            device_only: Arc::new(AtomicBool::new(false)),
             fallback_usd_per_token: DEFAULT_FALLBACK_USD_PER_TOKEN,
             secret_timeout: Duration::from_secs(5),
             key_save_timeout: CLOUD_KEY_SAVE_TIMEOUT,
@@ -547,57 +610,39 @@ impl ModelChooser {
     }
 
     fn models_path(&self) -> Option<PathBuf> {
-        self.models_file.clone().or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|h| !h.is_empty())
-                .map(|h| PathBuf::from(h).join(".config/pikko/models.toml"))
-        })
-    }
-
-    fn configured_model(&self, key: &str) -> Option<String> {
-        let text = std::fs::read_to_string(self.models_path()?).ok()?;
-        let table: toml::Table = text.parse().ok()?;
-        table.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+        self.models_file.clone().or_else(crate::models_cmd::default_models_file)
     }
 
     /// Picks the screen-reading model: the one on this device in "This device
     /// only" mode, else the cloud one. Model names come from `models.toml`.
     pub async fn vision_routed(&self, device_only: bool) -> Result<VisionRoute, VisionSetupError> {
-        let local = device_only || self.is_device_only();
-        let key_name = if local { "local_vision_model" } else { "cloud_vision_model" };
-        let Some(model) = self.configured_model(key_name) else {
-            return Err(VisionSetupError(format!(
-                "I don't know which {} model to use for reading the screen yet. Choose one with: pikko models set {key_name} <id>",
-                if local { "on-device" } else { "cloud" },
-            )));
-        };
-        if local {
-            let client = OpenAiCompatClient::local(self.local_url.clone(), &model);
-            return Ok(VisionRoute {
-                model: Arc::new(OpenAiVisionModel::new(Arc::new(client))),
-                budget: Arc::new(NoBudget),
-                used: Used::Local,
-            });
+        self.vision_for(device_only || self.is_device_only()).await
+    }
+
+    /// The cloud screen-reading model, whatever the switch says. The caller
+    /// has already refused when "This device only" is on.
+    pub async fn cloud_vision_routed(&self) -> Result<VisionRoute, VisionSetupError> {
+        self.vision_for(false).await
+    }
+
+    async fn vision_for(&self, local: bool) -> Result<VisionRoute, VisionSetupError> {
+        self.vision_handle().route(local).await
+    }
+
+    /// Everything needed to pick the screen-reading model, shareable with the
+    /// part of agentd that looks at the screen. It follows the "This device
+    /// only" switch; the other settings are those at the time it is made.
+    pub fn vision_handle(&self) -> VisionHandle {
+        VisionHandle {
+            secrets: self.secrets.clone(),
+            spend: self.spend.clone(),
+            device_only: self.device_only.clone(),
+            cloud_base_url: self.cloud_base_url.clone(),
+            local_url: self.local_url.clone(),
+            models_file: self.models_path(),
+            fallback_usd_per_token: self.fallback_usd_per_token,
+            secret_timeout: self.secret_timeout,
         }
-        let secrets = self.secrets.clone();
-        let lookup = tokio::task::spawn_blocking(move || secrets.get(OPENROUTER_KEY));
-        let key = match tokio::time::timeout(self.secret_timeout, lookup).await {
-            Ok(joined) => joined.ok().flatten().filter(|k| !k.trim().is_empty()),
-            Err(_) => None,
-        };
-        let Some(key) = key else {
-            return Err(VisionSetupError(
-                "To read the screen with the cloud, add your OpenRouter key in Settings (or unlock the keyring). Or switch on \"This device only\"."
-                    .into(),
-            ));
-        };
-        let client = OpenAiCompatClient::cloud(self.cloud_base_url.clone(), &model, key, self.spend.clone())
-            .with_fallback_price(self.fallback_usd_per_token);
-        Ok(VisionRoute {
-            model: Arc::new(OpenAiVisionModel::new(Arc::new(client))),
-            budget: Arc::new(SpendBudget::new(self.spend.clone(), self.fallback_usd_per_token)),
-            used: Used::Cloud,
-        })
     }
 
     /// How long to wait for the keyring before giving up.
