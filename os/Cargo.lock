@@ -458,6 +458,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-recovery"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "pikko-snapup",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "pikko-snapup"
 version = "0.1.0"
 dependencies = [
