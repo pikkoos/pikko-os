@@ -11,6 +11,7 @@ import * as esbuild from "esbuild";
 import type { Page } from "@playwright/test";
 import type { Event } from "../src/gen/Event";
 import type { MockReply } from "../src/lib/mock-bridge";
+export type { MockApp } from "../src/lib/mock-appbridge";
 
 const UI = resolve(import.meta.dirname, "..");
 const DIST = join(UI, "dist");
@@ -138,4 +139,46 @@ export function tokenRgb(name: string): string {
   if (!m) throw new Error(`no colour token --${name}`);
   const n = Number.parseInt(m[1]!, 16);
   return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+}
+
+let appMockScript: string | undefined;
+
+export interface MountAppOptions {
+  /** "indian" (the default: the founder's locale) or "western". */
+  grouping?: "western" | "indian";
+  /** What the host kept from the last run (calc_load_state's state). */
+  saved?: unknown;
+}
+
+/**
+ * Opens a built app page (dist/apps/<app>/) at its window size (380x600 for
+ * the Calculator) with src/lib/mock-appbridge.ts in place of the app host,
+ * under the same CSP as the surfaces, and waits until the page has drawn its
+ * first frame and the host has answered `app_ready`.
+ */
+export async function mountApp(page: Page, app: string, opts: MountAppOptions = {}) {
+  const base = await serve();
+  appMockScript ??= esbuild.buildSync({
+    entryPoints: [join(UI, "src/lib/mock-appbridge.ts")],
+    bundle: true,
+    write: false,
+    format: "iife",
+    target: "es2023",
+  }).outputFiles[0]!.text;
+  await page.setViewportSize({ width: 380, height: 600 });
+  await page.addInitScript({ content: appMockScript });
+  await page.addInitScript(
+    (o) => {
+      window.__mockApp!.grouping = o.grouping;
+      window.__mockApp!.saved = o.saved as never;
+    },
+    { grouping: opts.grouping ?? "indian", saved: opts.saved ?? null },
+  );
+  await page.goto(`${base}/apps/${app}/index.html`);
+  await page.waitForFunction(() => window.__mockApp!.calls.some((c) => c.call === "app_ready"));
+}
+
+/** The calls an app page made so far (bodies, in order). */
+export function appCalls(page: Page) {
+  return page.evaluate(() => [...window.__mockApp!.calls]);
 }

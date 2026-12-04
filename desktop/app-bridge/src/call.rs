@@ -82,6 +82,156 @@ pub enum AppCall {
     AgentUndo {
         change_id: Uuid,
     },
+    /// Calculator: work out `expr` in Rust. The page never evaluates. The
+    /// reply is a [`CalcEvalReply`]; a good answer is also added to the
+    /// history the backend keeps.
+    CalcEval {
+        expr: String,
+        mode: EvalMode,
+        angle: Angle,
+    },
+    /// Calculator: convert a typed number. The reply is `{ text, error }`
+    /// ([`CalcEvalReply`] with no history change).
+    CalcConvert {
+        category: ConvCategory,
+        from: String,
+        to: String,
+        value: String,
+    },
+    /// Calculator: what was saved last (a [`CalcLoadReply`]). Asked at start
+    /// and again after the app was hidden.
+    CalcLoadState,
+    /// Calculator: keep this (written to the app's state file). The history
+    /// the page sends replaces the backend's, so Clear is one save.
+    CalcSaveState {
+        state: CalcState,
+    },
+    /// Calculator: how numbers are grouped here (a [`CalcGroupingReply`]).
+    CalcGrouping,
+}
+
+/// The Calculator's tabs. There is no currency tab (ruling 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum CalcTab {
+    Standard,
+    Scientific,
+    Convert,
+}
+
+/// How `CalcEval` reads `%` and which functions it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum EvalMode {
+    Standard,
+    Scientific,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum Angle {
+    Degrees,
+    Radians,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum ConvCategory {
+    Length,
+    Mass,
+    Temperature,
+    Volume,
+    Area,
+    Speed,
+    Data,
+}
+
+/// One line of the Calculator's history, as shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct HistoryRow {
+    pub expr: String,
+    pub result: String,
+}
+
+/// What the Convert tab shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct ConvertState {
+    pub category: ConvCategory,
+    pub from: String,
+    pub to: String,
+    /// What was typed in the `from` field.
+    pub value: String,
+}
+
+/// Everything the Calculator keeps between runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct CalcState {
+    pub mode: CalcTab,
+    pub angle: Angle,
+    /// Newest first, at most 30.
+    pub history: Vec<HistoryRow>,
+    pub convert: Option<ConvertState>,
+}
+
+/// The reply to `CalcEval` and `CalcConvert`: the answer as the person reads
+/// it, or the plain words for what went wrong (then `text` is empty).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct CalcEvalReply {
+    pub text: String,
+    pub error: Option<String>,
+    /// The backend's history after this call, newest first.
+    pub history: Vec<HistoryRow>,
+}
+
+/// One unit the Convert tab offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct UnitView {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct UnitGroup {
+    pub category: ConvCategory,
+    pub units: Vec<UnitView>,
+}
+
+/// The reply to `CalcLoadState`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct CalcLoadReply {
+    /// `None` the first time (or when the file can't be read).
+    pub state: Option<CalcState>,
+    /// What each category offers; the units come from the engine, not the page.
+    pub units: Vec<UnitGroup>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum GroupingView {
+    Western,
+    Indian,
+}
+
+/// The reply to `CalcGrouping`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct CalcGroupingReply {
+    pub grouping: GroupingView,
 }
 
 /// The group a call belongs to; permissions are granted per app and namespace.
@@ -108,6 +258,11 @@ impl AppCall {
             | AppCall::AgentApprove { .. }
             | AppCall::AgentDecline { .. }
             | AppCall::AgentUndo { .. } => AppNs::Agent,
+            AppCall::CalcEval { .. }
+            | AppCall::CalcConvert { .. }
+            | AppCall::CalcLoadState
+            | AppCall::CalcSaveState { .. }
+            | AppCall::CalcGrouping => AppNs::Calc,
         }
     }
 }

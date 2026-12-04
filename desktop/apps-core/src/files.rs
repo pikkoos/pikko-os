@@ -233,26 +233,26 @@ fn split_ext(name: &str) -> (&str, &str) {
     if i == 0 || i + 1 == name.len() {
         return (name, "");
     }
-    if let Some(stem) = name[..i].strip_suffix(".tar") {
-        if !stem.is_empty() {
-            return (stem, &name[stem.len()..]);
-        }
+    if let Some(stem) = name[..i].strip_suffix(".tar")
+        && !stem.is_empty()
+    {
+        return (stem, &name[stem.len()..]);
     }
     (&name[..i], &name[i..])
 }
 
 /// `(N)` at the end of a stem, with a space before it: returns (base, N).
 fn split_counter(stem: &str) -> (&str, u64) {
-    if let Some(body) = stem.strip_suffix(')') {
-        if let Some(i) = body.rfind(" (") {
-            let digits = &body[i + 2..];
-            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-                if let Ok(n) = digits.parse::<u64>() {
-                    if i > 0 {
-                        return (&body[..i], n);
-                    }
-                }
-            }
+    if let Some(body) = stem.strip_suffix(')')
+        && let Some(i) = body.rfind(" (")
+    {
+        let digits = &body[i + 2..];
+        if !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(n) = digits.parse::<u64>()
+            && i > 0
+        {
+            return (&body[..i], n);
         }
     }
     (stem, 1)

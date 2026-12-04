@@ -13,6 +13,7 @@ use pikko_app_bridge::token::TokenTable;
 use pikko_app_bridge::{AppCall, AppId, PasteMode};
 use pikko_shell_core::agent::AgentClient;
 
+use crate::apps::calculator::Calculator;
 use crate::window::WindowHandle;
 
 /// Every app's policy unless its backend says otherwise: everything from
@@ -71,8 +72,8 @@ pub trait AppBackend {
     }
 }
 
-/// An app with no calls of its own yet: Calculator, Notes, Files and Viewer
-/// each get theirs in their own task (6, 10, 22), which replace this.
+/// An app with no calls of its own yet: Notes, Files and Viewer each get
+/// theirs in their own task (6, 10, 22), which replace this.
 pub struct NoCalls(pub AppId);
 
 #[async_trait(?Send)]
@@ -87,5 +88,8 @@ impl AppBackend for NoCalls {
 }
 
 pub fn backend_for(app: AppId) -> Rc<dyn AppBackend> {
-    Rc::new(NoCalls(app))
+    match app {
+        AppId::Calculator => Rc::new(Calculator::new()),
+        other => Rc::new(NoCalls(other)),
+    }
 }

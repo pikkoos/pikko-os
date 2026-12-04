@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_app_bridge::{
-    AppAgentReply, AppCall, AppEnvelope, AppError, AppId, AppNs, FileResultView, MAX_MESSAGE_BYTES,
-    PasteMode, allowed, decode,
+    Angle, AppAgentReply, AppCall, AppEnvelope, AppError, AppId, AppNs, CalcEvalReply, CalcState,
+    CalcTab, EvalMode, FileResultView, MAX_MESSAGE_BYTES, PasteMode, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 
@@ -191,6 +191,115 @@ fn saved_state_is_at_most_32_kb_and_every_app_may_keep_it() {
     );
 }
 
+const CALC_STATE: &str = r#"{"mode":"scientific","angle":"radians","history":[{"expr":"6×7","result":"42"}],"convert":{"category":"length","from":"km","to":"mi","value":"10"}}"#;
+
+#[test]
+fn calculator_calls_decode_and_are_the_calc_namespace() {
+    let ok = [
+        call(
+            "calc_eval",
+            r#"{"expr":"18500÷4","mode":"standard","angle":"degrees"}"#,
+        ),
+        call(
+            "calc_convert",
+            r#"{"category":"length","from":"km","to":"mi","value":"10"}"#,
+        ),
+        r#"{"id":7,"body":{"call":"calc_load_state"}}"#.to_string(),
+        call("calc_save_state", &format!(r#"{{"state":{CALC_STATE}}}"#)),
+        r#"{"id":7,"body":{"call":"calc_grouping"}}"#.to_string(),
+    ];
+    for raw in &ok {
+        let env = decode(AppId::Calculator, raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        assert_eq!(env.body.namespace(), AppNs::Calc, "{raw}");
+        for other in [AppId::Notes, AppId::Files, AppId::Viewer] {
+            assert_eq!(
+                decode(other, raw),
+                Err(AppError::NotAllowed(AppNs::Calc)),
+                "{other:?} {raw}"
+            );
+        }
+    }
+    match decode(AppId::Calculator, &ok[0]).unwrap().body {
+        AppCall::CalcEval { expr, mode, angle } => {
+            assert_eq!(expr, "18500÷4");
+            assert_eq!(mode, EvalMode::Standard);
+            assert_eq!(angle, Angle::Degrees);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn calculator_calls_refuse_extras_and_oversize_fields() {
+    let bad = [
+        // an unknown field, a float where text goes, an unknown unit category
+        call(
+            "calc_eval",
+            r#"{"expr":"1","mode":"standard","angle":"degrees","path":"/etc"}"#,
+        ),
+        call(
+            "calc_eval",
+            r#"{"expr":1,"mode":"standard","angle":"degrees"}"#,
+        ),
+        call(
+            "calc_convert",
+            r#"{"category":"currency","from":"inr","to":"usd","value":"1"}"#,
+        ),
+        call(
+            "calc_convert",
+            &format!(
+                r#"{{"category":"length","from":"km","to":"mi","value":"{}"}}"#,
+                "9".repeat(65)
+            ),
+        ),
+        call(
+            "calc_save_state",
+            r#"{"state":{"mode":"currency","angle":"degrees","history":[],"convert":null}}"#,
+        ),
+        // 31 history rows
+        call(
+            "calc_save_state",
+            &format!(
+                r#"{{"state":{{"mode":"standard","angle":"degrees","history":[{}],"convert":null}}}}"#,
+                vec![r#"{"expr":"1","result":"1"}"#; 31].join(",")
+            ),
+        ),
+        // a long row
+        call(
+            "calc_save_state",
+            &format!(
+                r#"{{"state":{{"mode":"standard","angle":"degrees","history":[{{"expr":"{}","result":"1"}}],"convert":null}}}}"#,
+                "1".repeat(401)
+            ),
+        ),
+    ];
+    for raw in &bad {
+        assert!(
+            matches!(decode(AppId::Calculator, raw), Err(AppError::Malformed(_))),
+            "{raw}"
+        );
+    }
+    // A state with no `convert` key at all is the same as null.
+    let no_convert = call(
+        "calc_save_state",
+        r#"{"state":{"mode":"standard","angle":"degrees","history":[]}}"#,
+    );
+    assert!(decode(AppId::Calculator, &no_convert).is_ok());
+}
+
+#[test]
+fn calc_state_survives_a_round_trip() {
+    let s: CalcState = serde_json::from_str(CALC_STATE).unwrap();
+    assert_eq!(s.mode, CalcTab::Scientific);
+    assert_eq!(s.history[0].result, "42");
+    assert_eq!(
+        serde_json::to_value(&s).unwrap()["convert"]["category"],
+        "length"
+    );
+    let again: CalcState = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    assert_eq!(again, s);
+}
+
 #[test]
 fn error_words_are_plain_english() {
     for e in [
@@ -328,7 +437,7 @@ fn no_call_takes_a_path_or_command() {
     let call_inline = &types[0].1;
     assert_eq!(
         call_inline.matches("{ \"call\": ").count(),
-        8,
+        13,
         "{call_inline}"
     );
 
@@ -343,7 +452,17 @@ fn no_call_takes_a_path_or_command() {
             seen.push(f);
         }
     }
-    for expected in ["call", "args", "title", "text", "id", "change_id", "state"] {
+    for expected in [
+        "call",
+        "args",
+        "title",
+        "text",
+        "id",
+        "change_id",
+        "state",
+        "expr",
+        "history",
+    ] {
         assert!(seen.iter().any(|f| f == expected), "{expected}: {seen:?}");
     }
     // The scanner does catch a bad name.
@@ -357,6 +476,8 @@ fn no_u64_or_float_reaches_typescript() {
     for (ty, inline) in inline_types_from::<AppEnvelope>()
         .into_iter()
         .chain(inline_types_from::<AppAgentReply>())
+        .chain(inline_types_from::<CalcEvalReply>())
+        .chain(inline_types_from::<pikko_app_bridge::CalcLoadReply>())
     {
         let words: Vec<&str> = inline
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -398,6 +519,9 @@ fn bindings_are_current() {
     AppNs::export_all(&cfg).unwrap();
     AppId::export_all(&cfg).unwrap();
     PasteMode::export_all(&cfg).unwrap();
+    CalcEvalReply::export_all(&cfg).unwrap();
+    pikko_app_bridge::CalcLoadReply::export_all(&cfg).unwrap();
+    pikko_app_bridge::CalcGroupingReply::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen/apps"));
     let committed = read_dir_files(&committed_gen_dir());

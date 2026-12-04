@@ -19,7 +19,10 @@
 #                        `desktop/docker/ui-run.sh npm run build:test`.
 # app_start APP [ARG…]   start `pikko-app APP ARG…` with the test app page in
 #                        place of the app's own (PIKKO_APP_TEST_PAGE=testapp);
-#                        rig_down stops it; APP_PID and APP_BUS are set
+#                        rig_down stops it; APP_PID and APP_BUS are set.
+#                        APP_PAGE="" app_start APP runs the app's own page (a
+#                        test of the app itself; the test page needs no UI of
+#                        the app, the app's own page does)
 # app_call METHOD [ARG…] call an AppTest1 method that takes strings or none
 # app_state              State() JSON
 # app_json EXPR          a Python expression over the state `s`, e.g.
@@ -57,7 +60,7 @@ app_start() {
     viewer) APP_BUS=org.pikkoos.Viewer ;;
     *) echo "app_start: no app $app" >&2; return 1 ;;
   esac
-  PIKKO_APP_TEST_PAGE=testapp rig_spawn "$APP_BIN" "$app" "$@" >"$RIG_OUT/app-$app.log" 2>&1
+  PIKKO_APP_TEST_PAGE="${APP_PAGE-testapp}" rig_spawn "$APP_BIN" "$app" "$@" >"$RIG_OUT/app-$app.log" 2>&1
   # shellcheck disable=SC2034 # for tests (rig_mem "$APP_PID")
   APP_PID="$RIG_LAST_PID"
   if ! rig_wait 'app_bus_up' 30; then

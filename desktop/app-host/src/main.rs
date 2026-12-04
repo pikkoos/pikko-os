@@ -11,6 +11,7 @@
 #[allow(dead_code)]
 mod agentcard;
 mod app;
+mod apps;
 mod backend;
 mod cli;
 #[cfg(feature = "test-hooks")]

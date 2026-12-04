@@ -113,3 +113,80 @@ fn history_caps_at_30_newest_first() {
     assert_eq!(h.rows()[0].expr, "34+1");
     assert_eq!(h.rows()[29].expr, "5+1");
 }
+
+#[test]
+fn eval_text_is_formatted_with_the_grouping() {
+    assert_eq!(
+        eval_text("18500/4", STD, DEG, Grouping::Indian).unwrap(),
+        "4,625"
+    );
+    assert_eq!(
+        eval_text("12345678+0", STD, DEG, Grouping::Indian).unwrap(),
+        "1,23,45,678"
+    );
+    assert_eq!(
+        eval_text("12345678+0", STD, DEG, Grouping::Western).unwrap(),
+        "12,345,678"
+    );
+    assert_eq!(
+        eval_text("sin(30)", SCI, DEG, Grouping::Western).unwrap(),
+        "0.5"
+    );
+    assert_eq!(
+        eval_text("1/0", STD, DEG, Grouping::Western),
+        Err(CalcError::DivideByZero)
+    );
+}
+
+#[test]
+fn convert_text_reads_a_typed_number() {
+    use Category::*;
+    let g = Grouping::Western;
+    assert_eq!(
+        convert_text(Temperature, "C", "F", "100", g).unwrap(),
+        "212"
+    );
+    assert_eq!(convert_text(Data, "GB", "MB", "1,5", g).unwrap(), "15,000");
+    assert_eq!(
+        convert_text(Length, "km", "m", " 2.5 ", g).unwrap(),
+        "2,500"
+    );
+    // Nothing typed is nothing to show, not an error.
+    assert_eq!(convert_text(Length, "km", "m", "", g).unwrap(), "");
+    for bad in ["abc", "1e", "--1", "1.2.3", "NaN", "inf", "1e999"] {
+        assert_eq!(
+            convert_text(Length, "km", "m", bad, g),
+            Err(CalcError::Syntax),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        convert_text(Length, "km", "parsec", "1", g),
+        Err(CalcError::Syntax)
+    );
+}
+
+#[test]
+fn history_can_be_rebuilt_from_saved_rows() {
+    let rows: Vec<HistoryRow> = (0..40)
+        .map(|i| HistoryRow {
+            expr: format!("{i}+1"),
+            result: format!("{}", i + 1),
+        })
+        .collect();
+    let h = History::from_rows(rows);
+    assert_eq!(h.rows().len(), 30, "the cap holds for saved rows too");
+    assert_eq!(h.rows()[0].expr, "0+1", "newest first, as saved");
+    let mut h = h;
+    h.push("9+9", "18");
+    assert_eq!(h.rows()[0].expr, "9+9");
+    assert_eq!(h.rows().len(), 30);
+}
+
+#[test]
+fn history_clear_empties_it() {
+    let mut h = History::new();
+    h.push("1+1", "2");
+    h.clear();
+    assert!(h.rows().is_empty());
+}

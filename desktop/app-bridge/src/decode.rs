@@ -12,6 +12,14 @@ pub const MAX_TITLE_CHARS: usize = 120;
 /// The longest saved page state, in bytes.
 pub const MAX_STATE_BYTES: usize = 32 * 1024;
 
+/// The longest expression, history line or unit field the Calculator sends,
+/// in characters (the engine itself stops at 200).
+pub const MAX_CALC_EXPR_CHARS: usize = 400;
+/// The history rows the Calculator keeps.
+pub const MAX_CALC_HISTORY: usize = 30;
+/// The longest unit id or typed value in a conversion.
+const MAX_CALC_FIELD_CHARS: usize = 64;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppError {
     /// Over [`MAX_MESSAGE_BYTES`]; refused before any parsing.
@@ -71,7 +79,49 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     {
         return Err(AppError::Malformed("state too large".into()));
     }
+    check_calc(&env.body)?;
     Ok(env)
+}
+
+/// The Calculator's size limits: a page can't make the host hold or write
+/// more than a small, fixed amount.
+fn check_calc(call: &AppCall) -> Result<(), AppError> {
+    let too_long = |s: &str, max: usize| s.chars().count() > max;
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::CalcEval { expr, .. } if too_long(expr, MAX_CALC_EXPR_CHARS) => {
+            bad("expression too long")
+        }
+        AppCall::CalcConvert {
+            from, to, value, ..
+        } if [from, to, value]
+            .iter()
+            .any(|s| too_long(s, MAX_CALC_FIELD_CHARS)) =>
+        {
+            bad("conversion field too long")
+        }
+        AppCall::CalcSaveState { state } => {
+            if state.history.len() > MAX_CALC_HISTORY {
+                return bad("too many history rows");
+            }
+            if state.history.iter().any(|r| {
+                too_long(&r.expr, MAX_CALC_EXPR_CHARS) || too_long(&r.result, MAX_CALC_EXPR_CHARS)
+            }) {
+                return bad("history row too long");
+            }
+            match &state.convert {
+                Some(c)
+                    if [&c.from, &c.to, &c.value]
+                        .iter()
+                        .any(|s| too_long(s, MAX_CALC_FIELD_CHARS)) =>
+                {
+                    bad("conversion field too long")
+                }
+                _ => Ok(()),
+            }
+        }
+        _ => Ok(()),
+    }
 }
 
 fn parse_exact<T: DeserializeOwned + Serialize>(raw: &str) -> Result<T, AppError> {

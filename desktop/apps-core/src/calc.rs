@@ -416,6 +416,56 @@ pub fn format_number(v: f64, g: Grouping) -> String {
     }
 }
 
+/// `eval`, then the answer as the person reads it (12 digits, grouped).
+pub fn eval_text(
+    expr: &str,
+    mode: CalcMode,
+    angle: AngleMode,
+    g: Grouping,
+) -> Result<String, CalcError> {
+    eval(expr, mode, angle).map(|v| format_number(v, g))
+}
+
+/// A number as typed into a conversion field: optional sign, digits, one
+/// point; commas (grouping) are ignored. Nothing but spaces is `None`.
+fn parse_typed(text: &str) -> Result<Option<f64>, CalcError> {
+    let t: String = text.chars().filter(|c| *c != ',' && *c != ' ').collect();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    let body = t.strip_prefix('-').unwrap_or(&t);
+    let digits = body.chars().filter(char::is_ascii_digit).count();
+    let points = body.matches('.').count();
+    if digits == 0 || points > 1 || body.chars().any(|c| !(c.is_ascii_digit() || c == '.')) {
+        return Err(CalcError::Syntax);
+    }
+    let v: f64 = t.parse().map_err(|_| CalcError::Syntax)?;
+    if v.is_finite() {
+        Ok(Some(v))
+    } else {
+        Err(CalcError::Syntax)
+    }
+}
+
+/// `convert` on a typed number, with the answer as the person reads it.
+/// Nothing typed gives "" (not an error).
+pub fn convert_text(
+    c: Category,
+    from: &str,
+    to: &str,
+    typed: &str,
+    g: Grouping,
+) -> Result<String, CalcError> {
+    match parse_typed(typed)? {
+        None => {
+            // Still say if the units are wrong.
+            convert(c, from, to, 0.0)?;
+            Ok(String::new())
+        }
+        Some(v) => convert(c, from, to, v).map(|r| format_number(r, g)),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     Length,
@@ -606,6 +656,19 @@ impl History {
             cap: 30,
             rows: Vec::new(),
         }
+    }
+
+    /// A history read back from saved rows (newest first, as `rows` gives
+    /// them), kept to the cap.
+    pub fn from_rows(mut rows: Vec<HistoryRow>) -> Self {
+        let mut h = Self::new();
+        rows.truncate(h.cap);
+        h.rows = rows;
+        h
+    }
+
+    pub fn clear(&mut self) {
+        self.rows.clear();
     }
 
     pub fn push(&mut self, expr: &str, result: &str) {
