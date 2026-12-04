@@ -7,7 +7,7 @@
 //! can write to ("Save log"). Log lines never hold a secret (the stages are
 //! told so), and nothing here reads one.
 
-use crate::disk::{DiskSetup, rollback};
+use crate::disk::{DiskSetup, rollback_detailed};
 use crate::journal::InstallJournal;
 use crate::stages::{StageError, StageId, stage_started};
 use pikko_os_core::Runner;
@@ -25,6 +25,9 @@ pub enum RollbackOutcome {
     RolledBack,
     /// Going back was not allowed or did not work; the reason, in plain words.
     NotAllowed(String),
+    /// Going back began (something was written) but could not be finished or
+    /// checked; the reason, in plain words.
+    Incomplete(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,12 +141,14 @@ pub fn failure_report_at(
     let outcome = if !stage_started(journal, StageId::CreatePartitions) {
         RollbackOutcome::NothingToUndo
     } else {
-        match rollback(setup, runner, journal_path, journal) {
+        let text = |e: StageError| match e {
+            StageError::Failed(m) | StageError::Journal(m) => m,
+            StageError::Paused(_) => "going back was interrupted".to_string(),
+        };
+        match rollback_detailed(setup, runner, journal_path, journal) {
             Ok(()) => RollbackOutcome::RolledBack,
-            Err(StageError::Failed(m) | StageError::Journal(m)) => RollbackOutcome::NotAllowed(m),
-            Err(StageError::Paused(_)) => {
-                RollbackOutcome::NotAllowed("going back was interrupted".to_string())
-            }
+            Err((false, e)) => RollbackOutcome::NotAllowed(text(e)),
+            Err((true, e)) => RollbackOutcome::Incomplete(text(e)),
         }
     };
     let log_path = journal_path.with_file_name(LOG_FILE);
@@ -157,8 +162,12 @@ pub fn failure_report_at(
         RollbackOutcome::RolledBack => "The install stopped, so Pikko put the drive back the way \
             it was. Your other system and your files were not changed."
             .to_string(),
-        RollbackOutcome::NotAllowed(_) => "The install stopped after the start-up files were \
-            set up, so Pikko left the drive as it is and did not remove anything."
+        RollbackOutcome::NotAllowed(_) => "The install stopped, and putting the drive back \
+            was not safe from here, so Pikko left the drive as it is and did not remove anything."
+            .to_string(),
+        RollbackOutcome::Incomplete(_) => "The install stopped. Pikko began to put the drive back \
+            but could not finish it, so some partitions Pikko made may still be on the drive. \
+            Pikko never removes Windows' own partitions."
             .to_string(),
     };
     let second = match &log_on_esp {

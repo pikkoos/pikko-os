@@ -143,3 +143,44 @@ RED first, captured in `task-30A-fix2-red.txt`:
 
 ### Concern
 A rollback after a name change writes the saved table, whose lines carry the old device name, to the disk under its new name. Windows is safe either way: our partitions are deleted first by start sector. But sfdisk may reject the old names, and then the rollback reports NotAllowed rather than restoring the table. This is untested.
+
+## Fix round 3
+Base 93a137e. Commit: `os: pikko-install rolls back under the disk's current name and refuses before any change` (head: see git log). No plan change was needed: the plan already says the failure words report what happened and that the journal is only ever written on the request's disk.
+
+RED first, captured in `task-30A-fix3-red.txt`:
+- Compile: there was no `journal_may_move_to` and no `RollbackOutcome::Incomplete`.
+- Behaviour: I added only those two names, with no logic change. Then `rollback_after_a_rename_writes_the_table_under_the_new_name_and_checks_it` and `a_rollback_that_wrote_but_could_not_be_checked_says_so` failed.
+- Docker, `run.sh t_cli` on the unfixed code: `failure_words_are_true_after_rename`, `rolled_back_journal_is_set_aside`, `no_loop_after_a_rollback` and `guard_refusal_leaves_the_esp_byte_identical` failed, and the unit step was red too.
+  - In that run, `rollback_after_rename_restores_the_table_exactly` passed: sfdisk did accept the old names and the table came back, just as the review predicted. But the check that follows compared against the old names, failed, and reported NotAllowed. So the person read false words, the journal stayed, and `check` offered Resume again, which is the loop.
+
+### Blocking: a rollback after a disk rename
+- **Renamed before writing:** `rename_dump` rewrites the saved table's `device:` line and its partition lines from the old disk name (taken from the dump itself) to the disk's current device. This happens before anything is written, so the write and the check use one name. `normalise_dump` then compares like with like.
+- **Words say what happened:** `rollback_detailed` reports whether it wrote anything before it stopped. `failure_report` uses that:
+  - **NotAllowed:** refused before any write, so "left the drive as it is and did not remove anything" is now true.
+  - **Incomplete (new):** it wrote but could not finish or confirm. The words say "Pikko began to put the drive back but could not finish it, so some partitions Pikko made may still be on the drive. Pikko never removes Windows' own partitions."
+  - The public `rollback` API is unchanged.
+- **No loop:** the CLI sets the journal aside after RolledBack (`*.rolled-back`) and after Incomplete (`*.rollback-incomplete`), so neither can loop back into a resume. Files are renamed, never deleted.
+- Native tests use a scripted sfdisk: the written table carries only the new names, the delete targets only our entries 4 and 5, the result is RolledBack with true words, and an unconfirmed write gives Incomplete words.
+- Docker test on a real rename (loop0 to loop1):
+  - Beside runs to Format, then a restart and the rename.
+  - CopySystem fails because the image is gone.
+  - The job shows "put the drive back the way it was".
+  - The table sha256 (names normalised) equals the original.
+  - The journal is `journal.json.rolled-back`.
+  - `check` offers no resume and no UnfinishedInstall.
+
+### start() guard
+- **Before any change:** the check for an unfinished journal at the new journal's place now runs before anything is changed. It reads that place read-only: the mounted ESP if it is the planned one, else a read-only probe mount, else `/run`. It refuses before `unmount_target`, before any set-aside and before any read-write mount.
+- **Words:** "An earlier install that did not finish is still open in this session, so nothing was changed. Restart the computer from the stick, then start the installer again." A restart clears /run, and the journal on the disk is then found and checked normally.
+- **Docker test:** disk B holds an unfinished Beside, and disk A started a Replace in this session, so its journal is in /run. A Replace on B is then refused at the guard, with B's ESP sha256 and FAT dirty byte unchanged. Before the fix, B's journal had already been renamed and its ESP mounted read-write.
+
+### Two-disk Advanced
+I chose to keep the journal in /run rather than refuse:
+- **The rule:** `settle_home` moves the journal onto `<target>/boot/efi` only if that is an ESP of the request's own disk (`journal_may_move_to`). Otherwise the journal stays in /run and a stderr note says so.
+- **Why:** the installer never writes to a drive the request did not name. Refusing would block a legitimate Advanced layout, such as using the Windows disk's ESP while installing to a second disk. And Advanced promises no resume before the copy stage (R1), so all that is lost is a resume across a restart.
+- **Words to match:** a failure log in that case is described as "kept for this session only", because the journal is in /run.
+- **Test:** unit test `advanced_moves_the_journal_only_onto_its_own_disks_esp`.
+
+### Results
+- Native: `cargo test -p pikko-install` all pass (cli 21, guard 16 unchanged); clippy and fmt clean; `t_unit` 42 OK; `t_contract` 7 OK; shellcheck clean.
+- Docker (one slot job, `run.sh t_cli` twice): both runs renamed loop0 to loop1 (also for the rollback case), with unit tests ok, t_cli 95/95 ok and `INSTALL DISK TESTS OK`, exit 0 (`task-30A-fix3-green2x.txt`).

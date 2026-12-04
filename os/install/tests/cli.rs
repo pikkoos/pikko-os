@@ -4,9 +4,10 @@
 //! which are refused before any program is started.
 
 use pikko_install::cli::{
-    self, Command, Finish, ModeName, as_named, check_json, choose_disk, code_for, mode_for,
-    old_attempt_leftovers, parse_args, parse_payload, payload_matches, payload_matches_on,
-    planner_refusals, rename_node, stage_before, stages_for, target_allowed,
+    self, Command, Finish, ModeName, as_named, check_json, choose_disk, code_for,
+    journal_may_move_to, mode_for, old_attempt_leftovers, parse_args, parse_payload,
+    payload_matches, payload_matches_on, planner_refusals, rename_node, stage_before, stages_for,
+    target_allowed,
 };
 use pikko_install::*;
 use std::io::Write;
@@ -814,4 +815,208 @@ fn finish_mirrors_the_finished_journal_into_the_target() {
         std::fs::read(target.join("var/log/pikko-install/journal.json")).unwrap()
     );
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+// ------------------------------------------------- fix round 3 (review)
+
+/// A scripted `sfdisk` and friends for one loop disk now called `now`.
+struct FakeDisk {
+    now: String,
+    /// What `sfdisk -J` lists: (number, start sector, size sector).
+    entries: Vec<(u32, u64, u64)>,
+    /// What `sfdisk -d` prints after the table was written back.
+    dump_after: String,
+    stdins: std::sync::Mutex<Vec<String>>,
+    calls: std::sync::Mutex<Vec<String>>,
+}
+
+fn out(code: i32, stdout: &str) -> std::process::Output {
+    use std::os::unix::process::ExitStatusExt;
+    std::process::Output {
+        status: std::process::ExitStatus::from_raw(code << 8),
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: vec![],
+    }
+}
+
+impl pikko_os_core::Runner for FakeDisk {
+    fn run(&self, argv: &[&str]) -> std::io::Result<std::process::Output> {
+        self.calls.lock().unwrap().push(argv.join(" "));
+        Ok(match argv {
+            ["mountpoint", ..] | ["cryptsetup", "status", ..] => out(1, ""),
+            ["sfdisk", "-J", _] => {
+                let parts: Vec<String> = self
+                    .entries
+                    .iter()
+                    .map(|(n, s, z)| {
+                        format!(
+                            r#"{{"node":"/dev/{}p{n}","start":{s},"size":{z},"type":"X"}}"#,
+                            self.now
+                        )
+                    })
+                    .collect();
+                out(
+                    0,
+                    &format!(
+                        r#"{{"partitiontable":{{"label":"gpt","sectorsize":512,"firstlba":2048,"lastlba":90000000,"partitions":[{}]}}}}"#,
+                        parts.join(",")
+                    ),
+                )
+            }
+            ["sfdisk", "-d", _] => out(0, &self.dump_after),
+            _ => out(0, ""),
+        })
+    }
+    fn run_with_stdin(&self, argv: &[&str], stdin: &[u8]) -> std::io::Result<std::process::Output> {
+        self.stdins
+            .lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(stdin).into_owned());
+        self.run(argv)
+    }
+}
+
+fn saved_under(name: &str) -> String {
+    format!(
+        "label: gpt\nlabel-id: 1111-2222\ndevice: /dev/{name}\nunit: sectors\nfirst-lba: 2048\n\n\
+         /dev/{name}p1 : start=2048, size=204800, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n\
+         /dev/{name}p2 : start=206848, size=409600, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7\n\
+         /dev/{name}p3 : start=86599680, size=204800, type=DE94BBA4-06D1-4D40-A16A-BFD50179D6AC\n"
+    )
+}
+
+fn beside_setup(disk: &str) -> DiskSetup {
+    let p = PartitionPlan {
+        ops: vec![
+            DiskOp::SavePtable,
+            DiskOp::Create {
+                role: Role::Boot,
+                size_mb: Some(1024),
+            },
+        ],
+        layout: Layout {
+            subvols: SUBVOLS,
+            boot_mb: BOOT_MB,
+            region: None,
+            reuse_esp: None,
+        },
+    };
+    let mut s = DiskSetup::new(disk, p, &std::env::temp_dir().join("pikko-30a-no-target"));
+    s.settle = vec![];
+    s
+}
+
+fn after_create(name: &str) -> (InstallJournal, PathBuf) {
+    let tmp = std::env::temp_dir().join(format!("pikko-30a-rb-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let jpath = tmp.join("esp").join(ESP_JOURNAL);
+    let mut j = journal(
+        Mode::Beside {
+            windows_node: "loop0p2".into(),
+            linux_mb: 40960,
+        },
+        "loop0",
+    );
+    j.original.ptable_dump = saved_under("loop0");
+    j.done = vec![
+        StageId::Checks,
+        StageId::SavePtable,
+        StageId::CreatePartitions,
+        StageId::Format,
+        StageId::MountTarget,
+    ];
+    j.current = Some((StageId::CopySystem, 0));
+    j.save(&jpath).unwrap();
+    std::fs::write(jpath.with_file_name("ptable.dump"), saved_under("loop0")).unwrap();
+    (j, jpath)
+}
+
+#[test]
+fn rollback_after_a_rename_writes_the_table_under_the_new_name_and_checks_it() {
+    let (j, jpath) = after_create("ok");
+    let fake = FakeDisk {
+        now: "loop1".into(),
+        entries: vec![
+            (1, 2048, 204800),
+            (2, 206848, 409600),
+            (3, 86599680, 204800),
+            (4, 616448, 2097152),
+            (5, 2713600, 81788928),
+        ],
+        dump_after: saved_under("loop1"),
+        stdins: Default::default(),
+        calls: Default::default(),
+    };
+    pikko_install::disk::rollback(&beside_setup("/dev/loop1"), &fake, &jpath, &j)
+        .expect("the saved table is put back and checked");
+    let written = fake.stdins.lock().unwrap().join("");
+    assert!(written.contains("/dev/loop1p2 : start=206848"), "{written}");
+    assert!(
+        !written.contains("loop0"),
+        "the old name is never written: {written}"
+    );
+    let calls = fake.calls.lock().unwrap().join("\n");
+    assert!(
+        calls.contains("sfdisk --no-reread --no-tell-kernel --delete /dev/loop1 4 5"),
+        "{calls}"
+    );
+    // The failure words say what happened.
+    let err = StageError::Failed("copy failed".into());
+    let rep = failure_report(&beside_setup("/dev/loop1"), &fake, &jpath, &j, &err, &[]);
+    assert_eq!(rep.rollback, RollbackOutcome::RolledBack);
+    assert!(
+        rep.words.contains("put the drive back the way it was"),
+        "{}",
+        rep.words
+    );
+}
+
+#[test]
+fn a_rollback_that_wrote_but_could_not_be_checked_says_so() {
+    let (j, jpath) = after_create("bad");
+    let fake = FakeDisk {
+        now: "loop1".into(),
+        entries: vec![
+            (1, 2048, 204800),
+            (2, 206848, 409600),
+            (3, 86599680, 204800),
+            (4, 616448, 2097152),
+        ],
+        // The table read back is not the saved one.
+        dump_after: saved_under("loop1").replace("size=409600", "size=409599"),
+        stdins: Default::default(),
+        calls: Default::default(),
+    };
+    let err = StageError::Failed("copy failed".into());
+    let rep = failure_report(&beside_setup("/dev/loop1"), &fake, &jpath, &j, &err, &[]);
+    assert!(
+        matches!(rep.rollback, RollbackOutcome::Incomplete(_)),
+        "{:?}",
+        rep.rollback
+    );
+    assert!(
+        !rep.words.contains("left the drive as it is"),
+        "{}",
+        rep.words
+    );
+    assert!(
+        !rep.words.contains("did not remove anything"),
+        "{}",
+        rep.words
+    );
+    assert!(!rep.words.contains("the way it was"), "{}", rep.words);
+    assert!(rep.words.contains("could not finish"), "{}", rep.words);
+}
+
+#[test]
+fn advanced_moves_the_journal_only_onto_its_own_disks_esp() {
+    let mut d = disk("sda", 200_000, true, false);
+    d.partitions[0].node = "sda1".into(); // the ESP
+    assert!(journal_may_move_to(&d, "/dev/sda1"));
+    assert!(!journal_may_move_to(&d, "/dev/sdb1"), "another disk's ESP");
+    assert!(!journal_may_move_to(&d, "/dev/sda2"), "not an ESP");
+    assert!(
+        !journal_may_move_to(&d, "sda1"),
+        "only a /dev path from findmnt"
+    );
 }

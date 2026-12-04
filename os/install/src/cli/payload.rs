@@ -275,3 +275,13 @@ pub fn old_attempt_leftovers(
         .map(|p| p.node.clone())
         .collect()
 }
+
+/// May the journal move onto the ESP at `esp_source` (a /dev path, as
+/// `findmnt` prints it)? Only when it is one of the request's own disk's ESPs:
+/// the installer writes only to the disk the plan chose.
+pub fn journal_may_move_to(d: &DiskFacts, esp_source: &str) -> bool {
+    esp_source.starts_with("/dev/")
+        && d.partitions
+            .iter()
+            .any(|p| p.kind == PartKind::Esp && esp_source == format!("/dev/{}", p.node))
+}

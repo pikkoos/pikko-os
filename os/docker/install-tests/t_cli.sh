@@ -10,7 +10,8 @@
 #   windows_untouched_by_the_whole_run, replace_moves_the_journal_onto_its_new_esp,
 #   advanced_takes_only_a_mounted_target, refusal_shows_the_planners_own_words,
 #   refused_replace_leaves_an_unfinished_beside_byte_identical, refused_request_never_sets_the_dirty_flag,
-#   unfinished_install_is_never_a_silent_dead_end (Replace way out, and the keep-Windows way out)
+#   unfinished_install_is_never_a_silent_dead_end (Replace way out, and the keep-Windows way out),
+#   rollback_after_rename_restores_the_table_exactly, guard_refusal_leaves_the_esp_byte_identical
 set -uo pipefail
 [ "${OS_ROLE:-}" = build ] || { echo "FAIL: run through os/docker/os-run.sh --privileged (build role)" >&2; exit 1; }
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -359,6 +360,56 @@ J2="$(state)/esp/EFI/pikko-install"
 cli_unmount
 d0="$(dirty_byte)"; mount "${IT_LOOP}p1" "$espm" && { d1="$(dirty_byte)"; umount "$espm"; }
 [ "$d0" != "${d1:-$d0}" ] && ok dirty_flag_check_can_fail "$d0 -> $d1 on a read-write mount" || bad dirty_flag_check_can_fail "byte $d0 did not change on a read-write mount"
+cli_disk_done
+
+# ---- a failure after a disk name change: the rollback puts the saved table back exactly
+reset_root
+cli_disk rbrename 41984 || exit 1
+t_orig="$(table | sha256sum | cut -d' ' -f1)"
+printf '%s' "$PW" >"$W/pw"
+choice "$W/choice" beside 40960 "$L" ""
+eq rbrename_first_stages "Checks=0 SavePtable=0 CreatePartitions=0 Format=0" "$(drive "$W/choice" --password-file "$W/pw" --capture "$CAP" Checks SavePtable CreatePartitions Format | codes)"
+cli_unmount
+rm -rf "$(state)"
+reattach || exit 1
+echo "renamed $OLD_L -> $L (rollback)"
+choice "$W/choice" beside 40960 "$L" ""
+rm -f "$R/cdrom/casper/filesystem.squashfs"   # the copy fails: the stick's image is gone
+res="$(drive "$W/choice" --password-file "$W/pw" --capture "$CAP" Checks SavePtable CreatePartitions Format MountTarget CopySystem)"
+echo "$res" | grep -q '^STAGE CopySystem 1$' && ok failure_after_rename_fails_the_copy || bad failure_after_rename_fails_the_copy "$res"
+echo "$res" | grep -q '^BODY .*put the drive back the way it was' && ok failure_words_are_true_after_rename || bad failure_words_are_true_after_rename "$res"
+eq rollback_after_rename_restores_the_table_exactly "$t_orig" "$(table | sha256sum | cut -d' ' -f1)"
+cli_unmount
+mount -o ro "${IT_LOOP}p1" "$IT_WORK/espro" && {
+  [ -s "$IT_WORK/espro/EFI/pikko-install/journal.json.rolled-back" ] && [ ! -e "$IT_WORK/espro/EFI/pikko-install/journal.json" ] && ok rolled_back_journal_is_set_aside || bad rolled_back_journal_is_set_aside "$(ls "$IT_WORK/espro/EFI/pikko-install")"
+  umount "$IT_WORK/espro"
+}
+out="$(cli check --json)"
+if [ "$(echo "$out" | jq -c .resume)" = null ] && ! echo "$out" | kinds | grep -q UnfinishedInstall; then ok no_loop_after_a_rollback; else bad no_loop_after_a_rollback "$out"; fi
+cli_disk_done
+
+# ---- start(): a refusal of the last guard changes nothing (no set-aside, no read-write mount)
+reset_root
+cli_disk guardB 41984 || exit 1
+WB="$W"; LOOPB="$IT_LOOP"; LB="$L"; SETTLEB="$SETTLE"
+printf '%s' "$PW" >"$WB/pw"
+choice "$WB/choice" beside 40960 "$LB" ""
+eq guard_b_beside_started "Checks=0 SavePtable=0" "$(drive "$WB/choice" --password-file "$WB/pw" --capture "$CAP" Checks SavePtable | codes)"
+cli_unmount
+rm -rf "$(state)"
+cli_disk guardA 41984 || exit 1
+WA="$W"
+choice "$WA/choice" replace 0 "$L" "$L"
+eq guard_a_replace_started "Checks=0" "$(drive "$WA/choice" --password-file "$WB/pw" --capture "$CAP" Checks | codes)"
+W="$WB"; IT_LOOP="$LOOPB"; L="$LB"; DISKS="$LB"; SETTLE="$SETTLEB"
+pb="$(sha256sum "${IT_LOOP}p1" | cut -d' ' -f1)"; db="$(dirty_byte)"
+choice "$WB/replace" replace 0 "$L" "$L"
+res="$(drive "$WB/replace" --password-file "$WB/pw" --capture "$CAP" Checks)"
+if echo "$res" | grep -q '^STAGE Checks 3$' && echo "$res" | grep -q '^BODY .*did not finish'; then ok guard_refuses_an_unchecked_open_install; else bad guard_refuses_an_unchecked_open_install "$res"; fi
+eq guard_refusal_leaves_the_esp_byte_identical "$pb" "$(sha256sum "${IT_LOOP}p1" | cut -d' ' -f1)"
+eq guard_refusal_keeps_the_dirty_byte "$db" "$(dirty_byte)"
+cli_unmount
+it_cleanup_one "$WA"
 cli_disk_done
 
 # ---- Advanced: only a mounted target, and our disk stages are not part of it

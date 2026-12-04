@@ -11,8 +11,8 @@
 
 use super::args::{Command, code_for, exit, parse_args, stage_before, stages_for, target_allowed};
 use super::payload::{
-    ModeName, Request, as_named, check_json, choose_disk, mode_for, old_attempt_leftovers,
-    parse_payload, payload_matches_on, planner_refusals, rename_node,
+    ModeName, Request, as_named, check_json, choose_disk, journal_may_move_to, mode_for,
+    old_attempt_leftovers, parse_payload, payload_matches_on, planner_refusals, rename_node,
 };
 use crate::boot::{Bootloader, verify_boot};
 use crate::checks::{CheckContext, ReadOnly, checks, probe_disk, probe_disks};
@@ -477,7 +477,23 @@ fn settle_home(env: &Env, r: &dyn Runner, home: &mut Home, side: &Side, cur_id: 
             esp_nodes(&now).into_iter().next()
         }
         Mode::Advanced if j.done.contains(&StageId::MountTarget) => {
-            source_of(r, &side.target.join("boot/efi"))
+            // Calamares's partition tool may have put the start-up partition on
+            // another drive. The journal is never written to a drive the request
+            // did not name: then it stays in /run (Advanced has no resume before
+            // the copy stage, R1; a failure log says "this session only").
+            let src = source_of(r, &side.target.join("boot/efi"));
+            let own = probe_disk(r, cur_id, "", j.original.disk_size_mb, false);
+            match src {
+                Some(s) if journal_may_move_to(&own, &s) => Some(s),
+                Some(_) => {
+                    eprintln!(
+                        "pikko-install: the new system's start-up partition is on another \
+                         drive; the install journal stays in memory for this session"
+                    );
+                    None
+                }
+                None => None,
+            }
         }
         _ => None,
     };
@@ -700,13 +716,49 @@ fn start(
     }
     let mode = mode_for(req, facts).map_err(|e| refused(id, e.words(), Some(&e)))?;
     let p = plan(&mode, facts).map_err(|e| refused(id, e.words(), Some(&e)))?;
+    // Never a silent set-aside: an unfinished journal where the new one would
+    // go, that is not the one checked above (leftovers and all), stops the
+    // install. Read before anything is changed (read-only), so this refusal
+    // really changes nothing.
+    let esp = env.esp_dir();
+    let (dest_path, dest, dest_is_old) = match &p.layout.reuse_esp {
+        Some(node) => {
+            let path = esp.join(ESP_JOURNAL);
+            if is_mounted(r, &esp) && source_of(r, &esp).as_deref() == Some(dev(node).as_str()) {
+                let is_old = old.is_some_and(|o| o.path == path);
+                (path.clone(), load(&path), is_old)
+            } else {
+                let probe = env.state().join("probe-esp");
+                let j = if mount_esp(r, node, &probe, true) {
+                    let j = load(&probe.join(ESP_JOURNAL));
+                    umount(r, &probe);
+                    j
+                } else {
+                    None
+                };
+                (path, j, false)
+            }
+        }
+        None => {
+            let path = env.run_journal();
+            let is_old = old.is_some_and(|o| o.path == path);
+            (path.clone(), load(&path), is_old)
+        }
+    };
+    if dest.is_some_and(|j2| !j2.is_complete()) && !dest_is_old {
+        return Err(refused(
+            id,
+            "An earlier install that did not finish is still open in this session, so nothing \
+             was changed. Restart the computer from the stick, then start the installer again.",
+            None,
+        ));
+    }
     // Accepted. Only from here on is anything changed.
     // A new start: nothing of an earlier attempt in this boot stays mounted
     // (Replace must never format a partition that is still in use).
     let mut earlier = DiskSetup::new(&dev(&facts.id), p.clone(), &env.default_target());
     earlier.top_dir = env.state().join("top");
     crate::disk::unmount_target(&earlier, r);
-    let esp = env.esp_dir();
     let failed = |w: String| Outcome {
         code: exit::FAILED,
         line: json!({"stage": "Checks", "result": "failed", "words": w}),
@@ -754,36 +806,20 @@ fn start(
         now_unix(),
     );
     // Install beside keeps the journal on Windows' ESP from the start (R2).
-    let path = match &p.layout.reuse_esp {
-        Some(node) => {
-            let opened = if is_mounted(r, &esp) {
-                writable(env, r)
-            } else {
-                mount_esp(r, node, &esp, false)
-            };
-            if !opened {
-                return Err(failed(
-                    "The start-up partition of the drive could not be opened, so nothing was \
-                     changed."
-                        .into(),
-                ));
-            }
-            esp.join(ESP_JOURNAL)
+    let path = dest_path;
+    if let Some(node) = &p.layout.reuse_esp {
+        let opened = if is_mounted(r, &esp) {
+            writable(env, r)
+        } else {
+            mount_esp(r, node, &esp, false)
+        };
+        if !opened {
+            return Err(failed(
+                "The start-up partition of the drive could not be opened, so nothing was \
+                 changed."
+                    .into(),
+            ));
         }
-        None => env.run_journal(),
-    };
-    // Never a silent set-aside: an unfinished journal here that was not the
-    // one checked above (leftovers and all) stops the install instead.
-    if let Some(j2) = load(&path)
-        && !j2.is_complete()
-        && old.is_none_or(|o| o.path != path)
-    {
-        return Err(refused(
-            id,
-            "An earlier install that did not finish was found on this drive's start-up \
-             partition. Nothing was changed. Start the installer again so it can be checked.",
-            None,
-        ));
     }
     set_aside(&path, "old");
     let side = Side {
@@ -1015,9 +1051,19 @@ fn cmd_stage(
                     engine.log(),
                     on_drive,
                 );
-                if rep.rollback == RollbackOutcome::RolledBack {
-                    // The drive is as it was: a new attempt starts from the beginning.
-                    set_aside(&home.path, "rolled-back");
+                if matches!(
+                    rep.rollback,
+                    RollbackOutcome::RolledBack | RollbackOutcome::Incomplete(_)
+                ) {
+                    // Put back (or begun to be): this attempt can never carry on
+                    // as it was, so a new one starts from the beginning instead of
+                    // failing the same way again. Never deleted.
+                    let why = if rep.rollback == RollbackOutcome::RolledBack {
+                        "rolled-back"
+                    } else {
+                        "rollback-incomplete"
+                    };
+                    set_aside(&home.path, why);
                 }
                 words = rep.words;
             }

@@ -1,0 +1,30 @@
+error[E0432]: unresolved import `pikko_install::cli::journal_may_move_to`
+ --> install/tests/cli.rs:8:5
+  |
+8 |     journal_may_move_to, old_attempt_leftovers, parse_args, parse_payload, payload_matches,
+--
+error[E0599]: no variant or associated item named `Incomplete` found for enum `pikko_install::RollbackOutcome` in the current scope
+   --> install/tests/cli.rs:976:53
+    |
+976 |     assert!(matches!(rep.rollback, RollbackOutcome::Incomplete(_)), "{:?}", rep.rollback);
+--
+error: could not compile `pikko-install` (test "cli") due to 2 previous errors
+error[E0004]: non-exhaustive patterns: `&RollbackOutcome::Incomplete(_)` not covered
+error: could not compile `pikko-install` (lib) due to 1 previous error
+test rollback_after_a_rename_writes_the_table_under_the_new_name_and_checks_it ... FAILED
+test a_rollback_that_wrote_but_could_not_be_checked_says_so ... FAILED
+thread 'rollback_after_a_rename_writes_the_table_under_the_new_name_and_checks_it' (28770310) panicked at install/tests/cli.rs:950:10:
+thread 'a_rollback_that_wrote_but_could_not_be_checked_says_so' (28770294) panicked at install/tests/cli.rs:976:5:
+test result: FAILED. 19 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+error: test failed, to rerun pass `-p pikko-install --test cli`
+== Docker RED (before the fix), run.sh t_cli:
+test result: FAILED. 19 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+renamed loop0 -> loop1
+renamed loop0 -> loop1 (rollback)
+FAIL failure_words_are_true_after_rename: STAGE Checks 0
+rollback_after_rename_restores_the_table_exactly: ok
+FAIL rolled_back_journal_is_set_aside: install-facts.json
+FAIL no_loop_after_a_rollback: {"disk":{"free":[{"size_mb":41984,"start_mb":301}],"id":"loop1","name":"loop1","partitions":[{"encrypted":"No","kind":"Esp","node":"loop1p1","size_mb":100,"start_mb":1},{"encrypted":"No","kind":{"WindowsNtfs":{"used_mb":200}},"node":"loop1p2","size_mb":200,"start_mb":101},{"encrypted":"No","kind":"WindowsRecovery","node":"loop1p3","size_mb":100,"start_mb":42285}],"removable":false,"size_mb":42386,"table":"Gpt","uefi_boot":true},"notes":["loop1: no SMART health answer"],"refusals":[],"resume":{"answers":{"encrypt":false,"full_name":"Test Person","hostname":"pikko-test","keyboard":"us","locale":"en_US.UTF-8","login":"tester","picture":null,"timezone":"Etc/UTC"},"done":["Checks","SavePtable","CreatePartitions","Format","MountTarget"]}}
+FAIL guard_refusal_leaves_the_esp_byte_identical: differs
+== t_cli: 4 failed
+INSTALL DISK TESTS RED: 2 failed

@@ -321,29 +321,93 @@ pub fn rollback(
     journal_path: &Path,
     journal: &InstallJournal,
 ) -> Result<(), StageError> {
+    rollback_detailed(setup, r, journal_path, journal).map_err(|(_, e)| e)
+}
+
+/// The disk an `sfdisk -d` dump was taken of (its `device:` line, else the
+/// first partition's disk).
+fn dump_device(dump: &str) -> Option<String> {
+    dump.lines()
+        .find_map(|l| l.strip_prefix("device:").map(|d| d.trim().to_string()))
+        .or_else(|| {
+            let first = dump
+                .lines()
+                .find(|l| l.starts_with('/') && l.contains(" : "))?;
+            let dev = first.split(" : ").next()?.trim();
+            let stem = dev.trim_end_matches(|c: char| c.is_ascii_digit());
+            let stem = match stem.strip_suffix('p') {
+                Some(d) if d.ends_with(|c: char| c.is_ascii_digit()) => d,
+                _ => stem,
+            };
+            Some(stem.to_string())
+        })
+}
+
+/// The dump with its disk's device names changed to `disk`: the same table,
+/// written for the disk under the name the kernel gives it now (a restart can
+/// turn sda into sdb).
+pub(crate) fn rename_dump(dump: &str, disk: &str) -> String {
+    let Some(from) = dump_device(dump).filter(|f| f != disk) else {
+        return dump.to_string();
+    };
+    dump.lines()
+        .map(|l| {
+            if let Some(d) = l.strip_prefix("device:")
+                && d.trim() == from
+            {
+                return format!("device: {disk}");
+            }
+            if let Some((dev, rest)) = l.split_once(" : ")
+                && let Some(tail) = dev.trim().strip_prefix(from.as_str())
+                && (tail.chars().all(|c| c.is_ascii_digit())
+                    || (tail.starts_with('p') && tail[1..].chars().all(|c| c.is_ascii_digit())))
+                && !tail.is_empty()
+            {
+                return format!("{disk}{tail} : {rest}");
+            }
+            l.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+/// [`rollback`], also saying whether anything was written before it stopped:
+/// `Err((false, ..))` changed nothing; `Err((true, ..))` began to change the
+/// table and could not finish or confirm it.
+pub(crate) fn rollback_detailed(
+    setup: &DiskSetup,
+    r: &dyn Runner,
+    journal_path: &Path,
+    journal: &InstallJournal,
+) -> Result<(), (bool, StageError)> {
+    let before = |e: StageError| (false, e);
+    let after = |e: StageError| (true, e);
     if journal.done.contains(&StageId::Bootloader)
         || journal.current.is_some_and(|c| c.0 == StageId::Bootloader)
     {
-        return Err(fail(
+        return Err(before(fail(
             "The boot loader was already set up, so going back to Windows only is not safe \
              from here.",
-        ));
+        )));
     }
     if setup.advanced() {
-        return Err(fail(
+        return Err(before(fail(
             "Advanced installs have no rollback; nothing was planned by Pikko.",
-        ));
+        )));
     }
+    let disk = setup.disk.as_str();
     let saved = std::fs::read_to_string(journal_path.with_file_name(PTABLE_DUMP))
         .ok()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| Some(journal.original.ptable_dump.clone()).filter(|s| !s.trim().is_empty()))
-        .ok_or_else(|| fail("there is no saved partition table to put back"))?;
+        .ok_or_else(|| before(fail("there is no saved partition table to put back")))?;
+    // Under the disk's name now: the saved table may carry the name it had then.
+    let saved = rename_dump(&saved, disk);
     unmount_target(setup, r);
-    let disk = setup.disk.as_str();
     // Ours: every entry whose start was not in the saved table.
     let original_starts = dump_starts(&saved);
-    let now = read_table(r, disk)?;
+    let now = read_table(r, disk).map_err(before)?;
     let ours: Vec<String> = now
         .entries
         .iter()
@@ -359,19 +423,20 @@ pub fn rollback(
             disk,
         ];
         argv.extend(ours.iter().map(String::as_str));
-        run_ok(r, &argv, None)?;
+        run_ok(r, &argv, None).map_err(after)?;
     }
     run_ok(
         r,
         &["sfdisk", "--no-reread", "--no-tell-kernel", disk],
         Some(saved.as_bytes()),
-    )?;
+    )
+    .map_err(after)?;
     setup.settle(r);
-    let now = run_ok(r, &["sfdisk", "-d", disk], None)?;
+    let now = run_ok(r, &["sfdisk", "-d", disk], None).map_err(after)?;
     if normalise_dump(&String::from_utf8_lossy(&now.stdout), disk) != normalise_dump(&saved, disk) {
-        return Err(fail(
+        return Err(after(fail(
             "the partition table does not match the saved one after the rollback",
-        ));
+        )));
     }
     Ok(())
 }
