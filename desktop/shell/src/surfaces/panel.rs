@@ -6,8 +6,9 @@
 //! (`pikko://shell/history/`, [`super::history`]), the command bar
 //! (`pikko://shell/cmdbar/`, [`super::cmdbar`]) and the wallpaper picker
 //! (`pikko://shell/wallpaper/`, opened by the desktop's Wallpaper icon) and
-//! the overview (`pikko://shell/overview/`, [`super::overview`]), whose view
-//! is freed as soon as it closes instead of after [`FREE_AFTER`].
+//! the overview (`pikko://shell/overview/`, [`super::overview`]) and the Apps
+//! grid (`pikko://shell/appsgrid/`, [`super::appsgrid`]), whose views are
+//! freed as soon as they close instead of after [`FREE_AFTER`].
 //!
 //! A closed panel is hidden, not destroyed: opened again within
 //! [`FREE_AFTER`] it comes back at once, with its page as it was. After
@@ -36,12 +37,13 @@ pub const WALLPAPER_NAMESPACE: &str = "pikko-wallpaper-picker";
 pub const FREE_AFTER: Duration = Duration::from_secs(60);
 
 /// The surfaces that are panels (hidden on close, freed later).
-pub const PANELS: [Surface; 5] = [
+pub const PANELS: [Surface; 6] = [
     Surface::ControlCentre,
     Surface::NotificationHistory,
     Surface::CommandBar,
     Surface::WallpaperPicker,
     Surface::Overview,
+    Surface::AppsGrid,
 ];
 
 /// Whether `surface` is a panel (hidden on close, freed later).
@@ -55,10 +57,10 @@ pub fn frees_after_close(surface: Surface) -> bool {
     surface != Surface::CommandBar
 }
 
-/// Whether `surface`'s view is freed the moment it closes (the overview:
-/// 0 at rest, board Overview).
+/// Whether `surface`'s view is freed the moment it closes (the overview
+/// and the Apps grid: 0 at rest).
 pub fn frees_at_once(surface: Surface) -> bool {
-    surface == Surface::Overview
+    matches!(surface, Surface::Overview | Surface::AppsGrid)
 }
 
 /// Where a panel sits: over the free area of `monitor` (the compositor's
@@ -69,6 +71,7 @@ pub fn spec(surface: Surface, monitor: Option<&gdk::Monitor>) -> LayerSpec {
         Surface::CommandBar => super::cmdbar::NAMESPACE,
         Surface::WallpaperPicker => WALLPAPER_NAMESPACE,
         Surface::Overview => super::overview::NAMESPACE,
+        Surface::AppsGrid => super::appsgrid::NAMESPACE,
         _ => NAMESPACE,
     };
     // The overview covers the whole screen, under the menu bar and dock;

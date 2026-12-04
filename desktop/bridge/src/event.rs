@@ -646,6 +646,40 @@ pub enum Event {
         local_model: bool,
         can_undo_sort: bool,
     },
+    /// What the Apps grid shows: the sections (built-in apps; made and web
+    /// apps, empty until agentd phase 2), whether making an app is ready
+    /// (`can_make`; not yet, so the box says so) and whether "Get more
+    /// apps" shows (`store`: the App Store is installed). Sent when the page
+    /// is ready and after a pin changes.
+    AppsGrid {
+        builtin: Vec<AppGridItem>,
+        made: Vec<AppGridItem>,
+        web: Vec<AppGridItem>,
+        can_make: bool,
+        store: bool,
+    },
+}
+
+/// What an app in the Apps grid is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum AppKind {
+    Builtin,
+    Made,
+    Web,
+}
+
+/// One app in the Apps grid. `desktop_id` names it for `AppsLaunch`,
+/// `AppsPin` and `AppsRemove`; `name` is outside text, made plain and short
+/// by the host and shown as a text node only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct AppGridItem {
+    pub desktop_id: String,
+    pub name: String,
+    pub pinned: bool,
+    pub kind: AppKind,
 }
 
 /// One space in the overview. `current`: the one being shown now.

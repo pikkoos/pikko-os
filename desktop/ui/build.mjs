@@ -14,6 +14,7 @@ import * as esbuild from "esbuild";
 // Each page's title (what assistive technology calls the surface).
 const TITLES = {
   banners: "Notifications",
+  appsgrid: "Apps",
   bin: "Bin",
   cmdbar: "Command bar",
   control: "Control centre",

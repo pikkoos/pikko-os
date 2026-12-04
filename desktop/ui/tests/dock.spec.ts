@@ -568,7 +568,7 @@ test("All apps opens the command bar", async ({ page }) => {
   const all = page.getByRole("button", { name: "All apps" });
   await expect(all).toBeVisible();
   await all.click();
-  expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "command_bar" } }]);
+  expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "apps_grid" } }]);
   // With no apps at all it is still there.
   await emit(page, { event: "dock", data: { pinned: [], running: [] } });
   await expect(all).toBeVisible();

@@ -22,6 +22,8 @@ pub enum Surface {
     /// The full-screen overview of spaces and the go-back-in-time strip
     /// (Super+Tab).
     Overview,
+    /// Every app, in sections (the dock's All apps, the command bar's Apps).
+    AppsGrid,
     TestPage,
 }
 
@@ -84,6 +86,7 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
         Surface::Dialog => matches!(ns, N::Surface | N::Power | N::Displays),
         Surface::WallpaperPicker => matches!(ns, N::Surface | N::Wallpaper),
         Surface::Overview => matches!(ns, N::Surface | N::Spaces | N::Windows | N::Agent),
+        Surface::AppsGrid => matches!(ns, N::Surface | N::Apps | N::Agent),
         Surface::TestPage => matches!(ns, N::Surface),
     }
 }

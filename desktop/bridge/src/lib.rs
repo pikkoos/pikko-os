@@ -23,7 +23,7 @@ pub use call::{
 };
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
 pub use event::{
-    AgentCard, AppGroup, BatteryView, BinEmptyAsk, BinItem, ClipKind, ClipView,
+    AgentCard, AppGridItem, AppGroup, AppKind, BatteryView, BinEmptyAsk, BinItem, ClipKind, ClipView,
     DEFAULT_APPROVE_LABEL, DockApp, Event, FirstPlugView, IndicatorKind, IndicatorView, MovedItem,
     NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, PowerView, Reply,
     ResultGroup, ResultItem, ResultKind, SnippetView, SoundOutput, SpaceTile, SpaceWindow, TextScale, TierGroup, TierKind,

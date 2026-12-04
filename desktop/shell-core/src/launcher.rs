@@ -245,16 +245,19 @@ pub enum Command {
     Restart,
     ShutDown,
     EmptyBin,
+    /// Opens the Apps grid (every app, in sections).
+    Apps,
 }
 
 impl Command {
-    pub const ALL: [Command; 6] = [
+    pub const ALL: [Command; 7] = [
         Command::Lock,
         Command::Sleep,
         Command::LogOut,
         Command::Restart,
         Command::ShutDown,
         Command::EmptyBin,
+        Command::Apps,
     ];
 
     pub fn name(self) -> &'static str {
@@ -265,6 +268,7 @@ impl Command {
             Command::Restart => "Restart",
             Command::ShutDown => "Shut down",
             Command::EmptyBin => "Empty Bin",
+            Command::Apps => "Apps",
         }
     }
 
@@ -276,6 +280,7 @@ impl Command {
             Command::Restart => "Restart the computer (asks first)",
             Command::ShutDown => "Turn the computer off (asks first)",
             Command::EmptyBin => "Delete what is in the Bin forever (asks first)",
+            Command::Apps => "See every app, and pin one to the dock",
         }
     }
 
@@ -287,6 +292,7 @@ impl Command {
             Command::Restart => &["reboot", "restart computer"],
             Command::ShutDown => &["power off", "shutdown", "turn off", "switch off"],
             Command::EmptyBin => &["trash", "empty trash", "delete forever"],
+            Command::Apps => &["all apps", "applications", "app grid", "launchpad"],
         }
     }
 

@@ -143,6 +143,21 @@ pub enum Call {
     AppsLaunch {
         desktop_id: String,
     },
+    /// The Apps grid's sections, as an `Event::AppsGrid` (also the reply).
+    AppsGridList,
+    /// Pins (`on`) or unpins an installed app, by a desktop id the grid
+    /// listed (anything else changes nothing): writes `pinned-apps`, which
+    /// the dock follows.
+    AppsPin {
+        desktop_id: String,
+        on: bool,
+    },
+    /// Removes a made or web app (never a built-in one), by the id the grid
+    /// listed. The page asks first; made and web apps arrive with agentd
+    /// phase 2, until then the host says so.
+    AppsRemove {
+        id: String,
+    },
 
     /// Acts on one app window, by the id the host reported for it.
     WindowsAct {
@@ -433,6 +448,7 @@ pub enum ShellTarget {
     BinWindow,
     WallpaperPicker,
     Overview,
+    AppsGrid,
 }
 
 /// What [`Call::PowerRequest`] may ask for.
@@ -480,7 +496,11 @@ impl Call {
             | Call::PowerCancel
             | Call::PowerUpdateAnd { .. }
             | Call::PowerRestartToast { .. } => Namespace::Power,
-            Call::AppsList | Call::AppsLaunch { .. } => Namespace::Apps,
+            Call::AppsList
+            | Call::AppsLaunch { .. }
+            | Call::AppsGridList
+            | Call::AppsPin { .. }
+            | Call::AppsRemove { .. } => Namespace::Apps,
             Call::WindowsAct { .. } | Call::WindowsList => Namespace::Windows,
             Call::NetWifiList | Call::NetWifiSetEnabled { .. } | Call::NetWifiConnect { .. } => {
                 Namespace::Net

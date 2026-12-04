@@ -47,6 +47,7 @@ use webkit6::prelude::*;
 
 pub use pikko_web_host::{layer, scheme, view};
 
+mod appsgrid;
 mod bin;
 mod overview;
 mod power;
@@ -550,11 +551,17 @@ impl Host {
         self.toggle_panel(Surface::NotificationHistory, monitor);
     }
 
-    /// Super+Space, or the dock's All apps: the command bar opens on the
+    /// Super+Space: the command bar opens on the
     /// screen in use (the compositor's choice: the one under the pointer),
     /// or closes when it is open.
     pub fn toggle_command_bar(self: &Rc<Self>) {
         self.toggle_panel(Surface::CommandBar, None);
+    }
+
+    /// The dock's All apps: the Apps grid opens on the screen in use, or
+    /// closes when it is open.
+    pub fn toggle_apps_grid(self: &Rc<Self>) {
+        self.toggle_panel(Surface::AppsGrid, None);
     }
 
     fn toggle_panel(self: &Rc<Self>, surface: Surface, monitor: Option<gdk::Monitor>) {
@@ -671,6 +678,7 @@ impl Host {
                 self.emit_to(Surface::WallpaperPicker, &self.wallpaper_event(true));
             }
             Surface::Overview => self.overview_opened(),
+            Surface::AppsGrid => self.appsgrid_opened(),
             _ => {}
         }
     }
@@ -722,7 +730,11 @@ impl Host {
         // The overview's view goes at once (0 at rest), not after a minute.
         if panel::frees_at_once(surface) {
             self.panel.borrow_mut().cancel_free(surface);
-            self.overview_closed();
+            if surface == Surface::Overview {
+                self.overview_closed();
+            } else {
+                self.appsgrid_closed();
+            }
             return;
         }
         if !panel::frees_after_close(surface) {
@@ -2118,6 +2130,7 @@ impl Host {
                 if let Some(host) = host.upgrade() {
                     host.dock.borrow_mut().set_pinned(Some(s));
                     host.dock_changed();
+                    host.appsgrid_changed();
                 }
             });
         }
@@ -2768,6 +2781,7 @@ impl Host {
             Surface::NotificationHistory,
             Surface::WallpaperPicker,
             Surface::Overview,
+            Surface::AppsGrid,
         ] {
             if let Some((w, _)) = self.panel_entry(surface)
                 && w.is_visible()
@@ -2989,6 +3003,8 @@ impl Host {
                     Command::ShutDown => return self.power_request(PowerAction::ShutDown),
                     // The Bin window opens and asks first.
                     Command::EmptyBin => self.open_bin_window(true),
+                    // The grid opens on the bar's screen (the bar closed).
+                    Command::Apps => self.open_panel(Surface::AppsGrid, None),
                 }
                 return Ok(json!(true));
             }
@@ -3655,7 +3671,8 @@ async fn handle(
                     | Surface::NotificationHistory
                     | Surface::CommandBar
                     | Surface::WallpaperPicker
-                    | Surface::Overview,
+                    | Surface::Overview
+                    | Surface::AppsGrid,
                 ) => {
                     host.panel_opened(surface);
                 }
@@ -3829,10 +3846,20 @@ async fn handle(
                 .map(|(desktop_id, name)| json!({"desktop_id": desktop_id, "name": name}))
                 .collect(),
         )),
+        c @ (Call::AppsGridList | Call::AppsPin { .. } | Call::AppsRemove { .. }) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.appsgrid_call(surface, c)
+        }
         Call::AppsLaunch { desktop_id } => apps::launch(&desktop_id)
             .await
             .map(|()| {
                 count_launch(&desktop_id);
+                // Opened from the Apps grid: the grid gets out of the way.
+                if surface == Surface::AppsGrid
+                    && let Some(host) = &host
+                {
+                    host.close_appsgrid();
+                }
                 json!(true)
             })
             .map_err(|e| {
@@ -4194,6 +4221,12 @@ fn shell_open(
         ShellTarget::Overview => {
             let host = host.ok_or(NOT_OPEN)?;
             host.toggle_overview();
+            Ok(json!(true))
+        }
+        // The dock's All apps: on the screen in use.
+        ShellTarget::AppsGrid => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.toggle_apps_grid();
             Ok(json!(true))
         }
     }

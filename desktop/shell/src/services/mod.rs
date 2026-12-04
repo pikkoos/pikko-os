@@ -3,6 +3,7 @@
 
 pub mod a11y;
 pub mod apps;
+pub mod appsource;
 pub mod bluez;
 pub mod brightness;
 pub mod clock;
