@@ -48,6 +48,7 @@ fn status(safe_mode: Option<&str>) -> StatusInfo {
         safe_mode: safe_mode.map(str::to_owned),
         locked: false,
         cloud_in_use: false,
+        features: vec![],
     }
 }
 
@@ -58,10 +59,12 @@ fn default_pins_are_the_briefed_list() {
     assert_eq!(
         DEFAULT_PINNED,
         [
+            "org.pikkoos.Files.desktop",
+            "org.pikkoos.Terminal.desktop",
             "firefox_firefox.desktop",
             "firefox.desktop",
-            "org.gnome.Nautilus.desktop",
-            "org.gnome.Ptyxis.desktop"
+            "org.pikkoos.Notes.desktop",
+            "org.pikkoos.Calculator.desktop"
         ]
     );
     assert_eq!(DOCK_HEIGHT, 96);
@@ -71,8 +74,9 @@ fn default_pins_are_the_briefed_list() {
 fn uninstalled_pins_are_skipped() {
     let apps = vec![
         app("firefox_firefox.desktop", "Firefox"),
-        app("org.gnome.Nautilus.desktop", "Files"),
-        app("org.gnome.Ptyxis.desktop", "Terminal"),
+        app("org.pikkoos.Files.desktop", "Files"),
+        app("org.pikkoos.Terminal.desktop", "Terminal"),
+        app("org.pikkoos.Notes.desktop", "Notes"),
     ];
     let launchable: Vec<String> = apps.iter().map(|a| a.id.clone()).collect();
     let pinned: Vec<String> = DEFAULT_PINNED.iter().map(|s| (*s).to_owned()).collect();
@@ -80,12 +84,13 @@ fn uninstalled_pins_are_skipped() {
     assert_eq!(
         ids(&pins),
         [
+            Some("org.pikkoos.Files.desktop"),
+            Some("org.pikkoos.Terminal.desktop"),
             Some("firefox_firefox.desktop"),
-            Some("org.gnome.Nautilus.desktop"),
-            Some("org.gnome.Ptyxis.desktop")
+            Some("org.pikkoos.Notes.desktop")
         ]
     );
-    assert_eq!(pins[1].name, "Files");
+    assert_eq!(pins[0].name, "Files");
     assert!(
         pins.iter()
             .all(|p| p.windows.is_empty() && p.active_window.is_none())

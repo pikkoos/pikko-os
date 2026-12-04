@@ -16,7 +16,6 @@ pub enum Surface {
     Banners,
     Osd,
     CommandBar,
-    BinWindow,
     Dialog,
     WallpaperPicker,
     TestPage,
@@ -42,7 +41,6 @@ pub enum Namespace {
     Clip,
     Snippets,
     Power,
-    Bin,
     Displays,
     Wallpaper,
     /// Presenting on another screen (the menu bar's item).
@@ -73,9 +71,7 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
                 | N::Clip
                 | N::Snippets
                 | N::Power
-                | N::Bin
         ),
-        Surface::BinWindow => matches!(ns, N::Surface | N::Bin | N::Agent),
         Surface::Dialog => matches!(ns, N::Surface | N::Power | N::Displays),
         Surface::WallpaperPicker => matches!(ns, N::Surface | N::Wallpaper),
         Surface::TestPage => matches!(ns, N::Surface),

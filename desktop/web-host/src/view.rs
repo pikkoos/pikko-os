@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use futures_util::FutureExt;
 use futures_util::future::LocalBoxFuture;
 use gtk4::{gdk, gio, glib};
 use pikko_bridge::{
@@ -151,6 +152,13 @@ impl ShellViews {
     /// is loaded yet; show its window only after `LoadEvent::Finished`
     /// ([`present_when_loaded`]).
     pub fn create(&mut self, surface: Surface) -> WebView {
+        self.create_in(surface_prefix(surface))
+    }
+
+    /// Like [`ShellViews::create`] for a page that is not a shell surface
+    /// (an app's, `pikko://app/<app>/`): its view may navigate only inside
+    /// `prefix`.
+    pub fn create_in(&mut self, prefix: String) -> WebView {
         self.live.retain(|v| v.upgrade().is_some());
         let builder = WebView::builder()
             .user_content_manager(&UserContentManager::new())
@@ -162,7 +170,7 @@ impl ShellViews {
                 .network_session(&self.session),
         };
         let view = builder.build();
-        apply_rules(&view, surface_prefix(surface));
+        apply_rules(&view, prefix);
         self.live.push(view.downgrade());
         view
     }
@@ -297,7 +305,7 @@ pub fn present_when_loaded(view: &WebView, window: &gtk4::Window) {
 
 /// The id of a message that failed to decode, when it can be read, so the
 /// page's reply still carries it; else 0.
-fn id_of(raw: &str) -> u32 {
+pub fn id_of(raw: &str) -> u32 {
     if raw.len() > MAX_MESSAGE_BYTES {
         return 0;
     }
@@ -325,14 +333,43 @@ pub async fn dispatch(surface: Surface, raw: &str, handler: &Handler) -> Reply {
 }
 
 fn refused(id: u32, e: BridgeError) -> Reply {
-    stats::record_bridge_error();
-    Reply::err(id, e.to_string())
+    refused_with(id, e.to_string())
 }
+
+/// A message that did not pass a host's own decode: counted as a bridge
+/// error, and answered with `{err}` carrying `id`.
+pub fn refused_with(id: u32, message: String) -> Reply {
+    stats::record_bridge_error();
+    Reply::err(id, message)
+}
+
+/// Answers one raw message (`None` when the page sent something that is not
+/// a string) with a reply. Used by hosts that decode with their own bridge.
+pub type RawHandler = Rc<dyn Fn(Option<String>) -> LocalBoxFuture<'static, Reply>>;
 
 /// Attaches the bridge to `view`: a script message handler with replies,
 /// named `pikko`. Messages are JSON strings; the surface is the one given
 /// here, never anything the message says.
 pub fn bridge_attach(view: &WebView, surface: Surface, handler: Handler) {
+    bridge_attach_raw(
+        view,
+        Rc::new(move |raw| {
+            let handler = handler.clone();
+            async move {
+                match raw {
+                    Some(raw) => dispatch(surface, &raw, &handler).await,
+                    None => refused(0, BridgeError::Malformed),
+                }
+            }
+            .boxed_local()
+        }),
+    );
+}
+
+/// [`bridge_attach`] for a host with its own message types (the app host):
+/// the same one message handler with replies, with `handler` doing the
+/// decoding. `None` is a message that was not a string.
+pub fn bridge_attach_raw(view: &WebView, handler: RawHandler) {
     let Some(ucm) = view.user_content_manager() else {
         return;
     };
@@ -345,10 +382,7 @@ pub fn bridge_attach(view: &WebView, surface: Surface, handler: Handler) {
             let reply = reply.clone();
             let handler = handler.clone();
             glib::MainContext::default().spawn_local(async move {
-                let answer = match raw {
-                    Some(raw) => dispatch(surface, &raw, &handler).await,
-                    None => refused(0, BridgeError::Malformed),
-                };
+                let answer = handler(raw).await;
                 let json = serde_json::to_string(&answer).unwrap_or_default();
                 match js_context {
                     Some(ctx) => reply.return_value(&javascriptcore::Value::from_json(&ctx, &json)),
@@ -370,6 +404,11 @@ pub fn emit(view: &WebView, ev: &Event) {
     let Ok(json) = serde_json::to_string(ev) else {
         return;
     };
+    emit_json(view, &json);
+}
+
+/// [`emit`] for an event already written as JSON text.
+pub fn emit_json(view: &WebView, json: &str) {
     let args = glib::VariantDict::new(None);
     args.insert_value("e", &json.to_variant());
     view.call_async_javascript_function(

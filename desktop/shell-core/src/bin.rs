@@ -262,7 +262,7 @@ pub fn expired(info: &TrashInfo, first_start: SystemTime, now: SystemTime) -> bo
 /// item that never goes (binned before Pikko first started, or no date)
 /// and while purging is held (`first_start` unknown, or the clock reads
 /// before it).
-fn goes_in_days(
+pub fn goes_in_days(
     deleted: Option<SystemTime>,
     first_start: Option<SystemTime>,
     now: SystemTime,

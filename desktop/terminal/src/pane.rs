@@ -1,0 +1,375 @@
+//! One pane: a `vte4::Terminal` and its shell.
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use gtk4::prelude::*;
+use gtk4::{gdk, gio, glib, pango};
+use pikko_apps_core::term::profiles::Profile;
+use pikko_apps_core::term::spawn;
+use vte4::prelude::*;
+
+use crate::app::{Ctx, resolve_shell};
+
+const SCROLLBACK_LINES: i64 = 10_000;
+pub const ZOOM_MIN: f64 = 0.5;
+pub const ZOOM_MAX: f64 = 4.0;
+
+// PCRE2 compile flags VTE's regexes take (VTE_REGEX_FLAGS_DEFAULT, plus caseless).
+const PCRE2_CASELESS: u32 = 0x0000_0008;
+const PCRE2_MULTILINE: u32 = 0x0000_0400;
+const PCRE2_UTF: u32 = 0x0008_0000;
+const PCRE2_NO_UTF_CHECK: u32 = 0x4000_0000;
+const REGEX_FLAGS: u32 = PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MULTILINE;
+
+const URL_PATTERN: &str = r#"https?://[^\s<>"'`\\^{}|]+[^\s<>"'`\\^{}|.,;:!?)\]]"#;
+
+pub struct Pane {
+    /// What the tab places in its tree: the terminal now, bars under it later.
+    pub root: gtk4::Box,
+    pub term: vte4::Terminal,
+    ctx: Rc<Ctx>,
+    profile_id: String,
+    pid: Cell<i32>,
+    integration: Cell<bool>,
+    url_tag: Cell<i32>,
+    zoom: Cell<f64>,
+    // Kept so a pane never outlives what it must tell: set by the tab.
+    pub on_exit: RefCell<Option<Box<dyn Fn()>>>,
+}
+
+/// Only plain `http` and `https` addresses open (nothing else, ever).
+pub fn link_allowed(uri: &str) -> bool {
+    if uri.len() > 2048 || uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let lower = uri.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"));
+    matches!(rest, Some(r) if !r.is_empty() && !r.starts_with('/'))
+}
+
+/// A regular expression matching `text` literally.
+pub fn escape_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if "\\.^$|?*+()[]{}".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The folder an OSC 7 URI (`file://host/path`) names.
+pub fn dir_from_uri(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let path = &rest[rest.find('/')?..];
+    let decoded = percent_encoding::percent_decode_str(path)
+        .decode_utf8()
+        .ok()?;
+    Some(PathBuf::from(decoded.into_owned()))
+}
+
+impl Pane {
+    pub fn new(ctx: &Rc<Ctx>, profile: &Profile, cwd: Option<&str>, zoom: f64) -> Rc<Pane> {
+        let term = vte4::Terminal::new();
+        term.set_hexpand(true);
+        term.set_vexpand(true);
+        term.set_scrollback_lines(SCROLLBACK_LINES);
+        term.set_allow_hyperlink(true);
+        term.set_enable_bidi(true);
+        term.set_enable_shaping(true);
+        term.set_cursor_blink_mode(vte4::CursorBlinkMode::System);
+        term.set_audible_bell(false);
+        term.set_scroll_on_keystroke(true);
+        // Sixel only when this libvte says it has it; otherwise say nothing.
+        // SAFETY: a plain C function with no arguments.
+        let flags = unsafe { vte4::ffi::vte_get_feature_flags() };
+        if flags & vte4::ffi::VTE_FEATURE_FLAG_SIXEL != 0 {
+            term.set_enable_sixel(true);
+        }
+        let root = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+        root.append(&term);
+
+        let pane = Rc::new(Pane {
+            root,
+            term,
+            ctx: ctx.clone(),
+            profile_id: profile.id.clone(),
+            pid: Cell::new(0),
+            integration: Cell::new(false),
+            url_tag: Cell::new(-1),
+            zoom: Cell::new(zoom.clamp(ZOOM_MIN, ZOOM_MAX)),
+            on_exit: RefCell::new(None),
+        });
+        pane.apply_look();
+        pane.wire_links();
+        pane.wire_copy_on_select();
+        pane.wire_exit();
+        pane.spawn(profile, cwd);
+        pane
+    }
+
+    pub fn profile_id(&self) -> &str {
+        &self.profile_id
+    }
+
+    fn profile(&self) -> Profile {
+        self.ctx.profile(Some(&self.profile_id))
+    }
+
+    /// Font, size, colours and zoom from the profile and the system.
+    pub fn apply_look(&self) {
+        let p = self.profile();
+        let size = p.size.clamp(6, 72);
+        let font = if p.font.trim().is_empty() {
+            "IBM Plex Mono"
+        } else {
+            p.font.trim()
+        };
+        self.term
+            .set_font(Some(&pango::FontDescription::from_string(&format!(
+                "{font} {size}"
+            ))));
+        self.term.set_font_scale(self.zoom.get());
+        let pal = self.ctx.system.palette(p.scheme);
+        let colors: Vec<&gdk::RGBA> = pal.colors.iter().collect();
+        self.term.set_colors(Some(&pal.fg), Some(&pal.bg), &colors);
+    }
+
+    pub fn set_zoom(&self, z: f64) {
+        let z = z.clamp(ZOOM_MIN, ZOOM_MAX);
+        self.zoom.set(z);
+        self.term.set_font_scale(z);
+    }
+
+    fn wire_exit(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.term.connect_child_exited(move |_, _| {
+            if let Some(p) = weak.upgrade()
+                && let Some(f) = p.on_exit.borrow().as_ref()
+            {
+                f();
+            }
+        });
+    }
+
+    fn wire_copy_on_select(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.term.connect_selection_changed(move |t| {
+            if let Some(p) = weak.upgrade()
+                && p.profile().copy_on_select
+                && t.has_selection()
+            {
+                t.copy_clipboard_format(vte4::Format::Text);
+            }
+        });
+    }
+
+    fn wire_links(self: &Rc<Self>) {
+        if let Ok(re) = vte4::Regex::for_match(URL_PATTERN, REGEX_FLAGS) {
+            let tag = self.term.match_add_regex(&re, 0);
+            self.term.match_set_cursor_name(tag, "pointer");
+            self.url_tag.set(tag);
+        }
+        // Ctrl+click opens a link. Capture phase, so VTE's selection does not
+        // take the click first.
+        let click = gtk4::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        click.connect_pressed(move |g, _, x, y| {
+            if !g
+                .current_event_state()
+                .contains(gdk::ModifierType::CONTROL_MASK)
+            {
+                return;
+            }
+            let Some(p) = weak.upgrade() else { return };
+            if let Some(uri) = p.link_at(x, y) {
+                g.set_state(gtk4::EventSequenceState::Claimed);
+                // The default handler for http/https only.
+                let _ = gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>);
+            }
+        });
+        self.term.add_controller(click);
+    }
+
+    /// The address a Ctrl+click at pixel (x, y) would open: an OSC 8
+    /// hyperlink or a plain URL, only when it is `http` or `https`.
+    pub fn link_at(&self, x: f64, y: f64) -> Option<String> {
+        let uri = match self.term.check_hyperlink_at(x, y) {
+            Some(u) => u.to_string(),
+            None => self.term.check_match_at(x, y).0?.to_string(),
+        };
+        link_allowed(&uri).then_some(uri)
+    }
+
+    /// The same, for the character cell (col, row).
+    pub fn link_at_cell(&self, col: i64, row: i64) -> Option<String> {
+        let x = (col as f64 + 0.5) * self.term.char_width() as f64;
+        let y = (row as f64 + 0.5) * self.term.char_height() as f64;
+        self.link_at(x, y)
+    }
+
+    fn spawn(self: &Rc<Self>, profile: &Profile, cwd: Option<&str>) {
+        let home = glib::home_dir();
+        let shell = resolve_shell(&profile.shell);
+        let base: Vec<(String, String)> = std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+            .collect();
+        let plan = spawn::plan(&shell, &self.ctx.data_dir, &home, &base);
+        self.integration.set(plan.integration);
+        let mut env: Vec<(String, String)> = base
+            .into_iter()
+            .filter(|(k, _)| !plan.env.iter().any(|(pk, _)| pk == k))
+            .collect();
+        env.extend(plan.env.iter().cloned());
+        let envv: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let envr: Vec<&str> = envv.iter().map(String::as_str).collect();
+        let argv: Vec<&str> = plan.argv.iter().map(String::as_str).collect();
+
+        let start = cwd
+            .map(str::to_string)
+            .or_else(|| {
+                profile
+                    .start_dir
+                    .as_deref()
+                    .map(|d| match d.strip_prefix("~") {
+                        Some(rest) => format!("{}{}", home.display(), rest),
+                        None => d.to_string(),
+                    })
+            })
+            .filter(|d| Path::new(d).is_dir())
+            .unwrap_or_else(|| home.to_string_lossy().into_owned());
+
+        let weak = Rc::downgrade(self);
+        self.term.spawn_async(
+            vte4::PtyFlags::DEFAULT,
+            Some(&start),
+            &argv,
+            &envr,
+            glib::SpawnFlags::DEFAULT,
+            || {},
+            -1,
+            None::<&gio::Cancellable>,
+            move |res| match res {
+                Ok(pid) => {
+                    if let Some(p) = weak.upgrade() {
+                        p.pid.set(pid.0);
+                    }
+                }
+                Err(e) => eprintln!("pikko-terminal: could not start the shell: {e}"),
+            },
+        );
+    }
+
+    pub fn pid(&self) -> i32 {
+        self.pid.get()
+    }
+
+    /// Whether the shell integration (Task 18) is running in this pane. The
+    /// plan says it could; nothing reports it until Task 18 ships the files.
+    #[allow(dead_code)]
+    pub fn integration_planned(&self) -> bool {
+        self.integration.get()
+    }
+
+    /// False until Task 18 ships the integration files and the shell proves it.
+    #[cfg(feature = "test-hooks")]
+    pub fn integration_active(&self) -> bool {
+        false
+    }
+
+    /// The folder this pane is in: the OSC 7 URI when the shell sent one,
+    /// else what the process itself says.
+    pub fn cwd(&self) -> Option<String> {
+        let from_uri = self
+            .term
+            .current_directory_uri()
+            .and_then(|u| dir_from_uri(&u))
+            .filter(|p| p.is_dir());
+        let dir = from_uri.or_else(|| {
+            let pid = self.pid.get();
+            (pid > 0)
+                .then(|| std::fs::read_link(format!("/proc/{pid}/cwd")).ok())
+                .flatten()
+        })?;
+        Some(dir.to_string_lossy().into_owned())
+    }
+
+    /// With `paste`, the only ways this code writes to the pty besides VTE's
+    /// own key handling. Each counts in `pty_bytes_fed`.
+    pub fn feed_child(&self, bytes: &[u8]) {
+        self.ctx
+            .pty_bytes_fed
+            .set(self.ctx.pty_bytes_fed.get() + bytes.len() as u64);
+        self.term.feed_child(bytes);
+    }
+
+    #[allow(dead_code)] // Task 19 pastes the AI's suggestion through here
+    pub fn paste(&self, text: &str) {
+        self.ctx
+            .pty_bytes_fed
+            .set(self.ctx.pty_bytes_fed.get() + text.len() as u64);
+        self.term.paste_text(text);
+    }
+
+    /// The visible rows as text, one string per row.
+    pub fn rows(&self) -> Vec<String> {
+        let text = self
+            .term
+            .text_format(vte4::Format::Text)
+            .map(|t| t.to_string())
+            .unwrap_or_default();
+        let mut rows: Vec<String> = text.split('\n').map(|r| r.trim_end().to_string()).collect();
+        while rows.last().is_some_and(|r| r.is_empty()) {
+            rows.pop();
+        }
+        rows
+    }
+
+    pub fn search_regex(text: &str) -> Option<vte4::Regex> {
+        vte4::Regex::for_search(&escape_literal(text), REGEX_FLAGS | PCRE2_CASELESS).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_http_and_https_open() {
+        assert!(link_allowed("https://example.com"));
+        assert!(link_allowed("HTTP://example.com/a?b=c"));
+        assert!(!link_allowed("file:///etc/passwd"));
+        assert!(!link_allowed("javascript:alert(1)"));
+        assert!(!link_allowed("ftp://example.com"));
+        assert!(!link_allowed("https://"));
+        assert!(!link_allowed("https:///x"));
+        assert!(!link_allowed("https://exa mple.com"));
+        assert!(!link_allowed("https://example.com\n"));
+    }
+
+    #[test]
+    fn literal_search_escapes_regex_syntax() {
+        assert_eq!(escape_literal("a.b*(c)"), "a\\.b\\*\\(c\\)");
+        assert_eq!(escape_literal("ok-42"), "ok-42");
+    }
+
+    #[test]
+    fn osc7_uri_to_folder() {
+        assert_eq!(dir_from_uri("file://host/tmp"), Some(PathBuf::from("/tmp")));
+        assert_eq!(
+            dir_from_uri("file:///home/a%20b"),
+            Some(PathBuf::from("/home/a b"))
+        );
+        assert_eq!(dir_from_uri("http://x/y"), None);
+        assert_eq!(dir_from_uri("file://nohost"), None);
+    }
+}

@@ -36,6 +36,12 @@
     <font place="MenuItem"><name>Inter</name><size>10</size></font>
     <font place="OnScreenDisplay"><name>Inter</name><size>10</size></font>
   </theme>
+  <!-- Pikko's built-in apps (org.pikkoos.*) are undecorated GTK windows that
+       never ask for a title bar through xdg-decoration, so labwc is told to
+       draw its (40 px, ink) server-side bar for them. -->
+  <windowRules>
+    <windowRule identifier="org.pikkoos.*" serverDecoration="yes" />
+  </windowRules>
   <keyboard>
     <!-- A Super tap (pressed and let go alone) focuses the ask bar. -->
     <keybind key="Super_L" onRelease="yes"><action name="Execute" command="/usr/bin/pikko-shellctl focus-ask-bar" /></keybind>

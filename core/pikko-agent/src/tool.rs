@@ -66,6 +66,11 @@ pub trait Tool: Send + Sync {
     fn irreversible(&self) -> bool {
         false
     }
+    /// True for a tool that only reads: it never changes anything, so it is
+    /// never held for a yes, takes no snapshot and leaves no change record.
+    fn read_only(&self) -> bool {
+        false
+    }
     /// One plain sentence describing the tool to the model.
     fn description(&self) -> &'static str {
         ""

@@ -303,23 +303,6 @@ pub enum Call {
         name: String,
         output: Option<String>,
     },
-
-    /// What is in the Bin and what Pikko moved, as an `Event::Bin` (also
-    /// the reply). Each item comes with a token the host issued for the
-    /// Bin window's latest list.
-    BinList,
-    /// Puts the item `token` names (one of the latest list) back where it
-    /// came from. Never over something already there.
-    BinRestore {
-        token: String,
-    },
-    /// Empty Bin's question: the host counts what is in the Bin now (the
-    /// reply, a `BinEmptyAsk`) and keeps exactly those items. Nothing is
-    /// deleted.
-    BinEmptyRequest,
-    /// "Delete forever" on that question: once per question, and only a
-    /// moment after it was asked. Exactly the items it counted go.
-    BinEmptyConfirm,
 }
 
 /// The first-plug card's three answers.
@@ -470,10 +453,6 @@ impl Call {
             | Call::DisplaysSide { .. } => Namespace::Displays,
             Call::PresentSet { .. } => Namespace::Present,
             Call::WallpaperSet { .. } => Namespace::Wallpaper,
-            Call::BinList
-            | Call::BinRestore { .. }
-            | Call::BinEmptyRequest
-            | Call::BinEmptyConfirm => Namespace::Bin,
         }
     }
 }

@@ -170,7 +170,9 @@ fn show(resp: Response) -> u8 {
         | Response::DeviceOnly { .. }
         | Response::MadeApps(_)
         | Response::Changed { .. }
-        | Response::ApprovalSettled { .. } => {
+        | Response::ApprovalSettled { .. }
+        | Response::Suggestion { .. }
+        | Response::FileResults { .. } => {
             eprintln!("I got an answer I wasn't expecting.");
             1
         }
@@ -200,7 +202,7 @@ fn main() -> ExitCode {
         }
     };
     let req = match cli.command {
-        Cmd::Ask { text } => Request::Ask { text: text.join(" "), stream: false },
+        Cmd::Ask { text } => Request::Ask { text: text.join(" "), stream: false, accept: vec![] },
         Cmd::Approve { id } => Request::Approve { id },
         Cmd::Decline { id } => Request::Decline { id },
         Cmd::Undo => Request::Undo { change_id: None },

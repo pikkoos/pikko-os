@@ -35,6 +35,7 @@ const DEFAULTS: &[(&str, Tier)] = &[
     ("docs.export", Tier::JustDoesIt),
     // Going back to a kept version of a made app takes nothing away.
     ("apps.revert", Tier::JustDoesIt),
+    ("files.find", Tier::JustDoesIt),
     // Asks first.
     ("storage.delete", Tier::AsksFirst),
     ("storage.purge", Tier::AsksFirst),

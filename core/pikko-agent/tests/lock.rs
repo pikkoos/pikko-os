@@ -127,7 +127,7 @@ fn env() -> Env {
 }
 
 fn ask(text: &str) -> Request {
-    Request::Ask { text: text.into(), stream: false }
+    Request::Ask { text: text.into(), stream: false, accept: vec![] }
 }
 
 fn assert_unlock_refusal(resp: &Response) {
@@ -230,7 +230,7 @@ async fn locked_never_uses_cloud() {
     let e = env();
     let mut rx = e.svc.events.subscribe();
     e.lock.set(true);
-    let resp = e.svc.handle(Request::Ask { text: CLOUD_ASK.into(), stream: true }).await;
+    let resp = e.svc.handle(Request::Ask { text: CLOUD_ASK.into(), stream: true, accept: vec![] }).await;
     assert_unlock_refusal(&resp);
     assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)), "no CloudUse event");
     // A plain question that would go to the model on this device is refused too.
@@ -291,7 +291,8 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::Invoke { .. }
         | Request::SetJobModel { .. }
         | Request::MadeApps
-        | Request::SummarisePage { .. } => false,
+        | Request::SummarisePage { .. }
+        | Request::SuggestCommand { .. } => false,
     }
 }
 
@@ -315,6 +316,7 @@ fn every_request() -> Vec<Request> {
         Request::SetJobModel { job: pikko_agent::ipc::Job::Document, model: "a/b".into() },
         Request::MadeApps,
         Request::SummarisePage { title: "t".into(), text: "x".into() },
+        Request::SuggestCommand { text: "find big files".into() },
     ]
 }
 

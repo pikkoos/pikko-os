@@ -120,6 +120,7 @@ fn status(protocol: u32, cloud_in_use: bool) -> StatusInfo {
         safe_mode: None,
         locked: false,
         cloud_in_use,
+        features: vec![],
     }
 }
 
@@ -365,6 +366,7 @@ async fn call_never_streams_an_ask() {
         .call(Request::Ask {
             text: "hi\0".into(),
             stream: true,
+            accept: vec![],
         })
         .await;
     assert_eq!(reply, Ok(done("ok")));

@@ -15,6 +15,7 @@ fn status(device_only: bool, cloud_configured: bool) -> StatusInfo {
         safe_mode: None,
         locked: false,
         cloud_in_use: false,
+        features: vec![],
     }
 }
 

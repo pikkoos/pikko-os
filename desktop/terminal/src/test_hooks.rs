@@ -1,0 +1,133 @@
+//! Test hooks (`--features test-hooks` only, never packaged):
+//! `org.pikkoos.TerminalTest1` at `/org/pikkoos/TerminalTest1` on the
+//! Terminal's D-Bus name. Rig tests read the state and write to a pane's pty.
+//!
+//! `State() -> s` is JSON and defines every field the later tasks assert;
+//! later tasks fill fields and add none. The window it describes is the
+//! active one. Panes are numbered in tab order, from 0.
+
+use std::rc::Rc;
+
+use gtk4::prelude::*;
+use gtk4::{gio, glib};
+use serde_json::{Value, json};
+use vte4::prelude::*;
+
+use crate::app::Ctx;
+
+pub const PATH: &str = "/org/pikkoos/TerminalTest1";
+pub const INTERFACE: &str = "org.pikkoos.TerminalTest1";
+
+const XML: &str = r#"<node>
+  <interface name="org.pikkoos.TerminalTest1">
+    <method name="State"><arg name="json" type="s" direction="out"/></method>
+    <method name="Feed">
+      <arg name="pane" type="u" direction="in"/>
+      <arg name="bytes" type="ay" direction="in"/>
+    </method>
+    <method name="LinkAt">
+      <arg name="pane" type="u" direction="in"/>
+      <arg name="col" type="u" direction="in"/>
+      <arg name="row" type="u" direction="in"/>
+      <arg name="uri" type="s" direction="out"/>
+    </method>
+    <method name="Search"><arg name="json" type="s" direction="out"/></method>
+  </interface>
+</node>"#;
+
+pub fn register(
+    ctx: &Rc<Ctx>,
+    conn: &gio::DBusConnection,
+) -> Result<gio::RegistrationId, glib::Error> {
+    let node = gio::DBusNodeInfo::for_xml(XML)?;
+    let iface = node
+        .lookup_interface(INTERFACE)
+        .expect("the interface is in XML");
+    let ctx = ctx.clone();
+    conn.register_object(PATH, &iface)
+        .method_call(move |_, _, _, _, method, params, invocation| match method {
+            "State" => {
+                let json = state(&ctx).to_string();
+                invocation.return_value(Some(&(json,).to_variant()));
+            }
+            "Feed" => match params.get::<(u32, Vec<u8>)>() {
+                Some((pane, bytes)) => match nth_pane(&ctx, pane) {
+                    Some(p) => {
+                        p.feed_child(&bytes);
+                        invocation.return_value(None);
+                    }
+                    None => bad(invocation, "no such pane"),
+                },
+                None => bad(invocation, "bad arguments"),
+            },
+            "LinkAt" => match params.get::<(u32, u32, u32)>() {
+                Some((pane, col, row)) => match nth_pane(&ctx, pane) {
+                    Some(p) => {
+                        let uri = p.link_at_cell(col as i64, row as i64).unwrap_or_default();
+                        invocation.return_value(Some(&(uri,).to_variant()));
+                    }
+                    None => bad(invocation, "no such pane"),
+                },
+                None => bad(invocation, "bad arguments"),
+            },
+            "Search" => {
+                let json = search(&ctx).to_string();
+                invocation.return_value(Some(&(json,).to_variant()));
+            }
+            _ => invocation.return_dbus_error(
+                "org.freedesktop.DBus.Error.UnknownMethod",
+                &format!("no method {method}"),
+            ),
+        })
+        .build()
+}
+
+fn bad(invocation: gio::DBusMethodInvocation, msg: &str) {
+    invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", msg);
+}
+
+fn nth_pane(ctx: &Ctx, n: u32) -> Option<Rc<crate::pane::Pane>> {
+    ctx.active_window()?.all_panes().get(n as usize).cloned()
+}
+
+fn search(ctx: &Ctx) -> Value {
+    let Some(tab) = ctx.active_window().and_then(|w| w.current_tab()) else {
+        return json!({"open": false});
+    };
+    let (open, query, found, wrapped) = tab.search.status();
+    let selected = tab
+        .focused_pane()
+        .and_then(|p| p.term.text_selected(vte4::Format::Text))
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    json!({"open": open, "query": query, "found": found, "wrapped": wrapped, "selected": selected})
+}
+
+fn state(ctx: &Ctx) -> Value {
+    let Some(w) = ctx.active_window() else {
+        return json!({"tabs": 0, "panes": 0});
+    };
+    let panes = w.all_panes();
+    let focused = w.current_tab().and_then(|t| t.focused_pane());
+    let (rows, cols) = match &focused {
+        Some(p) => (p.rows(), p.term.column_count()),
+        None => (Vec::new(), 0),
+    };
+    json!({
+        "tabs": w.tabs().len(),
+        "panes": panes.len(),
+        "rows": rows,
+        "cols": cols,
+        "last_title": ctx.last_title.borrow().clone(),
+        "pids": panes.iter().map(|p| p.pid()).collect::<Vec<_>>(),
+        "decorated": w.win.is_decorated(),
+        // Task 18 fills these three; Tasks 19 and 20 the rest.
+        "integration": panes.iter().map(|p| p.integration_active()).collect::<Vec<_>>(),
+        "marks": Vec::<i64>::new(),
+        "last_line": "",
+        "commands_run": 0,
+        "pty_bytes_fed": ctx.pty_bytes_fed.get(),
+        "guard_timeouts": 0,
+        "bar": Value::Null,
+    })
+}

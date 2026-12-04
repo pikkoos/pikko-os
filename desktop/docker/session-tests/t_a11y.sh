@@ -348,13 +348,8 @@ rig_key XF86AudioRaiseVolume
 expect_shown osd "the volume key shows the OSD"
 check "OSD"
 
-# --------------------------------------------------- Bin and wallpaper
-shell_test IconKey "Bin (1)" Return # note.txt is in it
-expect_shown bin_window "the Bin window"
-check "Bin window" "document web:Bin"
-# A window like any app's: Alt+F4 closes it.
-rig_key alt+F4
-expect_gone bin_window "Alt+F4 closes the Bin window"
+# ------------------------------------------------------- wallpaper
+# The Bin opens in Files now (its own app test checks it).
 shell_test IconKey Wallpaper Return
 expect_shown wallpaper_picker "the wallpaper picker"
 check "wallpaper picker" "document web:Wallpaper"

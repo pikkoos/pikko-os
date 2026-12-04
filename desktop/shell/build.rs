@@ -80,6 +80,8 @@ fn main() {
     // Only <surface>/… is servable; files at the top (inputs.sha256) are not
     // UI. The test page ships only in test-hooks builds.
     files.retain(|f| f.parent() != Some(dist.as_path()));
+    // The apps' pages (dist/apps) belong to pikko-app, never to the shell.
+    files.retain(|f| !f.starts_with(dist.join("apps")));
     if env::var_os("CARGO_FEATURE_TEST_HOOKS").is_none() {
         files.retain(|f| !f.starts_with(dist.join("testpage")));
     }

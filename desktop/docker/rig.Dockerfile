@@ -69,10 +69,14 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends desktop-file-utils \
  && rm -rf /var/lib/apt/lists/*
 
+# Built-in apps (sub-project 5): VTE for the Terminal, zsh for its shell
+# integration, gvfs for Files (trash, drives, network folders), desktop-file-utils
+# for the app entries.
 # Sub-project 7: HEIC, GStreamer, MPRIS, desktop-file and PDF checks.
 # libheif-plugin-libde265 is in universe (accepted by the founder).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
+      libvte-2.91-gtk4-dev zsh gvfs-backends gvfs-daemons \
       desktop-file-utils libheif-dev libheif-plugin-libde265 libheif-plugin-aomdec \
       libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
       gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
