@@ -3,10 +3,12 @@
 
 pub mod exif;
 mod index;
+mod places;
 mod scan;
 mod thumb;
 
 pub use index::{Index, NewPhoto, Order, Photo};
+pub use places::{Group, GroupBy, GroupKind, Place, PlaceIndex, groups};
 pub use scan::{ScanProgress, ScanReport, scan, scan_with_threads};
 pub use thumb::thumbnail;
 
