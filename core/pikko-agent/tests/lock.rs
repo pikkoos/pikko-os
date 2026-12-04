@@ -288,7 +288,8 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::EmptyStaging
         | Request::SetDeviceOnly { .. }
         | Request::SetCloudKey { .. }
-        | Request::SuggestCommand { .. } => false,
+        | Request::SuggestCommand { .. }
+        | Request::SetCloudCap { .. } => false,
     }
 }
 

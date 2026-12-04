@@ -49,6 +49,8 @@ pub use pikko_web_host::{layer, scheme, view};
 
 mod bin;
 mod hidden;
+mod first_run;
+pub mod native;
 mod power;
 
 use crate::assistant::{self, Assistant};
@@ -58,7 +60,7 @@ use crate::native::wallpaper::{self, MENU_BAR_HEIGHT, WallpaperSurface, Wallpape
 use crate::services::clock::{self, ClockNews};
 use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{
-    a11y, apps, bluez, brightness, lock, logind, nm, sound, status, systemd, upower,
+    a11y, apps, bluez, brightness, idle, lock, logind, nm, sound, status, switchuser, systemd, upower,
 };
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
@@ -73,6 +75,8 @@ pub struct OpenSurface {
     pub surface: Surface,
     pub window: gtk4::Window,
     pub view: Option<WebView>,
+    /// The native fields the page may ask for (lock, greeter, first-run).
+    pub native: Option<Rc<native::NativeSurface>>,
 }
 
 pub struct Host {
@@ -221,6 +225,8 @@ pub struct Host {
     /// keeps them followed.
     a11y: Cell<A11yPrefs>,
     a11y_watch: RefCell<Option<a11y::Watch>>,
+    /// First-run (SP3): the gate's state, the overlay's covers, the tour chip.
+    first_run: RefCell<first_run::FirstRunHost>,
 }
 
 /// Key presses that add up while one is being applied.
@@ -332,6 +338,7 @@ impl Host {
             power: RefCell::new(power::PowerState::default()),
             a11y: Cell::new(A11yPrefs::default()),
             a11y_watch: RefCell::new(None),
+            first_run: RefCell::new(first_run::FirstRunHost::default()),
         }))
     }
 
@@ -348,6 +355,16 @@ impl Host {
         let window = layer::layer_window(&self.app, spec);
         window.set_default_size(size.0, size.1);
         let view = self.web_view_in(surface, &window);
+        // A surface that may ask for native fields shows its page in an
+        // overlay (made by `web_view_in`), so the fields can be drawn above it.
+        let native = if native::has_native_slots(surface) {
+            window
+                .child()
+                .and_then(|c| c.downcast::<gtk4::Overlay>().ok())
+                .map(|overlay| Rc::new(native::NativeSurface::new(&overlay)))
+        } else {
+            None
+        };
 
         // A panel hides on close (its own handler, after this one) and
         // stays listed; anything else is forgotten.
@@ -364,6 +381,7 @@ impl Host {
             surface,
             window: window.clone(),
             view: Some(view.clone()),
+            native,
         });
         view.load_uri(&format!("{}{query}", scheme::surface_prefix(surface)));
         window
@@ -381,7 +399,22 @@ impl Host {
             surface,
             handler(Rc::downgrade(self), surface, Some(window.downgrade())),
         );
-        window.set_child(Some(&view));
+        // A surface that may ask for native fields shows its page in an
+        // overlay, so the fields can be drawn above it; a page made again
+        // after a web process death goes into the same overlay.
+        if native::has_native_slots(surface) {
+            let overlay = window
+                .child()
+                .and_then(|c| c.downcast::<gtk4::Overlay>().ok())
+                .unwrap_or_else(|| {
+                    let o = gtk4::Overlay::new();
+                    window.set_child(Some(&o));
+                    o
+                });
+            overlay.set_child(Some(&view));
+        } else {
+            window.set_child(Some(&view));
+        }
         // WebKit keeps a text widget of its own inside each view (for input
         // methods), with no name: no place for a screen reader to land
         // (Task 31). Hidden from assistive technology once it exists.
@@ -872,7 +905,8 @@ impl Host {
         self.emit_to(Surface::Banners, &self.notifications.banners());
         self.emit_to(Surface::NotificationHistory, &self.notifications.history());
         // A hold may have come on or gone (locked, presenting): the
-        // restart toast waits for it.
+        // restart toast waits for it, and presenting keeps the screens on.
+        idle::set_presenting(self.notifications.holding(HoldReason::Presenting));
         self.restart_toast_sync();
     }
 
@@ -1190,6 +1224,8 @@ impl Host {
         self.sync_main_screen_surfaces(&current);
         self.sync_card(&current);
         self.sync_panels(&current);
+        // First-run's overlay follows the screens (it is made at start).
+        self.sync_first_run(&current);
         self.wallpaper_changed();
         // A restart toast waiting for a screen shows now.
         self.restart_toast_sync();
@@ -2226,6 +2262,8 @@ impl Host {
             }
         }
         *self.dock_page.borrow_mut() = Some(window.clone());
+        // The tour's chip, if the tour is on.
+        self.first_run_dock_ready(window);
         let cards = self.dock_agent.borrow().replay();
         if !cards.is_empty() {
             self.release_desktop_keyboard();
@@ -3287,6 +3325,10 @@ impl Host {
         };
         let pins = glib::user_data_dir().join(clipboard::PINS_FILE);
         let (handle, events) = Worker::spawn(&display, Some(pins));
+        // Idle: screens off, then the lock, through this worker.
+        let idle_handle = handle.clone();
+        idle::start(move |cmd| idle_handle.send(cmd));
+        idle::set_presenting(self.notifications.holding(HoldReason::Presenting));
         *self.wl.borrow_mut() = Some(handle);
         // Night light that was on stays on.
         if self.control.borrow().night_light {
@@ -3336,6 +3378,7 @@ impl Host {
                         host.cmdbar_list_changed(SearchMode::Clipboard);
                     }
                     WlEvent::Heads(heads) => host.heads_changed(heads),
+                    WlEvent::Idle(idled) => idle::on_wayland(idled),
                     WlEvent::Disconnected => break,
                 }
             }
@@ -3400,6 +3443,45 @@ impl Host {
             })
             .map(|w| w.downgrade());
         handler(Rc::downgrade(self), surface, window)
+    }
+
+    /// Draws the native entry for `slot` on `window`'s surface (refused for a
+    /// surface that has none).
+    fn set_native_slot(
+        &self,
+        window: &gtk4::Window,
+        slot: pikko_bridge::NativeSlot,
+        rect: pikko_bridge::Rect,
+    ) -> Result<(), String> {
+        let native = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == window)
+            .and_then(|o| o.native.clone())
+            .ok_or("This surface has no native fields.")?;
+        native.set_slot(window, slot, rect);
+        Ok(())
+    }
+
+    /// The native fields of the open surface `surface`, for the test hooks.
+    #[cfg(feature = "test-hooks")]
+    pub fn native_of(&self, surface: Surface) -> Option<Rc<native::NativeSurface>> {
+        self.open
+            .borrow()
+            .iter()
+            .find(|o| o.surface == surface)
+            .and_then(|o| o.native.clone())
+    }
+
+    /// The web view of the open surface `surface`, for the test hooks.
+    #[cfg(feature = "test-hooks")]
+    pub fn view_of(&self, surface: Surface) -> Option<WebView> {
+        self.open
+            .borrow()
+            .iter()
+            .find(|o| o.surface == surface)
+            .and_then(|o| o.view.clone())
     }
 
     /// What is open, for the test hooks.
@@ -3469,6 +3551,7 @@ impl Host {
             .chain(icons)
             .chain(confirm)
             .chain(prompt)
+            .chain(self.first_run_cover_infos())
             .collect()
     }
 }
@@ -3550,6 +3633,8 @@ const NOT_FROM_HERE: &str = "That isn't done from here.";
 /// Cards kept for a dock page that isn't ready yet (approvals are kept
 /// apart, all of them).
 const MAX_DOCK_BACKLOG: usize = 8;
+/// First-run's page closing itself.
+const NO_CLOSE: &str = "First-run closes when its steps are done.";
 /// For things a later part of Pikko adds.
 const NOT_YET: &str = "That isn't in this preview of Pikko yet.";
 /// A setting GSettings refused to write.
@@ -3619,6 +3704,7 @@ async fn handle(
                 }
                 (Some(host), Some(_), Surface::Osd) => host.osd_page_ready(),
                 (Some(host), Some(w), Surface::Dialog) => host.dialog_ready(w),
+                (Some(host), Some(w), Surface::FirstRun) => host.first_run_ready(w),
                 (Some(host), Some(_), Surface::BinWindow) => {
                     let host = host.clone();
                     glib::MainContext::default().spawn_local(async move {
@@ -3640,6 +3726,8 @@ async fn handle(
             w.set_default_size(w.default_width(), height);
             Ok(json!(true))
         }
+        // First-run closes when its steps are over, not when its page says.
+        Call::SurfaceClose if surface == Surface::FirstRun => Err(NO_CLOSE.to_owned()),
         Call::SurfaceClose => {
             let w = window.ok_or(NOT_OPEN)?;
             // A panel's page closing it is the user closing it.
@@ -3654,6 +3742,19 @@ async fn handle(
         Call::SurfaceMenu { open } => {
             if let Some(host) = &host {
                 host.set_cmdbar_menu(open);
+            }
+            Ok(json!(true))
+        }
+        Call::SurfaceSetNativeSlot { slot, rect } => {
+            let w = window.ok_or(NOT_OPEN)?;
+            let host = host.ok_or(NOT_OPEN)?;
+            // First-run's page may draw only the key field, only on its screen.
+            if surface == Surface::FirstRun {
+                host.first_run_slot_check(slot)?;
+            }
+            host.set_native_slot(&w, slot, rect)?;
+            if surface == Surface::FirstRun {
+                host.first_run_hook_submit();
             }
             Ok(json!(true))
         }
@@ -3798,7 +3899,62 @@ async fn handle(
                 Ok(json!(true))
             }
             PowerAction::Sleep => Err(NOT_YET.to_owned()),
+            // Switch user: only from the menu bar's own item, only when the
+            // item would show (two or more people).
+            PowerAction::SwitchUser => {
+                if surface != Surface::MenuBar {
+                    return Err(power::NOT_FROM_HERE.to_owned());
+                }
+                if switchuser::menu_item().await.is_none() {
+                    return Err(NOT_YET.to_owned());
+                }
+                if switchuser::fast() {
+                    // Lock, wait for the cover, then the second greetd. No
+                    // app is asked to close.
+                    switchuser::switch()
+                        .await
+                        .map(|()| json!(true))
+                        .map_err(|e| {
+                            eprintln!("pikko-shell: {e}");
+                            e.words().to_owned()
+                        })
+                } else {
+                    // Log out to switch: the Log out flow, with its warning.
+                    let host = host.ok_or(NOT_OPEN)?;
+                    host.power_request(PowerAction::LogOut)
+                }
+            }
         },
+        Call::PowerSwitchItem => {
+            if surface != Surface::MenuBar {
+                return Err(power::NOT_FROM_HERE.to_owned());
+            }
+            Ok(match switchuser::menu_item().await {
+                Some(i) => json!({ "label": i.label, "closes_apps": i.closes_apps }),
+                None => Value::Null,
+            })
+        }
+        // The lock screen's own call: pikko-lock answers it, not the shell.
+        Call::LockFocusPassword | Call::LockAsk { .. } => Err(NOT_YET.to_owned()),
+        // The greeter's own calls: pikko-greeter answers them, not the shell.
+        Call::GreeterSelect { .. }
+        | Call::GreeterBack
+        | Call::GreeterPower { .. }
+        | Call::GreeterAccess { .. }
+        | Call::GreeterForgot { .. }
+        | Call::GreeterFocusPassword => Err(NOT_YET.to_owned()),
+        // First-run's calls (and the dock's one: the tour is over).
+        c @ (Call::FirstRunNext
+        | Call::FirstRunBack
+        | Call::FirstRunSkip
+        | Call::FirstRunSetPlaces { .. }
+        | Call::FirstRunSetCap { .. }
+        | Call::FirstRunSaveKey
+        | Call::FirstRunLocation { .. }
+        | Call::FirstRunTourDone) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.first_run_call(surface, c).await
+        }
         // The shut-down dialog's and the restart toast's answers, each
         // taken only from its own window.
         c @ (Call::PowerConfirm

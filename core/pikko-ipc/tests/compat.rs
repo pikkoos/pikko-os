@@ -204,6 +204,7 @@ fn status_round_trips() {
         locked: false,
         cloud_in_use: true,
         features: vec!["suggest".into(), "file_results".into()],
+        cap_usd_per_month: None,
     });
     let back: Response = serde_json::from_str(&json(&s)).unwrap();
     assert_eq!(back, s);

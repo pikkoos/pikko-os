@@ -1,0 +1,13 @@
+[Unit]
+Description=Pikko lock screen
+Documentation=https://github.com/pikkoos/pikko-os
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/pikko/pikko-lock
+EnvironmentFile=%t/pikko/trusted.env
+Restart=on-failure
+RestartSec=0.2
+
+# No [Install]: the shell starts it.

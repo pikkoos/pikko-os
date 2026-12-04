@@ -1,7 +1,9 @@
 // The test page (test-hooks builds only). Peach until its surface_ready call
 // is answered, then ink: the rig's centre-pixel check proves the round trip.
 // With ?probe=noload it then tries to load things from outside pikko://, all
-// of which the host and the CSP must refuse.
+// of which the host and the CSP must refuse. With ?probe=slot it asks the
+// host for a native password entry at a fixed rectangle (the rig checks the
+// entry is there and that this page's DOM has no password input).
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import "../../lib/base.css";
@@ -24,6 +26,9 @@ function runNoloadProbes(): void {
   setTimeout(() => location.assign("http://10.0.2.2/"), 300);
 }
 
+// Where the slot probe asks for the native entry (surface-local pixels).
+const SLOT_RECT = { x: 40, y: 100, width: 300, height: 40 };
+
 function TestPage() {
   const [state, setState] = useState<State>("waiting");
   useEffect(() => {
@@ -33,6 +38,11 @@ function TestPage() {
         if (probe === "noload") {
           runNoloadProbes();
         }
+        if (probe === "slot") {
+          call({ call: "surface_set_native_slot", args: { slot: "password", rect: SLOT_RECT } }).catch(() =>
+            setState("failed"),
+          );
+        }
       },
       () => setState("failed"),
     );
@@ -40,6 +50,7 @@ function TestPage() {
   return (
     <main class={`testpage ${state}`}>
       <p class="testpage-label">Pikko test page: {state}</p>
+      {probe === "slot" && <input type="text" class="testpage-decoy" aria-label="Decoy" />}
     </main>
   );
 }

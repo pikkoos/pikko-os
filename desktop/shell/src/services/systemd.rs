@@ -1,8 +1,11 @@
 //! The systemd user manager, on the session bus, for two fixed things:
 //!
 //! - **Start it** on the "assistant isn't running" card: `StartUnit` of
-//!   `pikko-agentd.service` ([`AGENTD_UNIT`]), the only unit the shell
-//!   ever starts by name;
+//!   `pikko-agentd.service` ([`AGENTD_UNIT`]);
+//! - the lock screen: `pikko-lock.service` ([`LOCK_UNIT`]) started, reset
+//!   after a failure and asked whether it runs, by the lock manager. These
+//!   two are the only units the shell ever starts by name (every call goes
+//!   through [`UNITS`]);
 //! - each app the dock starts gets a transient scope of its own
 //!   (`app-pikko-<id>-<rand>.scope`), so it survives a shell restart.
 //!
@@ -17,6 +20,12 @@ use zbus::{OwnedVariant, Variant};
 
 /// The assistant's unit, the only one **Start it** may start.
 pub const AGENTD_UNIT: &str = "pikko-agentd.service";
+
+/// The lock screen's unit.
+pub const LOCK_UNIT: &str = "pikko-lock.service";
+
+/// The unit-name allow-list: the only names this module starts.
+const UNITS: [&str; 2] = [AGENTD_UNIT, LOCK_UNIT];
 
 /// The words when the assistant could not be started.
 pub const NOT_STARTED: &str = "Pikko couldn't start its assistant. Try again in a moment.";
@@ -100,6 +109,88 @@ fn apps_display(env: &[String], own: &str) -> Option<String> {
         && d.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
     (plain && d != own).then(|| d.to_owned())
+}
+
+fn allowed(unit: &str) -> Result<(), String> {
+    if UNITS.contains(&unit) {
+        Ok(())
+    } else {
+        Err(format!("not a unit the shell starts: {unit}"))
+    }
+}
+
+/// `StartUnit(unit, "replace")` for an allow-listed unit.
+pub async fn start_unit(unit: &str) -> Result<(), String> {
+    allowed(unit)?;
+    let conn = Connection::session().await.map_err(|e| e.to_string())?;
+    conn.call_method(
+        Some(SYSTEMD),
+        SYSTEMD_PATH,
+        Some(MANAGER),
+        "StartUnit",
+        &(unit, "replace"),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| format!("StartUnit {unit}: {e}"))
+}
+
+/// `ResetFailedUnit(unit)` for an allow-listed unit (a failed unit that
+/// hit its start limit won't start until it is reset).
+pub async fn reset_failed_unit(unit: &str) -> Result<(), String> {
+    allowed(unit)?;
+    let conn = Connection::session().await.map_err(|e| e.to_string())?;
+    conn.call_method(
+        Some(SYSTEMD),
+        SYSTEMD_PATH,
+        Some(MANAGER),
+        "ResetFailedUnit",
+        &(unit,),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| format!("ResetFailedUnit {unit}: {e}"))
+}
+
+/// Whether an allow-listed unit is active, activating or reloading now.
+/// A unit that isn't loaded, or a manager that can't be asked, is not
+/// active.
+pub async fn unit_active(unit: &str) -> bool {
+    if allowed(unit).is_err() {
+        return false;
+    }
+    let Ok(conn) = Connection::session().await else {
+        return false;
+    };
+    let Ok(reply) = conn
+        .call_method(Some(SYSTEMD), SYSTEMD_PATH, Some(MANAGER), "GetUnit", &(unit,))
+        .await
+    else {
+        return false;
+    };
+    let Ok(path) = reply.body().deserialize::<zbus::zvariant::OwnedObjectPath>() else {
+        return false;
+    };
+    let Ok(reply) = conn
+        .call_method(
+            Some(SYSTEMD),
+            path.as_str(),
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &("org.freedesktop.systemd1.Unit", "ActiveState"),
+        )
+        .await
+    else {
+        return false;
+    };
+    let Ok(value) = reply.body().deserialize::<OwnedVariant>() else {
+        return false;
+    };
+    let state: Result<String, _> = value.try_into();
+    matches!(
+        state.as_deref(),
+        Ok("active" | "activating" | "reloading")
+    )
 }
 
 #[cfg(test)]

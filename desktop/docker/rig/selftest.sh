@@ -268,7 +268,8 @@ META="$(cargo metadata --manifest-path desktop/Cargo.toml --no-deps --format-ver
 for crate in lock-probe pikko-signin-core pikko-auth pikko-login pikko-polkit; do
   rig_assert_eq "$(grep -c "\"name\":\"$crate\"" <<<"$META")" "1" "workspace member $crate"
 done
-cargo build --manifest-path desktop/Cargo.toml --workspace
+# pikko-shell embeds the UI (npm), which the rig image lacks; its own session tests build it from a prebuilt dist.
+cargo build --manifest-path desktop/Cargo.toml --workspace --exclude pikko-shell
 
 # rig_down forgets what rig_up exported.
 rig_down

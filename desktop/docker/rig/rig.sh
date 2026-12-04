@@ -17,6 +17,8 @@
 # rig_wait CMD TIMEOUT_S                       poll CMD every 0.1 s until it succeeds
 # rig_output_add [NAME] / rig_output_remove [NAME]
 #                                              plug / unplug HEADLESS-1..4 (default HEADLESS-2)
+# rig_require_hotplug_locked                   prints "SKIP: no way to plug an output while locked" and
+#                                              exits 0 when RIG_HOTPLUG_LOCKED (rig.env) is none (R17)
 # rig_window_to NAME                           move the focused window to HEADLESS-1..4
 # rig_mem PID…                                 summed PSS in kB (vanished PIDs count 0)
 # rig_atspi_dump                               AT-SPI tree as JSON on stdout
@@ -286,6 +288,20 @@ rig_output_remove() {
   n="$(rig_output_index "$name")" || return 2
   rig_key "super+alt+shift+F$n"
   rig_wait "! rig_output_names | grep -qx $name" 10
+}
+
+# Call it before a check that plugs or unplugs an output while the session is
+# locked. It exits the calling script (status 0, so the runner reports SKIP),
+# so put such checks last.
+rig_require_hotplug_locked() {
+  local route="${RIG_HOTPLUG_LOCKED:-}"
+  if [ -z "$route" ]; then
+    route="$(sed -n 's/^RIG_HOTPLUG_LOCKED=//p' "$RIG_DIR/rig.env")"
+  fi
+  if [ "${route:-none}" = none ]; then
+    echo "SKIP: no way to plug an output while locked"
+    exit 0
+  fi
 }
 
 # Moves the focused window to NAME with W-C-F<n> (labwc's MoveToOutput).

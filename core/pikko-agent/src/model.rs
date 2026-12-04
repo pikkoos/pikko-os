@@ -132,7 +132,7 @@ pub trait ChatClient: Send + Sync {
 
 /// Tracks cloud spend for the current calendar month (UTC).
 pub struct SpendTracker {
-    pub cap_usd_per_month: f64,
+    cap_usd_per_month: Mutex<f64>,
     state: Mutex<(i64, f64)>, // (month number, spent)
     file: Option<PathBuf>,
     corrupt: bool,
@@ -157,7 +157,7 @@ fn month_number(t: SystemTime) -> i64 {
 
 impl SpendTracker {
     pub fn new(cap_usd_per_month: f64) -> Self {
-        SpendTracker { cap_usd_per_month, state: Mutex::new((0, 0.0)), file: None, corrupt: false, reserved: Mutex::new(0.0) }
+        SpendTracker { cap_usd_per_month: Mutex::new(cap_usd_per_month), state: Mutex::new((0, 0.0)), file: None, corrupt: false, reserved: Mutex::new(0.0) }
     }
 
     pub fn unlimited() -> Self {
@@ -174,7 +174,21 @@ impl SpendTracker {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => ((0, 0.0), false),
             Err(_) => ((0, 0.0), true),
         };
-        SpendTracker { cap_usd_per_month, state: Mutex::new(saved), file: Some(file), corrupt, reserved: Mutex::new(0.0) }
+        SpendTracker { cap_usd_per_month: Mutex::new(cap_usd_per_month), state: Mutex::new(saved), file: Some(file), corrupt, reserved: Mutex::new(0.0) }
+    }
+
+    /// The monthly cap in US dollars right now.
+    pub fn cap(&self) -> f64 {
+        *self.cap_usd_per_month.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Changes the monthly cap. The next `reserve` uses it; requests already
+    /// in flight keep their reservation. A value that isn't a finite,
+    /// non-negative number is ignored.
+    pub fn set_cap(&self, usd: f64) {
+        if usd.is_finite() && usd >= 0.0 {
+            *self.cap_usd_per_month.lock().unwrap_or_else(|e| e.into_inner()) = usd;
+        }
     }
 
     /// True when the saved spending record couldn't be read. The cloud stays
@@ -223,7 +237,7 @@ impl SpendTracker {
         }
         let st = self.state.lock().unwrap();
         let spent = if st.0 == month_number(now) { st.1 } else { 0.0 };
-        (self.cap_usd_per_month - spent).max(0.0)
+        (self.cap() - spent).max(0.0)
     }
 }
 
@@ -513,6 +527,11 @@ impl ModelChooser {
     pub fn with_cloud_client(mut self, client: Arc<dyn ChatClient>) -> Self {
         self.cloud_client = Some(client);
         self
+    }
+
+    /// The spending tracker, so the monthly cap can be changed.
+    pub fn spend(&self) -> &Arc<SpendTracker> {
+        &self.spend
     }
 
     /// Where the on-device assistant listens (for screen-reading).

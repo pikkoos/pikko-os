@@ -122,6 +122,7 @@ async fn status_reports_protocol_2_and_no_key() {
             locked: false,
             cloud_in_use: false,
             features: vec!["suggest".into(), "file_results".into()],
+            cap_usd_per_month: None,
         }
     );
     assert_eq!(s.protocol, 2);

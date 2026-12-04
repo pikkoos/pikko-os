@@ -30,6 +30,7 @@ const WORDS: Record<PowerAction, { verb: string; doing: string }> = {
   log_out: { verb: "Log out", doing: "log out" },
   lock: { verb: "Lock", doing: "lock" },
   sleep: { verb: "Sleep", doing: "sleep" },
+  switch_user: { verb: "Switch user", doing: "switch user" },
 };
 
 export function powerTitle(v: PowerView): string {

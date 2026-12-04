@@ -11,11 +11,13 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use pikko_bridge::Surface;
+use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::test_state::ShellTestState;
 
 use crate::host::layer::{Edges, LayerSpec};
 use crate::host::{Host, view};
 use crate::native::wallpaper::Wallpapers;
+use crate::services::idle;
 use crate::wl::WlCommand;
 use pikko_web_host::stats;
 use webkit6::prelude::*;
@@ -51,6 +53,14 @@ const XML: &str = r#"<node>
       <arg name="label" type="s" direction="in"/>
       <arg name="key" type="s" direction="in"/>
     </method>
+    <method name="NativeSlotState">
+      <arg name="surface" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <method name="SetHold">
+      <arg name="reason" type="s" direction="in"/>
+      <arg name="on" type="b" direction="in"/>
+    </method>
     <method name="CallAs">
       <arg name="surface" type="s" direction="in"/>
       <arg name="envelope" type="s" direction="in"/>
@@ -80,6 +90,7 @@ pub fn register(
             }
             "GlassSlice" => glass_slice(&params, invocation),
             "CallAs" => call_as(&host, &params, invocation),
+            "NativeSlotState" => native_slot_state(&host, &params, invocation),
             "Window" => window(&host, &params, invocation),
             "DomInputTypes" => dom_input_types(&host, invocation),
             "A11yProbe" => a11y_probe(&host, invocation),
@@ -87,6 +98,7 @@ pub fn register(
             "Notification" => notification(&host, &params, invocation),
             "DropOnBin" => drop_on_bin(&host, &params, invocation),
             "IconKey" => icon_key(&host, &params, invocation),
+            "SetHold" => set_hold(&host, &params, invocation),
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
                 &format!("no method {method}"),
@@ -110,7 +122,38 @@ fn state(host: &Host) -> ShellTestState {
         notifications,
         toplevels: host.toplevels(),
         gamma: host.gamma(),
+        idle: idle::state(),
+        first_run: host.first_run_info(),
     }
+}
+
+/// `SetHold(reason, on)`: a notification hold on or off, as the feature
+/// behind it would set it (`Presenting` is turned on this way until the
+/// real thing is used). Reasons: `Focus`, `Locked`, `Presenting`,
+/// `ComputerControl`.
+fn set_hold(host: &Host, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    let Some((reason, on)) = params.get::<(String, bool)>() else {
+        invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "SetHold takes (reason, on)",
+        );
+        return;
+    };
+    let reason = match reason.as_str() {
+        "Focus" => HoldReason::Focus,
+        "Locked" => HoldReason::Locked,
+        "Presenting" => HoldReason::Presenting,
+        "ComputerControl" => HoldReason::ComputerControl,
+        _ => {
+            invocation.return_dbus_error(
+                "org.pikkoos.ShellTest1.Error.UnknownHold",
+                &format!("no hold {reason}"),
+            );
+            return;
+        }
+    };
+    host.notifications().set_hold(reason, on);
+    invocation.return_value(None);
 }
 
 /// `Window(action, id)`: a window command through the Wayland worker, as
@@ -417,6 +460,62 @@ fn call_as(host: &Rc<Host>, params: &glib::Variant, invocation: gio::DBusMethodI
         let json = serde_json::to_string(&reply).unwrap_or_default();
         invocation.return_value(Some(&(json,).to_variant()));
     });
+}
+
+/// The bridge surface named in a one-string call, or a D-Bus error.
+fn surface_arg(params: &glib::Variant, invocation: &gio::DBusMethodInvocation) -> Option<Surface> {
+    let name = params.get::<(String,)>().map(|(n,)| n).unwrap_or_default();
+    let parsed = serde_json::from_value::<Surface>(serde_json::Value::String(name.clone()));
+    if parsed.is_err() {
+        invocation.clone().return_dbus_error(
+            "org.pikkoos.ShellTest1.Error.UnknownSurface",
+            &format!("no surface named {name:?}"),
+        );
+    }
+    parsed.ok()
+}
+
+/// `NativeSlotState(surface) -> s`: JSON `{slots: [{slot, x, y, width,
+/// height, label}], submits, last_submit_len, entry_len}`. Positions are in
+/// the surface's window pixels. Lengths only, never the text.
+fn native_slot_state(
+    host: &Rc<Host>,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    use crate::host::native::label;
+    use pikko_bridge::NativeSlot;
+    let Some(surface) = surface_arg(params, &invocation) else {
+        return;
+    };
+    let Some(native) = host.native_of(surface) else {
+        invocation.return_dbus_error(
+            "org.pikkoos.ShellTest1.Error.NotOpen",
+            "that surface has no native fields",
+        );
+        return;
+    };
+    let mut slots = Vec::new();
+    let mut entry_len = 0;
+    for slot in [NativeSlot::Password, NativeSlot::Key] {
+        let (Some(field), Some(r)) = (native.field(slot), native.slots().rect_of(slot)) else {
+            continue;
+        };
+        entry_len += field.entry().text().chars().count();
+        slots.push(serde_json::json!({
+            "slot": serde_json::to_value(slot).unwrap_or_default(),
+            "x": r.x, "y": r.y, "width": r.width, "height": r.height,
+            "label": label(slot),
+        }));
+    }
+    let json = serde_json::json!({
+        "slots": slots,
+        "submits": native.counts.submits.get(),
+        "last_submit_len": native.counts.last_submit_len.get(),
+        "entry_len": entry_len,
+    })
+    .to_string();
+    invocation.return_value(Some(&(json,).to_variant()));
 }
 
 /// PIDs of the WebKitWebProcess processes descended from this one (its

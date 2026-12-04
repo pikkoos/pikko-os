@@ -9,9 +9,13 @@
 //!   permissions, no developer tools in release builds; the bridge (one
 //!   message handler with replies) and host → page events.
 //! - [`layer`]: gtk4-layer-shell windows that remember their [`layer::LayerSpec`].
+//! - [`slots`] and [`password`]: native widgets (the password and key fields)
+//!   placed over a web view; secrets are typed into these, never into web code.
 //! - [`stats`]: what was refused, for the test hooks.
 
 pub mod layer;
+pub mod password;
 pub mod scheme;
+pub mod slots;
 pub mod stats;
 pub mod view;

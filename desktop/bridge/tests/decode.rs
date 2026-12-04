@@ -5,18 +5,20 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AgentCard, AppGroup, BatteryView, BinEmptyAsk, BinItem, BridgeError, Call, ClipKind, ClipView,
-    DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event, FirstPlugView, IndicatorKind, IndicatorView,
-    MAX_MESSAGE_BYTES, MovedItem, Namespace, NetworkKind, NotificationAction, NotificationView,
-    OpenWithApp, OsdKind, PlugChoice, PowerAction, PowerView, Rect, Reply, ResultAction,
-    ResultGroup, ResultItem, ResultKind, SearchMode, ShellTarget, Side, SnippetView, SoundOutput,
-    Surface, TextScale, TierGroup, TierKind, ToastChoice, WallpaperScreen, WifiNet, WifiView,
-    WindowAction, WindowView, allowed, decode,
+    AccessSetting, AccessView, AgentCard, AppGroup, BatteryView, BinEmptyAsk, BinItem, BridgeError,
+    Call, ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event, FirstPlugView,
+    GreeterPowerAction, GreeterState, IndicatorKind, IndicatorView, LockAuthState, LockCard,
+    MAX_MESSAGE_BYTES, MovedItem, Namespace, NativeSlot, NetworkKind, NotificationAction,
+    NotificationView, OpenWithApp, OsdKind, PlugChoice, PowerAction, PowerView, Rect, Reply,
+    ResultAction, ResultGroup, ResultItem, ResultKind, SearchMode, ShellTarget, Side,
+    SleptCardView, SleptKind, SnippetView, SoundOutput, Surface, TextScale, TierGroup, TierKind,
+    ToastChoice, UserTile, WallpaperScreen, WifiNet, WifiView, WindowAction, WindowView, allowed,
+    decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
 
-const ALL_SURFACES: [Surface; 11] = [
+const ALL_SURFACES: [Surface; 14] = [
     Surface::MenuBar,
     Surface::Dock,
     Surface::ControlCentre,
@@ -27,10 +29,13 @@ const ALL_SURFACES: [Surface; 11] = [
     Surface::BinWindow,
     Surface::Dialog,
     Surface::WallpaperPicker,
+    Surface::Lock,
+    Surface::Greeter,
+    Surface::FirstRun,
     Surface::TestPage,
 ];
 
-const ALL_NAMESPACES: [Namespace; 19] = [
+const ALL_NAMESPACES: [Namespace; 22] = [
     Namespace::Surface,
     Namespace::Shell,
     Namespace::Agent,
@@ -49,6 +54,9 @@ const ALL_NAMESPACES: [Namespace; 19] = [
     Namespace::Bin,
     Namespace::Displays,
     Namespace::Wallpaper,
+    Namespace::Lock,
+    Namespace::Greeter,
+    Namespace::FirstRun,
     Namespace::Present,
 ];
 
@@ -1555,14 +1563,21 @@ fn banners_cannot_touch_net() {
 #[test]
 fn permission_table_matches_spec_7_4() {
     use Namespace as N;
-    let table: [(Surface, &[Namespace]); 11] = [
+    let table: [(Surface, &[Namespace]); 14] = [
         (
             Surface::MenuBar,
             &[N::Surface, N::Shell, N::Power, N::Present],
         ),
         (
             Surface::Dock,
-            &[N::Surface, N::Shell, N::Agent, N::Apps, N::Windows],
+            &[
+                N::Surface,
+                N::Shell,
+                N::Agent,
+                N::Apps,
+                N::Windows,
+                N::FirstRun,
+            ],
         ),
         (
             Surface::ControlCentre,
@@ -1598,6 +1613,9 @@ fn permission_table_matches_spec_7_4() {
         (Surface::BinWindow, &[N::Surface, N::Bin, N::Agent]),
         (Surface::Dialog, &[N::Surface, N::Power, N::Displays]),
         (Surface::WallpaperPicker, &[N::Surface, N::Wallpaper]),
+        (Surface::Lock, &[N::Surface, N::Lock]),
+        (Surface::Greeter, &[N::Surface, N::Greeter]),
+        (Surface::FirstRun, &[N::Surface, N::FirstRun]),
         (Surface::TestPage, &[N::Surface]),
     ];
     for (s, list) in table {
@@ -1642,6 +1660,59 @@ fn every_call_decodes_and_names_its_namespace() {
             serde_json::json!({"call":"surface_release_keyboard"}),
             Call::SurfaceReleaseKeyboard,
             Namespace::Surface,
+        ),
+        (
+            serde_json::json!({"call":"surface_set_native_slot","args":{"slot":"password","rect":{"x":10,"y":20,"width":300,"height":40}}}),
+            Call::SurfaceSetNativeSlot {
+                slot: NativeSlot::Password,
+                rect: Rect {
+                    x: 10,
+                    y: 20,
+                    width: 300,
+                    height: 40,
+                },
+            },
+            Namespace::Surface,
+        ),
+        (
+            serde_json::json!({"call":"lock_focus_password"}),
+            Call::LockFocusPassword,
+            Namespace::Lock,
+        ),
+        (
+            serde_json::json!({"call":"greeter_select","args":{"uid":1001}}),
+            Call::GreeterSelect { uid: 1001 },
+            Namespace::Greeter,
+        ),
+        (
+            serde_json::json!({"call":"greeter_back"}),
+            Call::GreeterBack,
+            Namespace::Greeter,
+        ),
+        (
+            serde_json::json!({"call":"greeter_power","args":{"action":"shut_down"}}),
+            Call::GreeterPower {
+                action: GreeterPowerAction::ShutDown,
+            },
+            Namespace::Greeter,
+        ),
+        (
+            serde_json::json!({"call":"greeter_access","args":{"setting":"screen_reader","on":true}}),
+            Call::GreeterAccess {
+                setting: AccessSetting::ScreenReader,
+                on: true,
+            },
+            Namespace::Greeter,
+        ),
+        (
+            serde_json::json!({"call":"greeter_forgot","args":{"open":true}}),
+            Call::GreeterForgot { open: true },
+            Namespace::Greeter,
+        ),
+        (
+            serde_json::json!({"call":"greeter_focus_password"}),
+            Call::GreeterFocusPassword,
+            Namespace::Greeter,
         ),
         (
             serde_json::json!({"call":"surface_menu","args":{"open":true}}),
@@ -1949,7 +2020,11 @@ fn every_call_decodes_and_names_its_namespace() {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
         // The command bar may make every call but the control centre's own
         // and the notification surfaces'.
-        let s = if matches!(
+        let s = if ns == Namespace::Lock {
+            Surface::Lock
+        } else if ns == Namespace::Greeter {
+            Surface::Greeter
+        } else if matches!(
             ns,
             Namespace::Net
                 | Namespace::Bt
@@ -2109,7 +2184,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 55, "{call_inline}");
+    assert_eq!(variants, 64, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -2604,6 +2679,268 @@ fn bindings_are_current() {
             "desktop/ui/src/gen/{name} is out of date: run `cargo test -p pikko-bridge` and commit it"
         );
     }
+}
+
+/// A page may place only the two named native fields, with a plain rectangle;
+/// the sign-in surfaces reach their own namespace and nothing else.
+#[test]
+fn native_slots_are_a_closed_list_and_signin_surfaces_are_fenced() {
+    let slot = |name: &str| {
+        body(serde_json::json!({"call":"surface_set_native_slot","args":{
+            "slot": name, "rect": {"x":0,"y":0,"width":10,"height":10}}}))
+    };
+    for s in ALL_SURFACES {
+        for name in ["password", "key"] {
+            assert!(decode(s, &slot(name)).is_ok(), "{s:?} {name}");
+        }
+        for bad in ["Password", "pin", "", "password "] {
+            assert_eq!(
+                decode(s, &slot(bad)),
+                Err(BridgeError::Malformed),
+                "{bad:?}"
+            );
+        }
+    }
+    // No field names what to type or where it goes.
+    for bad in [
+        serde_json::json!({"call":"surface_set_native_slot","args":{"slot":"password"}}),
+        serde_json::json!({"call":"surface_set_native_slot","args":{"slot":"password","rect":{"x":0,"y":0,"width":1,"height":1},"text":"x"}}),
+        serde_json::json!({"call":"surface_set_native_slot","args":{"slot":"password","rect":{"x":0,"y":0,"width":-1,"height":1}}}),
+    ] {
+        assert_eq!(
+            decode(Surface::Lock, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+    // A sign-in surface asking for anything outside its own namespace is refused.
+    for s in [Surface::Lock, Surface::Greeter, Surface::FirstRun] {
+        assert_eq!(
+            decode(s, &ask("hi")),
+            Err(BridgeError::NotAllowed(Namespace::Agent)),
+            "{s:?}"
+        );
+        for ns in ALL_NAMESPACES {
+            let own = matches!(
+                (s, ns),
+                (_, Namespace::Surface)
+                    | (Surface::Lock, Namespace::Lock)
+                    | (Surface::Greeter, Namespace::Greeter)
+                    | (Surface::FirstRun, Namespace::FirstRun)
+            );
+            assert_eq!(allowed(s, ns), own, "{s:?} / {ns:?}");
+        }
+        assert!(
+            !allowed(s, Namespace::Net),
+            "{s:?} may not reach the network list"
+        );
+    }
+    // Nobody else reaches the sign-in namespaces.
+    for s in ALL_SURFACES {
+        for (own, ns) in [
+            (Surface::Lock, Namespace::Lock),
+            (Surface::Greeter, Namespace::Greeter),
+            (Surface::FirstRun, Namespace::FirstRun),
+        ] {
+            // The dock ends the tour (the host takes only that from it).
+            let dock_tour = s == Surface::Dock && ns == Namespace::FirstRun;
+            assert_eq!(allowed(s, ns), s == own || dock_tour, "{s:?} / {ns:?}");
+        }
+    }
+}
+
+/// The lock screen's events: what the password check came to (never why a
+/// password was wrong, never the text) and Caps Lock. Only the lock page's
+/// own call asks the host to focus the field.
+#[test]
+fn lock_events_and_call_have_the_documented_shape() {
+    for (state, want) in [
+        (LockAuthState::Idle, serde_json::json!({"kind":"idle"})),
+        (
+            LockAuthState::Checking,
+            serde_json::json!({"kind":"checking"}),
+        ),
+        (
+            LockAuthState::Wrong { attempts: 2 },
+            serde_json::json!({"kind":"wrong","attempts":2}),
+        ),
+        (
+            LockAuthState::TooManyTries,
+            serde_json::json!({"kind":"too_many_tries"}),
+        ),
+        (
+            LockAuthState::NeedsNewPassword,
+            serde_json::json!({"kind":"needs_new_password"}),
+        ),
+        (
+            LockAuthState::Unavailable,
+            serde_json::json!({"kind":"unavailable"}),
+        ),
+    ] {
+        assert_eq!(
+            serde_json::to_value(Event::LockAuth { state }).unwrap(),
+            serde_json::json!({"event":"lock_auth","data":{"state":want}})
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(Event::LockCaps { on: true }).unwrap(),
+        serde_json::json!({"event":"lock_caps","data":{"on":true}})
+    );
+    let focus = serde_json::json!({"id":1,"body":{"call":"lock_focus_password"}}).to_string();
+    assert_eq!(
+        decode(Surface::Lock, &focus).unwrap().body,
+        Call::LockFocusPassword
+    );
+    for s in ALL_SURFACES {
+        if s != Surface::Lock {
+            assert_eq!(
+                decode(s, &focus),
+                Err(BridgeError::NotAllowed(Namespace::Lock)),
+                "{s:?}"
+            );
+        }
+    }
+    // It takes no arguments.
+    let extra =
+        serde_json::json!({"id":1,"body":{"call":"lock_focus_password","args":{"text":"x"}}})
+            .to_string();
+    assert_eq!(decode(Surface::Lock, &extra), Err(BridgeError::Malformed));
+}
+
+/// The lock screen's view and its ask without unlocking (SP3 Task 11): the
+/// view carries a count sentence, never notification text; the ask is the
+/// lock page's own call and carries only the typed words.
+#[test]
+fn lock_view_reply_and_ask_have_the_documented_shape() {
+    let view = Event::LockView {
+        time: "10:42".into(),
+        date: "Friday 27 November".into(),
+        cards: vec![SleptCardView {
+            kind: SleptKind::Updates,
+            text: "3 updates installed. Nothing needs a restart.".into(),
+        }],
+        held: Some("2 notifications are waiting.".into()),
+    };
+    assert_eq!(
+        serde_json::to_value(view).unwrap(),
+        serde_json::json!({"event":"lock_view","data":{
+            "time":"10:42","date":"Friday 27 November",
+            "cards":[{"kind":"updates","text":"3 updates installed. Nothing needs a restart."}],
+            "held":"2 notifications are waiting."}})
+    );
+    for (card, want) in [
+        (LockCard::Working, serde_json::json!({"kind":"working"})),
+        (
+            LockCard::Done {
+                message: "Playing.".into(),
+            },
+            serde_json::json!({"kind":"done","message":"Playing."}),
+        ),
+        (
+            LockCard::Refused {
+                message: "No.".into(),
+            },
+            serde_json::json!({"kind":"refused","message":"No."}),
+        ),
+    ] {
+        assert_eq!(
+            serde_json::to_value(Event::LockReply(card)).unwrap(),
+            serde_json::json!({"event":"lock_reply","data":want})
+        );
+    }
+    let ask =
+        serde_json::json!({"id":1,"body":{"call":"lock_ask","args":{"text":"pause the music"}}})
+            .to_string();
+    assert_eq!(
+        decode(Surface::Lock, &ask).unwrap().body,
+        Call::LockAsk {
+            text: "pause the music".into()
+        }
+    );
+    assert_eq!(
+        Call::LockAsk {
+            text: String::new()
+        }
+        .namespace(),
+        Namespace::Lock
+    );
+    for s in ALL_SURFACES {
+        if s != Surface::Lock {
+            assert_eq!(
+                decode(s, &ask),
+                Err(BridgeError::NotAllowed(Namespace::Lock)),
+                "{s:?}"
+            );
+        }
+    }
+}
+
+/// The greeter's calls and event (SP3 Task 14): closed lists, no text, no
+/// secret; only the greeter page may make them; the state carries no password.
+#[test]
+fn greeter_calls_and_state_have_the_documented_shape() {
+    let body = |b: serde_json::Value| serde_json::json!({"id":1,"body":b}).to_string();
+    // Only the greeter reaches the greeter namespace.
+    for s in ALL_SURFACES {
+        let r = decode(s, &body(serde_json::json!({"call":"greeter_back"})));
+        if s == Surface::Greeter {
+            assert_eq!(r.unwrap().body, Call::GreeterBack);
+        } else {
+            assert_eq!(r, Err(BridgeError::NotAllowed(Namespace::Greeter)), "{s:?}");
+        }
+    }
+    // Bad shapes are refused: an unknown action or setting, a missing field,
+    // an extra field (a page cannot smuggle a name or text in).
+    for bad in [
+        serde_json::json!({"call":"greeter_power","args":{"action":"log_out"}}),
+        serde_json::json!({"call":"greeter_access","args":{"setting":"cmd","on":true}}),
+        serde_json::json!({"call":"greeter_access","args":{"setting":"bigger_text"}}),
+        serde_json::json!({"call":"greeter_select","args":{"uid":-1}}),
+        serde_json::json!({"call":"greeter_select","args":{"uid":1000,"name":"x"}}),
+        serde_json::json!({"call":"greeter_focus_password","args":{"text":"x"}}),
+        serde_json::json!({"call":"greeter_forgot"}),
+    ] {
+        assert_eq!(
+            decode(Surface::Greeter, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+    let state = GreeterState {
+        users: vec![UserTile {
+            uid: 1000,
+            display: "Asha".into(),
+            avatar: None,
+            signed_in: true,
+        }],
+        selected: Some(1000),
+        auth: LockAuthState::Wrong { attempts: 1 },
+        notice: None,
+        wifi: None,
+        battery: Some(BatteryView {
+            percent: 80,
+            charging: false,
+        }),
+        access: AccessView {
+            screen_reader: false,
+            bigger_text: true,
+            high_contrast: false,
+        },
+        forgot_steps: None,
+        layout: Some("us".into()),
+        layout_count: 2,
+    };
+    assert_eq!(
+        serde_json::to_value(Event::Greeter(state)).unwrap(),
+        serde_json::json!({"event":"greeter","data":{
+            "users":[{"uid":1000,"display":"Asha","avatar":null,"signed_in":true}],
+            "selected":1000,
+            "auth":{"kind":"wrong","attempts":1},
+            "notice":null,"wifi":null,
+            "battery":{"percent":80,"charging":false},
+            "access":{"screen_reader":false,"bigger_text":true,"high_contrast":false},
+            "forgot_steps":null,"layout":"us","layout_count":2}})
+    );
 }
 
 /// Task 22 review I1: an approval asked for in the command bar's AI chat

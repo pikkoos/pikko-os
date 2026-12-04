@@ -77,7 +77,9 @@ impl Windows {
             | WlCommand::ClipPin(..)
             | WlCommand::ClipCopy(_)
             | WlCommand::CopyText(_)
-            | WlCommand::ApplyLayout(_) => return,
+            | WlCommand::ApplyLayout(_)
+            | WlCommand::IdleTimeout(_)
+            | WlCommand::ScreenPower(_) => return,
         };
         let Some(handle) = self.handles.get(&id) else {
             return;
@@ -96,7 +98,9 @@ impl Windows {
             | WlCommand::ClipPin(..)
             | WlCommand::ClipCopy(_)
             | WlCommand::CopyText(_)
-            | WlCommand::ApplyLayout(_) => {}
+            | WlCommand::ApplyLayout(_)
+            | WlCommand::IdleTimeout(_)
+            | WlCommand::ScreenPower(_) => {}
         }
     }
 }

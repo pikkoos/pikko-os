@@ -3,4 +3,4 @@
 /**
  * What [`Call::PowerRequest`] may ask for.
  */
-export type PowerAction = "log_out" | "restart" | "shut_down" | "lock" | "sleep";
+export type PowerAction = "log_out" | "restart" | "shut_down" | "lock" | "sleep" | "switch_user";

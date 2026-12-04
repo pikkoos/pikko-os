@@ -62,6 +62,30 @@ impl Platform {
         }
     }
 
+    // -------------------------------------------------------- text size
+
+    pub fn text_scale_get(&self) -> Vec<String> {
+        argv(&["gsettings", "get", "org.gnome.desktop.interface", "text-scaling-factor"])
+    }
+
+    /// The current text scale from `gsettings get` output such as `1.25`
+    /// (some versions print `uint32 1` style prefixes for other types; this
+    /// key is a double).
+    pub fn parse_text_scale(&self, out: &str) -> Option<f64> {
+        let v: f64 = out.split_whitespace().last()?.parse().ok()?;
+        (v.is_finite() && v > 0.0).then_some(v)
+    }
+
+    pub fn text_scale_set(&self, factor: f64) -> Vec<String> {
+        vec![
+            "gsettings".into(),
+            "set".into(),
+            "org.gnome.desktop.interface".into(),
+            "text-scaling-factor".into(),
+            format!("{factor:.1}"),
+        ]
+    }
+
     // ----------------------------------------------------------- volume
 
     pub fn volume_get(&self) -> Vec<String> {
@@ -148,6 +172,7 @@ impl Platform {
             (Platform::Mac, "brightness") => Some(
                 "I can't change brightness on this Mac yet. Install the helper with: brew install brightness",
             ),
+            (_, "gsettings") => Some("I can't change the text size on this computer."),
             _ => None,
         }
     }

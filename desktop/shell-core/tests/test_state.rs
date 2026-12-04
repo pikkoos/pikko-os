@@ -40,6 +40,7 @@ fn state_json_has_the_documented_fields() {
             applied: true,
             failed: false,
         }],
+        idle: "active".into(),
     };
     let v = serde_json::to_value(&state).unwrap();
     assert_eq!(
@@ -50,6 +51,7 @@ fn state_json_has_the_documented_fields() {
             "bridge_errors",
             "gamma",
             "held",
+            "idle",
             "indicator",
             "notifications",
             "refused_loads",

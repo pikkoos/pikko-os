@@ -181,6 +181,7 @@ impl Host {
             surface: Surface::BinWindow,
             window,
             view: Some(view.clone()),
+            native: None,
         });
         view.load_uri(&uri);
     }

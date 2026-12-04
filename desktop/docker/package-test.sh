@@ -38,7 +38,7 @@ apt-get install -y -qq "$PIKKO_DEB" "$DEB" >/tmp/install.log 2>&1 || {
 for f in \
   /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
   /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-not-in-pikko \
-  /usr/libexec/pikko/pikko-lock-stopgap /usr/libexec/pikko/pikko-safe; do
+  /usr/libexec/pikko/pikko-safe; do
   [ -x "$f" ] || fail "$f is missing or not executable"
 done
 for f in \
@@ -111,14 +111,21 @@ grep -qx 'ExecCondition=/usr/libexec/pikko/pikko-not-in-pikko' \
 python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.argv[1:]]' \
   /usr/share/pikko/labwc/rc.xml /usr/share/pikko/labwc/menu.xml || fail "rc.xml or menu.xml is not XML"
 
+# The lock is pikko-lock's now: no swaylock in the dependencies or in any
+# shipped file.
+dpkg-deb -f "$DEB" Depends | grep -qw swaylock && fail "pikko-desktop still depends on swaylock"
+if dpkg -L pikko-desktop | while read -r f; do [ -f "$f" ] && echo "$f"; done | xargs -r grep -l swaylock; then
+  fail "a shipped file still mentions swaylock"
+fi
+
 # No test hook in any shipped binary: the shell's ShellTest1 interface and
 # its switches (every PIKKO_TEST*, the sysfs root, the clipboard and command
 # bar timings), the test page, the session's systemd recorder, failure
 # switch and labwc overrides. A pattern, not a list, so a new hook named
 # like the others is caught too. (PIKKO_WL_DIR is the session's own.)
-HOOKS='PIKKO_(TEST|SESSION_(NO_SYSTEMD|RECORD|LABWC|START|FAIL)|SYSFS_ROOT|CLIP_READ|CMDBAR_KEEP|HIDE_AFTER_S)|ShellTest1|Pikko test page'
+HOOKS='PIKKO_(TEST|IDLE_TEST|LOCKINFO_EXE|SESSION_(NO_SYSTEMD|RECORD|LABWC|START|FAIL)|SYSFS_ROOT|CLIP_READ|CMDBAR_KEEP|HIDE_AFTER_S)|ShellTest1|Pikko test page'
 for b in /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
-  /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-lock-stopgap \
+  /usr/libexec/pikko/pikko-session-start \
   /usr/libexec/pikko/pikko-safe /usr/libexec/pikko/pikko-not-in-pikko; do
   hits="$(strings "$b" | grep -oE -- "$HOOKS" | sort | uniq -c || true)"
   [ -z "$hits" ] || fail "$b contains test hook strings: $hits"

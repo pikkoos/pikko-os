@@ -49,6 +49,8 @@ pub struct Service {
     pub policy_path: Option<PathBuf>,
     /// Where the "This device only" switch is remembered.
     pub device_only_path: Option<PathBuf>,
+    /// Where the monthly cloud spending cap is remembered.
+    pub cap_path: Option<PathBuf>,
     /// Events for subscribers. The executor announces changes here too, so
     /// this is always the executor's own hub (see [`Service::new`]).
     pub events: Arc<EventHub>,
@@ -105,6 +107,21 @@ pub fn save_device_only(path: &std::path::Path, on: bool) -> std::io::Result<()>
     crate::text::write_atomic(path, if on { b"on\n" } else { b"off\n" })
 }
 
+/// The saved monthly cap in whole dollars. A missing, unreadable or
+/// out-of-range file means no saved cap (the default applies).
+pub fn load_cap(path: &std::path::Path) -> Option<f64> {
+    let usd: u32 = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
+    (CAP_RANGE.contains(&usd)).then_some(f64::from(usd))
+}
+
+/// Saves the monthly cap atomically.
+pub fn save_cap(path: &std::path::Path, usd: u32) -> std::io::Result<()> {
+    crate::text::write_atomic(path, format!("{usd}\n").as_bytes())
+}
+
+/// The monthly cap a person may choose, in whole US dollars.
+const CAP_RANGE: std::ops::RangeInclusive<u32> = 1..=1000;
+
 fn outcome_response(o: Outcome, change_id: Option<uuid::Uuid>) -> Response {
     match o {
         Outcome::Done { message } => Response::Done { message, place: None, change_id },
@@ -153,7 +170,7 @@ impl Service {
     /// The lock source is required: there is no default to forget.
     pub fn new(executor: Executor, chooser: ModelChooser, lock: Arc<dyn LockWatch>) -> Service {
         let events = executor.events();
-        Service { executor, chooser, policy_path: None, device_only_path: None, events, lock, files_home: None }
+        Service { executor, chooser, policy_path: None, device_only_path: None, cap_path: None, events, lock, files_home: None }
     }
 
     /// The fixed-pattern route for `text`. Music words only count as a
@@ -186,6 +203,7 @@ impl Service {
             locked: self.lock.locked(),
             cloud_in_use: self.events.cloud_in_use(),
             features: vec!["suggest".into(), ACCEPT_FILE_RESULTS.into()],
+            cap_usd_per_month: Some(self.chooser.spend().cap()).filter(|c| c.is_finite() && *c > 0.0),
         }
     }
 
@@ -307,6 +325,25 @@ impl Service {
             // the connection open for events.
             Request::Status | Request::Subscribe => Response::Status(self.status().await),
             Request::SetCloudKey { key } => self.set_cloud_key(key).await,
+            Request::SetCloudCap { usd_per_month } => self.set_cloud_cap(usd_per_month),
+        }
+    }
+
+    /// Changes the monthly cloud spending limit and remembers it.
+    fn set_cloud_cap(&self, usd: u32) -> Response {
+        if !CAP_RANGE.contains(&usd) {
+            return Response::Refused { message: "That limit isn't allowed.".into(), place: None };
+        }
+        self.chooser.spend().set_cap(f64::from(usd));
+        if let Some(path) = &self.cap_path
+            && save_cap(path, usd).is_err()
+        {
+            return Response::Error { message: "I changed that, but couldn't save it for next time.".into() };
+        }
+        Response::Done {
+            message: format!("Okay, the monthly cloud limit is now ${usd}."),
+            place: None,
+            change_id: None,
         }
     }
 
