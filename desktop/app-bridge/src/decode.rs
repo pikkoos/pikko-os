@@ -81,7 +81,19 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     }
     check_calc(&env.body)?;
     check_files(&env.body)?;
+    check_prefs(&env.body)?;
     Ok(env)
+}
+
+/// A `PrefsSet` whose value is the wrong kind, or out of the key's range or
+/// choices, is refused here, before any backend sees it.
+fn check_prefs(call: &AppCall) -> Result<(), AppError> {
+    if let AppCall::PrefsSet { pref, value } = call
+        && pikko_syscore::prefs::validate(*pref, &value.to_sys()).is_err()
+    {
+        return Err(AppError::Malformed("setting value".into()));
+    }
+    Ok(())
 }
 
 /// The most items one Files call may name.

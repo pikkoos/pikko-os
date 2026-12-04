@@ -1,0 +1,12 @@
+//! The page backends: one module per Settings page group, each answering its
+//! own namespace's calls. Task 10 adds the typed preferences ([`prefs`]).
+
+pub mod prefs;
+
+/// Where a backend's events go: the window's page. The host implements this
+/// over its tagged emit (the tag is a short, non-secret label that the test
+/// log keeps beside the event's name; here, a setting's GSettings key name).
+/// The payload is never logged.
+pub trait EventSink {
+    fn emit(&self, tag: &str, json: &str);
+}

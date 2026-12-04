@@ -65,7 +65,6 @@ impl WindowHandle {
     /// [`emit`](Self::emit) with a short, non-secret label (a setting's key
     /// name, a node id) that the test log keeps beside the event's name. The
     /// payload itself is never logged.
-    #[allow(dead_code)] // Settings' pages tag their events (Tasks 10, 12, 13, 15)
     pub fn emit_tagged(&self, tag: &str, json: &str) {
         events::emit(&self.events, self.view.borrow().as_ref(), json, tag);
     }

@@ -1,6 +1,8 @@
 //! The closed list of settings Settings may write. Web code names a
 //! [`PrefKey`]; it never supplies a schema, a key or a path.
+use serde::{Deserialize, Serialize};
 use std::fmt;
+use ts_rs::TS;
 
 pub const BUNDLED_WALLPAPERS: [&str; 4] = ["sunrise", "dawn", "night", "monsoon"];
 
@@ -44,6 +46,11 @@ pub enum PrefError {
     OutOfRange,
     BadName,
     BadTime,
+    /// The key's schema is not installed on this system (a part of Pikko
+    /// that owns it has not shipped yet).
+    NotInstalled,
+    /// The setting could not be written (locked down, or the store refused).
+    NotWritable,
 }
 
 impl fmt::Display for PrefError {
@@ -54,13 +61,17 @@ impl fmt::Display for PrefError {
             PrefError::OutOfRange => "That value is out of range.",
             PrefError::BadName => "That name isn't allowed.",
             PrefError::BadTime => "That isn't a time like 21:30.",
+            PrefError::NotInstalled => "That setting isn't available on this system yet.",
+            PrefError::NotWritable => "I couldn't change that setting.",
         })
     }
 }
 
 impl std::error::Error for PrefError {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
 pub enum PrefKey {
     AccentColor,
     TextScale,

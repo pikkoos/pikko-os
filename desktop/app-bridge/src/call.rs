@@ -7,6 +7,8 @@
 
 use pikko_bridge::{AgentCard, WhereTs};
 use pikko_ipc::Where;
+pub use pikko_syscore::prefs::PrefKey;
+use pikko_syscore::prefs::PrefValue as SysValue;
 
 use crate::files::SmartFolder;
 use serde::{Deserialize, Serialize};
@@ -283,6 +285,63 @@ pub enum AppCall {
     FilesConnect {
         address: String,
     },
+    /// Settings: one setting's value (a [`PrefValue`]). `pref` (not `key`: the
+    /// bridge test bans secret-sounding field names) is one of the
+    /// closed list; the page never names a schema or a key string.
+    PrefsGet {
+        pref: PrefKey,
+    },
+    /// Settings: change one setting. The host checks the value against the
+    /// key's type and range before writing.
+    PrefsSet {
+        pref: PrefKey,
+        value: PrefValue,
+    },
+}
+
+/// A setting's value on the wire. Numbers with a fraction travel as whole
+/// thousandths (`Milli(1250)` is 1.25), because a call carries integers only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum PrefValue {
+    Bool(bool),
+    #[ts(type = "number")]
+    Int(i64),
+    /// Thousandths of the real value.
+    #[ts(type = "number")]
+    Milli(i64),
+    Str(String),
+}
+
+impl PrefValue {
+    /// The typed value the prefs library works with.
+    pub fn to_sys(&self) -> SysValue {
+        match self {
+            PrefValue::Bool(b) => SysValue::Bool(*b),
+            PrefValue::Int(n) => SysValue::Int(*n),
+            PrefValue::Milli(m) => SysValue::Double(*m as f64 / 1000.0),
+            PrefValue::Str(s) => SysValue::Str(s.clone()),
+        }
+    }
+
+    pub fn from_sys(v: &SysValue) -> PrefValue {
+        match v {
+            SysValue::Bool(b) => PrefValue::Bool(*b),
+            SysValue::Int(n) => PrefValue::Int(*n),
+            SysValue::Double(x) => PrefValue::Milli((x * 1000.0).round() as i64),
+            SysValue::Str(s) => PrefValue::Str(s.clone()),
+        }
+    }
+}
+
+/// What the host tells a Settings page on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "event", content = "data", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum SettingsEvent {
+    /// A setting changed somewhere other than this page.
+    Pref { key: PrefKey, value: PrefValue },
 }
 
 /// One line of Notes' list.
@@ -566,6 +625,7 @@ impl AppCall {
             | AppCall::FilesMount { .. }
             | AppCall::FilesEject { .. }
             | AppCall::FilesConnect { .. } => AppNs::Files,
+            AppCall::PrefsGet { .. } | AppCall::PrefsSet { .. } => AppNs::Prefs,
         }
     }
 }

@@ -4,12 +4,25 @@
 //! through, and holds the one thing a page may not do for itself, the native
 //! secret dialog, for the calls that need it.
 
+use std::rc::Rc;
+
 use async_trait::async_trait;
 use pikko_app_bridge::{AppCall, AppId};
-use pikko_settings::{Ports, SettingsBackend};
+use pikko_settings::{EventSink, Ports, SettingsBackend};
 use serde_json::Value;
 
 use crate::backend::{AppBackend, AppCtx};
+use crate::window::WindowHandle;
+
+/// The window's page, as the library's events see it: every event goes out
+/// through the host's tagged emit.
+struct PageSink(WindowHandle);
+
+impl EventSink for PageSink {
+    fn emit(&self, tag: &str, json: &str) {
+        self.0.emit_tagged(tag, json);
+    }
+}
 
 pub struct Settings {
     inner: SettingsBackend,
@@ -29,7 +42,8 @@ impl AppBackend for Settings {
         AppId::Settings
     }
 
-    async fn handle(&self, call: AppCall, _ctx: &AppCtx) -> Result<Value, String> {
+    async fn handle(&self, call: AppCall, ctx: &AppCtx) -> Result<Value, String> {
+        self.inner.set_sink(Rc::new(PageSink(ctx.window.clone())));
         self.inner.handle(call).await
     }
 }

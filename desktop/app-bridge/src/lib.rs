@@ -22,7 +22,7 @@ pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
     CalcLoadReply, CalcState, CalcTab, ConvCategory, ConvertState, EvalMode, FileResultView,
     GroupingView, HistoryRow, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary,
-    PasteMode, Recovered, SETTINGS_PAGES, UnitGroup, UnitView, allowed,
+    PasteMode, PrefKey, PrefValue, Recovered, SETTINGS_PAGES, SettingsEvent, UnitGroup, UnitView, allowed,
 };
 pub use files::{
     BinEmptyAsk, BinItem, BinListReply, Crumb, DriveView, Entry, FileKind, FilesDone, Listing, MovedItem,

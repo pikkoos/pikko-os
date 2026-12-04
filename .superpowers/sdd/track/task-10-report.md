@@ -1,21 +1,20 @@
-# Task 10: Files backend (report)
-
-Base a1c5989. No tests written or run (ruling P36). Checked natively with `cargo check` for pikko-app-bridge, pikko-apps-core and pikko-shell-core, and `npx tsc --noEmit` in desktop/ui. pikko-app-host is Linux/GTK only and was NOT compiled (no gtk4 on this Mac), so it has been read, not built.
+# Task 10 report: Settings bridge table and typed prefs backend
+Base 949acd3. No tests, rig or Docker (ruling P36). Checks run: `cargo check -p pikko-app-bridge -p pikko-syscore` and `npx tsc --noEmit` in desktop/ui, clean. `pikko-settings` and `pikko-app-host` link GIO/GTK and cannot build on this Mac, so they were checked by reading and rustfmt only.
 
 ## Built
-- app-bridge: all Files calls (`files_*`), reply types in `app-bridge/src/files.rs`, size limits for Files calls in `decode.rs`, `namespace()` mapping. TS bindings under `ui/src/gen/apps/` written by hand in ts-rs's format (no doc comments), so `cargo test -p pikko-app-bridge` will rewrite them.
-- app-host `apps/files/`: `mod.rs` (token resolve and root checks, agent ask/approve/decline/undo, dispatch), `list.rs` (places, 500-entry pages with a kept enumerator, search and smart folders on a worker thread within SMART_BUDGET), `ops.rs` (open, open with, new folder, rename, clipboard, drag, paste/drop, trash, undo), `bin.rs`, `preview.rs`, `trash.rs` (`TrashStore`, `GioTrash`).
-- `AppBackend::dynamic()` so Files serves thumbnails at `pikko://app/files/thumb/<token>`; `backend_for(Files)`; home root canonicalised in app.rs; Files .desktop completed (stub removed, MimeType inode/directory).
-- Small additive changes elsewhere: `AgentClient::ask_accepting` (sends `accept: ["file_results"]`), `UndoStep::Batch`, `sort_by_meta` in apps-core, `bin::goes_in_days` made pub.
+- app-bridge (`call.rs`, `decode.rs`, `lib.rs`): calls `PrefsGet { pref }` and `PrefsSet { pref, value }` (namespace Prefs), wire `PrefValue` (`Bool`, `Int`, `Milli`, `Str`), event enum `SettingsEvent::Pref { key, value }`. `decode` refuses a `PrefsSet` whose value is the wrong kind or out of range for the key (`check_prefs`, uses `pikko_syscore::prefs::validate`). Depends on `pikko-syscore` now. Hand-written TS in `ui/src/gen/apps/` (`PrefKey.ts`, `PrefValue.ts`, `SettingsEvent.ts`, `AppCall.ts` edited).
+- syscore `prefs.rs`: `PrefKey` derives serde (snake_case) and TS; `PrefError` gains `NotInstalled` and `NotWritable` (plain-words Display).
+- settings crate: `backend/{mod.rs,prefs.rs}`: `PrefStore` trait, `GSettingsStore` (skips keys whose schema or key is not installed, reads `None`, refuses writes with "That setting isn't available on this system yet."; variant type follows the schema; checks writable), `MemStore`, `Prefs` (validate before write; same-value write is a no-op; own write remembered 200 ms and exactly that `Pref` event dropped; `ReduceMotion` writes reduced-motion and enable-animations = !value, undoing the first if the second fails; events emitted through the host's tagged emit with the GSettings key name as tag). `Ports` gains `prefs`; `SettingsBackend` answers the two calls and has `set_sink`.
+- app-host `apps/settings.rs`: gives the backend a sink over `WindowHandle::emit_tagged` on each call; removed the dead-code allow on `emit_tagged`.
+- UI: `ui/src/lib/prefs.ts` `usePref(key)` returning `{ value, error, set }`, optimistic write with rollback, live `pref` events, milli hidden.
 
-## Left out
-- `DirTrash` and every test, rig script and golden (P36).
-- Sorting is per page (a 100k-file folder is not globally sorted; the page sorts what it has).
-- Drives (Task 11): `Roots.drives` is empty, so Delete forever on a no-Bin drive is written but unreachable now.
-- Launch-argument-outside-roots message is the page's (Task 12+).
+## Left out / differences
+- All tests and rig scripts (`decode.rs` additions, `prefs.rs`, `t_prefs.sh`): P36.
+- The brief names the call field `key`, but the bridge's own `no_call_takes_a_path_or_command` test bans secret-sounding field names including `key` (P8 hit the same), so the call fields are `pref`. The event keeps `key` as briefed.
+- Calls carry integers only (P9), so doubles (text scale, speeds, magnifier) travel as `Milli` thousandths; precision is 0.001, enough for every Double key.
+- `desktop/app-bridge/src/event.rs` does not exist; the event enum sits beside `NotesEvent` in `call.rs`.
 
 ## Concerns
-- host crate uncompiled: expect a few type errors on first Linux build.
-- A move of a folder across drives copies it then sends the original to the Bin (no undo step for that case).
-- GIO's own cross-device move of a plain file writes directly to the final name (GIO's fallback, not `.pikko-part`).
-- Empty Bin deletes by Bin id; an item re-binned under the same name between question and confirm could be deleted too.
+- Nothing compiled for Linux: gio signatures (`settings_schema()`, `connect_changed`, `Settings::sync`) are the likeliest first-build fixes.
+- Schemas installed after the app starts are not watched until restart.
+- `decode.rs` tests (call count 22 in `no_call_takes_a_path_or_command`) are now stale (24 calls); bindings should be regenerated at the next test run.
