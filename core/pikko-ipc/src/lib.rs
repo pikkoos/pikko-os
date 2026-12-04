@@ -101,6 +101,8 @@ pub enum Request {
     Subscribe,
     /// Store the cloud key (goes straight to the secret store).
     SetCloudKey { key: SecretString },
+    /// Set the monthly cloud spending limit, in whole US dollars (1 to 1000).
+    SetCloudCap { usd_per_month: u32 },
 }
 
 /// What kind of thing a recorded change touched.
@@ -129,7 +131,7 @@ pub struct TierItem {
     pub tier: Tier,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StatusInfo {
     pub protocol: u32,
     pub version: String,
@@ -142,6 +144,10 @@ pub struct StatusInfo {
     /// reconnects) mid-request shows the cloud from the start.
     #[serde(default, skip_serializing_if = "is_false")]
     pub cloud_in_use: bool,
+    /// The monthly cloud spending limit in US dollars. Left out by an older
+    /// agentd, which has a fixed limit it doesn't report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap_usd_per_month: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

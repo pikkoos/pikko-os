@@ -15,6 +15,7 @@ fn status(device_only: bool, cloud_configured: bool) -> StatusInfo {
         safe_mode: None,
         locked: false,
         cloud_in_use: false,
+        cap_usd_per_month: None,
     }
 }
 
@@ -198,6 +199,7 @@ fn connecting_mid_cloud_request_shows_the_cloud() {
     m.on_signal(
         &AgentSignal::Up(StatusInfo {
             cloud_in_use: true,
+            cap_usd_per_month: None,
             ..status(false, true)
         }),
         t0,

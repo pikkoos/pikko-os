@@ -287,7 +287,8 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::ClearSafeMode
         | Request::EmptyStaging
         | Request::SetDeviceOnly { .. }
-        | Request::SetCloudKey { .. } => false,
+        | Request::SetCloudKey { .. }
+        | Request::SetCloudCap { .. } => false,
     }
 }
 

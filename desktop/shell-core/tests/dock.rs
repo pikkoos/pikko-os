@@ -48,6 +48,7 @@ fn status(safe_mode: Option<&str>) -> StatusInfo {
         safe_mode: safe_mode.map(str::to_owned),
         locked: false,
         cloud_in_use: false,
+        cap_usd_per_month: None,
     }
 }
 

@@ -318,6 +318,17 @@ impl UndoStore for FallbackUndo {
                     .map_err(|_| UndoError::Failed("The file work was interrupted".into()))??;
                 SnapshotKind::Files { staged }
             }
+            "display.text_scale" => {
+                let argv = self.platform.text_scale_get();
+                let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+                let out = run_command(self.runner()?, &refs)
+                    .await
+                    .map_err(|e| self.explain_missing(e))?;
+                let previous = self.platform.parse_text_scale(&out).ok_or_else(|| {
+                    UndoError::Unavailable("I can't read the current text size".into())
+                })?;
+                SnapshotKind::Setting { key: plan.action.clone(), previous: format!("{previous:.2}") }
+            }
             a if a.starts_with("display.") => {
                 let argv = self.platform.brightness_get();
                 let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
@@ -368,7 +379,17 @@ impl UndoStore for FallbackUndo {
                     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
                     run_command(runner, &refs).await
                 };
-                if key.starts_with("display.") {
+                if key == "display.text_scale" {
+                    // Put back exactly what it was; refuse a value that isn't a sane scale.
+                    let factor: f64 = previous
+                        .parse()
+                        .ok()
+                        .filter(|f: &f64| f.is_finite() && (0.5..=3.0).contains(f))
+                        .ok_or_else(|| UndoError::Unavailable("I lost track of the old text size".into()))?;
+                    run(self.platform.text_scale_set(factor))
+                        .await
+                        .map_err(|e| self.explain_missing(e))?;
+                } else if key.starts_with("display.") {
                     let percent: u32 = previous.parse().unwrap_or(0);
                     run(self.platform.brightness_set(percent))
                         .await

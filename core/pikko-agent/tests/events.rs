@@ -121,6 +121,7 @@ async fn status_reports_protocol_2_and_no_key() {
             safe_mode: None,
             locked: false,
             cloud_in_use: false,
+            cap_usd_per_month: None,
         }
     );
     assert_eq!(s.protocol, 2);

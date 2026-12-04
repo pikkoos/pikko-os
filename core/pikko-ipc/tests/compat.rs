@@ -203,6 +203,7 @@ fn status_round_trips() {
         safe_mode: Some("settings damaged".into()),
         locked: false,
         cloud_in_use: true,
+        cap_usd_per_month: None,
     });
     let back: Response = serde_json::from_str(&json(&s)).unwrap();
     assert_eq!(back, s);

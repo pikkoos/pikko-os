@@ -120,6 +120,7 @@ fn status(protocol: u32, cloud_in_use: bool) -> StatusInfo {
         safe_mode: None,
         locked: false,
         cloud_in_use,
+        cap_usd_per_month: None,
     }
 }
 

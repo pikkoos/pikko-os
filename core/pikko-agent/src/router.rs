@@ -25,6 +25,7 @@ struct Patterns {
     play: Regex,
     pause: Regex,
     next: Regex,
+    text_size: Regex,
 }
 
 fn patterns() -> &'static Patterns {
@@ -57,6 +58,7 @@ fn patterns() -> &'static Patterns {
         play: Regex::new(r"(?i)^(?:please\s+)?(?:play|resume)(?:\s+(?:the\s+)?music)?$").unwrap(),
         pause: Regex::new(r"(?i)^(?:please\s+)?(?:pause|stop)(?:\s+the)?\s+music$|^pause$").unwrap(),
         next: Regex::new(r"(?i)^(?:please\s+)?(?:next|skip)(?:\s+(?:this|the))?\s+(?:song|track)$").unwrap(),
+        text_size: Regex::new(r"(?i)^(?:please\s+)?make\s+the\s+text\s+(bigger|larger|smaller)$").unwrap(),
     })
 }
 
@@ -93,6 +95,13 @@ pub fn route(text: &str, device_only: bool) -> Route {
     if let Some(c) = p.mute.captures(t) {
         let on = c.get(1).is_none();
         return Route::Direct(ToolCall { tool: "audio.mute".into(), args: json!({ "on": on }) });
+    }
+    if let Some(c) = p.text_size.captures(t) {
+        let direction = if c[1].eq_ignore_ascii_case("smaller") { "smaller" } else { "bigger" };
+        return Route::Direct(ToolCall {
+            tool: "display.adjust_text_scale".into(),
+            args: json!({ "direction": direction }),
+        });
     }
     if p.cleanup.is_match(t) {
         return Route::Direct(ToolCall { tool: "storage.cleanup".into(), args: json!({}) });
