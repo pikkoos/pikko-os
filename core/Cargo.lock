@@ -1787,6 +1787,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-export"
+version = "0.3.0"
+dependencies = [
+ "pikko-calc",
+ "pikko-doc",
+ "zip",
+]
+
+[[package]]
 name = "pikko-fidelity-gen"
 version = "0.3.0"
 dependencies = [

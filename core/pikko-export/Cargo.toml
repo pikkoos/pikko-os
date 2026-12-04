@@ -1,0 +1,12 @@
+[package]
+name = "pikko-export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Pikko export to Word and Excel files, written on zip with no office library"
+
+[dependencies]
+pikko-doc = { path = "../pikko-doc" }
+pikko-calc = { path = "../pikko-calc" }
+zip = { version = "~2", default-features = false, features = ["deflate"] }
