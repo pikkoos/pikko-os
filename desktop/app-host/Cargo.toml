@@ -17,6 +17,10 @@ test-hooks = ["pikko-web-host/test-hooks"]
 name = "pikko-app"
 path = "src/main.rs"
 
+[[bin]]
+name = "pikko-drafts"
+path = "src/bin/pikko-drafts.rs"
+
 [dependencies]
 pikko-app-bridge = { path = "../app-bridge" }
 pikko-appmenu = { path = "../appmenu" }
@@ -33,6 +37,7 @@ serde_json = "1"
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time", "sync"] }
 uuid = { version = "~1.29", features = ["v4"] }
 webkit6.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 pikko-bridge = { path = "../bridge" }
@@ -61,6 +66,9 @@ depends = "$auto, pikko-desktop, libwebkitgtk-6.0-4, libgtk4-layer-shell0, gvfs-
 assets = [
   ["target/release/pikko-app", "usr/bin/", "755"],
   ["target/release/pikko-terminal", "usr/bin/", "755"],
+  ["target/release/pikko-drafts", "usr/bin/", "755"],
+  ["../session/data/units/pikko-drafts.service", "usr/lib/systemd/user/", "644"],
+  ["../session/data/units/pikko-session.target.d/pikko-drafts.conf", "usr/lib/systemd/user/pikko-session.target.d/", "644"],
   ["../apps/data/org.pikkoos.Calculator.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Files.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Notes.desktop", "usr/share/applications/", "644"],

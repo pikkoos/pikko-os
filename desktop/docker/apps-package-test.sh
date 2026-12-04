@@ -36,7 +36,7 @@ apt-get install -y -qq "$PIKKO_DEB" "$DESKTOP_DEB" "$DEB" >/tmp/install.log 2>&1
   fail "install pikko, pikko-desktop and pikko-apps"
 }
 
-for f in /usr/bin/pikko-app /usr/bin/pikko-terminal; do
+for f in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
   [ -x "$f" ] || fail "$f is missing or not executable"
 done
 ENTRIES="Calculator Files Notes Terminal Viewer"
@@ -67,7 +67,7 @@ for id in org.pikkoos.Files.desktop org.pikkoos.Terminal.desktop org.pikkoos.Not
   [ -f "/usr/share/applications/$id" ] || fail "the dock's default pin $id is not installed"
 done
 
-for b in /usr/bin/pikko-app /usr/bin/pikko-terminal; do
+for b in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
   out="$(ldd "$b" 2>&1)" || fail "ldd $b: $out"
   ! grep -q 'not found' <<<"$out" || fail "$b misses a library: $out"
 done
@@ -75,7 +75,7 @@ done
 # No test hook in any shipped binary (AppTest1 and TerminalTest1 are the
 # test interfaces; the others are switches that only a test build reads).
 HOOKS='AppTest1|TerminalTest1|PIKKO_APP_TEST|PIKKO_TERMINAL_DATA|PIKKO_NOTIFY_AFTER_S|PIKKO_TEST|PIKKO_HIDE_AFTER_S|PIKKO_UI_TESTPAGE|Pikko test app'
-for b in /usr/bin/pikko-app /usr/bin/pikko-terminal; do
+for b in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
   n="$(strings "$b" | grep -cE -- "$HOOKS" || true)"
   [ "$n" = 0 ] || fail "$b contains $n test hook strings: $(strings "$b" | grep -oE -- "$HOOKS" | sort -u | tr '\n' ' ')"
 done
@@ -136,5 +136,13 @@ kill -0 "$APP_PID" 2>/dev/null || fail "the purge stopped the running pikko-app"
 kill "$APP_PID"
 # pikko-desktop is still there: removing the apps never takes the shell.
 [ -x /usr/bin/pikko-shell ] || fail "purging pikko-apps removed pikko-desktop's shell"
+
+# The unsaved-notes notice (Task 25): a user oneshot, started by the session
+# target through a drop-in (no maintainer script, no symlink).
+U=/usr/lib/systemd/user
+[ -f $U/pikko-drafts.service ] || fail "pikko-drafts.service is missing"
+grep -qx 'ExecStart=/usr/bin/pikko-drafts --scan' $U/pikko-drafts.service || fail "pikko-drafts.service ExecStart"
+grep -qx 'Wants=pikko-drafts.service' $U/pikko-session.target.d/pikko-drafts.conf || fail "pikko-session.target drop-in"
+out="$(systemd-analyze verify --user $U/pikko-drafts.service 2>&1)" || fail "systemd-analyze verify pikko-drafts.service: $out"
 
 echo "APPS PACKAGE TEST OK"
