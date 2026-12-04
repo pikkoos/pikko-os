@@ -141,7 +141,7 @@ impl TrashStore for GioTrash {
                 Err(e) => Err(TrashError::Failed(e.message().to_owned())),
             });
         }
-        if out.iter().any(|r| matches!(r, Ok(_))) {
+        if out.iter().any(|r| r.is_ok()) {
             let after = self.list().await.unwrap_or_default();
             let mut taken = std::collections::HashSet::new();
             for (p, r) in paths.iter().zip(out.iter_mut()) {

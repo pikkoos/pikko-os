@@ -357,6 +357,7 @@ impl ComputerService {
     /// The session's driver: steps until it is over, asks risky questions
     /// through the pending store, and reads the bar's Pause and Stop every
     /// 25 ms even while a model call is in flight.
+    #[allow(clippy::too_many_arguments)]
     async fn drive(
         self: Arc<Self>,
         sid: u64,

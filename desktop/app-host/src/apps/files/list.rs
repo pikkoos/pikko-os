@@ -344,7 +344,7 @@ fn walk(
         };
         for entry in rd.flatten() {
             seen += 1;
-            if seen > budget.max_entries || (seen % 64 == 0 && Instant::now() > deadline) {
+            if seen > budget.max_entries || (seen.is_multiple_of(64) && Instant::now() > deadline) {
                 return out;
             }
             let Ok(ft) = entry.file_type() else { continue };

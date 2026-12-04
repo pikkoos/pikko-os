@@ -168,7 +168,7 @@ pub async fn unit_active(unit: &str) -> bool {
     else {
         return false;
     };
-    let Ok(path) = reply.body().deserialize::<zbus::zvariant::OwnedObjectPath>() else {
+    let Ok(path) = reply.body().deserialize::<zbus::OwnedObjectPath>() else {
         return false;
     };
     let Ok(reply) = conn

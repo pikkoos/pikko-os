@@ -41,7 +41,7 @@ use gtk4::glib;
 use pikko_login::session;
 use pikko_signin_core::lockview::{LockCmd, LockView, on_request, reconcile};
 use zbus::message::Type as MessageType;
-use zbus::zvariant::Value;
+use zbus::Variant;
 use zbus::{Connection, MatchRule, MessageStream};
 
 use crate::services::systemd::{self, LOCK_UNIT};
@@ -200,7 +200,7 @@ async fn read_covered_on(conn: &Connection) -> Option<bool> {
         )
         .await
         .ok()?;
-    let value: zbus::zvariant::OwnedValue = reply.body().deserialize().ok()?;
+    let value: zbus::OwnedVariant = reply.body().deserialize().ok()?;
     bool::try_from(value).ok()
 }
 
@@ -276,11 +276,11 @@ async fn follow_covered_once() -> Option<()> {
                 }
                 let body = msg.body();
                 let Ok((_, changed, _)) =
-                    body.deserialize::<(String, HashMap<String, Value<'_>>, Vec<String>)>()
+                    body.deserialize::<(String, HashMap<String, Variant<'_>>, Vec<String>)>()
                 else {
                     continue;
                 };
-                if let Some(Value::Bool(covered)) = changed.get("Covered") {
+                if let Some(Variant::Bool(covered)) = changed.get("Covered") {
                     set_covered(*covered);
                 }
             }

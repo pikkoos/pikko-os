@@ -3512,6 +3512,7 @@ impl Host {
 
     /// The web view of the open surface `surface`, for the test hooks.
     #[cfg(feature = "test-hooks")]
+    #[allow(dead_code)]
     pub fn view_of(&self, surface: Surface) -> Option<WebView> {
         self.open
             .borrow()

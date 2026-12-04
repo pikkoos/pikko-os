@@ -35,6 +35,7 @@ pub struct NativeSurface {
     slots: NativeSlots,
     password: RefCell<Option<PasswordField>>,
     key: RefCell<Option<PasswordField>>,
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub counts: Rc<Counts>,
 }
 

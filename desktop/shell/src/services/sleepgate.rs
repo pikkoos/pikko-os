@@ -136,7 +136,7 @@ async fn take(state: &Rc<RefCell<Gate>>) {
             &("sleep", "Pikko", "Locking the screen", "delay"),
         )
         .await;
-    match reply.map(|r| r.body().deserialize::<zbus::zvariant::OwnedFd>()) {
+    match reply.map(|r| r.body().deserialize::<zbus::OwnedFd>()) {
         Ok(Ok(fd)) => {
             let mut g = state.borrow_mut();
             // The connection stays for as long as the inhibitor is held

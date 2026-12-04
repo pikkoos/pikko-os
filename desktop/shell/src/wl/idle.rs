@@ -187,10 +187,9 @@ impl Dispatch<ZwlrOutputPowerV1, ObjectId> for State {
         // switched): drop the control; the screens stay as they are.
         if let zwlr_output_power_v1::Event::Failed = event
             && state.idle.controls.get(output) == Some(control)
+            && let Some(c) = state.idle.controls.remove(output)
         {
-            if let Some(c) = state.idle.controls.remove(output) {
-                c.destroy();
-            }
+            c.destroy();
         }
     }
 }
