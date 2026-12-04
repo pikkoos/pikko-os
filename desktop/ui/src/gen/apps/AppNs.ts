@@ -3,4 +3,4 @@
 /**
  * The group a call belongs to; permissions are granted per app and namespace.
  */
-export type AppNs = "app" | "calc" | "notes" | "files" | "viewer" | "agent" | "settings" | "prefs" | "net" | "bt" | "sound" | "display" | "power" | "notify" | "apps" | "wallpaper" | "ai" | "print" | "storage" | "account" | "sys";
+export type AppNs = "app" | "calc" | "notes" | "files" | "viewer" | "agent" | "settings" | "prefs" | "net" | "bt" | "sound" | "display" | "power" | "notify" | "apps" | "lang" | "wallpaper" | "ai" | "print" | "storage" | "account" | "sys";

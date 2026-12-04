@@ -21,6 +21,7 @@ pub use backend::EventSink;
 pub use backend::ai::{Ai, AgentPort};
 pub use backend::appearance::Appearance;
 pub use backend::apps::{Apps, MimePort, PermPort};
+pub use backend::language::Language;
 pub use backend::displays::Displays;
 pub use backend::net::{Net, NmPort, ProxyStore};
 pub use backend::notifications::{Notifications, RulesStore};
@@ -70,6 +71,7 @@ pub struct SettingsBackend {
     notifications: Notifications,
     input: backend::input::Input,
     apps: Apps,
+    language: Language,
 }
 
 impl SettingsBackend {
@@ -85,6 +87,7 @@ impl SettingsBackend {
         let notifications = Notifications::production();
         let input = backend::input::Input::production();
         let apps = Apps::production();
+        let language = Language::production();
         SettingsBackend {
             ports,
             prefs,
@@ -98,6 +101,7 @@ impl SettingsBackend {
             notifications,
             input,
             apps,
+            language,
         }
     }
 
@@ -258,6 +262,17 @@ impl SettingsBackend {
             AppCall::AppsStartupSet { desktop_id, on } => self.apps.startup_set(&desktop_id, on),
             AppCall::AppsPermissions => self.apps.permissions_list().await,
             AppCall::AppsRevoke { app_id, table } => self.apps.revoke(&app_id, table).await,
+            AppCall::LangInfo => self.language.info_call(&self.prefs).await,
+            AppCall::LangSetLanguage { locale } => {
+                self.language.set_language(&self.prefs, &locale).await
+            }
+            AppCall::LangSetRegion { locale } => {
+                self.language.set_region(&self.prefs, &locale).await
+            }
+            AppCall::LangSetLayouts { sources } => {
+                self.language.set_layouts(&self.prefs, &sources).await
+            }
+            AppCall::LangSetIms { ids } => self.language.set_ims(&self.prefs, &ids).await,
             AppCall::InputShortcuts => self.input.shortcuts().await,
             AppCall::InputSetShortcut { id, key } => self.input.set(id, key).await,
             AppCall::InputResetShortcut { id } => self.input.reset(id).await,

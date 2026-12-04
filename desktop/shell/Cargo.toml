@@ -86,6 +86,7 @@ assets = [
   ["../session/data/units/pikko-shell.service", "usr/lib/systemd/user/", "644"],
   ["../session/data/units/pikko-safe.service", "usr/lib/systemd/user/", "644"],
   ["../session/data/units/pikko-polkit-stopgap.service", "usr/lib/systemd/user/", "644"],
+  ["../session/data/units/pikko-fcitx5.service", "usr/lib/systemd/user/", "644"],
   ["../session/data/units/xdg-desktop-portal-wlr.service.d/pikko-trusted.conf", "usr/lib/systemd/user/xdg-desktop-portal-wlr.service.d/", "644"],
   ["../session/data/units/skip/localsearch-3.service.d/pikko-skip.conf", "usr/lib/systemd/user/localsearch-3.service.d/", "644"],
   ["../session/data/units/skip/tracker-miner-fs-3.service.d/pikko-skip.conf", "usr/lib/systemd/user/tracker-miner-fs-3.service.d/", "644"],

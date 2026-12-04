@@ -124,6 +124,10 @@ fn main() -> glib::ExitCode {
         if let Some(driver) = services::scheme::Driver::new(services::clock::system_clock()) {
             Rc::new(driver).start();
         }
+        // Settings, Language & region: fcitx5 runs while an input method is chosen.
+        if let Some(driver) = services::ime::Driver::new() {
+            Rc::new(driver).start();
+        }
         services::orca::start();
         services::osk::start();
         services::screensaver::start();

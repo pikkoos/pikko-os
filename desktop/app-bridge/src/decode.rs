@@ -86,6 +86,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_notify(&env.body)?;
     check_input(&env.body)?;
     check_apps(&env.body)?;
+    check_lang(&env.body)?;
     Ok(env)
 }
 
@@ -148,6 +149,41 @@ fn check_apps(call: &AppCall) -> Result<(), AppError> {
         }
         AppCall::AppsRevoke { app_id, .. } if app_id.len() > 255 => {
             Err(AppError::Malformed("app id too long".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The most layouts or input methods one call may name, and the longest id.
+const MAX_LANG_LIST: usize = 16;
+const MAX_LANG_ID: usize = 128;
+
+/// Size limits for the Language & region page's ids.
+fn check_lang(call: &AppCall) -> Result<(), AppError> {
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::LangSetLanguage { locale } | AppCall::LangSetRegion { locale }
+            if locale.len() > MAX_LANG_ID =>
+        {
+            bad("locale too long")
+        }
+        AppCall::LangSetLayouts { sources } => {
+            if sources.len() > MAX_LANG_LIST {
+                return bad("too many layouts");
+            }
+            if sources.iter().any(|s| s.id.len() > MAX_LANG_ID) {
+                return bad("layout too long");
+            }
+            Ok(())
+        }
+        AppCall::LangSetIms { ids } => {
+            if ids.len() > MAX_LANG_LIST {
+                return bad("too many input methods");
+            }
+            if ids.iter().any(|i| i.len() > MAX_LANG_ID) {
+                return bad("input method too long");
+            }
+            Ok(())
         }
         _ => Ok(()),
     }

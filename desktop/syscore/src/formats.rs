@@ -69,3 +69,8 @@ pub fn samples(region: &str, now: NaiveDateTime) -> FormatSamples {
         time,
     }
 }
+
+/// [`samples`] for the local time now.
+pub fn samples_now(region: &str) -> FormatSamples {
+    samples(region, chrono::Local::now().naive_local())
+}

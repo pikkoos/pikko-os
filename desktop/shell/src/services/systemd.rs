@@ -24,8 +24,11 @@ pub const AGENTD_UNIT: &str = "pikko-agentd.service";
 /// The lock screen's unit.
 pub const LOCK_UNIT: &str = "pikko-lock.service";
 
+/// The typing-by-sound unit (fcitx5), started and stopped by `services::ime`.
+pub const FCITX_UNIT: &str = "pikko-fcitx5.service";
+
 /// The unit-name allow-list: the only names this module starts.
-const UNITS: [&str; 2] = [AGENTD_UNIT, LOCK_UNIT];
+const UNITS: [&str; 3] = [AGENTD_UNIT, LOCK_UNIT, FCITX_UNIT];
 
 /// The words when the assistant could not be started.
 pub const NOT_STARTED: &str = "Pikko couldn't start its assistant. Try again in a moment.";
@@ -181,6 +184,22 @@ pub async fn start_unit(unit: &str) -> Result<(), String> {
     .await
     .map(|_| ())
     .map_err(|e| format!("StartUnit {unit}: {e}"))
+}
+
+/// `StopUnit(unit, "replace")` for an allow-listed unit.
+pub async fn stop_unit(unit: &str) -> Result<(), String> {
+    allowed(unit)?;
+    let conn = Connection::session().await.map_err(|e| e.to_string())?;
+    conn.call_method(
+        Some(SYSTEMD),
+        SYSTEMD_PATH,
+        Some(MANAGER),
+        "StopUnit",
+        &(unit, "replace"),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| format!("StopUnit {unit}: {e}"))
 }
 
 /// `ResetFailedUnit(unit)` for an allow-listed unit (a failed unit that

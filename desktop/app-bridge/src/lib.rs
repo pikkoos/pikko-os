@@ -14,6 +14,7 @@
 
 mod access;
 mod apps;
+mod language;
 mod ai;
 mod call;
 mod decode;
@@ -49,6 +50,9 @@ pub use input::{InputShortcutsReply, ShortcutRow};
 pub use apps::{
     AppChoice, AppsDefaultsReply, AppsPermissionsReply, AppsStartupReply, DefaultKind, DefaultRow,
     PermApp, PermGrant, PermTable, StartupRow,
+};
+pub use language::{
+    ImChoice, LangChoice, LangFormats, LangInfoReply, LangSource, LangSourceKind, LayoutChoice,
 };
 pub use notify::{NotifyAppView, NotifyRule, NotifyRulesReply};
 pub use power::{Battery, BatteryState, PowerReply, Profile};

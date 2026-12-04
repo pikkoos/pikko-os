@@ -11,6 +11,7 @@ pub mod computer_control;
 pub mod lid;
 pub mod firstrun_store;
 pub mod idle;
+pub mod ime;
 pub mod lock;
 pub mod lockinfo;
 pub mod lockmgr;

@@ -7,6 +7,7 @@ pub mod apps;
 pub mod appearance;
 pub mod displays;
 pub mod input;
+pub mod language;
 pub mod net;
 pub mod net_sys;
 pub mod notifications;

@@ -13,6 +13,7 @@ use pikko_syscore::prefs::PrefValue as SysValue;
 use crate::apps::{DefaultKind, PermTable};
 use crate::ai::{AiEvent, AiPrefChoice, AiTierChoice};
 use crate::displays::DisplayHeadView;
+use crate::language::LangSource;
 use crate::files::SmartFolder;
 use crate::net::{HiddenSecurity, ProxyMode};
 use crate::notify::NotifyRule;
@@ -526,6 +527,29 @@ pub enum AppCall {
         app_id: String,
         table: PermTable,
     },
+    /// Settings, Language & region: the page as it stands (a
+    /// [`LangInfoReply`](crate::language::LangInfoReply)).
+    LangInfo,
+    /// Sets the language of the person's own account (a locale from the
+    /// installed list). Takes effect at the next sign-in. Replies like `LangInfo`.
+    LangSetLanguage {
+        locale: String,
+    },
+    /// Sets the region for dates, numbers and money (a locale from the
+    /// installed list). Replies like `LangInfo`.
+    LangSetRegion {
+        locale: String,
+    },
+    /// Sets the keyboard layouts in order (layouts from the offered list;
+    /// at least one). Replies like `LangInfo`.
+    LangSetLayouts {
+        sources: Vec<LangSource>,
+    },
+    /// Turns on exactly these installed input methods (none turns typing by
+    /// sound off). Replies like `LangInfo`.
+    LangSetIms {
+        ids: Vec<String>,
+    },
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -809,6 +833,7 @@ pub enum AppNs {
     Power,
     Notify,
     Apps,
+    Lang,
     Wallpaper,
     Ai,
     Print,
@@ -923,6 +948,11 @@ impl AppCall {
             | AppCall::AppsStartupSet { .. }
             | AppCall::AppsPermissions
             | AppCall::AppsRevoke { .. } => AppNs::Apps,
+            AppCall::LangInfo
+            | AppCall::LangSetLanguage { .. }
+            | AppCall::LangSetRegion { .. }
+            | AppCall::LangSetLayouts { .. }
+            | AppCall::LangSetIms { .. } => AppNs::Lang,
             AppCall::NotifyRulesList
             | AppCall::NotifyRuleSet { .. }
             | AppCall::NotifyAlertPreview => AppNs::Notify,
@@ -950,6 +980,7 @@ pub fn allowed(a: AppId, ns: AppNs) -> bool {
                 | AppNs::Power
                 | AppNs::Notify
                 | AppNs::Apps
+                | AppNs::Lang
                 | AppNs::Wallpaper
                 | AppNs::Ai
                 | AppNs::Print

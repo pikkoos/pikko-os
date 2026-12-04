@@ -8,6 +8,7 @@ import { Apps } from "./pages/Apps";
 import { Appearance } from "./pages/Appearance";
 import { Displays } from "./pages/Displays";
 import { Input } from "./pages/Input";
+import { Language } from "./pages/Language";
 import { Notifications } from "./pages/Notifications";
 import { Power } from "./pages/Power";
 import { Sound } from "./pages/Sound";
@@ -23,6 +24,7 @@ startApp(() => (
     <Appearance />
     <Ai />
     <Notifications />
+    <Language />
     <Input />
     <Apps />
     <Accessibility />

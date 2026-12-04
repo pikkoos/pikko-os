@@ -159,7 +159,32 @@ pub fn compose_user_config(
         (stored.cursor_size, &stored.cursor_theme),
         stored.sticky,
     )?;
+    add_keyboard_layout(&out);
     Ok(out)
+}
+
+/// Adds the person's keyboard layouts (GNOME's input sources) to the composed
+/// `environment`, so `labwc --reconfigure` applies a change at once and the
+/// next sign-in starts with the same layouts. Best effort: with no layout
+/// setting, or on any error, the file stays as composed (one log line).
+fn add_keyboard_layout(out: &Path) {
+    let Some(xkb) = crate::env::gnome_xkb_layout() else {
+        return;
+    };
+    let file = out.join("environment");
+    let result = std::fs::read_to_string(&file).and_then(|mut text| {
+        if !text.ends_with('\n') && !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&format!(
+            "XKB_DEFAULT_LAYOUT={}\nXKB_DEFAULT_VARIANT={}\n",
+            xkb.layouts, xkb.variants
+        ));
+        std::fs::write(&file, text)
+    });
+    if let Err(e) = result {
+        eprintln!("pikko-session: can't add the keyboard layout to the labwc environment: {e}");
+    }
 }
 
 /// The user's pikko folder, `~/.config/pikko`.
