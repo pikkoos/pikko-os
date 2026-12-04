@@ -1013,6 +1013,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-settings"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "pikko-app-bridge",
+ "pikko-shell-core",
+ "pikko-syscore",
+ "serde_json",
+ "zbus",
+]
+
+[[package]]
 name = "pikko-shell"
 version = "0.1.0"
 dependencies = [

@@ -35,6 +35,7 @@ const TITLES = {
   calculator: "Calculator",
   files: "Files",
   notes: "Notes",
+  settings: "Settings",
   testapp: "Pikko test app",
   viewer: "Viewer",
 };

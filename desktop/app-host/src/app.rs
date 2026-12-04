@@ -1,6 +1,6 @@
 //! The application: one process per app (GApplication id `AppId::app_id()`,
-//! so a second launch reaches the first by D-Bus), the exported action
-//! `hidden(b)`, and the command line.
+//! so a second launch reaches the first by D-Bus), the exported actions
+//! `hidden(b)` (and Settings' `open-page(s)`), and the command line.
 //!
 //! `hidden(true)`: each window's web view is destroyed (the web process
 //! exits) while the windows keep their size and state; `hidden(false)`: the
@@ -93,6 +93,27 @@ pub fn build(app_id: AppId) -> gtk4::Application {
         });
         app.add_action(&hidden);
 
+        // Settings: switch to a page by id (`pikko-app settings --page <id>`
+        // reaches a running instance the same way). Anything that is not a
+        // page id changes nothing.
+        if app_id == AppId::Settings {
+            let open_page = gio::SimpleAction::new("open-page", Some(glib::VariantTy::STRING));
+            let e = env.clone();
+            open_page.connect_activate(move |_, param| {
+                if let Some(page) = param
+                    .and_then(|p| p.get::<String>())
+                    .and_then(|p| cli::page_of(&p))
+                {
+                    e.set_hidden(false);
+                    e.open_page(page);
+                    if let Some(win) = e.windows.borrow().first() {
+                        win.window.present();
+                    }
+                }
+            });
+            app.add_action(&open_page);
+        }
+
         #[cfg(feature = "test-hooks")]
         if let Some(conn) = app.dbus_connection()
             && let Err(e) = crate::test_hooks::register(&env, &conn)
@@ -127,12 +148,21 @@ pub fn build(app_id: AppId) -> gtk4::Application {
         let cwd = cl.cwd();
         let launch = Launch {
             place: args.place,
+            page: args.page,
             targets: targets_of(&args.targets, cwd.as_deref()),
         };
         // A person who asks for the app again wants to see it.
         env.set_hidden(false);
         let existing = env.windows.borrow().first().cloned();
         match existing {
+            // Settings has one window: a second launch brings it up, on the
+            // page asked for.
+            Some(win) if app_id == AppId::Settings => {
+                if let Some(page) = launch.page {
+                    env.open_page(page);
+                }
+                win.window.present();
+            }
             Some(win) if launch.place.is_none() && launch.targets.is_empty() => {
                 win.window.present();
             }

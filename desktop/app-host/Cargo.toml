@@ -1,6 +1,6 @@
 [package]
 name = "pikko-app-host"
-description = "pikko-app: the host that runs Pikko's built-in web apps (Calculator, Notes, Files, Viewer), one process and one web process each."
+description = "pikko-app: the host that runs Pikko's built-in web apps (Calculator, Notes, Files, Viewer, Settings), one process and one web process each."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,6 +21,7 @@ path = "src/main.rs"
 pikko-app-bridge = { path = "../app-bridge" }
 pikko-apps-core = { path = "../apps-core" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
+pikko-settings = { path = "../apps/settings" }
 pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }
 async-trait.workspace = true
@@ -37,7 +38,7 @@ pikko-bridge = { path = "../bridge" }
 tempfile = "3"
 
 # The pikko-apps package (cargo-deb ~2.12): the app host and every built-in
-# app (Calculator, Notes, Files, Viewer, Terminal), for amd64 and arm64.
+# app (Calculator, Notes, Files, Viewer, Settings, Terminal), for amd64 and arm64.
 # Built from the shipped crates only: `cargo build --release --locked -p
 # pikko-app-host -p pikko-terminal` (never the test-hooks feature), then
 # `cargo deb -p pikko-app-host --no-build`. See
@@ -51,7 +52,7 @@ copyright = "2026 Pikko OS contributors"
 license-file = ["../../core/packaging/copyright", "0"]
 changelog = "../packaging/changelog-apps"
 extended-description = """\
-Pikko's built-in apps: Calculator, Notes, Files, Viewer and Terminal. They \
+Pikko's built-in apps: Calculator, Notes, Files, Viewer, Settings and Terminal. They \
 run as one small process each and release their web view when hidden."""
 section = "x11"
 priority = "optional"
@@ -62,6 +63,7 @@ assets = [
   ["../apps/data/org.pikkoos.Calculator.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Files.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Notes.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Settings.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Terminal.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Viewer.desktop", "usr/share/applications/", "644"],
   ["../apps/data/pikko-mimeapps.list", "usr/share/applications/", "644"],

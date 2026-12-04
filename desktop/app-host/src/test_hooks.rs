@@ -6,10 +6,18 @@
 //! `windows` (one object per window: `id`, `title`, `visible`, `has_view`,
 //! `place`, `targets`, `tokens`), `decorated` (whether any window is
 //! decorated: false), `web_process_pids`, `hidden`, `refused_loads`,
-//! `bridge_errors`. `CallAs(app, envelope) -> s` runs an envelope through
+//! `bridge_errors`, and Settings': `page` (the page last asked for, or null),
+//! `secret_len` (the length of what the native secret dialog last returned,
+//! or null) and `event_counts` (`{"<event>" | "<event>:<tag>": n}`).
+//! `CallAs(app, envelope) -> s` runs an envelope through
 //! the same decode, `app`'s permissions and handler as the page's (on the
-//! first window); the reply is the Reply's JSON.
+//! first window); the reply is the Reply's JSON. `Events(since: t) -> s` is a
+//! JSON array `[{seq, event, tag}]` of what the host has emitted to its
+//! pages after `since` (a ring of 500; names and tags only, never payloads).
+//! `OpenSecretDialog(title: s)` opens the native secret dialog above the
+//! first window and returns at once; what is typed is measured, never kept.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
 use std::rc::Rc;
@@ -20,6 +28,7 @@ use pikko_web_host::stats;
 use serde_json::{Value, json};
 
 use crate::cli;
+use crate::secret_dialog;
 use crate::window::{AppEnv, handle_message};
 
 pub const PATH: &str = "/org/pikkoos/AppTest1";
@@ -33,6 +42,13 @@ const XML: &str = r#"<node>
       <arg name="envelope" type="s" direction="in"/>
       <arg name="reply" type="s" direction="out"/>
     </method>
+    <method name="Events">
+      <arg name="since" type="t" direction="in"/>
+      <arg name="events" type="s" direction="out"/>
+    </method>
+    <method name="OpenSecretDialog">
+      <arg name="title" type="s" direction="in"/>
+    </method>
   </interface>
 </node>"#;
 
@@ -45,13 +61,27 @@ pub fn register(
         .lookup_interface(INTERFACE)
         .expect("the interface is in XML");
     let env = env.clone();
+    // What the secret dialog last returned, by length only.
+    let secret_len: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
     conn.register_object(PATH, &iface)
         .method_call(move |_, _, _, _, method, params, invocation| match method {
             "State" => {
-                let json = state(&env).to_string();
+                let json = state(&env, secret_len.get()).to_string();
                 invocation.return_value(Some(&(json,).to_variant()));
             }
             "CallAs" => call_as(&env, &params, invocation),
+            "Events" => {
+                let since = params.get::<(u64,)>().map(|(s,)| s).unwrap_or(0);
+                let list: Vec<Value> = env
+                    .events
+                    .since(since)
+                    .into_iter()
+                    .map(|e| json!({ "seq": e.seq, "event": e.event, "tag": e.tag }))
+                    .collect();
+                let json = Value::Array(list).to_string();
+                invocation.return_value(Some(&(json,).to_variant()));
+            }
+            "OpenSecretDialog" => open_secret_dialog(&env, &secret_len, &params, invocation),
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
                 &format!("no method {method}"),
@@ -60,7 +90,7 @@ pub fn register(
         .build()
 }
 
-fn state(env: &AppEnv) -> Value {
+fn state(env: &AppEnv, secret_len: Option<usize>) -> Value {
     let s = stats::snapshot();
     let windows: Vec<Value> = env
         .windows
@@ -86,7 +116,38 @@ fn state(env: &AppEnv) -> Value {
         "hidden": env.hidden.get(),
         "refused_loads": s.refused_loads,
         "bridge_errors": s.bridge_errors,
+        "page": env.page.get(),
+        "secret_len": secret_len,
+        "event_counts": env.events.counts(),
     })
+}
+
+fn open_secret_dialog(
+    env: &Rc<AppEnv>,
+    secret_len: &Rc<Cell<Option<usize>>>,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    let Some((title,)) = params.get::<(String,)>() else {
+        invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "OpenSecretDialog takes (title)",
+        );
+        return;
+    };
+    let Some(win) = env.windows.borrow().first().cloned() else {
+        invocation.return_dbus_error("org.pikkoos.AppTest1.Error.NoWindow", "no window is open");
+        return;
+    };
+    secret_len.set(None);
+    invocation.return_value(None);
+    let parent: gtk4::Window = win.window.clone().upcast();
+    let secret_len = secret_len.clone();
+    glib::MainContext::default().spawn_local(async move {
+        if let Some(secret) = secret_dialog::ask(&parent, &title, "Secret").await {
+            secret_len.set(Some(secret.expose().len()));
+        }
+    });
 }
 
 fn call_as(env: &Rc<AppEnv>, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {

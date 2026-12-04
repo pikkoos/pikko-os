@@ -21,6 +21,8 @@ pub enum AppId {
     Notes,
     Files,
     Viewer,
+    /// Settings (the backend library is `pikko-settings`).
+    Settings,
 }
 
 impl AppId {
@@ -31,9 +33,36 @@ impl AppId {
             AppId::Notes => "org.pikkoos.Notes",
             AppId::Files => "org.pikkoos.Files",
             AppId::Viewer => "org.pikkoos.Viewer",
+            AppId::Settings => "org.pikkoos.Settings",
         }
     }
 }
+
+/// The pages of Settings, by id, in the order the sidebar shows them. The
+/// command line (`pikko-app settings --page <id>`) and the `open-page` action
+/// accept only these.
+pub const SETTINGS_PAGES: [&str; 20] = [
+    "wifi",
+    "bluetooth",
+    "displays",
+    "sound",
+    "power",
+    "printers",
+    "appearance",
+    "notifications",
+    "ai",
+    "accounts",
+    "language",
+    "accessibility",
+    "input",
+    "apps",
+    "storage",
+    "updates",
+    "security",
+    "time",
+    "about",
+    "developers",
+];
 
 /// One request from an app page: `{"id": 1, "body": {"call": "...", "args": {...}}}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -467,6 +496,23 @@ pub enum AppNs {
     Files,
     Viewer,
     Agent,
+    /// Settings' own calls, and the namespaces each of its pages uses (every
+    /// later Settings task adds its calls inside one of these).
+    Settings,
+    Prefs,
+    Net,
+    Bt,
+    Sound,
+    Display,
+    Power,
+    Notify,
+    Apps,
+    Wallpaper,
+    Ai,
+    Print,
+    Storage,
+    Account,
+    Sys,
 }
 
 impl AppCall {
@@ -531,6 +577,26 @@ pub fn allowed(a: AppId, ns: AppNs) -> bool {
         AppId::Notes => matches!(ns, AppNs::App | AppNs::Notes),
         AppId::Files => matches!(ns, AppNs::App | AppNs::Files | AppNs::Agent),
         AppId::Viewer => matches!(ns, AppNs::App | AppNs::Viewer),
+        AppId::Settings => matches!(
+            ns,
+            AppNs::App
+                | AppNs::Agent
+                | AppNs::Settings
+                | AppNs::Prefs
+                | AppNs::Net
+                | AppNs::Bt
+                | AppNs::Sound
+                | AppNs::Display
+                | AppNs::Power
+                | AppNs::Notify
+                | AppNs::Apps
+                | AppNs::Wallpaper
+                | AppNs::Ai
+                | AppNs::Print
+                | AppNs::Storage
+                | AppNs::Account
+                | AppNs::Sys
+        ),
     }
 }
 

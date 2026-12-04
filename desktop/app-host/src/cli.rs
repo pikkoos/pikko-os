@@ -1,10 +1,11 @@
 //! The command line, fixed (5.3.2):
-//! `pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]`.
+//! `pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]`
+//! and `pikko-app settings [--page <id>]`.
 //! Anything else is refused, and the process exits 2 before any toolkit starts.
 //! The file and URI arguments are the user's own act (the OS or Files hands
 //! them over); the host turns each into a token before any page sees it.
 
-use pikko_app_bridge::AppId;
+use pikko_app_bridge::{AppId, SETTINGS_PAGES};
 
 /// The place Files opens on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,12 +29,13 @@ impl Place {
 pub struct Args {
     pub app: AppId,
     pub place: Option<Place>,
+    /// Settings: the page to open, one of [`SETTINGS_PAGES`].
+    pub page: Option<&'static str>,
     /// Files or URIs, as given.
     pub targets: Vec<String>,
 }
 
-pub const USAGE: &str =
-    "usage: pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]";
+pub const USAGE: &str = "usage: pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]\n       pikko-app settings [--page <id>]";
 
 /// The page folder and command-line word of an app.
 pub fn app_name(app: AppId) -> &'static str {
@@ -42,13 +44,25 @@ pub fn app_name(app: AppId) -> &'static str {
         AppId::Notes => "notes",
         AppId::Files => "files",
         AppId::Viewer => "viewer",
+        AppId::Settings => "settings",
     }
 }
 
 pub fn app_of(name: &str) -> Option<AppId> {
-    [AppId::Calculator, AppId::Notes, AppId::Files, AppId::Viewer]
-        .into_iter()
-        .find(|a| app_name(*a) == name)
+    [
+        AppId::Calculator,
+        AppId::Notes,
+        AppId::Files,
+        AppId::Viewer,
+        AppId::Settings,
+    ]
+    .into_iter()
+    .find(|a| app_name(*a) == name)
+}
+
+/// The Settings page `name` is the id of, if it is one.
+pub fn page_of(name: &str) -> Option<&'static str> {
+    SETTINGS_PAGES.into_iter().find(|p| *p == name)
 }
 
 fn place_of(name: &str) -> Option<Place> {
@@ -66,6 +80,7 @@ impl Args {
         let mut out = Args {
             app,
             place: None,
+            page: None,
             targets: Vec::new(),
         };
         while let Some(a) = it.next() {
@@ -85,6 +100,18 @@ impl Args {
                     return Err("--place given twice".into());
                 }
                 out.place = Some(place_of(&value).ok_or_else(|| format!("no place '{value}'"))?);
+            } else if opt == "--page" {
+                if app != AppId::Settings {
+                    return Err("--page is only for settings".into());
+                }
+                let value = match inline {
+                    Some(v) => v,
+                    None => it.next().cloned().ok_or("--page needs a page id")?,
+                };
+                if out.page.is_some() {
+                    return Err("--page given twice".into());
+                }
+                out.page = Some(page_of(&value).ok_or_else(|| format!("no page '{value}'"))?);
             } else if a.starts_with('-') {
                 return Err(format!("unknown argument '{a}'"));
             } else if a.is_empty() || a.contains('\0') {
@@ -92,6 +119,9 @@ impl Args {
             } else {
                 out.targets.push(a.clone());
             }
+        }
+        if app == AppId::Settings && !out.targets.is_empty() {
+            return Err("settings takes no files".into());
         }
         Ok(out)
     }

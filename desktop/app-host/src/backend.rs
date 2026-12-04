@@ -17,6 +17,7 @@ use pikko_web_host::scheme::Dynamic;
 use crate::apps::calculator::Calculator;
 use crate::apps::files::Files;
 use crate::apps::notes::Notes;
+use crate::apps::settings::Settings;
 use crate::window::WindowHandle;
 
 /// Every app's policy unless its backend says otherwise: everything from
@@ -87,7 +88,7 @@ pub trait AppBackend {
     fn flush(&self, _closing_last: bool) {}
 }
 
-/// An app with no calls of its own yet (the Viewer gets its own in Task 22,
+/// An app with no calls of its own yet (the Viewer gets its own in SP5 Task 22,
 /// which replaces this), or one whose backend could not
 /// start: then every call answers with the reason.
 pub struct NoCalls(pub AppId, pub Option<String>);
@@ -120,6 +121,7 @@ pub fn backend_for(app: AppId) -> Rc<dyn AppBackend> {
             Err(e) => Rc::<NoCalls>::new(NoCalls::because(AppId::Notes, e)) as Rc<dyn AppBackend>,
         },
         AppId::Files => Rc::new(Files::new()),
+        AppId::Settings => Rc::new(Settings::new()),
         other => Rc::new(NoCalls(other, None)),
     }
 }

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Change how your computer looks and works
+Exec=pikko-app settings
+Icon=preferences-system
+Terminal=false
+Categories=Settings;
+Keywords=settings;preferences;wifi;bluetooth;display;sound;battery;printer;account;
+X-Pikko-Builtin=true
+StartupNotify=true
+StartupWMClass=org.pikkoos.Settings
+DBusActivatable=false
