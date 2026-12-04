@@ -19,6 +19,7 @@ const TITLES = {
   control: "Control centre",
   dialog: "Screens",
   dock: "Dock",
+  firstrun: "Set up Pikko",
   greeter: "Sign in",
   history: "Notification history",
   lock: "Lock screen",

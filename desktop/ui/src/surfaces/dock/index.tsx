@@ -133,6 +133,9 @@ function Dock() {
   const [text, setText] = useState("");
   const [askFocused, setAskFocused] = useState(false);
   const [glassVersion, setGlassVersion] = useState(0);
+  /** The tour's chip (first-run, R18), while the tour is on. */
+  const [tour, setTour] = useState<string | null>(null);
+  const tourRef = useRef<string | null>(null);
   /** The host gave the dock the keyboard; it must be given back. */
   const [engaged, setEngaged] = useState(false);
 
@@ -176,6 +179,15 @@ function Dock() {
     quietFocus.current = false;
   };
 
+  /** The tour is over (a reply came, or the chip was dismissed): the chip
+   * goes and the host is told once. */
+  const endTour = () => {
+    if (tourRef.current === null) return;
+    tourRef.current = null;
+    setTour(null);
+    call({ call: "first_run_tour_done" }).catch(() => undefined);
+  };
+
   const askerOf = (origin: Origin) =>
     origin === "push" ? PUSHED_ASKER : origin === "chat" ? CHAT_ASKER : undefined;
   const make = (card: AgentCard, origin: Origin, asker = askerOf(origin)): Shown => ({
@@ -213,7 +225,15 @@ function Dock() {
         setPinned(d.pinned);
         setRunning(d.running);
       }),
-      on("agent_card", (c) => setOwn(make(c, "ask"))),
+      on("agent_card", (c) => {
+        setOwn(make(c, "ask"));
+        endTour();
+      }),
+      // The host's chip (or its removal): never echoed back as tour_done.
+      on("tour_hint", (d) => {
+        tourRef.current = d.chip;
+        setTour(d.chip);
+      }),
       on("agent_card_pushed", (c) => setQueue((q) => [...q, make(c, "push")])),
       on("agent_card_queued", (c) => setQueue((q) => [...q, make(c, "chat")])),
       on("indicator", (d) => {
@@ -498,6 +518,7 @@ function Dock() {
 
   const waiting = queue.length - (own ? 0 : 1);
   const showChips = askFocused && text === "" && !shown;
+  const showTour = tour !== null && !shown && !showChips;
   const glass = glassUrl(glassVersion);
   const apps = [...pinned, ...running];
 
@@ -533,6 +554,27 @@ function Dock() {
                 {c}
               </Chip>
             ))}
+          </div>
+        )}
+        {showTour && (
+          <div class="tour" role="group" aria-label="Tour" data-part="tour">
+            <div class="tour-row">
+              <Chip
+                onPick={() => {
+                  // "Try: make the text bigger" asks "Make the text bigger".
+                  const words = (tour ?? "").replace(/^Try:\s*/, "");
+                  const ask_ = words.charAt(0).toLocaleUpperCase() + words.slice(1);
+                  setText(ask_);
+                  ask(ask_);
+                }}
+              >
+                {tour}
+              </Chip>
+              <button type="button" class="tour-x" data-part="tour-dismiss" aria-label="Dismiss the tip" onClick={endTour}>
+                ×
+              </button>
+            </div>
+            <span class="tour-pointer" aria-hidden="true" />
           </div>
         )}
         {shown && waiting > 0 && (
