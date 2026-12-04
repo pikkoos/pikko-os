@@ -10,22 +10,25 @@
 //! - The choice is the GSettings key `org.pikkoos.shell wallpaper`, or the
 //!   screen's own entry in `wallpaper-per-output`.
 //! - Slices are served on `pikko://shell/glass/<output>/<menubar|dock>.png`
-//!   through [`Wallpapers::serve`].
+//!   through [`Wallpapers::serve`], and the four SVGs, for the wallpaper
+//!   picker's thumbnails, on `pikko://shell/wallpaper/thumbs/<name>.svg`.
+//! - The surface takes clicks only where the desktop icons are (on the main
+//!   display, [`super::icons`]); everywhere else they go through, as if
+//!   there were no surface.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
 
 use gtk4::prelude::*;
 use gtk4::{cairo, gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use pikko_shell_core::glass::{self, Region};
-use pikko_web_host::layer::{Edges, LayerSpec, layer_window};
+use pikko_shell_core::wallpaper::effective;
+use pikko_web_host::layer::{Edges, LayerSpec, layer_window, set_input_rects};
 
 /// The schema that holds the choice.
 const SCHEMA: &str = "org.pikkoos.shell";
-/// The wallpaper when nothing valid is chosen.
-const DEFAULT: &str = "sunrise";
 /// The pictures are drawn on this canvas and scaled to cover the screen.
 const CANVAS: (f64, f64) = (1440.0, 900.0);
 /// The menu bar reserves 32 px.
@@ -78,6 +81,9 @@ struct Rendered {
 struct Inner {
     monitor: gdk::Monitor,
     window: gtk4::Window,
+    /// The picture, with the desktop icons over it on the main display.
+    overlay: gtk4::Overlay,
+    icons: RefCell<Option<gtk4::Widget>>,
     picture: gtk4::Picture,
     settings: Option<gio::Settings>,
     rendered: RefCell<Option<Rendered>>,
@@ -123,11 +129,18 @@ impl Wallpapers {
         let picture = gtk4::Picture::new();
         picture.set_content_fit(gtk4::ContentFit::Fill);
         picture.set_can_shrink(true);
-        window.set_child(Some(&picture));
+        let overlay = gtk4::Overlay::new();
+        overlay.set_child(Some(&picture));
+        window.set_child(Some(&overlay));
+        // Clicks go through (to the compositor's desktop) until icons are
+        // put here.
+        set_input_rects(&window, &[]);
 
         let inner = Rc::new(Inner {
             monitor: monitor.clone(),
             window,
+            overlay,
+            icons: RefCell::new(None),
             picture,
             settings: settings(),
             rendered: RefCell::new(None),
@@ -178,19 +191,23 @@ impl Wallpapers {
         ON_DRAWN.with_borrow_mut(|v| v.push(Rc::new(f)));
     }
 
-    /// Tells the glass slices how tall the dock is (logical pixels). The
-    /// dock calls it once it knows (Task 13).
-    #[allow(dead_code)]
+    /// Tells the glass slices how tall the dock is (logical pixels), as
+    /// the host lays the screens out (`watch_outputs`).
     pub fn set_dock_height(height: u32) {
         DOCK_HEIGHT.set(height.clamp(1, 1024));
     }
 
     /// `pikko://shell/glass/<output>/<menubar|dock>.png` as a [`scheme::Dynamic`]
     /// key (`glass/<output>/<menubar|dock>.png`): the PNG, or `None` for a
-    /// screen or a region that does not exist.
+    /// screen or a region that does not exist. Also the picker's
+    /// thumbnails: `wallpaper/thumbs/<name>.svg` is that bundled SVG.
     ///
     /// [`scheme::Dynamic`]: pikko_web_host::scheme::Dynamic
     pub fn serve(key: &str) -> Option<(glib::Bytes, String)> {
+        if let Some(thumb) = key.strip_prefix("wallpaper/thumbs/") {
+            let (_, data) = bundled(thumb.strip_suffix(".svg")?)?;
+            return Some((glib::Bytes::from_static(data), "image/svg+xml".to_owned()));
+        }
         let rest = key.strip_prefix("glass/")?;
         let (output, file) = rest.split_once('/')?;
         let region = match file.strip_suffix(".png")? {
@@ -218,6 +235,21 @@ fn settings() -> Option<gio::Settings> {
     Some(gio::Settings::new(SCHEMA))
 }
 
+/// The `wallpaper` and `wallpaper-per-output` keys as they are now
+/// (sunrise and none without the schema).
+pub fn read_choice(settings: Option<&gio::Settings>) -> (String, BTreeMap<String, String>) {
+    let Some(s) = settings else {
+        return (String::new(), BTreeMap::new());
+    };
+    let per_output = s
+        .value("wallpaper-per-output")
+        .get::<HashMap<String, String>>()
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    (s.string("wallpaper").to_string(), per_output)
+}
+
 fn bundled(name: &str) -> Option<(&'static str, &'static [u8])> {
     BUNDLED.iter().find(|(n, _)| *n == name).copied()
 }
@@ -233,17 +265,8 @@ impl Inner {
 
     /// The wallpaper this screen should show now.
     fn choice(&self) -> &'static str {
-        let Some(s) = &self.settings else {
-            return DEFAULT;
-        };
-        let own = s
-            .value("wallpaper-per-output")
-            .get::<HashMap<String, String>>()
-            .and_then(|m| m.get(&self.output()).cloned());
-        own.as_deref()
-            .and_then(bundled)
-            .or_else(|| bundled(s.string("wallpaper").as_str()))
-            .map_or(DEFAULT, |(n, _)| n)
+        let (default, per_output) = read_choice(self.settings.as_ref());
+        effective(&default, &per_output, &self.output())
     }
 
     /// Draws again if the choice, the size or the scale changed.
@@ -336,9 +359,25 @@ impl WallpaperSurface {
         &self.0.monitor
     }
 
-    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     pub fn window(&self) -> &gtk4::Window {
         &self.0.window
+    }
+
+    /// Puts `icons` over the picture (`None`: takes them away). The caller
+    /// sets where the surface takes clicks.
+    pub fn set_icons(&self, icons: Option<&gtk4::Widget>) {
+        if let Some(old) = self.0.icons.take() {
+            self.0.overlay.remove_overlay(&old);
+        }
+        if let Some(w) = icons {
+            self.0.overlay.add_overlay(w);
+            *self.0.icons.borrow_mut() = Some(w.clone());
+        }
+    }
+
+    /// Whether this is the same screen's surface as `other`.
+    pub fn same(&self, other: &WallpaperSurface) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
     }
 
     /// Removes the surface (the screen went away).

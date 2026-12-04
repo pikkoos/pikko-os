@@ -1,13 +1,23 @@
 use std::path::{Path, PathBuf};
 
 use pikko_session::env::{
-    IMPORTED_NAMES, apps_socket_candidates, imported_env, real_display_path, session_env,
-    trusted_env_contents, wl_dir,
+    IMPORTED_NAMES, LABWC_BIN, apps_socket_candidates, imported_env, real_display_path,
+    session_env, trusted_env_contents, wl_dir,
 };
 use pikko_shell_core::layout::XkbLayout;
 
 fn get<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
     env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+}
+
+/// Final review (session m2): labwc is started by absolute path, never
+/// found on PATH, and keeps the name `labwc` (ruling P12).
+#[test]
+fn labwc_is_started_by_absolute_path() {
+    let p = Path::new(LABWC_BIN);
+    assert!(p.is_absolute());
+    assert_eq!(p.file_name().and_then(|n| n.to_str()), Some("labwc"));
+    assert_eq!(LABWC_BIN, "/usr/bin/labwc");
 }
 
 #[test]

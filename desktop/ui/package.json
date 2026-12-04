@@ -7,6 +7,7 @@
   "description": "Pikko shell surfaces: TypeScript + Preact, bundled by esbuild into dist/<surface>/ and embedded in pikko-shell.",
   "scripts": {
     "build": "node build.mjs",
+    "build:test": "PIKKO_UI_TESTPAGE=1 node build.mjs",
     "lint": "eslint src && node scripts/lint-check.mjs",
     "typecheck": "node node_modules/typescript-7/bin/tsc -p ."
   },

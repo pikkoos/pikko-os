@@ -14,8 +14,9 @@ interface Props {
   items: MenuItem[];
   /** Which item has focus when it opens. */
   start: "first" | "last";
-  /** Closes the menu; the caller returns focus to its button. */
-  onClose(): void;
+  /** Closes the menu (with the key that closed it); the caller returns
+   * focus to its button. */
+  onClose(key?: "Escape" | "Tab"): void;
 }
 
 export function Menu({ id, label, items, start, onClose }: Props) {
@@ -50,7 +51,7 @@ export function Menu({ id, label, items, start, onClose }: Props) {
         break;
       case "Escape":
       case "Tab":
-        onClose();
+        onClose(e.key);
         break;
       default:
         return;

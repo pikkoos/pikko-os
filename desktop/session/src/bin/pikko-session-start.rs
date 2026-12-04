@@ -12,9 +12,18 @@
 //! 4. On SIGTERM/SIGINT/SIGHUP, or when labwc goes away, stops the target,
 //!    unsets what it imported, and removes trusted.env and the apps' socket.
 //!
-//! It fails closed: without the apps' socket, the systemd user manager or a
-//! working import, it starts nothing, removes trusted.env, asks labwc
-//! to quit so the session ends visibly, and exits 1.
+//! It fails closed on what keeps apps off the real display: without the
+//! apps' socket, the systemd user manager or a working import, it starts
+//! nothing, removes trusted.env, asks labwc to quit so the session ends
+//! visibly, and exits 1.
+//!
+//! Starting `pikko-session.target` failing is different, on purpose: that
+//! only means no shell (or no polkit agent). The apps' socket and the
+//! import are already in place, so nothing reaches the real display, and
+//! labwc's root menu (a click on the desktop) still offers Terminal and
+//! Log out, neither of which needs the shell (rulings P13, P31). Ending the
+//! session there would throw away a usable, safe session, so it logs and
+//! carries on: the autostart entries still start, and the user can log out.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -147,8 +156,13 @@ fn main() {
             );
         }
     }
+    // Survivable, not fatal (see the top): the session stays, with labwc's
+    // root menu (Terminal, Log out) and no shell.
     if let Err(e) = mgr.start_target(SESSION_TARGET) {
-        log(&format!("can't start {SESSION_TARGET}: {e}"));
+        log(&format!(
+            "can't start {SESSION_TARGET}: {e}; the session carries on without it \
+             (labwc's root menu still has Terminal and Log out)"
+        ));
     }
     let current = var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     let desktops: Vec<&str> = current.split(':').filter(|d| !d.is_empty()).collect();

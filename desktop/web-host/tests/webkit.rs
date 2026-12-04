@@ -538,6 +538,18 @@ fn main() {
     // That both share one web process is checked on the shell (t_skeleton).
     println!("ok related");
 
+    // --- never zoomed -----------------------------------------------------
+    // WebKit scales page zoom by GTK's font DPI; unset, views after the
+    // first came up at zoom NaN and drew nothing. ShellViews gives GTK one.
+    let dpi = gtk4::Settings::default()
+        .map(|s| s.gtk_xft_dpi())
+        .unwrap_or(0);
+    assert!(dpi > 0, "GTK has a font DPI ({dpi})");
+    for v in [&view_a, &view_b] {
+        assert_eq!(v.zoom_level(), 1.0, "a view, first or not, is unzoomed");
+    }
+    println!("ok zoom");
+
     // --- layer surfaces --------------------------------------------------
     let app = gtk4::Application::builder()
         .application_id("org.pikkoos.WebHostTest")

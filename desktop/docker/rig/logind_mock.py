@@ -12,7 +12,8 @@ and the user's Display is that session. There is deliberately NO
 session/self: real logind answers it only for a process inside the session
 scope, so a caller that uses it fails here as it would from a user unit.
 Session methods: SetLockedHint (changes LockedHint), Lock, Unlock, Activate,
-Terminate; signals Lock and Unlock.
+Terminate, SetBrightness (logged as "CALL SetBrightness <path> <subsystem>
+<name> <value>"); signals Lock and Unlock.
 
 Mock helpers (interface org.freedesktop.DBus.Mock):
   AddSession(session_id s, seat s, uid u, username s, active b) -> o
@@ -246,6 +247,7 @@ def AddSession(self, session_id, seat, uid, username, active):
             ("Unlock", "", "", 'self.log("CALL Unlock " + self.path); self.EmitSignal("", "Unlock", "", [])'),
             ("Activate", "", "", 'self.log("CALL Activate " + self.path)'),
             ("Terminate", "", "", 'self.log("CALL Terminate " + self.path)'),
+            ("SetBrightness", "ssu", "", 'self.log("CALL SetBrightness " + self.path + " " + str(args[0]) + " " + str(args[1]) + " " + str(int(args[2])))'),
         ],
     )
     # Link the session into its seat and user; the user's Display is the first one.

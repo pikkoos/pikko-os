@@ -5,7 +5,9 @@ use std::rc::Rc;
 
 use futures_util::future::LocalBoxFuture;
 use gtk4::{gdk, gio, glib};
-use pikko_bridge::{BridgeError, Envelope, Event, MAX_MESSAGE_BYTES, Reply, Surface, decode};
+use pikko_bridge::{
+    BridgeError, Envelope, Event, MAX_MESSAGE_BYTES, Reply, Surface, TextScale, decode,
+};
 use serde_json::Value;
 use webkit6::prelude::*;
 use webkit6::{
@@ -102,6 +104,7 @@ impl ShellViews {
             glib::g_warning!("pikko-web-host", "{refused}");
             return Err(refused);
         }
+        ensure_font_dpi();
         let mut pressure = MemoryPressureSettings::new();
         pressure.set_memory_limit(MEMORY_LIMIT_MB);
         let context = WebContext::builder()
@@ -134,6 +137,14 @@ impl ShellViews {
         &self.session
     }
 
+    /// The web process died: the views still live are on no process, so
+    /// the next view made starts a new one (with this context and
+    /// session), and those after it share that one. (Reloading the old
+    /// views would start one process each.)
+    pub fn process_died(&mut self) {
+        self.live.clear();
+    }
+
     /// A new view for `surface`, related to the first live view so it uses
     /// the same web process. It has its own content manager, so the bridge
     /// knows which view (and so which surface) a message came from. Nothing
@@ -155,6 +166,39 @@ impl ShellViews {
         self.live.push(view.downgrade());
         view
     }
+}
+
+/// GTK's font DPI as WebKit needs it. WebKitGTK scales each page's zoom
+/// by the desktop text scale it reads from GTK's `gtk-xft-dpi`. While that
+/// is unset (-1: nothing in the session gave it, as in the rig), every view
+/// after the first came up with a zoom level of NaN, so its page laid out
+/// at an impossible size and none of it was drawn (Task 18: the control
+/// centre next to a menu bar; the dock next to one too). Unset, it is set
+/// here, before any view, from GNOME's `text-scaling-factor` (the same
+/// 0.5–3.0 range as [`TextScale`], 1 when it can't be read) at 96 dpi. A
+/// value the session gave is left alone.
+fn ensure_font_dpi() {
+    let Some(gtk) = gtk4::Settings::default() else {
+        return;
+    };
+    if gtk.gtk_xft_dpi() > 0 {
+        return;
+    }
+    let scale = TextScale::new(gnome_text_scaling_factor().unwrap_or(1.0)).get();
+    let dpi = (96.0 * 1024.0 * f64::from(scale)).round() as i32;
+    eprintln!("pikko-web-host: GTK had no font DPI; using {dpi} (text scale {scale})");
+    gtk.set_gtk_xft_dpi(dpi);
+}
+
+/// GNOME's `text-scaling-factor`, when its schema is installed.
+fn gnome_text_scaling_factor() -> Option<f64> {
+    const SCHEMA: &str = "org.gnome.desktop.interface";
+    const KEY: &str = "text-scaling-factor";
+    let source = gio::SettingsSchemaSource::default()?;
+    let schema = source.lookup(SCHEMA, true)?;
+    schema
+        .has_key(KEY)
+        .then(|| gio::Settings::new(SCHEMA).double(KEY))
 }
 
 /// The settings every view gets.

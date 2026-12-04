@@ -1,7 +1,7 @@
 // Pikko's line icons (24x24, from the design boards) and the Pikko mark.
 // Decorative only: the control around an icon carries its name.
 
-export type IconName = "control" | "bolt" | "cable" | "link";
+export type IconName = "control" | "bolt" | "cable" | "link" | "close" | "volume" | "muted" | "sun";
 
 const PATHS: Record<IconName, string> = {
   control: "M4 7h10M18 7h2M4 17h4M12 17h8",
@@ -10,6 +10,12 @@ const PATHS: Record<IconName, string> = {
   cable: "M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4",
   // Two links: connected, by something other than Wi-Fi or a cable.
   link: "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1",
+  close: "M6 6l12 12M18 6L6 18",
+  // A speaker and its sound; crossed out when muted.
+  volume: "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11",
+  muted: "M4 9v6h4l5 4V5L8 9zM16.5 9.5l5 5M21.5 9.5l-5 5",
+  // The sun: brightness.
+  sun: "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
 };
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
@@ -33,6 +39,7 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
           <circle cx="10" cy="17" r="2" />
         </>
       )}
+      {name === "sun" && <circle cx="12" cy="12" r="4" />}
     </svg>
   );
 }
