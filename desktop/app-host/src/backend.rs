@@ -21,6 +21,7 @@ use crate::apps::slides::SlidesApp;
 use crate::apps::files::Files;
 use crate::apps::madeapp::MadeApp;
 use crate::apps::notes::Notes;
+use crate::apps::photos::PhotosApp;
 use crate::apps::store::StoreApp;
 use crate::window::WindowHandle;
 
@@ -163,6 +164,10 @@ pub fn backend_for(app: AppId, made: Option<&str>) -> Rc<dyn AppBackend> {
         AppId::Slides => match SlidesApp::new() {
             Ok(d) => Rc::new(d) as Rc<dyn AppBackend>,
             Err(e) => Rc::new(NoCalls::because(AppId::Slides, e)) as Rc<dyn AppBackend>,
+        },
+        AppId::Photos => match PhotosApp::new() {
+            Ok(d) => Rc::new(d) as Rc<dyn AppBackend>,
+            Err(e) => Rc::new(NoCalls::because(AppId::Photos, e)) as Rc<dyn AppBackend>,
         },
         other => Rc::new(NoCalls(other, None)),
     }

@@ -94,6 +94,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_store(&env.body)?;
     check_docs(&env.body)?;
     check_sheets(&env.body)?;
+    check_photos(&env.body)?;
     Ok(env)
 }
 
@@ -363,5 +364,22 @@ fn same_shape(canonical: &Value, sent: &Value) -> bool {
             c.len() == s.len() && c.iter().zip(s).all(|(cv, sv)| same_shape(cv, sv))
         }
         _ => canonical == sent,
+    }
+}
+
+/// The most items one `PhotosList` may ask for.
+pub const MAX_PHOTOS_LIMIT: u32 = 200;
+/// The longest group key Photos is sent, in characters.
+const MAX_PHOTOS_GROUP_CHARS: usize = 200;
+
+/// Photos' size limits.
+fn check_photos(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::PhotosList { group, limit, .. }
+            if *limit > MAX_PHOTOS_LIMIT || group.chars().count() > MAX_PHOTOS_GROUP_CHARS =>
+        {
+            Err(AppError::Malformed("list too large".into()))
+        }
+        _ => Ok(()),
     }
 }

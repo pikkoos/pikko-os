@@ -44,6 +44,14 @@ fn haversine_km(a: (f32, f32), b: (f32, f32)) -> f32 {
 }
 
 impl PlaceIndex {
+    /// An index that knows no places (when the places file is missing): every lookup is none.
+    pub fn empty() -> PlaceIndex {
+        let mut data = b"PKPL".to_vec();
+        data.extend_from_slice(&1u32.to_le_bytes());
+        data.resize(HEADER, 0);
+        PlaceIndex { data, n_cells: 0, n_records: 0, strings: HEADER }
+    }
+
     pub fn load(path: &Path) -> Result<PlaceIndex> {
         let data = std::fs::read(path)?;
         let bad = || Error::Unsupported;
@@ -198,6 +206,32 @@ fn year_month(unix: i64) -> (i64, usize) {
     (y, m as usize)
 }
 
+/// (key, title, sort key) of the month group a photo taken at `taken` belongs to; no date gives
+/// the "Undated" group.
+pub fn month_group(taken: Option<i64>) -> (String, String, i64) {
+    match taken {
+        Some(t) => {
+            let (y, m) = year_month(t);
+            (format!("{y:04}-{m:02}"), format!("{} {y}", MONTHS[m - 1]), y * 12 + m as i64)
+        }
+        None => ("undated".into(), "Undated".into(), i64::MIN),
+    }
+}
+
+/// The text shown for a place ("Name, Region", or just the name).
+pub fn place_title(pl: &Place) -> String {
+    if pl.region.is_empty() || pl.region == pl.name {
+        pl.name.clone()
+    } else {
+        format!("{}, {}", pl.name, pl.region)
+    }
+}
+
+/// The key that makes two photos one place group.
+pub fn place_key(pl: &Place) -> String {
+    format!("{}|{}|{}", pl.name, pl.region, pl.country)
+}
+
 /// Groups of the whole library, newest first. Place groups hold only photos with GPS inside
 /// 50 km of a known city; photos without GPS are only in month groups. Photos with no date
 /// go to an "Undated" month group so the month counts add up to the library.
@@ -220,13 +254,7 @@ pub fn groups(index: &Index, places: &PlaceIndex, by: GroupBy) -> Vec<Group> {
         offset += page.len() as u32;
         for p in &page {
             let (key, title, sort) = match by {
-                GroupBy::Month => match p.taken_unix {
-                    Some(t) => {
-                        let (y, m) = year_month(t);
-                        (format!("{y:04}-{m:02}"), format!("{} {y}", MONTHS[m - 1]), y * 12 + m as i64)
-                    }
-                    None => ("undated".into(), "Undated".into(), i64::MIN),
-                },
+                GroupBy::Month => month_group(p.taken_unix),
                 GroupBy::Place => {
                     let Some((lat, lon)) = p.lat_lon else { continue };
                     // ~1 km buckets so a burst of photos costs one lookup
@@ -236,12 +264,7 @@ pub fn groups(index: &Index, places: &PlaceIndex, by: GroupBy) -> Vec<Group> {
                         .or_insert_with(|| places.nearest(lat, lon))
                         .clone();
                     let Some(pl) = place else { continue };
-                    let title = if pl.region.is_empty() || pl.region == pl.name {
-                        pl.name.clone()
-                    } else {
-                        format!("{}, {}", pl.name, pl.region)
-                    };
-                    (format!("{}|{}|{}", pl.name, pl.region, pl.country), title, 0)
+                    (place_key(&pl), place_title(&pl), 0)
                 }
             };
             let t = p.taken_unix.unwrap_or(i64::MIN);

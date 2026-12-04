@@ -1818,6 +1818,8 @@ dependencies = [
  "pikko-ipc",
  "pikko-madeapp",
  "pikko-office",
+ "pikko-photos",
+ "pikko-photos-core",
  "pikko-shell-core",
  "pikko-store",
  "pikko-web-host",
@@ -1978,6 +1980,15 @@ dependencies = [
  "tokio",
  "uuid",
  "zbus",
+]
+
+[[package]]
+name = "pikko-photos"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "pikko-photos-core",
+ "serde_json",
 ]
 
 [[package]]

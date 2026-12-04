@@ -111,6 +111,33 @@ impl Index {
         }
     }
 
+    /// One photo by its id.
+    pub fn get(&self, id: i64) -> Option<Photo> {
+        self.db
+            .query_row(
+                "SELECT id, rel_path, taken_unix, lat, lon, width, height, orientation, size \
+                 FROM photos WHERE id = ?1",
+                params![id],
+                |r| {
+                    let lat: Option<f64> = r.get(3)?;
+                    let lon: Option<f64> = r.get(4)?;
+                    Ok(Photo {
+                        id: r.get(0)?,
+                        rel_path: r.get(1)?,
+                        taken_unix: r.get(2)?,
+                        lat_lon: lat.zip(lon).map(|(a, b)| (a as f32, b as f32)),
+                        width: r.get(5)?,
+                        height: r.get(6)?,
+                        orientation: r.get::<_, i64>(7)? as u8,
+                        size: r.get::<_, i64>(8)? as u64,
+                    })
+                },
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
     pub fn count(&self) -> u64 {
         self.db
             .query_row("SELECT COUNT(*) FROM photos", [], |r| r.get::<_, i64>(0))

@@ -564,6 +564,52 @@ pub enum AppCall {
     },
     /// Slides: the slideshow is over (the shell is told `SetPresenting(false)`).
     SlidesEndPresent,
+    /// Photos: the library's groups, newest or biggest first (`{ groups: [{
+    /// key, title, count, cover }], scan }`). `by` is place or month; a place
+    /// group holds only photos with GPS near a known city, named from the
+    /// offline places file.
+    PhotosGroups {
+        by: PhotoGroupBy,
+    },
+    /// Photos: one page of a group (`group` is `all` or a key `PhotosGroups`
+    /// gave), at most 200 items: `{ items: [{ id, w, h, taken, name, thumb:
+    /// "pikko://app/photos/thumb/<id>" }], total, scan }`.
+    PhotosList {
+        group: String,
+        offset: u32,
+        limit: u32,
+    },
+    /// Photos: open one photo in the viewer. The reply names the image the
+    /// host serves at `pikko://app/photos/view/<id>` (long edge at most 2,400
+    /// px) with its date and place text.
+    PhotosOpen {
+        #[ts(type = "number")]
+        id: i64,
+    },
+    /// Photos: the edited photo as a small preview, served at
+    /// `pikko://app/photos/preview/<id>` (nothing is written).
+    PhotosEditPreview {
+        #[ts(type = "number")]
+        id: i64,
+        edits: PhotoEdits,
+    },
+    /// Photos: write the edits as a new copy beside the photo; the original
+    /// is never changed. The reply names the new copy.
+    PhotosEditSave {
+        #[ts(type = "number")]
+        id: i64,
+        edits: PhotoEdits,
+    },
+    /// Photos: move the photo to the Bin (never removes it). The Bin in Files
+    /// restores it.
+    PhotosDelete {
+        #[ts(type = "number")]
+        id: i64,
+    },
+    /// Photos: look through the Pictures folder again.
+    PhotosRescan,
+    /// Photos: stop the look-through; what was found stays.
+    PhotosScanCancel,
     /// Made app: the value kept under `key` (`{"value": <json or null>}`).
     /// `key` is `^[a-z0-9_-]{1,40}$`; the host checks it.
     MadeDataGet {
@@ -614,6 +660,41 @@ pub enum HandoffStep {
     Open,
     /// Open the App store on OnlyOffice's page, where the normal install runs.
     Install,
+}
+
+/// How Photos groups the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum PhotoGroupBy {
+    Place,
+    Month,
+}
+
+/// A crop as hundredths of a percent of the rotated photo (0 to 10,000), so
+/// no number on the wire is a fraction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct PhotoCrop {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+/// The edits Photos can make, each of brightness, contrast and saturation
+/// from -100 to 100. The module checks the ranges again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct PhotoEdits {
+    pub rotate_quarters: u8,
+    pub crop: Option<PhotoCrop>,
+    pub brightness: i8,
+    pub contrast: i8,
+    pub saturation: i8,
+    pub auto: bool,
 }
 
 /// How a Sheets cell's number is shown.
@@ -991,6 +1072,14 @@ impl AppCall {
             | AppCall::SlidesFromDocument { .. }
             | AppCall::SlidesPresent { .. }
             | AppCall::SlidesEndPresent => AppNs::Slides,
+            AppCall::PhotosGroups { .. }
+            | AppCall::PhotosList { .. }
+            | AppCall::PhotosOpen { .. }
+            | AppCall::PhotosEditPreview { .. }
+            | AppCall::PhotosEditSave { .. }
+            | AppCall::PhotosDelete { .. }
+            | AppCall::PhotosRescan
+            | AppCall::PhotosScanCancel => AppNs::Photos,
             AppCall::MadeDataGet { .. }
             | AppCall::MadeDataSet { .. }
             | AppCall::MadeDataList

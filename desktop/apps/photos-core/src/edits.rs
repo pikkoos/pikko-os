@@ -386,6 +386,17 @@ pub fn preview(src: &Path, e: &EditStack, edge: u32) -> Result<Vec<u8>, EditErro
     encode_jpeg(&apply(&img, e), 85)
 }
 
+/// The photo as an upright JPEG for the viewer, long edge at most `edge` (never above 2,400 px,
+/// never enlarged). Reads only.
+pub fn view_jpeg(src: &Path, edge: u32) -> Result<Vec<u8>, EditError> {
+    let edge = edge.clamp(1, 2400);
+    let mut img = load_upright(src)?;
+    if img.width().max(img.height()) > edge {
+        img = img.resize(edge, edge, image::imageops::FilterType::Triangle);
+    }
+    encode_jpeg(&img, 88)
+}
+
 // ---- where edits live ------------------------------------------------------------------
 
 /// `~/.local/share/pikko/photos` (honours XDG_DATA_HOME).
