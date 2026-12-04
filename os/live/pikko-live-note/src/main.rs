@@ -55,7 +55,7 @@ fn activate(app: &Application) {
     // Clicks go to whatever is underneath; the note is only to be read.
     window.connect_realize(|w| {
         if let Some(surface) = w.surface() {
-            surface.set_input_region(&cairo::Region::create());
+            surface.set_input_region(Some(&cairo::Region::create()));
         }
     });
     window.present();
