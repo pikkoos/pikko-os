@@ -8,8 +8,20 @@
 use pikko_bridge::{AgentCard, WhereTs};
 use pikko_appsrc::Source;
 use pikko_ipc::Where;
+pub use pikko_syscore::prefs::PrefKey;
+use pikko_syscore::prefs::PrefValue as SysValue;
 
+use crate::apps::{DefaultKind, PermTable};
+use crate::ai::{AiEvent, AiPrefChoice, AiTierChoice};
+use crate::displays::DisplayHeadView;
+use crate::language::LangSource;
 use crate::files::SmartFolder;
+use crate::net::{HiddenSecurity, ProxyMode};
+use crate::notify::NotifyRule;
+use crate::updates::UpdateMode;
+use pikko_syscore::shortcuts::ShortcutId;
+use crate::power::Profile;
+use crate::sound::AlertSound;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -39,6 +51,8 @@ pub enum AppId {
     MadeApp,
     /// Decoded only by the separate `pikko-camera` binary, never by `pikko-app`.
     Camera,
+    /// Settings (the backend library is `pikko-settings`).
+    Settings,
 }
 
 impl AppId {
@@ -59,9 +73,36 @@ impl AppId {
             AppId::Music => "org.pikkoos.Music",
             AppId::MadeApp => "org.pikkoos.MadeApp",
             AppId::Camera => "org.pikkoos.Camera",
+            AppId::Settings => "org.pikkoos.Settings",
         }
     }
 }
+
+/// The pages of Settings, by id, in the order the sidebar shows them. The
+/// command line (`pikko-app settings --page <id>`) and the `open-page` action
+/// accept only these.
+pub const SETTINGS_PAGES: [&str; 20] = [
+    "wifi",
+    "bluetooth",
+    "displays",
+    "sound",
+    "power",
+    "printers",
+    "appearance",
+    "notifications",
+    "ai",
+    "accounts",
+    "language",
+    "accessibility",
+    "input",
+    "apps",
+    "storage",
+    "updates",
+    "security",
+    "time",
+    "about",
+    "developers",
+];
 
 /// One request from an app page: `{"id": 1, "body": {"call": "...", "args": {...}}}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -867,6 +908,425 @@ pub struct SheetEdit {
     pub row: u32,
     pub col: u32,
     pub input: String,
+    /// Settings: one setting's value (a [`PrefValue`]). `pref` (not `key`: the
+    /// bridge test bans secret-sounding field names) is one of the
+    /// closed list; the page never names a schema or a key string.
+    PrefsGet {
+        pref: PrefKey,
+    },
+    /// Settings: change one setting. The host checks the value against the
+    /// key's type and range before writing.
+    PrefsSet {
+        pref: PrefKey,
+        value: PrefValue,
+    },
+    /// Settings, Wi-Fi: Wi-Fi on or off, the networks in range (a
+    /// [`WifiListReply`]).
+    NetWifiList,
+    NetWifiSetEnabled {
+        on: bool,
+    },
+    /// Join a network from the latest list. A password, if one is needed,
+    /// is asked by the desktop's own prompt, never by the page.
+    NetWifiConnect {
+        token: String,
+    },
+    NetWifiForget {
+        token: String,
+    },
+    /// Join a network that does not announce its name.
+    NetWifiHidden {
+        ssid: String,
+        security: HiddenSecurity,
+    },
+    /// Wired links (a `Vec<LinkView>`).
+    NetWiredList,
+    /// Share this computer's connection. Turning it on asks for the
+    /// password in the host's own window (8 characters or more).
+    NetHotspotSet {
+        on: bool,
+        ssid: String,
+    },
+    /// VPN connections (a `Vec<LinkView>`).
+    NetVpnList,
+    NetVpnSet {
+        token: String,
+        on: bool,
+    },
+    /// The proxy setting now (a [`ProxyMode`]).
+    NetProxyGet,
+    NetProxySet {
+        mode: ProxyMode,
+    },
+    /// Mark a saved network or a wired link as metered (or not).
+    NetMeteredSet {
+        token: String,
+        on: bool,
+    },
+    /// Settings, Displays: the screens plugged in and how they are laid out
+    /// (a [`DisplaysReply`]).
+    DisplaysList,
+    /// A screen's top left corner after it was dragged. The host snaps it so
+    /// the screens touch and never overlap.
+    DisplaysSetLayout {
+        head: String,
+        x: i32,
+        y: i32,
+    },
+    DisplaysMakeMain {
+        head: String,
+    },
+    /// `mode_id` is one of the ids `DisplaysList` gave for that screen.
+    DisplaysSetMode {
+        head: String,
+        mode_id: String,
+    },
+    /// The scale in thousandths (1500 is 1.5): 500 to 3000 in steps of 250.
+    DisplaysSetScale {
+        head: String,
+        scale_milli: u32,
+    },
+    /// Settings, Sound: the outputs, inputs and apps playing sound (a
+    /// [`SoundReply`]).
+    SoundList,
+    /// The volume of the output in use, 0 to 100.
+    SoundSetVolume {
+        percent: u8,
+    },
+    /// `node` is an output the last `SoundList` gave.
+    SoundSetOutput {
+        node: u32,
+    },
+    /// `node` is an input the last `SoundList` gave.
+    SoundSetInput {
+        node: u32,
+    },
+    /// `node` is an app the last `SoundList` gave.
+    SoundSetAppVolume {
+        node: u32,
+        percent: u8,
+    },
+    /// Starts or stops the microphone level meter. The host sends `mic_level`
+    /// events while it is on, keeps no audio, and stops it after 10 seconds.
+    SoundMicTest {
+        on: bool,
+    },
+    /// Plays one alert sound once.
+    SoundPlayAlert {
+        which: AlertSound,
+    },
+    /// Settings, Power: the battery, the power profiles and whether
+    /// "Restart into Windows" is offered (a [`PowerReply`]).
+    PowerInfo,
+    /// Switches to one of the profiles the last `PowerInfo` listed.
+    PowerSetProfile {
+        profile: Profile,
+    },
+    /// Restarts the computer into Windows. The page asks first; the host
+    /// refuses when the boot loader has no Windows entry.
+    PowerRestartIntoWindows,
+    /// Settings, Accessibility: what this computer offers (an
+    /// [`AccessReply`](crate::access::AccessReply)): whether the running
+    /// compositor has sticky keys. Everything else on the page is a `PrefsSet`.
+    AccessInfo,
+    /// Settings, Appearance: the host opens its own picture chooser; the
+    /// picture is checked, shrunk and copied into Pikko's wallpapers folder.
+    /// Replies with the kept photo's host-issued name, or null when the
+    /// person cancelled.
+    WallpaperPickPhoto,
+    /// The kept photos' host-issued names, in name order.
+    WallpaperList,
+    /// Deletes one kept photo (a name from `WallpaperList`).
+    WallpaperRemovePhoto {
+        name: String,
+    },
+    /// Saves the current look as a theme pack through the host's own save
+    /// dialog. Replies with the saved file's name, or null on cancel.
+    ThemeExport,
+    /// Applies a theme pack the person picks in the host's own open dialog.
+    /// Replies with the pack's name, or null on cancel.
+    ThemeImport,
+    /// Settings, AI & privacy: the assistant's state, saved choices, spend and
+    /// tiers in one answer (an [`AiOverviewReply`](crate::ai::AiOverviewReply)).
+    AiOverview,
+    /// Moves one kind of action to a tier the page offers. agentd refuses a
+    /// move of a user-only action and the page shows its words.
+    AiSetTier {
+        action: String,
+        tier: AiTierChoice,
+    },
+    /// The "This device only" switch.
+    AiSetDeviceOnly {
+        on: bool,
+    },
+    /// Opens the host's own key window and sends what is typed straight to
+    /// agentd. Replies with an [`AiKeyReply`](crate::ai::AiKeyReply) only.
+    AiSetKey,
+    /// Changes one saved choice.
+    AiSetPref {
+        pref: AiPrefChoice,
+    },
+    /// Opens the host's folder chooser; the folder picked is added to the
+    /// folders the assistant may send to the cloud.
+    AiAddCloudFolder,
+    /// Takes the folder at this place in the last list away.
+    AiRemoveCloudFolder {
+        index: u32,
+    },
+    /// The never-show list (an [`AiNeverShowReply`](crate::ai::AiNeverShowReply)).
+    AiNeverShowList,
+    /// Saves the apps to add to the never-show list: ids of installed apps
+    /// only. The built-in apps always stay.
+    AiNeverShowSet {
+        apps: Vec<String>,
+    },
+    /// The cloud log and what is using the camera and microphone now (an
+    /// [`AiPrivacyReply`](crate::ai::AiPrivacyReply)).
+    AiPrivacyDashboard,
+    /// Settings, Notifications & Focus: the apps that can have a rule and
+    /// each one's rule (a [`NotifyRulesReply`](crate::notify::NotifyRulesReply)):
+    /// installed apps that have posted this session, pinned apps, and apps
+    /// that already have a rule.
+    NotifyRulesList,
+    /// Gives one installed app a rule (the id comes from the last
+    /// `NotifyRulesList`). Replies like `NotifyRulesList`.
+    NotifyRuleSet {
+        desktop_id: String,
+        rule: NotifyRule,
+    },
+    /// Plays the alert sound that is chosen now, once.
+    NotifyAlertPreview,
+    /// Settings, Keyboard: the shortcuts that can be changed and their keys
+    /// (an [`InputShortcutsReply`](crate::input::InputShortcutsReply)).
+    InputShortcuts,
+    /// Gives one shortcut new keys, in display form ("Super+Shift+L").
+    /// Refused in plain words when another shortcut already uses them.
+    /// Replies like `InputShortcuts`.
+    InputSetShortcut {
+        #[ts(type = "string")]
+        id: ShortcutId,
+        key: String,
+    },
+    /// Puts one shortcut back to its shipped keys. Replies like `InputShortcuts`.
+    InputResetShortcut {
+        #[ts(type = "string")]
+        id: ShortcutId,
+    },
+    /// Puts every shortcut back to its shipped keys. Replies like `InputShortcuts`.
+    InputResetAll,
+    /// Settings, Apps: the default app for each kind and the apps that can
+    /// be it (an [`AppsDefaultsReply`](crate::apps::AppsDefaultsReply)).
+    AppsDefaultsList,
+    /// Makes one of the listed apps the default for a kind. Replies like
+    /// `AppsDefaultsList`.
+    AppsDefaultSet {
+        kind: DefaultKind,
+        desktop_id: String,
+    },
+    /// The apps that start at sign-in (an
+    /// [`AppsStartupReply`](crate::apps::AppsStartupReply)).
+    AppsStartupList,
+    /// Turns one installed app's start at sign-in on or off. Replies like
+    /// `AppsStartupList`.
+    AppsStartupSet {
+        desktop_id: String,
+        on: bool,
+    },
+    /// What each app may use: camera, microphone, location, notifications,
+    /// screenshots (an [`AppsPermissionsReply`](crate::apps::AppsPermissionsReply)).
+    AppsPermissions,
+    /// Takes one app's permission away (never grants one). Replies like
+    /// `AppsPermissions`.
+    AppsRevoke {
+        app_id: String,
+        table: PermTable,
+    },
+    /// Settings, Language & region: the page as it stands (a
+    /// [`LangInfoReply`](crate::language::LangInfoReply)).
+    LangInfo,
+    /// Sets the language of the person's own account (a locale from the
+    /// installed list). Takes effect at the next sign-in. Replies like `LangInfo`.
+    LangSetLanguage {
+        locale: String,
+    },
+    /// Sets the region for dates, numbers and money (a locale from the
+    /// installed list). Replies like `LangInfo`.
+    LangSetRegion {
+        locale: String,
+    },
+    /// Sets the keyboard layouts in order (layouts from the offered list;
+    /// at least one). Replies like `LangInfo`.
+    LangSetLayouts {
+        sources: Vec<LangSource>,
+    },
+    /// Turns on exactly these installed input methods (none turns typing by
+    /// sound off). Replies like `LangInfo`.
+    LangSetIms {
+        ids: Vec<String>,
+    },
+    /// Settings, Date & time: the page as it stands (a `TimeInfoReply`).
+    TimeInfo,
+    /// Sets the clock from the network or not (polkit asks through the
+    /// session's agent). Replies like `TimeInfo`.
+    TimeSetAuto {
+        on: bool,
+    },
+    /// Sets the time zone (only a zone `zone1970.tab` lists). Replies like
+    /// `TimeInfo`.
+    TimeSetZone {
+        zone: String,
+    },
+    /// Settings, About: an `AboutInfoReply`.
+    AboutInfo,
+    /// Settings, For developers: a `DevInfoReply`.
+    DevInfo,
+    /// Turns remote login (`ssh.service`) on or off; the page asks first.
+    /// Replies like `DevInfo`.
+    DevSetSsh {
+        on: bool,
+    },
+    /// Sends the assistant the fixed ask "set up developer tools" through the
+    /// ask bar. Carries no text.
+    DevAskTools,
+    /// Settings, Printers & scanners: the printers with their state and ink
+    /// (a `PrintListReply`).
+    PrintList,
+    /// Makes a printer from the latest list the default. Replies like
+    /// `PrintList`.
+    PrintSetDefault {
+        name: String,
+    },
+    /// Sets a printer from the latest list to A4 paper. Replies like
+    /// `PrintList`.
+    PrintSetA4 {
+        name: String,
+    },
+    /// Looks for printers on the network (a `PrintDiscoverReply`).
+    PrintDiscover,
+    /// Adds a printer from the latest discovery (the page asks first).
+    /// Replies like `PrintList`.
+    PrintAdd {
+        token: String,
+    },
+    /// Removes a printer from the latest list (the page asks first). Replies
+    /// like `PrintList`.
+    PrintRemove {
+        name: String,
+    },
+    /// The scanners the computer can reach (a `ScanListReply`).
+    ScanList,
+    /// Scans one page from a scanner of the latest list and saves it as a PDF
+    /// in Documents (a `ScanDoneReply`).
+    ScanToPdf {
+        token: String,
+    },
+    /// Settings, Storage & Bin: the disk, the drives and the old desktop row
+    /// (a `StorageInfoReply`).
+    StorageInfo,
+    /// Asks the assistant to free up space, as the fixed ask "free up space"
+    /// through the dock. Carries no text; the assistant asks first.
+    StorageFreeUp,
+    /// The Bin's item count and size (a `BinInfoReply`).
+    StorageBinInfo,
+    /// How many items Empty Bin would delete, with the exact question (a
+    /// `BinEmptyAsk`). Remembers which, so nothing binned later is lost.
+    StorageBinEmptyRequest,
+    /// Deletes the items the last request counted (a `BinEmptyDone`).
+    StorageBinEmptyConfirm,
+    /// Settings, Security: firewall, disk encryption and Secure Boot, read
+    /// only (a `SecurityInfoReply`).
+    SecurityInfo,
+    /// Settings, Updates & recovery: the page as it stands (an
+    /// `UpdatesReply`).
+    UpdatesInfo,
+    /// Chooses how updates are installed. Replies like `UpdatesInfo`.
+    UpdatesSetMode {
+        mode: UpdateMode,
+    },
+    /// Sets the overnight window, whole hours; the start must be at least an
+    /// hour before the end. Replies like `UpdatesInfo`.
+    UpdatesSetWindow {
+        from_hour: u8,
+        to_hour: u8,
+    },
+    /// Goes back to before an installed update from the latest history (the
+    /// page asks first; the computer restarts once). Replies like
+    /// `UpdatesInfo`.
+    UpdatesRollback {
+        id: String,
+    },
+    /// Settings, Accounts: the people on this computer (an
+    /// `AccountsListReply`).
+    AccountsList,
+    /// Changes the signed-in person's own full name (an `AccountsListReply`).
+    AccountsSetName { name: String },
+    /// Opens the host's file chooser for a picture and sets it as the
+    /// signed-in person's picture (an `AccountsListReply`; `null` if the
+    /// person cancelled). The page never names a path.
+    AccountsPickPicture,
+    /// Opens the host's own three-field password window (current, new,
+    /// repeat). The page carries no password and learns only a
+    /// `PasswordChangeReply`; `null` if the person cancelled.
+    AccountsChangePassword,
+}
+
+/// A setting's value on the wire. Numbers with a fraction travel as whole
+/// thousandths (`Milli(1250)` is 1.25), because a call carries integers only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum PrefValue {
+    Bool(bool),
+    #[ts(type = "number")]
+    Int(i64),
+    /// Thousandths of the real value.
+    #[ts(type = "number")]
+    Milli(i64),
+    Str(String),
+}
+
+impl PrefValue {
+    /// The typed value the prefs library works with.
+    pub fn to_sys(&self) -> SysValue {
+        match self {
+            PrefValue::Bool(b) => SysValue::Bool(*b),
+            PrefValue::Int(n) => SysValue::Int(*n),
+            PrefValue::Milli(m) => SysValue::Double(*m as f64 / 1000.0),
+            PrefValue::Str(s) => SysValue::Str(s.clone()),
+        }
+    }
+
+    pub fn from_sys(v: &SysValue) -> PrefValue {
+        match v {
+            SysValue::Bool(b) => PrefValue::Bool(*b),
+            SysValue::Int(n) => PrefValue::Int(*n),
+            SysValue::Double(x) => PrefValue::Milli((x * 1000.0).round() as i64),
+            SysValue::Str(s) => PrefValue::Str(s.clone()),
+        }
+    }
+}
+
+/// What the host tells a Settings page on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "event", content = "data", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum SettingsEvent {
+    /// A setting changed somewhere other than this page.
+    Pref { key: PrefKey, value: PrefValue },
+    /// agentd told the AI & privacy page something: list again.
+    Ai(AiEvent),
+    /// Networks appeared, went, or Wi-Fi changed: list again.
+    Wifi,
+    Wired,
+    Vpn,
+    Proxy,
+    /// The screens or their layout changed: the new list.
+    Displays {
+        heads: Vec<DisplayHeadView>,
+        main: Option<String>,
+    },
+    /// How loud the microphone is now, 0 to 100 (while the mic test is on).
+    MicLevel { percent: u8 },
 }
 
 /// One line of Notes' list.
@@ -1121,6 +1581,24 @@ pub enum HwCall {
     Run,
     RunSleepTest,
     SaveResults,
+    /// Settings' own calls, and the namespaces each of its pages uses (every
+    /// later Settings task adds its calls inside one of these).
+    Settings,
+    Prefs,
+    Net,
+    Bt,
+    Sound,
+    Display,
+    Power,
+    Notify,
+    Apps,
+    Lang,
+    Wallpaper,
+    Ai,
+    Print,
+    Storage,
+    Account,
+    Sys,
 }
 
 impl AppCall {
@@ -1270,6 +1748,98 @@ impl AppCall {
             | AppCall::MadeDataSet { .. }
             | AppCall::MadeDataList
             | AppCall::MadeNotify { .. } => AppNs::MadeApp,
+            AppCall::PrefsGet { .. }
+            | AppCall::PrefsSet { .. }
+            | AppCall::AccessInfo
+            | AppCall::InputShortcuts
+            | AppCall::InputSetShortcut { .. }
+            | AppCall::InputResetShortcut { .. }
+            | AppCall::InputResetAll => AppNs::Prefs,
+            AppCall::NetWifiList
+            | AppCall::NetWifiSetEnabled { .. }
+            | AppCall::NetWifiConnect { .. }
+            | AppCall::NetWifiForget { .. }
+            | AppCall::NetWifiHidden { .. }
+            | AppCall::NetWiredList
+            | AppCall::NetHotspotSet { .. }
+            | AppCall::NetVpnList
+            | AppCall::NetVpnSet { .. }
+            | AppCall::NetProxyGet
+            | AppCall::NetProxySet { .. }
+            | AppCall::NetMeteredSet { .. } => AppNs::Net,
+            AppCall::DisplaysList
+            | AppCall::DisplaysSetLayout { .. }
+            | AppCall::DisplaysMakeMain { .. }
+            | AppCall::DisplaysSetMode { .. }
+            | AppCall::DisplaysSetScale { .. } => AppNs::Display,
+            AppCall::SoundList
+            | AppCall::SoundSetVolume { .. }
+            | AppCall::SoundSetOutput { .. }
+            | AppCall::SoundSetInput { .. }
+            | AppCall::SoundSetAppVolume { .. }
+            | AppCall::SoundMicTest { .. }
+            | AppCall::SoundPlayAlert { .. } => AppNs::Sound,
+            AppCall::PowerInfo
+            | AppCall::PowerSetProfile { .. }
+            | AppCall::PowerRestartIntoWindows => AppNs::Power,
+            AppCall::WallpaperPickPhoto
+            | AppCall::WallpaperList
+            | AppCall::WallpaperRemovePhoto { .. }
+            | AppCall::ThemeExport
+            | AppCall::ThemeImport => AppNs::Wallpaper,
+            AppCall::AiOverview
+            | AppCall::AiSetTier { .. }
+            | AppCall::AiSetDeviceOnly { .. }
+            | AppCall::AiSetKey
+            | AppCall::AiSetPref { .. }
+            | AppCall::AiAddCloudFolder
+            | AppCall::AiRemoveCloudFolder { .. }
+            | AppCall::AiNeverShowList
+            | AppCall::AiNeverShowSet { .. }
+            | AppCall::AiPrivacyDashboard => AppNs::Ai,
+            AppCall::AppsDefaultsList
+            | AppCall::AppsDefaultSet { .. }
+            | AppCall::AppsStartupList
+            | AppCall::AppsStartupSet { .. }
+            | AppCall::AppsPermissions
+            | AppCall::AppsRevoke { .. } => AppNs::Apps,
+            AppCall::LangInfo
+            | AppCall::LangSetLanguage { .. }
+            | AppCall::LangSetRegion { .. }
+            | AppCall::LangSetLayouts { .. }
+            | AppCall::LangSetIms { .. } => AppNs::Lang,
+            AppCall::NotifyRulesList
+            | AppCall::NotifyRuleSet { .. }
+            | AppCall::NotifyAlertPreview => AppNs::Notify,
+            AppCall::TimeInfo
+            | AppCall::TimeSetAuto { .. }
+            | AppCall::TimeSetZone { .. }
+            | AppCall::AboutInfo
+            | AppCall::DevInfo
+            | AppCall::DevSetSsh { .. }
+            | AppCall::DevAskTools
+            | AppCall::SecurityInfo
+            | AppCall::UpdatesInfo
+            | AppCall::UpdatesSetMode { .. }
+            | AppCall::UpdatesSetWindow { .. }
+            | AppCall::UpdatesRollback { .. } => AppNs::Sys,
+            AppCall::AccountsList
+            | AppCall::AccountsSetName { .. }
+            | AppCall::AccountsPickPicture
+            | AppCall::AccountsChangePassword => AppNs::Account,
+            AppCall::StorageInfo
+            | AppCall::StorageFreeUp
+            | AppCall::StorageBinInfo
+            | AppCall::StorageBinEmptyRequest
+            | AppCall::StorageBinEmptyConfirm => AppNs::Storage,
+            AppCall::PrintList
+            | AppCall::PrintSetDefault { .. }
+            | AppCall::PrintSetA4 { .. }
+            | AppCall::PrintDiscover
+            | AppCall::PrintAdd { .. }
+            | AppCall::PrintRemove { .. }
+            | AppCall::ScanList
+            | AppCall::ScanToPdf { .. } => AppNs::Print,
         }
     }
 }
@@ -1299,6 +1869,27 @@ pub fn allowed(a: AppId, ns: AppNs) -> bool {
         AppId::Music => matches!(ns, AppNs::App | AppNs::Music),
         AppId::MadeApp => matches!(ns, AppNs::App | AppNs::MadeApp),
         AppId::Camera => matches!(ns, AppNs::App | AppNs::Camera),
+        AppId::Settings => matches!(
+            ns,
+            AppNs::App
+                | AppNs::Agent
+                | AppNs::Settings
+                | AppNs::Prefs
+                | AppNs::Net
+                | AppNs::Bt
+                | AppNs::Sound
+                | AppNs::Display
+                | AppNs::Power
+                | AppNs::Notify
+                | AppNs::Apps
+                | AppNs::Lang
+                | AppNs::Wallpaper
+                | AppNs::Ai
+                | AppNs::Print
+                | AppNs::Storage
+                | AppNs::Account
+                | AppNs::Sys
+        ),
     }
 }
 

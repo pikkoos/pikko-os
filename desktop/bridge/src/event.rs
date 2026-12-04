@@ -2,6 +2,7 @@
 //! Text in here is shown by the UI as text nodes only, never as markup.
 
 use pikko_ipc::Where;
+use pikko_syscore::canned::CannedAsk;
 
 use crate::call::{AiPlaces, PowerAction, Side};
 use serde::{Deserialize, Serialize};
@@ -525,6 +526,13 @@ pub enum Event {
     AskBarFocus {
         placeholder: String,
     },
+    /// Settings asked (through `org.pikkoos.Shell1.CannedAsk`, never through
+    /// a bridge call) for one of the fixed asks. Sent to the dock only; the
+    /// dock puts the kind's fixed text in the ask bar as if typed and sends
+    /// exactly one `agent_ask`. An unknown kind never becomes an event.
+    DockCannedAsk {
+        kind: CannedAsk,
+    },
     /// The host took back the keyboard it gave the dock (Esc, a second
     /// Super tap): the page stops holding it.
     KeyboardReleased,
@@ -665,6 +673,92 @@ pub enum Event {
     /// What the shut-down dialog shows (sent when its page is ready and
     /// whenever it changes, such as an app closing meanwhile).
     Power(PowerView),
+    /// What the overview shows: the spaces with their windows, the
+    /// timeline of what the assistant did today (oldest first, ending with
+    /// "Now"), a note when sorting fell back ("I couldn't sort just now, so
+    /// I grouped by app."), whether the assistant has an on-device model
+    /// (the button then reads "Sort my windows into spaces") and whether a
+    /// sort can be undone. Sent when the page is ready and after any change.
+    Overview {
+        spaces: Vec<SpaceTile>,
+        timeline: Vec<TimelineEntry>,
+        note: Option<String>,
+        local_model: bool,
+        can_undo_sort: bool,
+    },
+    /// What the Apps grid shows: the sections (built-in apps; made and web
+    /// apps, empty until agentd phase 2), whether making an app is ready
+    /// (`can_make`; not yet, so the box says so) and whether "Get more
+    /// apps" shows (`store`: the App Store is installed). Sent when the page
+    /// is ready and after a pin changes.
+    AppsGrid {
+        builtin: Vec<AppGridItem>,
+        made: Vec<AppGridItem>,
+        web: Vec<AppGridItem>,
+        can_make: bool,
+        store: bool,
+    },
+    /// What the screenshot bar shows: `recording` (the Record button is
+    /// Stop), `window` (Window mode is offered: only once the shell knows
+    /// window geometry). Sent when the page is ready and when a recording
+    /// starts or ends.
+    ShotBar { recording: bool, window: bool },
+}
+
+/// What an app in the Apps grid is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum AppKind {
+    Builtin,
+    Made,
+    Web,
+}
+
+/// One app in the Apps grid. `desktop_id` names it for `AppsLaunch`,
+/// `AppsPin` and `AppsRemove`; `name` is outside text, made plain and short
+/// by the host and shown as a text node only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct AppGridItem {
+    pub desktop_id: String,
+    pub name: String,
+    pub pinned: bool,
+    pub kind: AppKind,
+}
+
+/// One space in the overview. `current`: the one being shown now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct SpaceTile {
+    pub id: u32,
+    pub name: String,
+    pub current: bool,
+    pub windows: Vec<SpaceWindow>,
+}
+
+/// A window in a space: an icon (the app's first letter) and title tile.
+/// `app` and `title` are outside text, made plain and short by the host,
+/// shown as text nodes only and never sent to agentd (a sort sends them to
+/// the on-device model only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct SpaceWindow {
+    pub id: u32,
+    pub app: String,
+    pub title: String,
+}
+
+/// One item of the "Go back in time" strip. `label` is "11:03" (or "Now");
+/// `summary` is agentd's words made plain and short; `change_id` names the
+/// change for `agent_undo` (only when `undoable`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct TimelineEntry {
+    pub label: String,
+    pub summary: String,
+    pub change_id: Option<Uuid>,
+    pub undoable: bool,
 }
 
 /// A first-run screen.

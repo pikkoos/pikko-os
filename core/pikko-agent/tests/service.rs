@@ -642,3 +642,210 @@ async fn history_keeps_the_id_of_a_change_already_put_back() {
         other => panic!("{other:?}"),
     }
 }
+
+// ---------------------------------------------------------------- settings channel
+
+use pikko_agent::ipc::{AiPref, Tone, WindowBrief};
+use pikko_agent::model::OPENROUTER_KEY;
+use pikko_agent::secrets::SecretStore;
+use pikko_agent::spend_log::CloudLog;
+
+const REFUSE_NO_MODEL: &str = "I can't sort windows without the on-device model.";
+const REFUSE_OFF: &str = "Window sorting is switched off in Settings.";
+
+/// Answers with fixed text and counts how often it was asked.
+struct CountingText(&'static str, Arc<AtomicUsize>);
+
+#[async_trait]
+impl ChatClient for CountingText {
+    async fn chat(&self, _: &[Msg], _: &[Value]) -> Result<Reply, ModelError> {
+        self.1.fetch_add(1, SeqCst);
+        Ok(Reply::Text(self.0.into()))
+    }
+}
+
+fn windows() -> Vec<WindowBrief> {
+    vec![
+        WindowBrief { id: 1, app: "Files".into(), title: "Downloads".into() },
+        WindowBrief { id: 2, app: "Web".into(), title: "News".into() },
+        WindowBrief { id: 3, app: "Web".into(), title: "Mail".into() },
+    ]
+}
+
+const GROUPS_REPLY: &str = r#"{"groups":[{"name":"Browsing","ids":[2,3,999]}]}"#;
+
+/// A service with the settings files in `dir`, a pretend cloud and a local
+/// answer for window grouping when `group` is given.
+fn settings_svc(dir: &std::path::Path, group: Option<Arc<dyn ChatClient>>, chooser_url: &str, store: Arc<MemoryStore>) -> Service {
+    let ran = Arc::new(AtomicUsize::new(0));
+    let base = service(vec![], &ran);
+    let chooser = ModelChooser::new(
+        Arc::new(TextModel("local")),
+        chooser_url.into(),
+        "m".into(),
+        store,
+        Arc::new(SpendTracker::new(5.0)),
+    );
+    let svc = Service { chooser, ..base }
+        .with_prefs_file(dir.join("prefs.toml"))
+        .with_cloud_log(CloudLog::load(&dir.join("cloud-log.json")));
+    match group {
+        Some(g) => svc.with_group_model(g),
+        None => svc,
+    }
+}
+
+fn plain_settings_svc(dir: &std::path::Path) -> Service {
+    settings_svc(dir, None, "http://127.0.0.1:1/v1", Arc::new(MemoryStore::default()))
+}
+
+#[tokio::test]
+async fn set_pref_persists_and_get_prefs_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = plain_settings_svc(dir.path());
+    let Response::Prefs(p) = svc.handle(Request::GetPrefs).await else { panic!("not prefs") };
+    assert_eq!(p.tone, Tone::Brief);
+    assert!(p.window_sort);
+
+    let r = svc.handle(Request::SetPref { pref: AiPref::Tone(Tone::Chatty) }).await;
+    assert!(matches!(r, Response::Prefs(ref v) if v.tone == Tone::Chatty), "{r:?}");
+    svc.handle(Request::SetPref { pref: AiPref::SpendCapUsd(7.5) }).await;
+    // The cap reached the spend tracker, not only the file.
+    assert_eq!(svc.chooser.spend_snapshot().1, 7.5);
+    let Response::Prefs(p) = svc.handle(Request::GetPrefs).await else { panic!("not prefs") };
+    assert_eq!((p.tone, p.spend_cap_usd), (Tone::Chatty, 7.5));
+
+    // A bad value is refused in plain words and changes nothing.
+    let bad = svc.handle(Request::SetPref { pref: AiPref::SpendCapUsd(-1.0) }).await;
+    assert!(matches!(bad, Response::Refused { .. }), "{bad:?}");
+    assert_eq!(svc.chooser.spend_snapshot().1, 7.5);
+
+    // A fresh daemon on the same files reads what was saved.
+    let again = plain_settings_svc(dir.path());
+    let Response::Prefs(p) = again.handle(Request::GetPrefs).await else { panic!("not prefs") };
+    assert_eq!((p.tone, p.spend_cap_usd), (Tone::Chatty, 7.5));
+}
+
+#[tokio::test]
+async fn group_windows_never_touches_the_cloud() {
+    use wiremock::MockServer;
+    let cloud = MockServer::start().await;
+    let store = Arc::new(MemoryStore::default());
+    store.set(OPENROUTER_KEY, "sk-or-test-fixture").unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let dir = tempfile::tempdir().unwrap();
+    let svc = settings_svc(
+        dir.path(),
+        Some(Arc::new(CountingText(GROUPS_REPLY, asked.clone()))),
+        &format!("{}/v1", cloud.uri()),
+        store,
+    );
+    let mut events = svc.events.subscribe();
+    let resp = svc.handle(Request::GroupWindows { windows: windows() }).await;
+    let Response::WindowGroups(groups) = resp else { panic!("{resp:?}") };
+    assert_eq!(asked.load(SeqCst), 1, "the local model answered");
+    // Unknown id dropped, the leftover window is in Other.
+    assert_eq!(groups[0].ids, vec![2, 3]);
+    assert_eq!(groups.last().unwrap().ids, vec![1]);
+    assert!(cloud.received_requests().await.unwrap().is_empty(), "the cloud was not called");
+    assert!(events.try_recv().is_err(), "no CloudUse (or any) event was published");
+    assert!(svc.cloud_log_items().is_empty());
+}
+
+#[tokio::test]
+async fn group_windows_without_local_model_is_plain_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = plain_settings_svc(dir.path());
+    let resp = svc.handle(Request::GroupWindows { windows: windows() }).await;
+    assert_eq!(resp, Response::Refused { message: REFUSE_NO_MODEL.into(), place: None });
+    let s = svc.status().await;
+    assert!(!s.features.iter().any(|f| f == "local_model"), "{:?}", s.features);
+}
+
+#[tokio::test]
+async fn group_windows_off_by_pref_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let svc = settings_svc(
+        dir.path(),
+        Some(Arc::new(CountingText(GROUPS_REPLY, asked.clone()))),
+        "http://127.0.0.1:1/v1",
+        Arc::new(MemoryStore::default()),
+    );
+    svc.handle(Request::SetPref { pref: AiPref::WindowSort(false) }).await;
+    let resp = svc.handle(Request::GroupWindows { windows: windows() }).await;
+    assert_eq!(resp, Response::Refused { message: REFUSE_OFF.into(), place: None });
+    assert_eq!(asked.load(SeqCst), 0, "the model was not asked");
+}
+
+#[tokio::test]
+async fn spend_view_shows_month_and_recent_without_prompts() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = plain_settings_svc(dir.path());
+    let svc = Service {
+        chooser: svc.chooser.with_cloud_client(Arc::new(TextModel("the secret reply"))),
+        ..svc
+    };
+    let resp = svc.handle(ask(CLOUD_ASK, false)).await;
+    assert!(matches!(resp, Response::Done { place: Some(Where::Cloud), .. }), "{resp:?}");
+    let Response::Spend(v) = svc.handle(Request::Spend).await else { panic!("not spend") };
+    assert_eq!(v.cap_usd, 5.0);
+    assert!(v.month_usd >= 0.0);
+    assert_eq!(v.recent.len(), 1);
+    assert_eq!(v.recent[0].model, "m"); // the model the chooser used
+    // Neither the view nor the saved log holds the prompt or the reply.
+    let shown = serde_json::to_string(&v).unwrap();
+    let saved = std::fs::read_to_string(dir.path().join("cloud-log.json")).unwrap();
+    for text in [shown, saved] {
+        assert!(!text.contains("bakery") && !text.contains("secret reply"), "{text}");
+    }
+    // A device-only answer adds nothing.
+    svc.handle(ask("why is my laptop slow", false)).await;
+    let Response::Spend(v) = svc.handle(Request::Spend).await else { panic!("not spend") };
+    assert_eq!(v.recent.len(), 1);
+}
+
+#[tokio::test]
+async fn show_me_how_appends_tool_line() {
+    let ran = Arc::new(AtomicUsize::new(0));
+    let dir = tempfile::tempdir().unwrap();
+    let svc = service(vec![call("audio.set_volume")], &ran).with_prefs_file(dir.path().join("prefs.toml"));
+    let ask_it = || ask("why is my laptop slow", false);
+    let Response::Done { message, .. } = svc.handle(ask_it()).await else { panic!() };
+    assert_eq!(message, "did audio.set_volume", "off by default");
+    svc.handle(Request::SetPref { pref: AiPref::ShowMeHow(true) }).await;
+    let Response::Done { message, .. } = svc.handle(ask_it()).await else { panic!() };
+    assert_eq!(message, "did audio.set_volume\nHow: audio.set_volume {\"percent\":10}");
+}
+
+#[tokio::test]
+async fn status_lists_features() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = plain_settings_svc(dir.path());
+    assert_eq!(svc.status().await.features, vec!["prefs", "spend", "window_groups", "suggest", "file_results"]);
+    assert_eq!(svc.status().await.protocol, pikko_agent::ipc::PROTOCOL_VERSION);
+
+    let with_local = settings_svc(
+        dir.path(),
+        Some(Arc::new(TextModel(GROUPS_REPLY))),
+        "http://127.0.0.1:1/v1",
+        Arc::new(MemoryStore::default()),
+    );
+    assert_eq!(with_local.status().await.features, vec!["prefs", "spend", "window_groups", "suggest", "file_results", "local_model"]);
+}
+
+#[tokio::test]
+async fn a_local_model_that_stops_answering_drops_the_feature() {
+    struct Down;
+    #[async_trait]
+    impl ChatClient for Down {
+        async fn chat(&self, _: &[Msg], _: &[Value]) -> Result<Reply, ModelError> {
+            Err(ModelError::Unreachable)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let svc = settings_svc(dir.path(), Some(Arc::new(Down)), "http://127.0.0.1:1/v1", Arc::new(MemoryStore::default()));
+    let resp = svc.handle(Request::GroupWindows { windows: windows() }).await;
+    assert_eq!(resp, Response::Refused { message: REFUSE_NO_MODEL.into(), place: None });
+    assert!(!svc.status().await.features.iter().any(|f| f == "local_model"));
+}

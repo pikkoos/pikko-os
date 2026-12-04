@@ -6,8 +6,8 @@
 //! `mute-toggle`, the brightness keys → `brightness-up`, `brightness-down`,
 //! which step by 5%, `Super+Space` → `toggle-command-bar`, `Super+M` →
 //! `focus-menu-bar`, `Super+D` → `focus-dock`, `Super+Shift+D` →
-//! `focus-desktop`, `Super+P` → `focus-card`, `Super+E` → `open-home`,
-//! `Print` → `screenshot`, `Super+L` → `lock`; `close-top-surface` is not
+//! `focus-desktop`, `Super+P` → `focus-card`, `Super+Tab` → `toggle-overview`, `Super+E` → `open-home`,
+//! `Print` → `screenshot`, `Shift+Print` → `screenshot-bar`, `Super+L` → `lock`; `close-top-surface` is not
 //! bound: Esc is each surface's own). labwc's root menu runs `log-out`: the
 //! shell's Log out ("Log out now?", then apps asked to close), never
 //! labwc's own Exit.

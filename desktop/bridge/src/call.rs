@@ -163,6 +163,41 @@ pub enum Call {
     AppsLaunch {
         desktop_id: String,
     },
+    /// The Apps grid's sections, as an `Event::AppsGrid` (also the reply).
+    AppsGridList,
+    /// Pins (`on`) or unpins an installed app, by a desktop id the grid
+    /// listed (anything else changes nothing): writes `pinned-apps`, which
+    /// the dock follows.
+    AppsPin {
+        desktop_id: String,
+        on: bool,
+    },
+    /// Removes a made or web app (never a built-in one), by the id the grid
+    /// listed. The page asks first; made and web apps arrive with agentd
+    /// phase 2, until then the host says so.
+    AppsRemove {
+        id: String,
+    },
+
+    /// The screenshot bar's buttons. `Area` has the page show its drag
+    /// overlay (the picture is taken by [`Call::CaptureRect`]); `Screen`
+    /// saves the main screen as Print does; `Window` is refused until the
+    /// shell knows window geometry; `Record` starts a screen recording
+    /// (one at a time, no audio) and the bar's button becomes Stop.
+    CaptureStart {
+        mode: CaptureMode,
+    },
+    /// The rectangle the user dragged in Area mode, in the screen's own
+    /// (logical) pixels from its top-left corner. The host bounds it to the
+    /// screen; an empty rectangle saves nothing.
+    CaptureRect {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
+    /// Stops the screen recording that is running (a no-op when none is).
+    CaptureStopRecording,
 
     /// Acts on one app window, by the id the host reported for it.
     WindowsAct {
@@ -297,6 +332,13 @@ pub enum Call {
     },
     /// The history panel's "Clear all".
     NotifyClearAll,
+    /// "Send a report" on a crash notice, by the notification's id. The
+    /// host builds the report link itself (scrubbed, from the crash it
+    /// kept for that notice) and opens it in the default browser; a page
+    /// never supplies or sees a URL.
+    CrashReport {
+        id: u32,
+    },
 
     /// The command bar's search field: what was typed and the mode it is
     /// in. The host answers with `Event::Results` (also the reply); typed
@@ -394,6 +436,42 @@ pub enum Call {
     WallpaperSet {
         name: String,
         output: Option<String>,
+    },
+
+    /// The overview's spaces and the windows in them, as an
+    /// `Event::Overview` (also the reply). Window titles stay in the shell.
+    SpacesList,
+    /// Go to the space `id` names (one the latest list showed): its windows
+    /// come back and the other spaces' windows are minimised. Nothing is
+    /// closed.
+    SpacesGo {
+        id: u32,
+    },
+    /// Moves one open window to another space (both ids from the latest
+    /// list; anything else changes nothing).
+    SpacesMove {
+        window: u32,
+        to: u32,
+    },
+    /// Renames a space; the host cleans and shortens the name.
+    SpacesRename {
+        id: u32,
+        name: String,
+    },
+    /// "Group my windows by app" (or "Sort my windows into spaces" when the
+    /// assistant has an on-device model): makes spaces from the groups.
+    /// Only with the on-device model are titles and app names sent anywhere
+    /// (to it, never the cloud); the call carries nothing.
+    SpacesSort,
+    /// Puts the spaces back as they were before the last sort.
+    SpacesUndoSort,
+    /// What the assistant did today, oldest first, as an `Event::Overview`
+    /// (also the reply).
+    TimelineList,
+    /// "Put back" on the overview's own question: the same as `agent_undo`
+    /// for a change the latest timeline listed, once.
+    TimelineRestore {
+        change_id: Uuid,
     },
 }
 
@@ -521,6 +599,17 @@ impl WindowAction {
     }
 }
 
+/// What [`Call::CaptureStart`] may start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum CaptureMode {
+    Area,
+    Window,
+    Screen,
+    Record,
+}
+
 /// What [`Call::ShellOpen`] may open: a closed list, nothing free-form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -533,6 +622,8 @@ pub enum ShellTarget {
     About,
     BinWindow,
     WallpaperPicker,
+    Overview,
+    AppsGrid,
 }
 
 /// What [`Call::PowerRequest`] may ask for.
@@ -586,7 +677,14 @@ impl Call {
             | Call::PowerCancel
             | Call::PowerUpdateAnd { .. }
             | Call::PowerRestartToast { .. } => Namespace::Power,
-            Call::AppsList | Call::AppsLaunch { .. } => Namespace::Apps,
+            Call::AppsList
+            | Call::AppsLaunch { .. }
+            | Call::AppsGridList
+            | Call::AppsPin { .. }
+            | Call::AppsRemove { .. } => Namespace::Apps,
+            Call::CaptureStart { .. }
+            | Call::CaptureRect { .. }
+            | Call::CaptureStopRecording => Namespace::Capture,
             Call::WindowsAct { .. } | Call::WindowsList => Namespace::Windows,
             Call::LockFocusPassword | Call::LockAsk { .. } => Namespace::Lock,
             Call::GreeterSelect { .. }
@@ -615,6 +713,7 @@ impl Call {
             Call::NotifyDismiss { .. } | Call::NotifyAction { .. } | Call::NotifyClearAll => {
                 Namespace::Notify
             }
+            Call::CrashReport { .. } => Namespace::Crash,
             Call::SearchQuery { .. } | Call::SearchOpen { .. } | Call::SearchAction { .. } => {
                 Namespace::Search
             }
@@ -629,6 +728,14 @@ impl Call {
             | Call::DisplaysSide { .. } => Namespace::Displays,
             Call::PresentSet { .. } => Namespace::Present,
             Call::WallpaperSet { .. } => Namespace::Wallpaper,
+            Call::SpacesList
+            | Call::SpacesGo { .. }
+            | Call::SpacesMove { .. }
+            | Call::SpacesRename { .. }
+            | Call::SpacesSort
+            | Call::SpacesUndoSort
+            | Call::TimelineList
+            | Call::TimelineRestore { .. } => Namespace::Spaces,
         }
     }
 }

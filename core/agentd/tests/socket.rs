@@ -413,6 +413,66 @@ fn set_cloud_key_over_the_socket_says_only_saved() {
     assert_eq!(c.line()["data"]["cloud_configured"], true);
 }
 
+#[test]
+fn prefs_round_trip_over_the_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn(&socket));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    c.send(r#"{"type":"get_prefs"}"#);
+    let p = c.line();
+    assert_eq!(p["type"], "prefs", "{p}");
+    assert_eq!(p["data"]["tone"], "brief");
+    assert_eq!(p["data"]["show_me_how"], false);
+
+    c.send(r#"{"type":"set_pref","pref":{"tone":"chatty"}}"#);
+    let set = c.line();
+    assert_eq!(set["type"], "prefs", "{set}");
+    c.send(r#"{"type":"set_pref","pref":{"assistant_name":"Mira"}}"#);
+    assert_eq!(c.line()["type"], "prefs");
+
+    // Another connection sees the saved choices.
+    let mut other = Conn::open(&socket);
+    other.send(r#"{"type":"get_prefs"}"#);
+    let p = other.line();
+    assert_eq!(p["data"]["tone"], "chatty");
+    assert_eq!(p["data"]["assistant_name"], "Mira");
+
+    // A bad value is refused in plain words.
+    c.send(r#"{"type":"set_pref","pref":{"spend_cap_usd":5000.0}}"#);
+    let bad = c.line();
+    assert_eq!(bad["type"], "refused", "{bad}");
+
+    c.send(r#"{"type":"spend"}"#);
+    let s = c.line();
+    assert_eq!(s["type"], "spend", "{s}");
+    c.send(r#"{"type":"group_windows","windows":[{"id":1,"app":"Files","title":"Home"}]}"#);
+    let g = c.line();
+    assert_eq!(g["type"], "refused", "{g}");
+    assert_eq!(g["data"]["message"], "I can't sort windows without the on-device model.");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn fake_local_groups_answer_window_grouping_and_list_local_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let reply = dir.path().join("groups.txt");
+    std::fs::write(&reply, r#"{"groups":[{"name":"Browsing","ids":[2]}]}"#).unwrap();
+    let _d = Guard(spawn_with(&socket, &["--fake-system", "--fake-local-groups", reply.to_str().unwrap()]));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    c.send(r#"{"type":"status"}"#);
+    let s = c.line();
+    assert_eq!(s["data"]["features"], serde_json::json!(["prefs", "spend", "window_groups", "suggest", "file_results", "local_model"]));
+    c.send(r#"{"type":"group_windows","windows":[{"id":1,"app":"Files","title":"Home"},{"id":2,"app":"Web","title":"News"}]}"#);
+    let g = c.line();
+    assert_eq!(g["type"], "window_groups", "{g}");
+    assert_eq!(g["data"][0]["name"], "Browsing");
+    assert_eq!(g["data"][1]["name"], "Other");
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn socket_answers_suggest_with_place() {

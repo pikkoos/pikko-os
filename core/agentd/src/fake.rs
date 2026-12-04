@@ -19,6 +19,7 @@ impl CommandRunner for FakeSystem {
         Ok(match argv {
             ["brightnessctl", "-m"] => "fake,backlight,500,50%,1000".to_string(),
             ["wpctl", "get-volume", ..] => "Volume: 0.50".to_string(),
+            ["gsettings", "get", "org.gnome.desktop.interface", "text-scaling-factor"] => "1.0".to_string(),
             _ => String::new(),
         })
     }
@@ -85,6 +86,17 @@ pub struct FakeMedia;
 impl MediaControl for FakeMedia {
     async fn send(&self, cmd: MediaCmd) -> Result<String, ToolError> {
         Ok(cmd.done_message().into())
+    }
+}
+
+/// A pretend on-device model that gives the same answer to every request
+/// (window grouping tests). Nothing is run.
+pub struct ScriptedLocal(pub String);
+
+#[async_trait]
+impl ChatClient for ScriptedLocal {
+    async fn chat(&self, _messages: &[Msg], _tools: &[Value]) -> Result<Reply, ModelError> {
+        Ok(Reply::Text(self.0.clone()))
     }
 }
 

@@ -14,9 +14,9 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use pikko_bridge::{
-    AgentCard, Call, Event, IndicatorKind, OpenWithApp, OsdKind, PlugChoice, PowerAction,
-    ResultAction, ResultKind, SearchMode, ShellTarget, SnippetView, Surface, WindowAction,
-    WindowView,
+    AgentCard, Call, CannedAsk, Event, IndicatorKind, OpenWithApp, OsdKind, PlugChoice,
+    PowerAction, ResultAction, ResultKind, SearchMode, ShellTarget, SnippetView, Surface,
+    WindowAction, WindowView,
 };
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::a11y::{A11yPrefs, web_zoom_level, xft_dpi};
@@ -32,7 +32,7 @@ use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::osd::{OSD_SHOWN, osd_event, stepped, volume_kind};
 use pikko_shell_core::outputs::{
     DISPLAYS_FILE, Head, Layout, MirrorRestarts, MirrorWindows, NOT_CONNECTED, Screens,
-    WindowMoves, moved_toast, moved_windows,
+    WindowMoves, heads_to_json, moved_toast, moved_windows,
 };
 use pikko_shell_core::protected::{self as protected_core, Rect as ProtectedRect, Snapshot};
 use pikko_shell_core::recent::{self, SearchBudget};
@@ -49,12 +49,16 @@ use webkit6::prelude::*;
 
 pub use pikko_web_host::{layer, scheme, view};
 
+mod appsgrid;
 pub mod bin;
 mod hidden;
+mod overview;
+mod cc;
 mod first_run;
 pub mod native;
-mod cc;
 mod power;
+mod shotbar;
+mod sharedot;
 
 use crate::assistant::{self, Assistant};
 use crate::native::icons::DesktopIcons;
@@ -62,9 +66,11 @@ use crate::native::secret_prompt;
 use crate::native::wallpaper::{self, MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
 use crate::protect;
 use crate::services::clock::{self, ClockNews};
+use crate::services::recorder::Recorder;
 use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{
-    a11y, apps, bluez, brightness, idle, lock, logind, nm, sound, status, switchuser, systemd, upower,
+    a11y, apps, bluez, brightness, disk, idle, lid, lock, logind, nm, night_light, sleep_timer, sound, status, switchuser,
+    sysnotice, systemd, upower,
 };
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
@@ -92,6 +98,10 @@ pub struct Host {
     icons: RefCell<Option<DesktopIcons>>,
     /// Kept: the wallpaper picker follows the choice while it lives.
     wallpaper_settings: RefCell<Option<gio::Settings>>,
+    /// Kept: tells the desktop icons when `desktop-icons` changes.
+    icons_setting: RefCell<Option<gio::Settings>>,
+    /// The lid inhibitor and Battery saver (started with the lid watch).
+    lid_policy: RefCell<Option<Rc<lid::Lid>>>,
     /// App windows, as the Wayland worker reports them.
     windows: RefCell<Toplevels>,
     /// Built-in apps minimised long enough to release their web process.
@@ -145,12 +155,17 @@ pub struct Host {
     /// The ask bar's placeholder: "Ask to change {app}" after the menu bar's
     /// "Ask to change". It stays in the shell; agentd never sees it.
     ask_placeholder: RefCell<String>,
+    /// The canned asks relayed to the dock, as wire names (test hooks).
+    #[cfg(feature = "test-hooks")]
+    canned_asks: RefCell<Vec<String>>,
     /// The dock's apps, and its side of agentd (which card is current,
     /// what was answered or undone).
     dock: RefCell<DockState>,
     dock_agent: RefCell<DockAgent>,
     /// Kept: `pinned-apps` changes are followed while it lives.
     dock_settings: RefCell<Option<gio::Settings>>,
+    /// The screen recording, when one is running (the screenshot bar).
+    recorder: RefCell<Recorder>,
     /// The host gave the dock the keyboard (Exclusive) and hasn't had it
     /// back yet.
     dock_engaged: Cell<bool>,
@@ -186,8 +201,14 @@ pub struct Host {
     control_settings: RefCell<Option<gio::Settings>>,
     /// Night light's gamma controls, as the Wayland worker last reported.
     gamma: RefCell<Vec<GammaInfo>>,
+    /// Night light as last handed to the Wayland worker (test hooks).
+    night_light_state: Cell<(bool, u32)>,
     /// The `org.freedesktop.Notifications` server and its store.
     notifications: Rc<Notifications>,
+    /// Crash and out-of-memory notices, and the low-disk notice (kept
+    /// while the shell runs).
+    sysnotice: RefCell<Option<Rc<sysnotice::Watcher>>>,
+    disk_monitor: RefCell<Option<Rc<disk::Monitor>>>,
     /// The OSD's last level, whether its page is ready, and the timer
     /// that closes it.
     osd_last: RefCell<Option<Event>>,
@@ -244,6 +265,10 @@ pub struct Host {
     /// keeps them followed.
     a11y: Cell<A11yPrefs>,
     a11y_watch: RefCell<Option<a11y::Watch>>,
+    /// The shell-owned spaces (named sets of windows, for this session)
+    /// and what the overview keeps between its opens.
+    spaces: RefCell<pikko_syscore::spaces::Spaces>,
+    overview: RefCell<overview::OverviewState>,
     /// First-run (SP3): the gate's state, the overlay's covers, the tour chip.
     first_run: RefCell<first_run::FirstRunHost>,
 }
@@ -293,6 +318,8 @@ impl Host {
             wallpapers: RefCell::new(Vec::new()),
             icons: RefCell::new(None),
             wallpaper_settings: RefCell::new(None),
+            icons_setting: RefCell::new(None),
+            lid_policy: RefCell::new(None),
             windows: RefCell::new(Toplevels::default()),
             hidden: RefCell::new(hidden::tracker()),
             hidden_ticking: Cell::new(false),
@@ -320,9 +347,12 @@ impl Host {
             indicator: Cell::new(IndicatorKind::Off),
             assistant: RefCell::new(None),
             ask_placeholder: RefCell::new(ask_placeholder(None)),
+            #[cfg(feature = "test-hooks")]
+            canned_asks: RefCell::new(Vec::new()),
             dock: RefCell::new(DockState::default()),
             dock_agent: RefCell::new(DockAgent::new()),
             dock_settings: RefCell::new(None),
+            recorder: RefCell::new(Recorder::default()),
             dock_engaged: Cell::new(false),
             dock_page: RefCell::new(None),
             dock_backlog: RefCell::new(Vec::new()),
@@ -338,7 +368,10 @@ impl Host {
             control: RefCell::new(ControlState::default()),
             control_settings: RefCell::new(None),
             gamma: RefCell::new(Vec::new()),
+            night_light_state: Cell::new((false, 0)),
             notifications: Notifications::new(),
+            sysnotice: RefCell::new(None),
+            disk_monitor: RefCell::new(None),
             osd_last: RefCell::new(None),
             osd_ready: Cell::new(false),
             osd_timer: RefCell::new(None),
@@ -364,6 +397,8 @@ impl Host {
             power: RefCell::new(power::PowerState::default()),
             a11y: Cell::new(A11yPrefs::default()),
             a11y_watch: RefCell::new(None),
+            spaces: RefCell::new(pikko_syscore::spaces::Spaces::new()),
+            overview: RefCell::new(overview::OverviewState::default()),
             first_run: RefCell::new(first_run::FirstRunHost::default()),
         }))
     }
@@ -604,11 +639,17 @@ impl Host {
         self.toggle_panel(Surface::NotificationHistory, monitor);
     }
 
-    /// Super+Space, or the dock's All apps: the command bar opens on the
+    /// Super+Space: the command bar opens on the
     /// screen in use (the compositor's choice: the one under the pointer),
     /// or closes when it is open.
     pub fn toggle_command_bar(self: &Rc<Self>) {
         self.toggle_panel(Surface::CommandBar, None);
+    }
+
+    /// The dock's All apps: the Apps grid opens on the screen in use, or
+    /// closes when it is open.
+    pub fn toggle_apps_grid(self: &Rc<Self>) {
+        self.toggle_panel(Surface::AppsGrid, None);
     }
 
     fn toggle_panel(self: &Rc<Self>, surface: Surface, monitor: Option<gdk::Monitor>) {
@@ -724,6 +765,9 @@ impl Host {
             Surface::WallpaperPicker => {
                 self.emit_to(Surface::WallpaperPicker, &self.wallpaper_event(true));
             }
+            Surface::Overview => self.overview_opened(),
+            Surface::AppsGrid => self.appsgrid_opened(),
+            Surface::ScreenshotBar => self.shotbar_opened(),
             _ => {}
         }
     }
@@ -771,6 +815,16 @@ impl Host {
         w.set_visible(false);
         if surface == Surface::CommandBar {
             self.cmdbar_closed();
+        }
+        // The overview's view goes at once (0 at rest), not after a minute.
+        if panel::frees_at_once(surface) {
+            self.panel.borrow_mut().cancel_free(surface);
+            match surface {
+                Surface::Overview => self.overview_closed(),
+                Surface::ScreenshotBar => self.shotbar_closed(),
+                _ => self.appsgrid_closed(),
+            }
+            return;
         }
         if !panel::frees_after_close(surface) {
             // Its time ran out while it was open: freed now.
@@ -1133,7 +1187,55 @@ impl Host {
     fn apply_night_light(&self) {
         let on = self.control.borrow().night_light;
         let temperature = on.then(|| self.night_light_temperature());
+        // Recorded at the same call that programs the ramp (the rig's
+        // headless output has no usable ramp to read back).
+        self.night_light_state.set((on, temperature.unwrap_or(0)));
         self.window_command(WlCommand::NightLight(temperature));
+    }
+
+    /// Night light as the schedule says (see `services::night_light`):
+    /// nothing is stored, the control centre shows it and the screens
+    /// follow. Switching it by hand afterwards still works.
+    fn set_night_light_scheduled(&self, on: bool) {
+        self.control.borrow_mut().night_light = on;
+        self.apply_night_light();
+        self.control_changed();
+    }
+
+    /// Follows the night light schedule: looked at now (after the Wayland
+    /// worker started, so the screens follow at once) and then every
+    /// minute, and whenever a schedule setting changes.
+    pub fn start_night_light_schedule(self: &Rc<Self>) {
+        let Some(driver) = night_light::Driver::new() else {
+            return;
+        };
+        let driver = Rc::new(driver);
+        let look = {
+            let host = Rc::downgrade(self);
+            let driver = driver.clone();
+            move || {
+                if let (Some(on), Some(host)) = (driver.tick(), host.upgrade()) {
+                    host.set_night_light_scheduled(on);
+                }
+            }
+        };
+        look();
+        let timer = look.clone();
+        glib::timeout_add_local(night_light::tick_period(), move || {
+            timer();
+            glib::ControlFlow::Continue
+        });
+        let changed = driver.clone();
+        driver.settings().connect_changed(None, move |_, _| {
+            changed.reset();
+            look();
+        });
+    }
+
+    /// Night light as last programmed (test hooks).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn night_light_state(&self) -> (bool, u32) {
+        self.night_light_state.get()
     }
 
     fn set_night_light(&self, on: bool) {
@@ -1195,6 +1297,31 @@ impl Host {
         if let Err(e) = self.notifications.start(conn) {
             eprintln!("pikko-shell: {} not served: {e}", notifications::NAME);
         }
+        *self.sysnotice.borrow_mut() = Some(sysnotice::Watcher::start(self.notifications.clone()));
+        // "Free up space" asks agentd through the dock, as Settings' does.
+        let host = Rc::downgrade(self);
+        *self.disk_monitor.borrow_mut() =
+            Some(disk::Monitor::start(self.notifications.clone(), move || {
+                if let Some(host) = host.upgrade()
+                    && let Err(e) = host.canned_ask(CannedAsk::FreeUpSpace)
+                {
+                    eprintln!("pikko-shell: free up space: {e}");
+                }
+            }));
+    }
+
+    /// `Call::CrashReport`: opens the report link for the crash notice
+    /// `id`, then dismisses it. False if `id` isn't a crash notice.
+    pub fn crash_report(&self, id: u32) -> bool {
+        let sent = self
+            .sysnotice
+            .borrow()
+            .as_ref()
+            .is_some_and(|w| w.report(id));
+        if sent {
+            self.notifications.dismiss(id);
+        }
+        sent
     }
 
     /// The notification server (the lock's hold; test hooks).
@@ -1218,6 +1345,7 @@ impl Host {
         Wallpapers::set_dock_height(DOCK_HEIGHT);
         if wallpapers {
             self.watch_wallpaper_choice();
+            self.watch_desktop_icons();
         }
         let Some(display) = gdk::Display::default() else {
             return;
@@ -1376,6 +1504,9 @@ impl Host {
     /// unplugged screen are told in a toast, and mirroring follows the
     /// layout.
     fn heads_changed(self: &Rc<Self>, heads: Vec<Head>) {
+        if let Some(policy) = self.lid_policy.borrow().as_ref() {
+            policy.set_external_head(heads.iter().any(|h| !h.internal));
+        }
         let before = self.main_name();
         let step = {
             let mut screens = self.screens.borrow_mut();
@@ -1585,9 +1716,55 @@ impl Host {
         Ok(reply)
     }
 
+    /// `Shell1.Heads()`: the screens connected now, as JSON (`[]` when the
+    /// shell doesn't arrange screens or none is connected).
+    pub fn heads_json(&self) -> String {
+        heads_to_json(self.screens.borrow().as_ref().map_or(&[][..], Screens::heads))
+    }
+
+    /// `Shell1.ReapplyDisplays()`: Settings wrote `displays.json`. It is
+    /// read again and checked against the screens connected now; a file
+    /// that isn't a layout for them is ignored and logged. Otherwise the
+    /// layout is applied (test then apply, through the Wayland worker) and
+    /// the surfaces follow the main display.
+    pub fn reapply_displays(self: &Rc<Self>) {
+        let before = self.main_name();
+        let layout = {
+            let mut screens = self.screens.borrow_mut();
+            let Some(screens) = screens.as_mut() else {
+                return;
+            };
+            match screens.reload() {
+                Ok(layout) => layout,
+                Err(why) => {
+                    eprintln!("pikko-shell: displays not changed: {why}");
+                    return;
+                }
+            }
+        };
+        let Some(layout) = layout else { return };
+        self.window_command(WlCommand::ApplyLayout(layout));
+        if self.main_name() != before {
+            self.resync_outputs();
+        }
+        self.card_changed();
+        self.sync_mirrors();
+        self.presenting_changed();
+    }
+
     /// The lid closed or opened: with another screen on, the laptop's own
     /// screen goes off (or comes back).
     pub fn start_lid_watch(self: &Rc<Self>) {
+        // What closing the lid does, and Battery saver (Settings, Power).
+        let policy = lid::Lid::new();
+        policy.set_external_head(
+            self.screens
+                .borrow()
+                .as_ref()
+                .is_some_and(|s| s.heads().iter().any(|h| !h.internal)),
+        );
+        policy.start();
+        *self.lid_policy.borrow_mut() = Some(policy);
         let host = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             upower::watch_lid(|closed| {
@@ -1873,6 +2050,13 @@ impl Host {
             .find(|w| main.as_ref() == Some(w.monitor()))
             .cloned();
         let mut icons = self.icons.borrow_mut();
+        // Settings, Appearance: the icons can be switched off.
+        if !crate::native::icons::enabled() {
+            if let Some(old) = icons.take() {
+                old.detach();
+            }
+            return;
+        }
         if let (Some(i), Some(t)) = (icons.as_ref(), target.as_ref())
             && i.on(t)
         {
@@ -1896,6 +2080,25 @@ impl Host {
             }
         });
         *icons = Some(DesktopIcons::attach(&target, open_picker, open_bin));
+    }
+
+    /// Puts the desktop icons back or takes them away when Settings
+    /// switches `desktop-icons`.
+    fn watch_desktop_icons(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        let settings = crate::native::icons::watch_enabled(move || {
+            let Some(host) = host.upgrade() else { return };
+            let Some(display) = gdk::Display::default() else {
+                return;
+            };
+            let current: Vec<gdk::Monitor> = display
+                .monitors()
+                .iter::<gdk::Monitor>()
+                .filter_map(Result::ok)
+                .collect();
+            host.sync_icons(&current);
+        });
+        *self.icons_setting.borrow_mut() = settings;
     }
 
     /// The desktop icons (test hooks: `DropOnBin`).
@@ -1985,6 +2188,9 @@ impl Host {
         settings
             .set_value("wallpaper-per-output", &map.to_variant())
             .map_err(|_| NOT_SAVED.to_owned())?;
+        if output.is_none() {
+            wallpaper::use_bundled_mode();
+        }
         Ok(json!(true))
     }
 
@@ -2169,6 +2375,7 @@ impl Host {
                 if let Some(host) = host.upgrade() {
                     host.dock.borrow_mut().set_pinned(Some(s));
                     host.dock_changed();
+                    host.appsgrid_changed();
                 }
             });
         }
@@ -2597,6 +2804,29 @@ impl Host {
         }
     }
 
+    /// `org.pikkoos.Shell1.CannedAsk`: Settings asked for one of the fixed
+    /// asks. It goes to the dock page only, as `dock_canned_ask`; the dock
+    /// sends the one `agent_ask`. With no dock page ready the ask is refused
+    /// (never kept for later: it would surprise the user when it came).
+    pub fn canned_ask(&self, kind: CannedAsk) -> Result<(), String> {
+        let page = self.dock_page.borrow().clone();
+        let Some(w) = page else {
+            return Err("the dock isn't ready".to_owned());
+        };
+        #[cfg(feature = "test-hooks")]
+        if let Ok(serde_json::Value::String(name)) = serde_json::to_value(kind) {
+            self.canned_asks.borrow_mut().push(name);
+        }
+        self.emit_to_window(&w, &Event::DockCannedAsk { kind });
+        Ok(())
+    }
+
+    /// The canned asks accepted so far, as wire names.
+    #[cfg(feature = "test-hooks")]
+    pub fn canned_asks(&self) -> Vec<String> {
+        self.canned_asks.borrow().clone()
+    }
+
     /// Super+D: the keyboard goes to the dock's first app (labwc's own
     /// show-desktop isn't bound), or, while the dock holds it, comes back.
     /// Held like the ask bar's: Esc, a click elsewhere or a second Super+D
@@ -2804,51 +3034,44 @@ impl Host {
     /// and the file are made off the main loop; the picture goes nowhere
     /// else.
     pub fn screenshot(self: &Rc<Self>) {
-        let output = self
-            .main_monitor()
-            .and_then(|m| m.connector())
-            .map(|c| c.to_string());
-        let pictures = glib::user_special_dir(glib::UserDirectory::Pictures)
-            .unwrap_or_else(|| glib::home_dir().join("Pictures"));
-        let host = Rc::downgrade(self);
-        glib::MainContext::default().spawn_local(async move {
-            let saved = gio::spawn_blocking(move || {
-                let png = capture::screenshot(output.as_deref()).map_err(|e| e.to_string())?;
-                screenshot::save(&pictures, &png, screenshot::now()).map_err(|e| e.to_string())
-            })
-            .await;
-            let Some(host) = host.upgrade() else { return };
-            match saved {
-                Ok(Ok(path)) => {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    host.notifications.notify_own(
-                        screenshot::saved_notification(&name),
-                        move |action| {
-                            if action != screenshot::OPEN_ACTION {
-                                return;
+        self.take_screenshot(None);
+    }
+
+    /// A picture was taken and saved, or wasn't: the notification says so.
+    fn screenshot_saved(
+        self: &Rc<Self>,
+        saved: Result<Result<std::path::PathBuf, String>, Box<dyn std::any::Any + Send>>,
+    ) {
+        match saved {
+            Ok(Ok(path)) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.notifications.notify_own(
+                    screenshot::saved_notification(&name),
+                    move |action| {
+                        if action != screenshot::OPEN_ACTION {
+                            return;
+                        }
+                        let path = path.clone();
+                        glib::MainContext::default().spawn_local(async move {
+                            if let Err(e) = apps::open_file(&path).await {
+                                eprintln!("pikko-shell: the screenshot didn't open: {e:?}");
                             }
-                            let path = path.clone();
-                            glib::MainContext::default().spawn_local(async move {
-                                if let Err(e) = apps::open_file(&path).await {
-                                    eprintln!("pikko-shell: the screenshot didn't open: {e:?}");
-                                }
-                            });
-                        },
-                    );
-                }
-                Ok(Err(e)) => {
-                    eprintln!("pikko-shell: no screenshot: {e}");
-                    host.notifications.notify(screenshot::failed_notification());
-                }
-                Err(_) => {
-                    eprintln!("pikko-shell: no screenshot: the capture stopped");
-                    host.notifications.notify(screenshot::failed_notification());
-                }
+                        });
+                    },
+                );
             }
-        });
+            Ok(Err(e)) => {
+                eprintln!("pikko-shell: no screenshot: {e}");
+                self.notifications.notify(screenshot::failed_notification());
+            }
+            Err(_) => {
+                eprintln!("pikko-shell: no screenshot: the capture stopped");
+                self.notifications.notify(screenshot::failed_notification());
+            }
+        }
     }
 
     /// What Esc does inside each surface, as a method (no key is bound to
@@ -2860,6 +3083,9 @@ impl Host {
             Surface::ControlCentre,
             Surface::NotificationHistory,
             Surface::WallpaperPicker,
+            Surface::Overview,
+            Surface::AppsGrid,
+            Surface::ScreenshotBar,
         ] {
             if let Some((w, _)) = self.panel_entry(surface)
                 && w.is_visible()
@@ -3085,6 +3311,8 @@ impl Host {
                     Command::ShutDown => return self.power_request(PowerAction::ShutDown),
                     // Files opens at the Bin, where Empty Bin asks first.
                     Command::EmptyBin => self.open_bin_window(),
+                    // The grid opens on the bar's screen (the bar closed).
+                    Command::Apps => self.open_panel(Surface::AppsGrid, None),
                 }
                 return Ok(json!(true));
             }
@@ -3424,6 +3652,9 @@ impl Host {
         // Idle: screens off, then the lock, through this worker.
         let idle_handle = handle.clone();
         idle::start(move |cmd| idle_handle.send(cmd));
+        // Sleep after: its own idle watch on the same worker.
+        let sleep_handle = handle.clone();
+        sleep_timer::start(move |cmd| sleep_handle.send(cmd));
         idle::set_presenting(self.notifications.holding(HoldReason::Presenting));
         *self.wl.borrow_mut() = Some(handle);
         // Night light that was on stays on.
@@ -3456,11 +3687,14 @@ impl Host {
                                 );
                             }
                         }
+                        let tracked = ev.clone();
                         let closed = match &ev {
                             ToplevelEvent::Closed(id) => Some(*id),
                             _ => None,
                         };
                         host.windows.borrow_mut().apply(ev);
+                        // After the list has it, so the overview shows it.
+                        host.spaces_track(&tracked);
                         host.hidden_windows_changed();
                         host.front_changed();
                         host.cmdbar_list_changed(SearchMode::Windows);
@@ -3479,6 +3713,8 @@ impl Host {
                     }
                     WlEvent::Heads(heads) => host.heads_changed(heads),
                     WlEvent::Idle(idled) => idle::on_wayland(idled),
+                    WlEvent::Idled { id } => sleep_timer::on_idled(id),
+                    WlEvent::Resumed { id } => sleep_timer::on_resumed(id),
                     WlEvent::Disconnected => break,
                 }
             }
@@ -3495,6 +3731,7 @@ impl Host {
     fn wayland_gone(&self) {
         eprintln!("pikko-shell: Wayland worker disconnected; windows are no longer tracked");
         self.windows.borrow_mut().clear();
+        *self.spaces.borrow_mut() = pikko_syscore::spaces::Spaces::new();
         self.can_place.set(false);
         *self.wl.borrow_mut() = None;
         *self.clip_items.borrow_mut() = None;
@@ -3842,7 +4079,11 @@ fn agent_card_refusal(surface: Surface, call: &Call) -> Option<&'static str> {
             (surface != Surface::Dock).then_some(NOT_ON_DOCK)
         }
         Call::AgentUndo { .. } => {
-            (!matches!(surface, Surface::Dock | Surface::CommandBar)).then_some(NOT_FROM_HERE)
+            (!matches!(
+                surface,
+                Surface::Dock | Surface::CommandBar | Surface::Overview
+            ))
+            .then_some(NOT_FROM_HERE)
         }
         Call::AgentStartAssistant => (surface != Surface::Dock).then_some(NOT_FROM_HERE),
         _ => None,
@@ -3870,7 +4111,10 @@ async fn handle(
                     Surface::ControlCentre
                     | Surface::NotificationHistory
                     | Surface::CommandBar
-                    | Surface::WallpaperPicker,
+                    | Surface::WallpaperPicker
+                    | Surface::Overview
+                    | Surface::AppsGrid
+                    | Surface::ScreenshotBar,
                 ) => {
                     host.panel_opened(surface);
                 }
@@ -3943,6 +4187,26 @@ async fn handle(
             }
             Ok(json!(true))
         }
+        // The overview: Put back for a change its timeline listed (the
+        // list is its history); nothing else of the assistant's.
+        Call::AgentUndo { change_id } if surface == Surface::Overview => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.overview_undo(change_id).await
+        }
+        Call::AgentHistory if surface == Surface::Overview => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.overview_refresh().await
+        }
+        Call::AgentAsk { .. }
+        | Call::AgentApprove { .. }
+        | Call::AgentDecline { .. }
+        | Call::AgentStartAssistant
+        | Call::AgentSetDeviceOnly { .. }
+        | Call::AgentTiers
+            if surface == Surface::Overview =>
+        {
+            Err(Host::overview_agent_refused())
+        }
         // The command bar's AI chat: the answer is the reply.
         Call::AgentAsk { text } if surface == Surface::CommandBar => {
             let host = host.ok_or(NOT_OPEN)?;
@@ -3996,16 +4260,43 @@ async fn handle(
         }
         // Nothing of the shell's shows agentd's history (Files' Bin has it).
         Call::AgentHistory => Err(NOT_YET.to_owned()),
+        c @ (Call::SpacesList
+        | Call::SpacesGo { .. }
+        | Call::SpacesMove { .. }
+        | Call::SpacesRename { .. }
+        | Call::SpacesSort
+        | Call::SpacesUndoSort
+        | Call::TimelineList
+        | Call::TimelineRestore { .. }) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.overview_call(surface, c).await
+        }
         Call::AppsList => Ok(Value::Array(
             apps::list()
                 .into_iter()
                 .map(|(desktop_id, name)| json!({"desktop_id": desktop_id, "name": name}))
                 .collect(),
         )),
+        c @ (Call::AppsGridList | Call::AppsPin { .. } | Call::AppsRemove { .. }) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.appsgrid_call(surface, c)
+        }
+        c @ (Call::CaptureStart { .. }
+        | Call::CaptureRect { .. }
+        | Call::CaptureStopRecording) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.shotbar_call(surface, c)
+        }
         Call::AppsLaunch { desktop_id } => apps::launch(&desktop_id)
             .await
             .map(|()| {
                 count_launch(&desktop_id);
+                // Opened from the Apps grid: the grid gets out of the way.
+                if surface == Surface::AppsGrid
+                    && let Some(host) = &host
+                {
+                    host.close_appsgrid();
+                }
                 json!(true)
             })
             .map_err(|e| {
@@ -4183,6 +4474,16 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.notifications.clear_all();
             Ok(json!(true))
+        }
+        // "Send a report" on a crash notice: the host builds the link from
+        // the crash it kept; the page supplies only the notice's id.
+        Call::CrashReport { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            if host.crash_report(id) {
+                Ok(json!(true))
+            } else {
+                Err(NOTIFICATION_GONE.to_owned())
+            }
         }
         // The command bar: what is typed stays in the shell (AI chat sends
         // its asks with agent_ask, never as a search).
@@ -4425,6 +4726,18 @@ fn shell_open(
         ShellTarget::BinWindow => {
             let host = host.ok_or(NOT_OPEN)?;
             host.open_bin_window();
+            Ok(json!(true))
+        }
+        // The dock's Overview button: on the screen in use.
+        ShellTarget::Overview => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.toggle_overview();
+            Ok(json!(true))
+        }
+        // The dock's All apps: on the screen in use.
+        ShellTarget::AppsGrid => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.toggle_apps_grid();
             Ok(json!(true))
         }
     }

@@ -1,0 +1,317 @@
+/* The overview: a full-screen overlay over the windows, so a solid ink tint
+   (no blur). One column: the title and the sort button, "Your spaces" as a
+   grid of cards of icon + title tiles, and "Go back in time" as a strip.
+   The two questions (move, put back) sit over a dimmed page that stays in
+   view. */
+
+html,
+body {
+  height: 100%;
+}
+body {
+  color: var(--mist);
+  font: 400 0.8125rem var(--font-ui);
+}
+#root {
+  height: 100%;
+}
+
+.overview {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: 100%;
+  padding: 48px 56px 24px;
+  overflow-y: auto;
+  background: rgba(11, 21, 32, var(--tint-opacity));
+}
+[data-hc] .overview {
+  background: var(--ink);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.top h1 {
+  margin: 0;
+  font: 600 1.5rem var(--font-heading);
+}
+.top h1:focus {
+  outline: none;
+}
+.sorting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+h2 {
+  margin: 0 0 10px;
+  font: 500 0.6875rem var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #c9d6e0;
+}
+
+.privacy,
+.note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #c9d6e0;
+}
+.privacy {
+  background: rgba(159, 211, 255, 0.12);
+}
+
+.btn {
+  min-height: 36px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--mist);
+  font: 500 0.8125rem var(--font-ui);
+  flex: none;
+}
+.btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.btn.go {
+  background: var(--coral);
+  border-color: var(--coral);
+  color: #1a0e09;
+  font-weight: 600;
+}
+.btn[aria-disabled="true"] {
+  opacity: 0.6;
+}
+
+.grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+.space {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 140px;
+  padding: 12px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.05);
+}
+.space[data-current="true"] {
+  border-color: var(--sky);
+}
+.space[data-over="true"] {
+  background: rgba(159, 211, 255, 0.16);
+}
+[data-hc] .space {
+  border-color: var(--mist);
+}
+
+.space-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.space-go {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--mist);
+  font: 600 0.9375rem var(--font-heading);
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: plaintext;
+}
+.space-go:hover,
+.rename:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.rename {
+  flex: none;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #c9d6e0;
+  font: 500 0.75rem var(--font-ui);
+}
+.rename-field {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--sky);
+  background: var(--ink);
+  color: var(--mist);
+  font: 600 0.9375rem var(--font-heading);
+  user-select: text;
+}
+
+.tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wtile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--mist);
+  text-align: start;
+}
+.wtile:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--peach);
+  color: var(--ink);
+  font: 600 0.875rem var(--font-heading);
+}
+.wtext {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.wtitle,
+.wapp {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: plaintext;
+}
+.wtitle {
+  font-weight: 500;
+}
+.wapp {
+  font: 400 0.6875rem var(--font-mono);
+  color: #c9d6e0;
+}
+.empty {
+  margin: 0;
+  color: #c9d6e0;
+}
+
+.strip {
+  list-style: none;
+  margin: 0;
+  padding: 4px 2px 8px;
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+}
+.stop {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 240px;
+}
+.when {
+  font: 500 0.6875rem var(--font-mono);
+  color: #c9d6e0;
+}
+.what {
+  display: block;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--mist);
+  font: 400 0.8125rem var(--font-ui);
+  text-align: start;
+  unicode-bidi: plaintext;
+}
+button.what:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.stop[data-now="true"] .what {
+  border-color: var(--sky);
+}
+
+.notice {
+  min-height: 1.2em;
+  margin: 0;
+  color: #c9d6e0;
+}
+
+.veil {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+}
+.ask {
+  width: min(420px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: var(--ink);
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
+}
+[data-hc] .ask {
+  border-color: var(--mist);
+}
+.ask-text {
+  margin: 0;
+  font: 500 0.9375rem var(--font-ui);
+  unicode-bidi: plaintext;
+}
+.choices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.choices .btn {
+  width: 100%;
+  text-align: start;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}

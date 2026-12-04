@@ -187,6 +187,15 @@ pub async fn shared_now() -> bool {
     }
 }
 
+/// Whether a program other than Pikko is sharing the screen now (the menu
+/// bar's `Shared` dot). Best effort, like [`shared_now`].
+pub async fn screen_shared_now() -> bool {
+    match pw_dump().await {
+        Some(json) => pikko_shell_core::sharing::is_shared(&json),
+        None => false,
+    }
+}
+
 /// Test hooks only: `PIKKO_PW_DUMP` names a file read in place of `pw-dump`.
 #[cfg(feature = "test-hooks")]
 fn pw_dump_fixture() -> Option<std::path::PathBuf> {

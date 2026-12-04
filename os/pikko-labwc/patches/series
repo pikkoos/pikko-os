@@ -6,3 +6,5 @@
 0006-release-virtual-input-on-destroy.patch
 0007-pikko-shell-control.patch
 0008-window-placement-memory.patch
+0009-sticky-keys.patch
+0010-orca-keyboard-monitor.patch

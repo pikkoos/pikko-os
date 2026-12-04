@@ -96,6 +96,15 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_sheets(&env.body)?;
     check_photos(&env.body)?;
     check_music(&env.body)?;
+    check_prefs(&env.body)?;
+    check_ai(&env.body)?;
+    check_notify(&env.body)?;
+    check_input(&env.body)?;
+    check_accounts(&env.body)?;
+    check_apps(&env.body)?;
+    check_lang(&env.body)?;
+    check_time(&env.body)?;
+    check_print(&env.body)?;
     Ok(env)
 }
 
@@ -172,6 +181,39 @@ fn check_docs(call: &AppCall) -> Result<(), AppError> {
             if sources.len() > MAX_DOCS_SOURCES || sources.iter().any(|t| t.chars().count() > 255)
             {
                 return bad("too many files");
+
+/// A `PrefsSet` whose value is the wrong kind, or out of the key's range or
+/// choices, is refused here, before any backend sees it.
+fn check_prefs(call: &AppCall) -> Result<(), AppError> {
+    if let AppCall::PrefsSet { pref, value } = call
+        && pikko_syscore::prefs::validate(*pref, &value.to_sys()).is_err()
+    {
+        return Err(AppError::Malformed("setting value".into()));
+    }
+    Ok(())
+}
+
+/// The longest model name, assistant name or action name the AI page sends,
+/// in characters, and the most apps one never-show list may name.
+const MAX_AI_FIELD_CHARS: usize = 100;
+const MAX_AI_NEVER_SHOW: usize = 200;
+
+/// Size limits for the AI & privacy page's text fields.
+fn check_ai(call: &AppCall) -> Result<(), AppError> {
+    use crate::ai::AiPrefChoice;
+    let too_long = |s: &str| s.chars().count() > MAX_AI_FIELD_CHARS;
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::AiSetTier { action, .. } if too_long(action) => bad("action too long"),
+        AppCall::AiSetPref {
+            pref: AiPrefChoice::CloudModel(s) | AiPrefChoice::AssistantName(s),
+        } if too_long(s) => bad("field too long"),
+        AppCall::AiNeverShowSet { apps } => {
+            if apps.len() > MAX_AI_NEVER_SHOW {
+                return bad("too many apps");
+            }
+            if apps.iter().any(|a| a.chars().count() > 255) {
+                return bad("app id too long");
             }
             Ok(())
         }
@@ -223,6 +265,120 @@ fn check_sheets(call: &AppCall) -> Result<(), AppError> {
             || labels.as_ref().is_some_and(|l| l.len() > 100) =>
         {
             bad("field too long")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A shortcut's keys are a handful of characters ("Ctrl+Alt+Shift+Backspace").
+fn check_input(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::InputSetShortcut { key, .. } if key.len() > 64 => {
+            Err(AppError::Malformed("shortcut keys too long".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A full name is a line of text, not a document.
+fn check_accounts(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::AccountsSetName { name } if name.len() > 512 => {
+            Err(AppError::Malformed("name too long".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Size limits for the Apps page's ids (a desktop id or a portal app id).
+fn check_apps(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::AppsDefaultSet { desktop_id, .. } | AppCall::AppsStartupSet { desktop_id, .. }
+            if desktop_id.len() > 255 =>
+        {
+            Err(AppError::Malformed("app id too long".into()))
+        }
+        AppCall::AppsRevoke { app_id, .. } if app_id.len() > 255 => {
+            Err(AppError::Malformed("app id too long".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The most layouts or input methods one call may name, and the longest id.
+const MAX_LANG_LIST: usize = 16;
+const MAX_LANG_ID: usize = 128;
+
+/// Size limits for the Language & region page's ids.
+fn check_lang(call: &AppCall) -> Result<(), AppError> {
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::LangSetLanguage { locale } | AppCall::LangSetRegion { locale }
+            if locale.len() > MAX_LANG_ID =>
+        {
+            bad("locale too long")
+        }
+        AppCall::LangSetLayouts { sources } => {
+            if sources.len() > MAX_LANG_LIST {
+                return bad("too many layouts");
+            }
+            if sources.iter().any(|s| s.id.len() > MAX_LANG_ID) {
+                return bad("layout too long");
+            }
+            Ok(())
+        }
+        AppCall::LangSetIms { ids } => {
+            if ids.len() > MAX_LANG_LIST {
+                return bad("too many input methods");
+            }
+            if ids.iter().any(|i| i.len() > MAX_LANG_ID) {
+                return bad("input method too long");
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The longest zone name one call may carry (the longest in `zone1970.tab`
+/// is under 40).
+const MAX_ZONE: usize = 64;
+
+/// Size limit for the Date & time page's zone.
+fn check_time(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::TimeSetZone { zone } if zone.len() > MAX_ZONE => {
+            Err(AppError::Malformed("zone too long".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The longest queue name CUPS allows, and the longest token (32 characters).
+const MAX_PRINT_FIELD: usize = 127;
+
+/// Size limit for the Printers page's names and tokens.
+fn check_print(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::PrintSetDefault { name }
+        | AppCall::PrintSetA4 { name }
+        | AppCall::PrintRemove { name }
+            if name.len() > MAX_PRINT_FIELD =>
+        {
+            Err(AppError::Malformed("printer name too long".into()))
+        }
+        AppCall::PrintAdd { token } | AppCall::ScanToPdf { token } if token.len() > 64 => {
+            Err(AppError::Malformed("token too long".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Size limit for the Notifications page's app id (a desktop id).
+fn check_notify(call: &AppCall) -> Result<(), AppError> {
+    match call {
+        AppCall::NotifyRuleSet { desktop_id, .. } if desktop_id.len() > 255 => {
+            Err(AppError::Malformed("app id too long".into()))
         }
         _ => Ok(()),
     }

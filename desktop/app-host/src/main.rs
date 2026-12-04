@@ -3,6 +3,7 @@
 //! `pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]`,
 //! plus `store [--detail <source>:<id>]`, `docs|sheets|slides|photos|music [FILE_OR_URI…]`
 //! and `made <id>` (sub-project 7).
+//! and `pikko-app settings [--page <id>]`.
 //! Fixed arguments only (5.3.2); anything else exits 2 before any toolkit
 //! starts. One process per app (GApplication id `org.pikkoos.<App>`): a second
 //! launch hands its arguments to the running one. Each process has its own
@@ -16,6 +17,13 @@ mod app;
 mod apps;
 mod backend;
 mod cli;
+mod events;
+mod pam_change;
+// Settings' pages use these (Tasks 12, 17, 22, 37).
+#[allow(dead_code)]
+mod pick;
+#[allow(dead_code)]
+mod secret_dialog;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod window;

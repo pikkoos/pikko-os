@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AccessSetting, AccessView, AgentCard, AppGroup, BatteryView, BinItem, BridgeError,
-    Call, ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event, FirstPlugView,
+    AccessSetting, AccessView, AgentCard, AppGroup, BatteryView, BinItem, BridgeError, Call,
+    ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event, FirstPlugView,
     GreeterPowerAction, GreeterState, IndicatorKind, IndicatorView, LockAuthState, LockCard,
     MAX_MESSAGE_BYTES, MovedItem, Namespace, NativeSlot, NetworkKind, NotificationAction,
     NotificationView, OpenWithApp, OsdKind, PlugChoice, PowerAction, PowerView, Rect, Reply,
@@ -28,10 +28,10 @@ const ALL_SURFACES: [Surface; 14] = [
     Surface::CommandBar,
     Surface::Dialog,
     Surface::WallpaperPicker,
+    Surface::ComputerControlBar,
     Surface::Lock,
     Surface::Greeter,
     Surface::FirstRun,
-    Surface::ComputerControlBar,
     Surface::TestPage,
 ];
 
@@ -53,10 +53,10 @@ const ALL_NAMESPACES: [Namespace; 22] = [
     Namespace::Power,
     Namespace::Displays,
     Namespace::Wallpaper,
+    Namespace::Cc,
     Namespace::Lock,
     Namespace::Greeter,
     Namespace::FirstRun,
-    Namespace::Cc,
     Namespace::Present,
 ];
 
@@ -391,6 +391,21 @@ fn dock_events_have_the_documented_shape() {
         })
         .unwrap(),
         serde_json::json!({"event":"ask_bar_focus","data":{"placeholder":"Ask to change Firefox"}})
+    );
+    // Settings' canned ask, relayed by the shell to the dock only.
+    assert_eq!(
+        serde_json::to_value(Event::DockCannedAsk {
+            kind: pikko_syscore::canned::CannedAsk::FreeUpSpace
+        })
+        .unwrap(),
+        serde_json::json!({"event":"dock_canned_ask","data":{"kind":"free-up-space"}})
+    );
+    // An unknown kind never decodes into an event.
+    assert!(
+        serde_json::from_value::<Event>(
+            serde_json::json!({"event":"dock_canned_ask","data":{"kind":"rm -rf /"}})
+        )
+        .is_err()
     );
 }
 
@@ -1545,10 +1560,10 @@ fn permission_table_matches_spec_7_4() {
         ),
         (Surface::Dialog, &[N::Surface, N::Power, N::Displays]),
         (Surface::WallpaperPicker, &[N::Surface, N::Wallpaper]),
+        (Surface::ComputerControlBar, &[N::Surface, N::Cc]),
         (Surface::Lock, &[N::Surface, N::Lock]),
         (Surface::Greeter, &[N::Surface, N::Greeter]),
         (Surface::FirstRun, &[N::Surface, N::FirstRun]),
-        (Surface::ComputerControlBar, &[N::Surface, N::Cc]),
         (Surface::TestPage, &[N::Surface]),
     ];
     for (s, list) in table {
@@ -2124,7 +2139,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 64, "{call_inline}");
+    assert_eq!(variants, 87, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {

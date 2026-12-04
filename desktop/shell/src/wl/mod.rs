@@ -64,6 +64,10 @@ pub enum WlEvent {
     /// The idle notification fired (`true`: no input for the registered
     /// time) or input came back (`false`).
     Idle(bool),
+    /// The generic idle watch `id` fired: no input for its registered time.
+    Idled { id: u32 },
+    /// Input came back after the generic idle watch `id` had fired.
+    Resumed { id: u32 },
     /// The worker has ended (the compositor went away or the connection
     /// failed). No `Closed` follows for the windows it reported: forget
     /// them all. Commands sent from now on go nowhere.
@@ -100,6 +104,11 @@ pub enum WlCommand {
     /// Registers the idle notification for this long (`None`: none), in
     /// place of the one registered now.
     IdleTimeout(Option<std::time::Duration>),
+    /// Registers (or re-registers) the generic idle watch `id` for
+    /// `timeout_ms` of no input; `0` cancels it. Independent of
+    /// `IdleTimeout` and of the other ids; answered by `Idled { id }` and
+    /// `Resumed { id }`.
+    IdleWatch { id: u32, timeout_ms: u32 },
     /// Every output's power: off (`false`) or on.
     ScreenPower(bool),
     /// Places a window (halves, thirds, centre, next screen) through
@@ -248,6 +257,7 @@ impl State {
             WlCommand::CopyText(text) => clip::copy_text(self, text),
             WlCommand::ApplyLayout(layout) => outputs::apply(self, layout),
             WlCommand::IdleTimeout(timeout) => idle::set_timeout(self, timeout),
+            WlCommand::IdleWatch { id, timeout_ms } => idle::watch(self, id, timeout_ms),
             WlCommand::ScreenPower(on) => idle::screen_power(self, on),
             _ => self.toplevels.command(cmd, self.seat.as_ref()),
         }
@@ -304,10 +314,10 @@ fn run(
     gamma::bind(&mut state, &globals, &qh);
     clip::bind(&mut state, &globals, &qh);
     outputs::bind(&mut state, &globals, &qh);
-    idle::bind(&mut state, &globals, &qh);
     toplevel::bind_control(&mut state, &globals, &qh);
     let can_place = state.toplevels.can_place();
     state.emit(WlEvent::CanPlace(can_place));
+    idle::bind(&mut state, &globals, &qh);
 
     loop {
         queue

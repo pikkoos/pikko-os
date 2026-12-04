@@ -1,29 +1,47 @@
-# Task 16 report: Switch user
+# Task 16 report: Power & battery page
 
-Base: de23cec. No tests written or run (P36). `cargo check -p pikko-bridge -p pikko-shell-core` passes; shell, greeter and login are Linux-only and were not compiled; `tsc` unavailable (no node_modules). The polkit rule passes `node --check` (as a .js copy).
+Base: 01a48b6. Branch sp4-track. No tests written or run (ruling P36). Checked natively: `cargo check -p pikko-app-bridge`
+and `npx tsc --noEmit` in desktop/ui pass. `pikko-settings` and `pikko-shell` need GIO/GTK and do not build on macOS, so
+`backend/power*.rs`, `services/lid.rs` and the host glue were only read (and run through rustfmt).
 
 ## Built
-- Shell: `services/switchuser.rs`. `switch()` subscribes to `Covered`, asks for the lock, waits up to 5 s for `Covered`, re-checks it, and only then calls system-bus `StartUnit("pikko-greeter-switch.service","replace")`. If the lock does not cover in time, nothing starts (no unlocked session behind another VT). One switch at a time. Never closes or signals an app. `menu_item()` builds users with `merge_users(accounts::list, passwd, login_defs, live_uids)` and `switch_item(SWITCH_MODE, ..)`.
-- Bridge: `PowerAction::SwitchUser`, `Call::PowerSwitchItem` (menu bar only; answers null or `{label, closes_apps}`). Generated TS (`Call.ts`, `PowerAction.ts`) edited by hand to match.
-- Host (`host/mod.rs`): `SwitchUser` accepted from the menu bar only and only when the item would show; Fast mode runs `switch()`; LogOut mode runs the normal Log out flow (no StartUnit).
-- shell-core `power.rs`: `SwitchUser` never asks a window to close.
-- UI: menu bar asks `power_switch_item` each time the menu opens and shows the host's label; dialog WORDS map has the new action.
-- Greeter: `--switch` mode (`switch.rs`, `main.rs`). Choosing someone with a live user/seat0 session calls logind `ActivateSession` then system `StopUnit` and exits 0; anyone else signs in normally and the unit is left running (it holds that session). On failure it stays and shows words.
-- `login`: `sessions::activate` (+ `ActivateSession` on the Manager proxy).
-- Data: `greetd-switch.toml`, `pikko-greeter-switch.service`, `50-pikko-greeter-switch.rules`; packaged in `[package.metadata.deb]`.
+- app-bridge `power.rs`: `Profile` (wire names `power-saver`, `balanced`, `performance`), `BatteryState`, `Battery`,
+  `PowerReply`. Calls `PowerInfo`, `PowerSetProfile { profile }`, `PowerRestartIntoWindows` (namespace `Power`). ts types
+  in `ui/src/gen/apps` written by hand to match ts-rs.
+- Settings `backend/power.rs`: `PowerPort` trait, `battery_health` (full over design, rounded, none when unknown),
+  `battery_view`, `known_profiles`, `has_windows_entry`, and `Power` (info, set_profile, restart_into_windows).
+  A profile is switched only if power-profiles-daemon lists it now (fresh read); Windows restart is refused unless logind's
+  `BootLoaderEntries` lists `auto-windows`. Missing daemon, battery or boot entries hide their rows, they do not fail the page.
+- `backend/power_sys.rs`: production port over zbus (UPower DisplayDevice, `org.freedesktop.UPower.PowerProfiles`, logind
+  `SetRebootToBootLoaderEntry` then `Reboot(true)`). If `Reboot` fails the boot entry is cleared again so the next ordinary
+  start does not go into Windows.
+- Shell `services/lid.rs`: `LidAction`, `lid::Policy::inhibit` (nothing, or sleep + on power + external head), `BatterySaver`
+  (pure: power-saver at <= 20% on battery, restores the previous profile when plugged in or the setting goes off, leaves a
+  profile the person chose alone), and `Lid` which holds logind `Inhibit("handle-lid-switch","Pikko","Lid action is set to
+  do nothing","block")` as an fd exactly while the policy says so, follows `org.pikkoos.power` keys and UPower (`OnBattery`,
+  percent), and switches PPD. Started from `Host::start_lid_watch`; `heads_changed` feeds it "external head present".
+  No schema, no daemon: nothing is held or switched.
+- UI `Power.tsx`, `power.css`, `powerChoices.ts`; `pages.ts` ready, shown in `index.tsx`. Timers through `usePref`:
+  screen off (1, 2, 5, 10, 15, 30 min, Never; seconds into the SP3 keys), lock after off (Right away, 1, 5, 15 min, Never),
+  sleep, lid action, battery saver. Out-of-list values show as "Custom: N minutes" and are kept until the person picks.
+  Restart into Windows asks first inline (alertdialog, focus on Cancel, Escape cancels). Without a battery: no percent,
+  health, battery-saver or lid row, and the timers are single rows (screen off, lock, sleep still shown).
 
 ## Deviations
-- P24: greetd-switch.toml command is `/usr/libexec/pikko/pikko-greeter-labwc --switch`, not `labwc -C ... -S "...--switch"` verbatim. The wrapper now passes `--switch` to the greeter only when its first argument is exactly `--switch`.
+- `PowerReply.profile` is `Option<Profile>` (brief: `Profile`): without power-profiles-daemon there is no profile to name.
+- "Right away" is stored as 1 second: the SP3 key uses 0 for never, so 0 cannot also mean right away.
+- Sleep choices (5, 10, 15, 30, 60, 120 min, Never) are mine; the brief gave none.
+- The lid row is shown only when a battery exists (a desktop has no lid; no lid-present call exists on the bridge).
+- Battery saver and the lid inhibitor run in the shell (`lid.rs`), not in Settings, so they work with Settings closed.
+- No `tests/power.rs` names (`battery_saver_*` etc.) exist; `BatterySaver` and `Policy` are pure for that later.
 
-## Left out
-- `t_switch.sh`, `rules_check.js`, all test steps (P36).
+## Left out (tests and rig, per P36)
+`tests/power.rs`, `settings-power.spec.ts`, golden, `t_power.sh`, RED/GREEN runs, rig dbusmock fakes.
 
 ## Concerns
-- Greeter activates a signed-in user's session with no password in the greeter, relying on that session's own lock screen. A session left unlocked (e.g. reached by a raw VT switch rather than this flow) would show without a password. Switching away through this flow always locks first.
-- Unit file's tty settings (StandardInput=tty, TTYPath=/dev/tty0) are untested on a real VT; Task 17 (founder run) should confirm. No polkit package dependency added (name differs between releases).
-- `PowerSwitchItem` call reads AccountsService on every menu open (cheap, but a D-Bus round trip).
-- Rule's uid range is hard-coded 1000..60000; no check against `login.defs` (the test was skipped).
-
-## Fix round 1
-
-Finding 1 (menu item missing): fixed. `desktop/ui/src/surfaces/menubar/index.tsx` now asks `power_switch_item` each time the Pikko menu opens and, when the host returns a label (Switch user, or Log out to switch), shows it after Lock. Selecting it sends `power_request` with `switch_user`; the host handler decides between the fast switch and the log-out flow. With fewer than two users the host returns null and no item shows. The earlier report line about the UI was wrong until this commit. Not compiled: desktop/ui has no node_modules here, so `tsc` was not run (no tests per P36).
+- Restart into Windows calls logind directly (as the brief says), so it does not go through the shell's Restart flow that
+  asks apps to close first; the page tells the person to save work first. Unsaved data could be lost if they ignore it.
+  Routing it through the shell flow would be safer; a founder call.
+- The UI writes screen-off and lock keys that SP3 T12 creates; until then the page shows "Not available yet" and the
+  host's plain refusal.
+- SP1 T26's lid and external-head code is not on this branch; `external_head` is "any non-internal head connected".

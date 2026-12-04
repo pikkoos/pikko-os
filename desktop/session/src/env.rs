@@ -40,6 +40,10 @@ pub fn session_env(xkb: Option<&XkbLayout>) -> Vec<(String, String)> {
         ("MOZ_ENABLE_WAYLAND", "1"),
         ("QT_QPA_PLATFORM", "wayland;xcb"),
         ("ELECTRON_OZONE_PLATFORM_HINT", "auto"),
+        // Typing by sound (fcitx5, Settings, Language & region). Harmless
+        // when fcitx5 is absent: toolkits fall back to plain keyboard input.
+        ("XMODIFIERS", "@im=fcitx"),
+        ("QT_IM_MODULE", "fcitx"),
         // labwc on DRM otherwise pushes its own environment (the real
         // WAYLAND_DISPLAY) into systemd and D-Bus activation itself, racing
         // pikko-session-start's import and handing every activated app the
@@ -201,7 +205,7 @@ pub fn trusted_env_contents(wayland_display: &str) -> Option<String> {
 
 /// Every name `pikko-session-start` may import, in import order. The
 /// session's end (and pikko-session's backstop) unsets all of them.
-pub const IMPORTED_NAMES: [&str; 8] = [
+pub const IMPORTED_NAMES: [&str; 10] = [
     "WAYLAND_DISPLAY",
     "XDG_CURRENT_DESKTOP",
     "XDG_SESSION_ID",
@@ -210,6 +214,9 @@ pub const IMPORTED_NAMES: [&str; 8] = [
     "XDG_SESSION_DESKTOP",
     "XCURSOR_THEME",
     "XCURSOR_SIZE",
+    // So apps started from the dock or the launcher can use fcitx5.
+    "XMODIFIERS",
+    "QT_IM_MODULE",
 ];
 
 /// What `pikko-session-start` imports into systemd and D-Bus activation:

@@ -19,6 +19,7 @@ import * as esbuild from "esbuild";
 // Each page's title (what assistive technology calls the surface).
 const TITLES = {
   banners: "Notifications",
+  appsgrid: "Apps",
   ccbar: "Computer control",
   cmdbar: "Command bar",
   control: "Control centre",
@@ -28,7 +29,9 @@ const TITLES = {
   history: "Notification history",
   lock: "Lock screen",
   menubar: "Menu bar",
+  shotbar: "Screenshot bar",
   osd: "Volume and brightness",
+  overview: "Overview",
   testpage: "Pikko test page",
   wallpaper: "Wallpaper",
   // The apps' (dist/apps/<name>).
@@ -43,6 +46,7 @@ const TITLES = {
   slides: "Slides",
   store: "App store",
   made: "App",
+  settings: "Settings",
   testapp: "Pikko test app",
   viewer: "Viewer",
   convert: "Make Pikko your desktop",

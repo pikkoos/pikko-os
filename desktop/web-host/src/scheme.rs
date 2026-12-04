@@ -38,10 +38,13 @@ pub fn surface_dir(s: Surface) -> &'static str {
         Surface::CommandBar => "cmdbar",
         Surface::Dialog => "dialog",
         Surface::WallpaperPicker => "wallpaper",
+        Surface::Overview => "overview",
+        Surface::AppsGrid => "appsgrid",
+        Surface::ScreenshotBar => "shotbar",
+        Surface::ComputerControlBar => "ccbar",
         Surface::Lock => "lock",
         Surface::Greeter => "greeter",
         Surface::FirstRun => "firstrun",
-        Surface::ComputerControlBar => "ccbar",
         Surface::TestPage => "testpage",
     }
 }
@@ -217,10 +220,13 @@ mod tests {
             Surface::CommandBar,
             Surface::Dialog,
             Surface::WallpaperPicker,
+            Surface::Overview,
+            Surface::AppsGrid,
+            Surface::ScreenshotBar,
+            Surface::ComputerControlBar,
             Surface::Lock,
             Surface::Greeter,
             Surface::FirstRun,
-            Surface::ComputerControlBar,
             Surface::TestPage,
         ];
         let mut dirs: Vec<&str> = all.iter().map(|s| surface_dir(*s)).collect();

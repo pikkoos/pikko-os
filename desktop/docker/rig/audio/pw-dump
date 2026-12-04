@@ -16,5 +16,7 @@ print(json.dumps([
     {"id": 70, "type": "PipeWire:Interface:Node",
      "info": {"props": {"media.class": "Audio/Source", "node.name": "alsa_input.mic"}}},
     {"id": 80, "type": "PipeWire:Interface:Node",
-     "info": {"props": {"media.class": "Stream/Output/Audio", "node.name": "firefox"}}},
+     "info": {"props": {"media.class": "Stream/Output/Audio", "node.name": "firefox",
+                        "application.name": "Firefox"},
+              "params": {"Props": [{"volume": 0.5}]}}},
 ], indent=1))

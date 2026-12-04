@@ -136,3 +136,23 @@ pub fn pin(settings: Option<&gio::Settings>, desktop_id: &str) -> Result<(), &'s
     s.set_strv(PINNED_KEY, refs.as_slice())
         .map_err(|_| NOT_PINNED)
 }
+
+/// Why an app couldn't be unpinned.
+pub const NOT_UNPINNED: &str = "Pikko couldn't unpin that app. Try again.";
+
+/// Takes `desktop_id` off the pinned apps in `settings` (the dock follows
+/// the setting). Not pinned: nothing changes.
+pub fn unpin(settings: Option<&gio::Settings>, desktop_id: &str) -> Result<(), &'static str> {
+    let s = settings.ok_or(NOT_UNPINNED)?;
+    let ids: Vec<String> = s.strv(PINNED_KEY).iter().map(|g| g.to_string()).collect();
+    if !ids.iter().any(|i| i == desktop_id) {
+        return Ok(());
+    }
+    let refs: Vec<&str> = ids
+        .iter()
+        .filter(|i| *i != desktop_id)
+        .map(String::as_str)
+        .collect();
+    s.set_strv(PINNED_KEY, refs.as_slice())
+        .map_err(|_| NOT_UNPINNED)
+}

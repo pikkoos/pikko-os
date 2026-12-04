@@ -51,6 +51,7 @@ fn main() -> glib::ExitCode {
                     eprintln!("pikko-shell: ComputerControl1 not registered: {e}");
                 }
                 shell.start_notifications(&conn);
+                shell.start_share_dot();
                 // The lock screen's one question: how many are held back.
                 if let Err(e) = services::lockinfo::register(&shell, &conn) {
                     eprintln!("pikko-shell: org.pikkoos.ShellLock1 not registered: {e}");
@@ -87,6 +88,23 @@ fn main() -> glib::ExitCode {
         // Lock signal locks. (Notifications are held while LockedHint is
         // true; the notification server follows it itself.)
         services::lock::watch_logind();
+        // A recording never goes on behind a locked screen: it stops when
+        // the lock screen covers the session.
+        {
+            let host = Rc::downgrade(&shell);
+            let (covered, changes) = services::lockmgr::subscribe_covered();
+            glib::MainContext::default().spawn_local(async move {
+                if covered && let Some(host) = host.upgrade() {
+                    host.stop_recording_for_lock();
+                }
+                while let Ok(on) = changes.recv().await {
+                    let Some(host) = host.upgrade() else { break };
+                    if on {
+                        host.stop_recording_for_lock();
+                    }
+                }
+            });
+        }
         shell.start_assistant();
         // The Bin's 30-day rule: a purge pass now, then daily.
         shell.start_bin_purge();
@@ -101,6 +119,17 @@ fn main() -> glib::ExitCode {
         // was updated" (this binary replaced on disk).
         shell.start_power_watch();
         shell.start_wayland_worker();
+        shell.start_night_light_schedule();
+        // Settings, Appearance: the colour scheme follows `scheme-mode`.
+        if let Some(driver) = services::scheme::Driver::new(services::clock::system_clock()) {
+            Rc::new(driver).start();
+        }
+        // Settings, Language & region: fcitx5 runs while an input method is chosen.
+        if let Some(driver) = services::ime::Driver::new() {
+            Rc::new(driver).start();
+        }
+        services::orca::start();
+        services::osk::start();
         services::screensaver::start();
         services::sleepgate::start();
         shell.start_lid_watch();

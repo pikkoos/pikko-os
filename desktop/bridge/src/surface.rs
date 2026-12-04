@@ -18,16 +18,24 @@ pub enum Surface {
     CommandBar,
     Dialog,
     WallpaperPicker,
+    /// The full-screen overview of spaces and the go-back-in-time strip
+    /// (Super+Tab).
+    Overview,
+    /// Every app, in sections (the dock's All apps, the command bar's Apps).
+    AppsGrid,
+    /// The screenshot and screen-recording bar (Shift+Print, the command
+    /// bar's "Screenshot bar").
+    ScreenshotBar,
+    /// The "Pikko is using your computer" bar (computer control), one per
+    /// screen. Its folder and test-hook name are `ccbar`.
+    #[serde(rename = "ccbar")]
+    ComputerControlBar,
     /// The lock screen, one per output (SP3).
     Lock,
     /// The login greeter (SP3).
     Greeter,
     /// First-run, a full-screen surface of the shell (SP3).
     FirstRun,
-    /// The "Pikko is using your computer" bar (computer control), one per
-    /// screen. Its folder and test-hook name are `ccbar`.
-    #[serde(rename = "ccbar")]
-    ComputerControlBar,
     TestPage,
 }
 
@@ -60,6 +68,12 @@ pub enum Namespace {
     Cc,
     /// Presenting on another screen (the menu bar's item).
     Present,
+    /// Spaces and the timeline (the overview).
+    Spaces,
+    /// Screenshots and screen recording (the screenshot bar).
+    Capture,
+    /// Crash notices: "Send a report" (banners and the history panel).
+    Crash,
 }
 
 /// Whether surface `s` may make calls in namespace `ns`. Anything not
@@ -78,7 +92,9 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
             ns,
             N::Surface | N::Shell | N::Agent | N::Net | N::Bt | N::Sound | N::Display | N::Focus
         ),
-        Surface::NotificationHistory | Surface::Banners => matches!(ns, N::Surface | N::Notify),
+        Surface::NotificationHistory | Surface::Banners => {
+            matches!(ns, N::Surface | N::Notify | N::Crash)
+        }
         Surface::Osd => matches!(ns, N::Surface),
         Surface::CommandBar => matches!(
             ns,
@@ -94,12 +110,15 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
         ),
         Surface::Dialog => matches!(ns, N::Surface | N::Power | N::Displays),
         Surface::WallpaperPicker => matches!(ns, N::Surface | N::Wallpaper),
+        Surface::Overview => matches!(ns, N::Surface | N::Spaces | N::Windows | N::Agent),
+        Surface::AppsGrid => matches!(ns, N::Surface | N::Apps | N::Agent),
+        Surface::ScreenshotBar => matches!(ns, N::Surface | N::Capture),
+        Surface::ComputerControlBar => matches!(ns, N::Surface | N::Cc),
         // The sign-in surfaces reach only their own namespace: the host, not
         // the page, talks to PAM, greetd and agentd.
         Surface::Lock => matches!(ns, N::Surface | N::Lock),
         Surface::Greeter => matches!(ns, N::Surface | N::Greeter),
         Surface::FirstRun => matches!(ns, N::Surface | N::FirstRun),
-        Surface::ComputerControlBar => matches!(ns, N::Surface | N::Cc),
         Surface::TestPage => matches!(ns, N::Surface),
     }
 }

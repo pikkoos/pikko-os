@@ -12,3 +12,4 @@ pub mod photos;
 pub mod sheets;
 pub mod slides;
 pub mod store;
+pub mod settings;

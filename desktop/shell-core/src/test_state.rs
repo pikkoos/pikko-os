@@ -30,19 +30,14 @@ pub struct ShellTestState {
     /// Notifications in memory (the history panel's), on screen or not.
     #[serde(default)]
     pub notifications: u32,
+    /// The canned asks (`org.pikkoos.Shell1.CannedAsk`) the shell accepted
+    /// and relayed to the dock, as their wire names, in order.
+    #[serde(default)]
+    pub canned_asks: Vec<String>,
     /// App windows the Wayland worker reports, in the order first seen.
     pub toplevels: Vec<Toplevel>,
     /// Night light's gamma controls, one per output the worker knows.
     #[serde(default)]
-    pub gamma: Vec<GammaInfo>,
-    /// The idle machine: `active` or `screen_off`.
-    #[serde(default)]
-    pub idle: String,
-    /// First-run, once the gate has run (`None` while it is suppressed or
-    /// has not run). Never anything typed: only whether the key field is
-    /// empty.
-    #[serde(default)]
-    pub first_run: Option<FirstRunInfo>,
     /// What computer control must never touch, as the registry holds it
     /// now (layout points).
     #[serde(default)]
@@ -58,6 +53,38 @@ pub struct ShellTestState {
     /// The menu bar's "Pikko is looking at your screen" dot is on.
     #[serde(default)]
     pub looking: bool,
+    /// Night light as last programmed (set at the same call that hands the
+    /// gamma ramp to the Wayland worker); the headless rig output has no
+    /// usable ramp, so tests read this.
+    #[serde(default)]
+    pub night_light: NightLightInfo,
+    /// The idle machine: `active` or `screen_off`.
+    #[serde(default)]
+    pub idle: String,
+    /// First-run, once the gate has run (`None` while it is suppressed or
+    /// has not run). Never anything typed: only whether the key field is
+    /// empty.
+    #[serde(default)]
+    pub first_run: Option<FirstRunInfo>,
+}
+
+/// Night light's state (`State().night_light`): `kelvin` is the ramp's
+/// temperature while it is on, 0 while it is off.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NightLightInfo {
+    pub on: bool,
+    pub kelvin: u32,
+}
+
+/// One protected rectangle (`State().protected`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProtectedInfo {
+    /// The surface name or native id it belongs to.
+    pub surface: String,
+    /// `card`, `banner`, `secret prompt` or `bar`.
+    pub what: String,
+    /// `[x, y, width, height]` in layout points.
+    pub rect: [f64; 4],
 }
 
 /// The first-run gate as a test sees it.
@@ -77,17 +104,6 @@ pub struct FirstRunInfo {
     pub tour_chip: Option<String>,
     /// First-run covers on screens other than the page's.
     pub covers: u32,
-}
-
-/// One protected rectangle (`State().protected`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ProtectedInfo {
-    /// The surface name or native id it belongs to.
-    pub surface: String,
-    /// `card`, `banner`, `secret prompt` or `bar`.
-    pub what: String,
-    /// `[x, y, width, height]` in layout points.
-    pub rect: [f64; 4],
 }
 
 /// One output's gamma control, as the Wayland worker last reported it.

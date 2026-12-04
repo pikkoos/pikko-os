@@ -275,6 +275,11 @@ impl Executor {
     }
 
     /// True when a tool with this name is registered.
+    /// The tool call waiting for a yes under this id, if it is still waiting.
+    pub fn pending_call(&self, id: Uuid) -> Option<ToolCall> {
+        self.pending.lock().unwrap().get(&id).map(|p| p.call.clone())
+    }
+
     pub fn has_tool(&self, tool: &str) -> bool {
         self.registry.get(tool).is_some()
     }

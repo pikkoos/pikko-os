@@ -426,7 +426,9 @@ fn inline_types_from<T: TS + 'static>() -> Vec<(String, String)> {
 
 /// The one field name a call may have that looks like a destination: Task 11
 /// adds `FilesConnect { address }` and whitelists it here, in this same test.
-/// Nothing is whitelisted yet.
+/// Nothing is whitelisted yet. (`pac_config` in Settings' `NetProxySet` is a
+/// proxy-config address that is stored, never fetched, and its name does not
+/// trip the check, so it needs no entry.)
 const WHITELISTED: [&str; 0] = [];
 
 #[test]

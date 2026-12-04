@@ -1,4 +1,4 @@
-use pikko_shell_core::test_state::{GammaInfo, ProtectedInfo, ShellTestState, SurfaceInfo};
+use pikko_shell_core::test_state::{GammaInfo, NightLightInfo, ProtectedInfo, ShellTestState, SurfaceInfo};
 use pikko_shell_core::toplevel::Toplevel;
 use serde_json::{Value, json};
 
@@ -26,6 +26,7 @@ fn state_json_has_the_documented_fields() {
         banners: 0,
         held: 0,
         notifications: 3,
+        canned_asks: vec!["free-up-space".into()],
         toplevels: vec![Toplevel {
             id: 1,
             app_id: "org.pikkoos.TestApp".into(),
@@ -40,8 +41,6 @@ fn state_json_has_the_documented_fields() {
             applied: true,
             failed: false,
         }],
-        idle: "active".into(),
-        first_run: None,
         protected: vec![ProtectedInfo {
             surface: "dock".into(),
             what: "card".into(),
@@ -50,6 +49,12 @@ fn state_json_has_the_documented_fields() {
         cc_bar: "looking".into(),
         cc_calls: 2,
         looking: true,
+        night_light: NightLightInfo {
+            on: true,
+            kelvin: 4500,
+        },
+        idle: "active".into(),
+        first_run: None,
     };
     let v = serde_json::to_value(&state).unwrap();
     assert_eq!(
@@ -58,6 +63,7 @@ fn state_json_has_the_documented_fields() {
             "ask_placeholder",
             "banners",
             "bridge_errors",
+            "canned_asks",
             "cc_bar",
             "cc_calls",
             "first_run",
@@ -66,6 +72,7 @@ fn state_json_has_the_documented_fields() {
             "idle",
             "indicator",
             "looking",
+            "night_light",
             "notifications",
             "protected",
             "refused_loads",

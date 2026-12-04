@@ -336,6 +336,7 @@ pub fn updated_notification() -> Incoming {
         expire_timeout: -1,
         replaces_id: 0,
         desktop_entry: None,
+        critical: false,
     }
 }
 

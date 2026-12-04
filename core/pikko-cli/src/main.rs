@@ -237,7 +237,11 @@ fn show(resp: Response) -> u8 {
         | Response::Changed { .. }
         | Response::ApprovalSettled { .. }
         | Response::Suggestion { .. }
-        | Response::FileResults { .. } => {
+        | Response::FileResults { .. }
+        | Response::Changed { .. }
+        | Response::Prefs(_)
+        | Response::Spend(_)
+        | Response::WindowGroups(_) => {
             eprintln!("I got an answer I wasn't expecting.");
             1
         }

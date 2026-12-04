@@ -11,6 +11,7 @@ publish = false
 pikko-bridge = { path = "../bridge" }
 pikko-appsrc = { path = "../../core/pikko-appsrc" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
+pikko-syscore = { path = "../syscore" }
 getrandom = "0.4"
 serde = { version = "~1.0", features = ["derive"] }
 serde_json = "~1.0"

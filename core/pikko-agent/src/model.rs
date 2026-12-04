@@ -239,6 +239,14 @@ impl SpendTracker {
         let spent = if st.0 == month_number(now) { st.1 } else { 0.0 };
         (self.cap() - spent).max(0.0)
     }
+
+    /// This month's spend and the cap: `(spent, cap)`.
+    pub fn snapshot(&self) -> (f64, f64) {
+        let cap = self.cap();
+        let st = self.state.lock().unwrap();
+        let spent = if st.0 == month_number(SystemTime::now()) { st.1 } else { 0.0 };
+        (spent, cap)
+    }
 }
 
 /// A held-back amount. Settle it with the real cost; if it is dropped without
@@ -459,7 +467,7 @@ fn parse_reply(v: &Value) -> Result<Reply, ModelError> {
 pub struct ModelChooser {
     local: Arc<dyn ChatClient>,
     cloud_base_url: String,
-    cloud_model: String,
+    cloud_model: Mutex<String>,
     secrets: Arc<dyn SecretStore>,
     spend: Arc<SpendTracker>,
     device_only: Arc<AtomicBool>,
@@ -658,7 +666,7 @@ impl ModelChooser {
         ModelChooser {
             local,
             cloud_base_url,
-            cloud_model,
+            cloud_model: Mutex::new(cloud_model),
             secrets,
             spend,
             device_only: Arc::new(AtomicBool::new(false)),
@@ -744,6 +752,11 @@ impl ModelChooser {
             && self.spend.remaining() > 0.0
     }
 
+    /// The spending tracker, so the monthly cap can be changed.
+    pub fn spend(&self) -> &Arc<SpendTracker> {
+        &self.spend
+    }
+
     /// Sends cloud requests to this client instead of the real cloud: no key,
     /// no spending, no network. For pretend systems and tests only. The
     /// "This device only" switch still applies.
@@ -814,6 +827,26 @@ impl ModelChooser {
     pub fn with_fallback_price(mut self, usd_per_token: f64) -> Self {
         self.fallback_usd_per_token = usd_per_token;
         self
+    }
+
+    /// The cloud model new requests use.
+    pub fn cloud_model(&self) -> String {
+        self.cloud_model.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Changes the cloud model for the next request.
+    pub fn set_cloud_model(&self, model: &str) {
+        *self.cloud_model.lock().unwrap_or_else(|e| e.into_inner()) = model.to_string();
+    }
+
+    /// Changes the monthly cloud limit for the next request.
+    pub fn set_spend_cap(&self, usd: f64) {
+        self.spend.set_cap(usd);
+    }
+
+    /// This month's cloud spend and the limit: `(spent, cap)`.
+    pub fn spend_snapshot(&self) -> (f64, f64) {
+        self.spend.snapshot()
     }
 
     /// The "This device only" switch.
@@ -936,7 +969,7 @@ impl ModelChooser {
         }
         let client = OpenAiCompatClient::cloud(
             self.cloud_base_url.clone(),
-            &self.cloud_model,
+            &self.cloud_model(),
             key,
             self.spend.clone(),
         )

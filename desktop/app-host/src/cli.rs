@@ -1,7 +1,7 @@
 //! The command line, fixed (5.3.2):
 //! `pikko-app <calculator|notes|files|viewer|convert|hwcheck> [--place <home|recent|bin>] [FILE_OR_URI…]`.
 //! `pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]`,
-//! and for sub-project 7: `pikko-app store [--detail <source>:<id>]`,
+//! `pikko-app settings [--page <id>]`, and for sub-project 7: `pikko-app store [--detail <source>:<id>]`,
 //! `pikko-app <docs|sheets|slides|photos|music> [FILE_OR_URI…]` and
 //! `pikko-app made <id>`. (`AppId::Camera` has no word here: it is the
 //! separate `pikko-camera` binary's.)
@@ -9,7 +9,7 @@
 //! The file and URI arguments are the user's own act (the OS or Files hands
 //! them over); the host turns each into a token before any page sees it.
 
-use pikko_app_bridge::AppId;
+use pikko_app_bridge::{AppId, SETTINGS_PAGES};
 use pikko_appsrc::{AppRef, Source};
 
 /// The place Files opens on.
@@ -34,6 +34,8 @@ impl Place {
 pub struct Args {
     pub app: AppId,
     pub place: Option<Place>,
+    /// Settings: the page to open, one of [`SETTINGS_PAGES`].
+    pub page: Option<&'static str>,
     /// Files or URIs, as given.
     pub targets: Vec<String>,
     /// `store --detail <source>:<id>`: the app whose page the store opens on.
@@ -42,7 +44,7 @@ pub struct Args {
     pub made: Option<String>,
 }
 
-pub const USAGE: &str = "usage: pikko-app <calculator|notes|files|viewer|convert|hwcheck> [--place <home|recent|bin>] [FILE_OR_URI…]\n       pikko-app store [--detail <apt|snap|flatpak>:<id>]\n       pikko-app <docs|sheets|slides|photos|music> [FILE_OR_URI…]\n       pikko-app made <id>";
+pub const USAGE: &str = "usage: pikko-app <calculator|notes|files|viewer|convert|hwcheck> [--place <home|recent|bin>] [FILE_OR_URI…]\n       pikko-app store [--detail <apt|snap|flatpak>:<id>]\n       pikko-app <docs|sheets|slides|photos|music> [FILE_OR_URI…]\n       pikko-app made <id>"\n       pikko-app settings [--page <id>]";
 
 /// The page folder and command-line word of an app.
 pub fn app_name(app: AppId) -> &'static str {
@@ -61,6 +63,7 @@ pub fn app_name(app: AppId) -> &'static str {
         AppId::Music => "music",
         AppId::MadeApp => "made",
         AppId::Camera => "camera",
+        AppId::Settings => "settings",
     }
 }
 
@@ -79,6 +82,7 @@ pub fn app_of(name: &str) -> Option<AppId> {
         AppId::Photos,
         AppId::Music,
         AppId::MadeApp,
+        AppId::Settings,
     ]
     .into_iter()
     .find(|a| app_name(*a) == name)
@@ -106,6 +110,11 @@ fn valid_made_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// The Settings page `name` is the id of, if it is one.
+pub fn page_of(name: &str) -> Option<&'static str> {
+    SETTINGS_PAGES.into_iter().find(|p| *p == name)
+}
+
 fn place_of(name: &str) -> Option<Place> {
     [Place::Home, Place::Recent, Place::Bin]
         .into_iter()
@@ -129,6 +138,7 @@ impl Args {
         let mut out = Args {
             app,
             place: None,
+            page: None,
             targets: Vec::new(),
             detail: None,
             made: None,
@@ -159,6 +169,18 @@ impl Args {
                     return Err("--detail given twice".into());
                 }
                 out.detail = Some(detail_of(&value)?);
+            } else if opt == "--page" {
+                if app != AppId::Settings {
+                    return Err("--page is only for settings".into());
+                }
+                let value = match inline {
+                    Some(v) => v,
+                    None => it.next().cloned().ok_or("--page needs a page id")?,
+                };
+                if out.page.is_some() {
+                    return Err("--page given twice".into());
+                }
+                out.page = Some(page_of(&value).ok_or_else(|| format!("no page '{value}'"))?);
             } else if a.starts_with('-') {
                 return Err(format!("unknown argument '{a}'"));
             } else if a.is_empty() || a.contains('\0') {
@@ -176,6 +198,9 @@ impl Args {
         }
         if app == AppId::MadeApp && out.made.is_none() {
             return Err("made needs an app id".into());
+        }
+        if app == AppId::Settings && !out.targets.is_empty() {
+            return Err("settings takes no files".into());
         }
         Ok(out)
     }

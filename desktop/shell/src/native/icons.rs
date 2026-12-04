@@ -20,6 +20,9 @@
 //!   takes every click. Esc, Super+Shift+D again, a click off the icons,
 //!   opening one, or another surface taking the keyboard (Super, Super+D,
 //!   Super+M) gives it back and puts the surface under the windows again.
+//! - **Off switch:** Settings, Appearance, `desktop-icons`. While it is off
+//!   the host attaches none ([`enabled`], [`watch_enabled`]), so nothing is
+//!   drawn and the surface takes no clicks.
 //! - **Opening** goes only through GIO's default handler for the file's
 //!   type ([`apps::open_file`]), as the dock launches; never a command.
 //! - **Labels** are plain text (`set_text`, never markup), with bidi and
@@ -959,6 +962,31 @@ fn watch_dir(dir: &gio::File, changed: impl Fn() + 'static) -> Option<gio::FileM
         .ok()?;
     m.connect_changed(move |_, _, _, _| changed());
     Some(m)
+}
+
+const APPEARANCE: &str = "org.pikkoos.appearance";
+
+/// `org.pikkoos.appearance`, when the installed schema has `desktop-icons`.
+fn appearance_settings() -> Option<gio::Settings> {
+    let source = gio::SettingsSchemaSource::default()?;
+    let schema = source.lookup(APPEARANCE, true)?;
+    schema
+        .has_key("desktop-icons")
+        .then(|| gio::Settings::new(APPEARANCE))
+}
+
+/// Whether the desktop icons are wanted (Settings, Appearance:
+/// `desktop-icons`). On when the key isn't installed.
+pub fn enabled() -> bool {
+    appearance_settings().is_none_or(|s| s.boolean("desktop-icons"))
+}
+
+/// Calls `changed` when `desktop-icons` changes. Keep the returned settings
+/// alive for as long as it should be told.
+pub fn watch_enabled(changed: impl Fn() + 'static) -> Option<gio::Settings> {
+    let s = appearance_settings()?;
+    s.connect_changed(Some("desktop-icons"), move |_, _| changed());
+    Some(s)
 }
 
 /// The settings, when the installed schema has `pinned-files` (an older

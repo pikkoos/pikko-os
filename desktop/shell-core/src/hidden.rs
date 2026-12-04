@@ -18,11 +18,12 @@ use crate::toplevel::Toplevel;
 pub const HIDE_AFTER: Duration = Duration::from_secs(120);
 
 /// The apps tracked, by Wayland app id, which is also their D-Bus name.
-pub const APPS: [&str; 4] = [
+pub const APPS: [&str; 5] = [
     "org.pikkoos.Calculator",
     "org.pikkoos.Notes",
     "org.pikkoos.Files",
     "org.pikkoos.Viewer",
+    "org.pikkoos.Settings",
 ];
 
 /// Whether every window of `app_id` is minimised: `None` when it has no

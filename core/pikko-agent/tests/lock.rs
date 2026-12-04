@@ -294,6 +294,10 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::SummarisePage { .. }
         | Request::SuggestCommand { .. }
         | Request::SetCloudCap { .. }
+        | Request::GetPrefs
+        | Request::SetPref { .. }
+        | Request::Spend
+        | Request::GroupWindows { .. }
         | Request::Look { .. }
         | Request::Do { .. }
         | Request::Stop
@@ -322,11 +326,29 @@ fn every_request() -> Vec<Request> {
         Request::MadeApps,
         Request::SummarisePage { title: "t".into(), text: "x".into() },
         Request::SuggestCommand { text: "find big files".into() },
+        Request::GetPrefs,
+        Request::SetPref { pref: pikko_ipc::AiPref::WindowSort(false) },
+        Request::Spend,
+        Request::GroupWindows { windows: vec![] },
         Request::Look { window: None },
         Request::Do { goal: "open it".into(), allow_while_shared: false },
         Request::Stop,
         Request::Pending,
     ]
+}
+
+#[tokio::test]
+async fn locked_refuses_all_four_new_requests() {
+    let e = env();
+    e.lock.set(true);
+    for req in [
+        Request::GetPrefs,
+        Request::SetPref { pref: pikko_ipc::AiPref::WindowSort(false) },
+        Request::Spend,
+        Request::GroupWindows { windows: vec![] },
+    ] {
+        assert_unlock_refusal(&e.svc.handle(req).await);
+    }
 }
 
 #[tokio::test]

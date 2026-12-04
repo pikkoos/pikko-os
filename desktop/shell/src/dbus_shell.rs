@@ -6,9 +6,11 @@
 
 use std::rc::{Rc, Weak};
 
+use gtk4::glib::ToVariant;
 use gtk4::{gio, glib};
+use pikko_bridge::CannedAsk;
 use pikko_shell_core::shellctl::{
-    INTERFACE, PATH, SET_PRESENTING, SHOW_APPROVAL, Shell1, XML, parse_show_approval,
+    CANNED_ASK, HEADS, INTERFACE, PATH, REAPPLY_DISPLAYS, SET_PRESENTING, SHOW_APPROVAL, Shell1, XML, parse_show_approval,
 };
 
 use crate::host::Host;
@@ -68,6 +70,38 @@ pub fn register(
                 }
                 return;
             }
+            // The one method that takes a word: only a kind in the fixed
+            // list is an ask; anything else is InvalidArgs and changes
+            // nothing.
+            if method == CANNED_ASK {
+                match params
+                    .try_child_value(0)
+                    .and_then(|v| v.get::<String>())
+                    .and_then(|k| CannedAsk::from_wire(&k))
+                {
+                    None => invocation.return_dbus_error(
+                        "org.freedesktop.DBus.Error.InvalidArgs",
+                        "not one of the canned asks",
+                    ),
+                    Some(kind) => match host.canned_ask(kind) {
+                        Ok(()) => invocation.return_value(None),
+                        Err(why) => {
+                            invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", &why)
+                        }
+                    },
+                }
+                return;
+            }
+            // Settings' two display calls: neither takes anything.
+            if method == HEADS {
+                invocation.return_value(Some(&(host.heads_json(),).to_variant()));
+                return;
+            }
+            if method == REAPPLY_DISPLAYS {
+                host.reapply_displays();
+                invocation.return_value(None);
+                return;
+            }
             let step = params.try_child_value(0).and_then(|v| v.get::<i32>());
             match Shell1::from_call(method, step) {
                 // A second tap while the dock holds the keyboard gives it back.
@@ -122,6 +156,11 @@ pub fn register(
                     host.focus_card();
                     invocation.return_value(None);
                 }
+                // Super+Tab: the overview, on the screen in use.
+                Some(Shell1::ToggleOverview) => {
+                    host.toggle_overview();
+                    invocation.return_value(None);
+                }
                 // Super+E: file://$HOME in the default folder app.
                 Some(Shell1::OpenHome) => {
                     host.open_home();
@@ -130,6 +169,11 @@ pub fn register(
                 // Print: the main screen to Pictures/Screenshots.
                 Some(Shell1::Screenshot) => {
                     host.screenshot();
+                    invocation.return_value(None);
+                }
+                // Shift+Print: the screenshot bar, on the main screen.
+                Some(Shell1::ScreenshotBar) => {
+                    host.toggle_shotbar();
                     invocation.return_value(None);
                 }
                 // Super+L: the lock manager.

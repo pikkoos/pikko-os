@@ -200,6 +200,7 @@ fn connecting_mid_cloud_request_shows_the_cloud() {
     m.on_signal(
         &AgentSignal::Up(StatusInfo {
             cloud_in_use: true,
+            features: vec![],
             cap_usd_per_month: None,
             ..status(false, true)
         }),

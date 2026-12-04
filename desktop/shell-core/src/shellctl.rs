@@ -39,6 +39,15 @@ pub const XML: &str = r#"<node>
     <method name="SetPresenting">
       <arg name="on" type="b" direction="in"/>
     </method>
+    <method name="ToggleOverview"/>
+    <method name="ScreenshotBar"/>
+    <method name="CannedAsk">
+      <arg name="kind" type="s" direction="in"/>
+    </method>
+    <method name="Heads">
+      <arg name="heads" type="s" direction="out"/>
+    </method>
+    <method name="ReapplyDisplays"/>
   </interface>
 </node>"#;
 
@@ -101,6 +110,22 @@ pub fn parse_show_approval(json: &str) -> Result<pikko_ipc::Response, &'static s
     })
 }
 
+/// `CannedAsk(kind: s)` is the one method that takes a word. It is not in
+/// [`Shell1`] or [`Verb`] (no key or shellctl verb makes it): Settings'
+/// backend calls it, and the shell accepts only a kind in
+/// [`pikko_bridge::CannedAsk`]; anything else is `InvalidArgs`.
+pub const CANNED_ASK: &str = "CannedAsk";
+
+/// `Heads() -> s` returns the screens connected now as JSON
+/// (`pikko_shell_core::outputs::heads_to_json`); `ReapplyDisplays()` makes
+/// the shell read `~/.config/pikko/displays.json` again and apply it. Like
+/// [`CANNED_ASK`] they are Settings' calls, not keys or shellctl verbs.
+/// Neither takes free-form input: `Heads` takes nothing and changes
+/// nothing, `ReapplyDisplays` takes nothing, and a file that does not hold
+/// a layout the screens can have is ignored and logged.
+pub const HEADS: &str = "Heads";
+pub const REAPPLY_DISPLAYS: &str = "ReapplyDisplays";
+
 /// The step of a volume or brightness key, in percentage points.
 pub const KEY_STEP: i32 = 5;
 /// The largest step the shell takes, either way.
@@ -148,6 +173,10 @@ pub enum Shell1 {
     /// Super+P: the keyboard goes into the first-plug card while it is up
     /// (its Esc closes it), or, while the card holds it, comes back.
     FocusCard,
+    /// Super+Tab: the overview opens, or closes when it is open.
+    ToggleOverview,
+    /// Shift+Print: the screenshot bar opens, or closes when it is open.
+    ScreenshotBar,
 }
 
 impl Shell1 {
@@ -170,6 +199,8 @@ impl Shell1 {
             Shell1::LogOut => "LogOut",
             Shell1::FocusDesktop => "FocusDesktop",
             Shell1::FocusCard => "FocusCard",
+            Shell1::ToggleOverview => "ToggleOverview",
+            Shell1::ScreenshotBar => "ScreenshotBar",
         }
     }
 
@@ -203,6 +234,8 @@ impl Shell1 {
             ("LogOut", None) => Some(Shell1::LogOut),
             ("FocusDesktop", None) => Some(Shell1::FocusDesktop),
             ("FocusCard", None) => Some(Shell1::FocusCard),
+            ("ToggleOverview", None) => Some(Shell1::ToggleOverview),
+            ("ScreenshotBar", None) => Some(Shell1::ScreenshotBar),
             _ => None,
         }
     }
@@ -244,6 +277,10 @@ pub enum Verb {
     FocusDesktop,
     /// Super+P.
     FocusCard,
+    /// Super+Tab.
+    ToggleOverview,
+    /// Shift+Print.
+    ScreenshotBar,
 }
 
 impl Verb {
@@ -266,6 +303,8 @@ impl Verb {
         Verb::LogOut,
         Verb::FocusDesktop,
         Verb::FocusCard,
+        Verb::ToggleOverview,
+        Verb::ScreenshotBar,
     ];
 
     /// The verb as typed.
@@ -289,6 +328,8 @@ impl Verb {
             Verb::LogOut => "log-out",
             Verb::FocusDesktop => "focus-desktop",
             Verb::FocusCard => "focus-card",
+            Verb::ToggleOverview => "toggle-overview",
+            Verb::ScreenshotBar => "screenshot-bar",
         }
     }
 
@@ -313,6 +354,8 @@ impl Verb {
             Verb::LogOut => Shell1::LogOut,
             Verb::FocusDesktop => Shell1::FocusDesktop,
             Verb::FocusCard => Shell1::FocusCard,
+            Verb::ToggleOverview => Shell1::ToggleOverview,
+            Verb::ScreenshotBar => Shell1::ScreenshotBar,
         }
     }
 
@@ -473,6 +516,18 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn shell1_declares_canned_ask_with_one_string_and_no_verb() {
+        assert!(XML.contains(
+            r#"<method name="CannedAsk">
+      <arg name="kind" type="s" direction="in"/>"#
+        ));
+        // Not a shellctl verb, and not a step or no-argument method.
+        assert!(Verb::from_name("canned-ask").is_none());
+        assert_eq!(Shell1::from_call("CannedAsk", None), None);
+        assert_eq!(Shell1::from_call("CannedAsk", Some(1)), None);
     }
 
     #[test]

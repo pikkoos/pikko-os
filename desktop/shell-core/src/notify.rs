@@ -11,6 +11,13 @@
 //! - **Holds** ([`HoldReason`]: Focus, the lock screen, presenting, computer
 //!   control): while any is on, new notifications go to history only, and
 //!   turning one on takes the banners off the screen (into history).
+//! - **Quiet hours** are a hold too ([`HoldReason::QuietHours`]), but urgency
+//!   `critical` notifications are never held by them, and never by a
+//!   per-app rule: they still show. **Per-app rules**
+//!   ([`NotificationStore::set_rules`]): an app whose rule has banners off
+//!   goes to history only. A banner that shows for an app whose rule has
+//!   sound on is counted for the alert sound
+//!   ([`NotificationStore::take_sounds`]), once per banner shown.
 //! - **Timeouts:** a banner leaves the screen after [`DEFAULT_TIMEOUT`] when
 //!   the app leaves it to the server (`expire_timeout` −1, or any negative
 //!   value) and stays in history: Pikko advertises `persistence`, so it is
@@ -36,6 +43,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use pikko_bridge::{AppGroup, Event, NotificationAction, NotificationView};
+use pikko_syscore::notify_rules::Rules;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::menubar::{is_bidi_control, is_invisible};
@@ -80,6 +88,9 @@ pub struct Incoming {
     pub replaces_id: u32,
     /// The `desktop-entry` hint (the app's desktop id without `.desktop`).
     pub desktop_entry: Option<String>,
+    /// The `urgency` hint was critical (2): quiet hours and per-app rules
+    /// never hold it.
+    pub critical: bool,
 }
 
 /// Why a notification closed (`NotificationClosed`'s reason).
@@ -123,6 +134,9 @@ pub enum HoldReason {
     /// reason of its own, so it never clears, or is cleared by,
     /// [`HoldReason::Presenting`] (the "Present on {monitor}" toggle).
     SlideShow,
+    /// Quiet hours (Settings, Notifications & Focus): critical
+    /// notifications are not held by it.
+    QuietHours,
 }
 
 impl HoldReason {
@@ -133,6 +147,7 @@ impl HoldReason {
             HoldReason::Presenting => 4,
             HoldReason::ComputerControl => 8,
             HoldReason::SlideShow => 16,
+            HoldReason::QuietHours => 17,
         }
     }
 }
@@ -159,8 +174,10 @@ struct Item {
     /// Arrival order (kept when replaced in place).
     seq: u64,
     expire_timeout: i32,
-    /// It arrived while a hold was on.
+    /// It arrived while a hold was on (or its app has banners off).
     held: bool,
+    /// Urgency critical.
+    critical: bool,
     /// When it closes (a positive timeout) or its banner leaves.
     deadline: Option<Instant>,
 }
@@ -182,6 +199,11 @@ pub struct NotificationStore {
     holds: u8,
     last_id: u32,
     seq: u64,
+    /// Per-app rules.
+    rules: Rules,
+    /// Banners shown since the last [`take_sounds`](NotificationStore::take_sounds)
+    /// whose app's rule has sound on.
+    sounds: usize,
 }
 
 impl NotificationStore {
@@ -193,7 +215,7 @@ impl NotificationStore {
     /// shows again as a new one would. Otherwise it is new: a banner, or
     /// queued, or, while a hold is on, history only.
     pub fn notify(&mut self, n: Incoming, now: Instant) -> u32 {
-        let held = self.holds != 0;
+        let critical = n.critical;
         if n.replaces_id != 0
             && let Some(pos) = self.position(n.replaces_id)
         {
@@ -208,9 +230,12 @@ impl NotificationStore {
                 n.actions,
                 n.desktop_entry,
             );
+            let held = self.suppressed(shown.desktop_entry.as_deref(), critical);
+            let wants_sound = self.rules.rule_for(shown.desktop_entry.as_deref()).sound;
             let item = &mut self.items[pos];
             let changed = item.shown.summary != shown.summary || item.shown.body != shown.body;
             item.shown = shown;
+            item.critical = critical;
             item.expire_timeout = n.expire_timeout;
             self.unstarted.retain(|&u| u != id);
             if on_screen {
@@ -226,6 +251,7 @@ impl NotificationStore {
                 } else if self.banners.len() < MAX_BANNERS {
                     item.deadline = banner_deadline(n.expire_timeout, now);
                     self.banners.push(id);
+                    self.sounds += usize::from(wants_sound);
                 } else {
                     item.deadline = None;
                     self.queue.push_back(id);
@@ -237,18 +263,22 @@ impl NotificationStore {
         }
         let id = self.next_id();
         self.seq += 1;
+        let shown = plain(
+            id,
+            n.app_name,
+            n.summary,
+            n.body,
+            n.actions,
+            n.desktop_entry,
+        );
+        let held = self.suppressed(shown.desktop_entry.as_deref(), critical);
+        let wants_sound = self.rules.rule_for(shown.desktop_entry.as_deref()).sound;
         let mut item = Item {
-            shown: plain(
-                id,
-                n.app_name,
-                n.summary,
-                n.body,
-                n.actions,
-                n.desktop_entry,
-            ),
+            shown,
             seq: self.seq,
             expire_timeout: n.expire_timeout,
             held,
+            critical,
             deadline: None,
         };
         if held {
@@ -256,6 +286,7 @@ impl NotificationStore {
         } else if self.banners.len() < MAX_BANNERS {
             item.deadline = banner_deadline(n.expire_timeout, now);
             self.banners.push(id);
+            self.sounds += usize::from(wants_sound);
         } else {
             self.queue.push_back(id);
         }
@@ -326,10 +357,23 @@ impl NotificationStore {
     pub fn set_hold(&mut self, reason: HoldReason, on: bool) {
         if on {
             self.holds |= reason.bit();
+            // Quiet hours leave critical notifications on the screen (and
+            // in the queue); every other hold takes them off too.
+            let spare = reason == HoldReason::QuietHours;
+            let (kept, off): (Vec<u32>, Vec<u32>) =
+                std::mem::take(&mut self.banners)
+                    .into_iter()
+                    .partition(|&id| spare && self.is_critical(id));
+            self.banners = kept;
+            let (kept_queue, off_queue): (VecDeque<u32>, VecDeque<u32>) =
+                std::mem::take(&mut self.queue)
+                    .into_iter()
+                    .partition(|&id| spare && self.is_critical(id));
+            self.queue = kept_queue;
             // Off the screen: a banner keeps only its own timeout (as it
             // was set when it showed); a queued one's starts at the next
             // tick.
-            for id in self.banners.drain(..) {
+            for id in off {
                 if let Some(p) = self.items.iter().position(|i| i.shown.id == id)
                     && !self.unstarted.contains(&id)
                 {
@@ -339,10 +383,43 @@ impl NotificationStore {
                     }
                 }
             }
-            self.unstarted.extend(self.queue.drain(..));
+            self.unstarted.extend(off_queue);
         } else {
             self.holds &= !reason.bit();
         }
+    }
+
+    /// Replaces the per-app rules. Notifications already shown stay as they
+    /// are; the rules apply to the ones that arrive from now on.
+    pub fn set_rules(&mut self, rules: Rules) {
+        self.rules = rules;
+    }
+
+    /// How many banners were shown (for an app whose rule has sound on)
+    /// since the last call: the shell plays the alert that many times.
+    pub fn take_sounds(&mut self) -> usize {
+        std::mem::take(&mut self.sounds)
+    }
+
+    fn is_critical(&self, id: u32) -> bool {
+        self.position(id).is_some_and(|p| self.items[p].critical)
+    }
+
+    /// Whether a holding hold applies to a notification: quiet hours do not
+    /// apply to a critical one.
+    fn blocked(&self, critical: bool) -> bool {
+        let holds = if critical {
+            self.holds & !HoldReason::QuietHours.bit()
+        } else {
+            self.holds
+        };
+        holds != 0
+    }
+
+    /// Whether a new notification from `desktop_entry` goes to history only:
+    /// a hold applies, or (not critical) its app has banners off.
+    fn suppressed(&self, desktop_entry: Option<&str>, critical: bool) -> bool {
+        self.blocked(critical) || (!critical && !self.rules.rule_for(desktop_entry).banners)
     }
 
     /// Moves time to `now`: banners whose time is up leave the screen (into
@@ -417,15 +494,26 @@ impl NotificationStore {
         self.fill(None);
     }
 
-    /// Lets queued notifications in while there is room (none while held).
+    /// Lets queued notifications in while there is room (none while held, but
+    /// a critical one is not held by quiet hours).
     /// With `now` their time starts; without, at the next tick.
     fn fill(&mut self, now: Option<Instant>) {
-        while self.holds == 0 && self.banners.len() < MAX_BANNERS {
-            let Some(id) = self.queue.pop_front() else {
+        while self.banners.len() < MAX_BANNERS {
+            let Some(&front) = self.queue.front() else {
                 break;
             };
+            if self.blocked(self.is_critical(front)) {
+                break;
+            }
+            self.queue.pop_front();
+            let id = front;
             let Some(p) = self.position(id) else { continue };
             self.banners.push(id);
+            let sound = self
+                .rules
+                .rule_for(self.items[p].shown.desktop_entry.as_deref())
+                .sound;
+            self.sounds += usize::from(sound);
             match now {
                 Some(now) => {
                     let item = &mut self.items[p];

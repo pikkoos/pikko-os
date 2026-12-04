@@ -268,6 +268,71 @@ fn old_daemon_rejects_new_request_types() {
 }
 
 #[test]
+fn new_prefs_requests_round_trip() {
+    let reqs = vec![
+        Request::GetPrefs,
+        Request::Spend,
+        Request::SetPref { pref: AiPref::CloudModel("openrouter/auto".into()) },
+        Request::SetPref { pref: AiPref::SpendCapUsd(7.5) },
+        Request::SetPref { pref: AiPref::Tone(Tone::Chatty) },
+        Request::SetPref { pref: AiPref::Formality(Formality::Formal) },
+        Request::SetPref { pref: AiPref::AssistantName("Pikko".into()) },
+        Request::SetPref { pref: AiPref::WindowSort(false) },
+        Request::SetPref { pref: AiPref::ShowMeHow(true) },
+        Request::SetPref { pref: AiPref::CloudFolderAdd("/home/a/Docs".into()) },
+        Request::SetPref { pref: AiPref::CloudFolderRemove("/home/a/Docs".into()) },
+        Request::GroupWindows { windows: vec![WindowBrief { id: 3, app: "firefox".into(), title: "News".into() }] },
+    ];
+    for r in reqs {
+        assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
+    }
+    assert_eq!(json(&Request::GetPrefs), r#"{"type":"get_prefs"}"#);
+    let resps = vec![
+        Response::Prefs(PrefsView {
+            cloud_model: "m".into(),
+            spend_cap_usd: 5.0,
+            tone: Tone::Brief,
+            formality: Formality::Friendly,
+            assistant_name: "Pikko".into(),
+            window_sort: true,
+            show_me_how: false,
+            cloud_folders: vec!["/a".into()],
+        }),
+        Response::Spend(SpendView {
+            month_usd: 0.25,
+            cap_usd: 5.0,
+            recent: vec![CloudLogItem { at_unix: 9, model: "m".into(), cost_usd: 0.01 }],
+        }),
+        Response::WindowGroups(vec![WindowGroup { name: "Work".into(), ids: vec![1, 2] }]),
+    ];
+    for r in resps {
+        assert_eq!(serde_json::from_str::<Response>(&json(&r)).unwrap(), r);
+    }
+}
+
+#[test]
+fn old_status_without_features_still_parses() {
+    let old = r#"{"type":"status","data":{"protocol":2,"version":"0.4.0","device_only":false,"cloud_configured":false,"safe_mode":null,"locked":false}}"#;
+    match serde_json::from_str::<Response>(old).unwrap() {
+        Response::Status(info) => {
+            assert!(info.features.is_empty());
+            // Left out when empty, so the bytes are unchanged.
+            assert_eq!(json(&Response::Status(info)), old);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn v030_client_reads_unchanged_replies() {
+    // A reply that uses none of the new types is byte-identical to 0.3.0.
+    let new = Response::Done { message: "ok".into(), place: None, change_id: None, result: None };
+    let old = v030::Response::Done { message: "ok".into() };
+    assert_eq!(json(&new), json(&old));
+    assert!(serde_json::from_str::<v030::Response>(&json(&new)).is_ok());
+}
+
+#[test]
 fn new_requests_round_trip() {
     let reqs = [
         Request::Invoke { tool: "docs.create".into(), args: serde_json::json!({"kind": "document", "title": "Notes"}) },

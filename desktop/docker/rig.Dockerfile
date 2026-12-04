@@ -80,6 +80,12 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends desktop-file-utils \
  && rm -rf /var/lib/apt/lists/*
 
+# Printers and scanners (sub-project 4 Task 5): CUPS client tools, ipptool and
+# ippfind, and a CUPS daemon whose output the parser fixtures are recorded from.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends cups cups-client cups-ipp-utils sane-utils poppler-utils \
+ && rm -rf /var/lib/apt/lists/*
+
 # Built-in apps (sub-project 5): VTE for the Terminal, zsh for its shell
 # integration, gvfs for Files (trash, drives, network folders), desktop-file-utils
 # for the app entries.
@@ -111,6 +117,18 @@ RUN apt-get update \
 # another.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends wl-mirror \
+ && rm -rf /var/lib/apt/lists/*
+
+# Screen recording (SP4 Task 32): the screenshot bar runs wf-recorder. The
+# rig's tests replace it with a fake that logs its argv.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends wf-recorder \
+ && rm -rf /var/lib/apt/lists/*
+
+# The on-screen keyboard (SP4 Task 19): the shell runs wvkbd-mobintl. The
+# rig's tests may replace it with a stand-in.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends wvkbd \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src

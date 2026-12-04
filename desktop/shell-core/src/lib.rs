@@ -30,6 +30,7 @@ pub mod protected;
 pub mod recent;
 pub mod safe;
 pub mod screenshot;
+pub mod sharing;
 pub mod shellctl;
 pub mod snippets;
 pub mod test_state;

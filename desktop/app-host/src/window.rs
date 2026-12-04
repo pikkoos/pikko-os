@@ -24,6 +24,7 @@ use webkit6::prelude::*;
 
 use crate::backend::{AppBackend, AppCtx, AppShared, TokenTarget};
 use crate::cli::Place;
+use crate::events::{self, EventLog};
 
 /// What a page may not do is refused with these words, and a page that is
 /// gone gets no answer worth giving.
@@ -35,6 +36,7 @@ const GONE: &str = "This window is closing.";
 pub struct WindowHandle {
     window: glib::WeakRef<gtk4::ApplicationWindow>,
     view: Rc<RefCell<Option<webkit6::WebView>>>,
+    events: Rc<EventLog>,
 }
 
 impl WindowHandle {
@@ -56,11 +58,15 @@ impl WindowHandle {
 
     /// An event for the page (JSON text, see `view::emit_json`); nothing when
     /// the page is not loaded (the app is hidden).
-    #[allow(dead_code)] // the apps' backends push events (Tasks 6, 10, 22)
     pub fn emit(&self, json: &str) {
-        if let Some(v) = self.view.borrow().as_ref() {
-            view::emit_json(v, json);
-        }
+        self.emit_tagged("", json);
+    }
+
+    /// [`emit`](Self::emit) with a short, non-secret label (a setting's key
+    /// name, a node id) that the test log keeps beside the event's name. The
+    /// payload itself is never logged.
+    pub fn emit_tagged(&self, tag: &str, json: &str) {
+        events::emit(&self.events, self.view.borrow().as_ref(), json, tag);
     }
 }
 
@@ -68,6 +74,8 @@ impl WindowHandle {
 #[derive(Debug, Clone, Default)]
 pub struct Launch {
     pub place: Option<Place>,
+    /// The Settings page asked for (`--page`), by id.
+    pub page: Option<&'static str>,
     pub targets: Vec<TokenTarget>,
     /// `store --detail`: the app the store opens on.
     pub detail: Option<pikko_appsrc::AppRef>,
@@ -88,6 +96,10 @@ pub struct AppEnv {
     pub agent: AgentClient,
     pub windows: RefCell<Vec<Rc<AppWindow>>>,
     pub hidden: Cell<bool>,
+    /// Everything this process has sent to its pages (kept only in test builds).
+    pub events: Rc<EventLog>,
+    /// The Settings page last asked for, by id.
+    pub page: Cell<Option<&'static str>>,
     next_id: Cell<u32>,
 }
 
@@ -111,8 +123,21 @@ impl AppEnv {
             agent,
             windows: RefCell::new(Vec::new()),
             hidden: Cell::new(false),
+            events: Rc::new(EventLog::default()),
+            page: Cell::new(None),
             next_id: Cell::new(1),
         })
+    }
+
+    /// Settings: show page `page` (a Settings page id) in every window. The
+    /// page hears it as the `open_page` event, and a window that is not
+    /// loaded (the app is hidden) gets it with its next `app_ready`.
+    pub fn open_page(&self, page: &'static str) {
+        self.page.set(Some(page));
+        let json = json!({ "event": "open_page", "data": { "page": page } }).to_string();
+        for w in self.windows.borrow().iter() {
+            w.handle().emit_tagged(page, &json);
+        }
     }
 
     /// A new window, its view loading. It is shown when the page has loaded.
@@ -131,6 +156,9 @@ impl AppEnv {
             .default_width(w)
             .default_height(h)
             .build();
+        if let Some(page) = launch.page {
+            self.page.set(Some(page));
+        }
         let mut tokens = TokenTable::new();
         if let Some(p) = launch.place {
             tokens.issue(TokenTarget::Place(p.name().to_owned()));
@@ -145,6 +173,7 @@ impl AppEnv {
             state: RefCell::new(None),
             tokens: Rc::new(RefCell::new(tokens)),
             launch,
+            events: self.events.clone(),
             shown: Cell::new(false),
         });
         // The page owns the keyboard: whenever the window becomes active (or
@@ -217,6 +246,7 @@ fn title_of(app: AppId) -> &'static str {
         AppId::Music => "Music",
         AppId::MadeApp => "App",
         AppId::Camera => "Camera",
+        AppId::Settings => "Settings",
     }
 }
 
@@ -239,6 +269,7 @@ pub struct AppWindow {
     pub tokens: Rc<RefCell<TokenTable<TokenTarget>>>,
     #[allow(dead_code)] // read by the test hooks, and by Files (Task 10)
     pub launch: Launch,
+    events: Rc<EventLog>,
     shown: Cell<bool>,
 }
 
@@ -247,6 +278,7 @@ impl AppWindow {
         WindowHandle {
             window: self.window.downgrade(),
             view: self.view.clone(),
+            events: self.events.clone(),
         }
     }
 
@@ -361,6 +393,11 @@ pub async fn handle_message(
                     .map(|t| win.tokens.borrow_mut().issue(t.clone()))
                     .collect();
                 reply["launch"] = json!({ "open": open });
+            }
+            // Settings learns which page it was asked to open on, by id (a
+            // page asked for since then, while this view was released, wins).
+            if env.app == AppId::Settings {
+                reply["launch"] = json!({ "page": env.page.get() });
             }
             Reply::ok(id, reply)
         }

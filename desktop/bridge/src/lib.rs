@@ -18,16 +18,18 @@ mod event;
 mod surface;
 
 pub use call::{
-    AccessSetting, AiPlaces, Call, Envelope, GreeterPowerAction, NativeSlot, PlugChoice,
+    AccessSetting, AiPlaces, Call, CaptureMode, Envelope, GreeterPowerAction, NativeSlot, PlugChoice,
     PowerAction, Rect, ResultAction, SearchMode, ShellTarget, Side, ToastChoice, WindowAction,
 };
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
 pub use event::{
-    AccessView, AgentCard, AppGroup, BatteryView, BinItem, ClipKind, ClipView,
+    AccessView, AgentCard, AppGridItem, AppGroup, AppKind, BatteryView, BinItem, ClipKind, ClipView,
     DEFAULT_APPROVE_LABEL, DockApp, Event, FirstPlugView, FirstRunStep, FirstRunView, GreeterAuth,
     GreeterState, IndicatorKind, IndicatorView, LockAuthState, LockCard, MovedItem, NetworkKind,
     NotificationAction, NotificationView, OpenWithApp, OsdKind, PowerView, Reply, ResultGroup,
-    ResultItem, ResultKind, SleptCardView, SleptKind, SnippetView, SoundOutput, TextScale,
-    TierGroup, TierKind, UserTile, WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
+    ResultItem, ResultKind, SleptCardView, SleptKind, SnippetView, SoundOutput, SpaceTile, SpaceWindow,
+    TextScale, TierGroup, TierKind, TimelineEntry, UserTile, WallpaperScreen, WhereTs, WifiNet, WifiView,
+    WindowView,
 };
+pub use pikko_syscore::canned::CannedAsk;
 pub use surface::{Namespace, Surface, allowed};

@@ -153,6 +153,14 @@ pub enum Request {
     SuggestCommand { text: String },
     /// Set the monthly cloud spending limit, in whole US dollars (1 to 1000).
     SetCloudCap { usd_per_month: u32 },
+    /// The assistant's saved choices.
+    GetPrefs,
+    /// Change one saved choice.
+    SetPref { pref: AiPref },
+    /// This month's cloud spend and the recent cloud calls.
+    Spend,
+    /// Ask the on-device model to sort open windows into named groups.
+    GroupWindows { windows: Vec<WindowBrief> },
     /// Look at the screen (or one window) and describe it. Asks first, with
     /// the per-look cloud sentence.
     Look {
@@ -170,6 +178,81 @@ pub enum Request {
     Stop,
     /// List the questions still waiting for an answer.
     Pending,
+    /// Ask for one single-line shell command and what each part means. The
+    /// model is offered no tools and nothing is run. An older agentd answers
+    /// `Error` to this unknown type.
+    SuggestCommand { text: String },
+    /// Set the monthly cloud spending limit, in whole US dollars (1 to 1000).
+    SetCloudCap { usd_per_month: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Brief,
+    Chatty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Formality {
+    Friendly,
+    Formal,
+}
+
+/// One assistant choice to change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiPref {
+    CloudModel(String),
+    SpendCapUsd(f64),
+    Tone(Tone),
+    Formality(Formality),
+    AssistantName(String),
+    WindowSort(bool),
+    ShowMeHow(bool),
+    CloudFolderAdd(String),
+    CloudFolderRemove(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrefsView {
+    pub cloud_model: String,
+    pub spend_cap_usd: f64,
+    pub tone: Tone,
+    pub formality: Formality,
+    pub assistant_name: String,
+    pub window_sort: bool,
+    pub show_me_how: bool,
+    pub cloud_folders: Vec<String>,
+}
+
+/// One cloud call, as shown in the log. Never holds the prompt or the reply.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudLogItem {
+    pub at_unix: u64,
+    pub model: String,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpendView {
+    pub month_usd: f64,
+    pub cap_usd: f64,
+    pub recent: Vec<CloudLogItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowBrief {
+    pub id: u64,
+    pub app: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowGroup {
+    pub name: String,
+    pub ids: Vec<u64>,
 }
 
 /// A question waiting for `approve <id>` or `decline <id>`, from any connection.
@@ -341,6 +424,9 @@ pub enum Response {
     },
     Status(StatusInfo),
     MadeApps(Vec<MadeApp>),
+    Prefs(PrefsView),
+    Spend(SpendView),
+    WindowGroups(Vec<WindowGroup>),
     /// Event: the cloud is (or has stopped being) in use.
     CloudUse { active: bool },
     /// Event: the "This device only" switch changed.

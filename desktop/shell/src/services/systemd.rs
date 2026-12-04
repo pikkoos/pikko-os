@@ -24,8 +24,11 @@ pub const AGENTD_UNIT: &str = "pikko-agentd.service";
 /// The lock screen's unit.
 pub const LOCK_UNIT: &str = "pikko-lock.service";
 
+/// The typing-by-sound unit (fcitx5), started and stopped by `services::ime`.
+pub const FCITX_UNIT: &str = "pikko-fcitx5.service";
+
 /// The unit-name allow-list: the only names this module starts.
-const UNITS: [&str; 2] = [AGENTD_UNIT, LOCK_UNIT];
+const UNITS: [&str; 3] = [AGENTD_UNIT, LOCK_UNIT, FCITX_UNIT];
 
 /// The words when the assistant could not be started.
 pub const NOT_STARTED: &str = "Pikko couldn't start its assistant. Try again in a moment.";
@@ -78,6 +81,54 @@ pub async fn scope_app(unit: &str, pid: u32, desktop_id: &str) -> Result<(), Str
     .await
     .map(|_| ())
     .map_err(|e| e.to_string())
+}
+
+/// The transient scopes the shell names itself (not apps): the screen
+/// reader's, whose exact name Task 20A's keyboard-monitor check relies on.
+pub const ORCA_SCOPE: &str = "pikko-orca.scope";
+const FIXED_SCOPES: [&str; 1] = [ORCA_SCOPE];
+
+/// Puts process `pid` in the new transient scope `unit`, one of
+/// [`FIXED_SCOPES`].
+pub async fn scope_fixed(unit: &str, pid: u32, description: &str) -> Result<(), String> {
+    if !FIXED_SCOPES.contains(&unit) {
+        return Err(format!("not a scope the shell names: {unit}"));
+    }
+    let conn = Connection::session().await.map_err(|e| e.to_string())?;
+    let props: Vec<(&str, Variant)> = vec![
+        ("PIDs", Variant::from(vec![pid])),
+        ("CollectMode", Variant::from("inactive-or-failed")),
+        ("Description", Variant::from(description.to_owned())),
+    ];
+    let aux: Vec<(&str, Vec<(&str, Variant)>)> = Vec::new();
+    conn.call_method(
+        Some(SYSTEMD),
+        SYSTEMD_PATH,
+        Some(MANAGER),
+        "StartTransientUnit",
+        &(unit, "fail", props, aux),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// `StopUnit(unit, "replace")` for one of [`FIXED_SCOPES`].
+pub async fn stop_scope(unit: &str) -> Result<(), String> {
+    if !FIXED_SCOPES.contains(&unit) {
+        return Err(format!("not a scope the shell names: {unit}"));
+    }
+    let conn = Connection::session().await.map_err(|e| e.to_string())?;
+    conn.call_method(
+        Some(SYSTEMD),
+        SYSTEMD_PATH,
+        Some(MANAGER),
+        "StopUnit",
+        &(unit, "replace"),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| format!("StopUnit {unit}: {e}"))
 }
 
 /// `WAYLAND_DISPLAY` as the user manager gives it to apps, when it is set
@@ -133,6 +184,22 @@ pub async fn start_unit(unit: &str) -> Result<(), String> {
     .await
     .map(|_| ())
     .map_err(|e| format!("StartUnit {unit}: {e}"))
+}
+
+/// `StopUnit(unit, "replace")` for an allow-listed unit.
+pub async fn stop_unit(unit: &str) -> Result<(), String> {
+    allowed(unit)?;
+    let conn = Connection::session().await.map_err(|e| e.to_string())?;
+    conn.call_method(
+        Some(SYSTEMD),
+        SYSTEMD_PATH,
+        Some(MANAGER),
+        "StopUnit",
+        &(unit, "replace"),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| format!("StopUnit {unit}: {e}"))
 }
 
 /// `ResetFailedUnit(unit)` for an allow-listed unit (a failed unit that

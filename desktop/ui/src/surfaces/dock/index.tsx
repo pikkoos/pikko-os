@@ -45,6 +45,7 @@ import type { Where } from "../../gen/Where";
 import { Button } from "../../lib/components/Button";
 import { Card } from "../../lib/components/Card";
 import { Chip } from "../../lib/components/Chip";
+import { cannedText } from "./canned";
 
 /** What the dock reserves (pikko_shell_core::dock::DOCK_HEIGHT). */
 const DOCK_HEIGHT = 96;
@@ -238,6 +239,13 @@ function Dock() {
         first?.focus();
       }),
       on("keyboard_released", () => letGo()),
+      // Settings' canned ask, relayed by the shell: its fixed words go in
+      // the ask bar as if typed, then the same path as a typed ask.
+      on("dock_canned_ask", (d) => {
+        const words = cannedText(d.kind);
+        if (words === null) return;
+        askRef.current(words);
+      }),
     ];
     call({ call: "surface_ready" }).catch(() => undefined);
     return () => offs.forEach((off) => off());
@@ -367,6 +375,9 @@ function Dock() {
     );
   };
 
+  const askRef = useRef(ask);
+  askRef.current = ask;
+
   /** The page stops holding the keyboard (the host has it back). */
   function letGo() {
     if (!engagedRef.current) return;
@@ -462,10 +473,16 @@ function Dock() {
     }, START_MS);
   };
 
-  /** All apps: the command bar opens (and takes the keyboard). */
-  const openCommandBar = () => {
+  /** All apps: the Apps grid opens (and takes the keyboard). */
+  const openAppsGrid = () => {
     release();
-    call({ call: "shell_open", args: { target: "command_bar" } }).catch((e: unknown) => say(message(e)));
+    call({ call: "shell_open", args: { target: "apps_grid" } }).catch((e: unknown) => say(message(e)));
+  };
+
+  /** Overview: the spaces and "Go back in time" open (and take the keyboard). */
+  const openOverview = () => {
+    release();
+    call({ call: "shell_open", args: { target: "overview" } }).catch((e: unknown) => say(message(e)));
   };
 
   const openApp = (app: DockApp) => {
@@ -641,7 +658,15 @@ function Dock() {
           })}
         </ul>
         <span class="sep" aria-hidden="true" />
-        <button type="button" class="app all-apps" aria-label="All apps" title="All apps" onClick={openCommandBar}>
+        <button type="button" class="app overview-btn" aria-label="Overview" title="Overview" onClick={openOverview}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="8" height="7" rx="1.5" />
+            <rect x="13" y="4" width="8" height="7" rx="1.5" />
+            <rect x="3" y="14" width="8" height="6" rx="1.5" />
+            <rect x="13" y="14" width="8" height="6" rx="1.5" />
+          </svg>
+        </button>
+        <button type="button" class="app all-apps" aria-label="All apps" title="All apps" onClick={openAppsGrid}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <circle cx="6" cy="6" r="2" />
             <circle cx="12" cy="6" r="2" />

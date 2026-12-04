@@ -1,6 +1,6 @@
 [package]
 name = "pikko-app-host"
-description = "pikko-app: the host that runs Pikko's built-in web apps (Calculator, Notes, Files, Viewer, Make Pikko your desktop, Hardware check), one process and one web process each."
+description = "pikko-app: the host that runs Pikko's built-in web apps (Calculator, Notes, Files, Viewer, Settings, Make Pikko your desktop, Hardware check), one process and one web process each."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,7 @@ publish = false
 default = []
 # Test rig only, never packaged: the org.pikkoos.AppTest1 D-Bus interface
 # (State, CallAs) and the test app page (PIKKO_APP_TEST_PAGE=testapp).
-test-hooks = ["pikko-web-host/test-hooks", "pikko-store/test-hooks"]
+test-hooks = ["pikko-web-host/test-hooks", "pikko-store/test-hooks", "pikko-settings/test-hooks"]
 
 [[bin]]
 name = "pikko-app"
@@ -34,12 +34,14 @@ pikko-photos-core = { path = "../apps/photos-core" }
 pikko-store = { path = "../apps/store" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-os-core = { path = "../../os/core" }
+pikko-settings = { path = "../apps/settings" }
 pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }
 async-trait.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 gio.workspace = true
 gtk4.workspace = true
+pam-client.workspace = true
 serde = "1"
 serde_json = "1"
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time", "sync"] }
@@ -51,7 +53,7 @@ pikko-bridge = { path = "../bridge" }
 tempfile = "3"
 
 # The pikko-apps package (cargo-deb ~2.12): the app host and every built-in
-# app (Calculator, Notes, Files, Viewer, Terminal, App Store, Docs, Sheets,
+# app (Calculator, Notes, Files, Viewer, Settings, Terminal, App Store, Docs, Sheets,
 # Slides, Photos, Music, made apps), for amd64 and arm64. Built from the
 # shipped crates only: `cargo build --release --locked -p pikko-app-host -p
 # pikko-terminal -p pikko-camera-core` (never the test-hooks feature; the last
@@ -66,7 +68,7 @@ copyright = "2026 Pikko OS contributors"
 license-file = ["../../core/packaging/copyright", "0"]
 changelog = "../packaging/changelog-apps"
 extended-description = """\
-Pikko's built-in apps: Calculator, Notes, Files, Viewer, Terminal, App Store, \
+Pikko's built-in apps: Calculator, Notes, Files, Viewer, Settings, Terminal, App Store, \
 Docs, Sheets, Slides, Photos, Music and made apps. They \
 run as one small process each and release their web view when hidden."""
 section = "x11"
@@ -81,6 +83,7 @@ assets = [
   ["../apps/data/org.pikkoos.Calculator.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Files.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Notes.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Settings.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Terminal.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Viewer.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.AppStore.desktop", "usr/share/applications/", "644"],

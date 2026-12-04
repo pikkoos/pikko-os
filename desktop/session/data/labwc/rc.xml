@@ -51,6 +51,9 @@
     <keybind key="W-n"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-notifications" /></keybind>
     <!-- Super+Space opens the command bar (and closes it when open). -->
     <keybind key="W-space"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-command-bar" /></keybind>
+    <!-- Super+Tab opens the overview (spaces and go back in time), and
+         closes it when open. -->
+    <keybind key="W-Tab"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-overview" /></keybind>
     <!-- Super+M and Super+D put the keyboard in the menu bar and the dock
          (Esc, or the same keys again, give it back); labwc's own
          show-desktop is not bound. -->
@@ -69,6 +72,8 @@
     <keybind key="C-A-t"><action name="Execute" command="/usr/bin/pikko-shellctl open-terminal" /></keybind>
     <!-- Print saves the screen to Pictures/Screenshots; Super+L locks. -->
     <keybind key="Print"><action name="Execute" command="/usr/bin/pikko-shellctl screenshot" /></keybind>
+    <!-- Shift+Print opens the screenshot bar (area, screen, recording). -->
+    <keybind key="S-Print"><action name="Execute" command="/usr/bin/pikko-shellctl screenshot-bar" /></keybind>
     <keybind key="W-l"><action name="Execute" command="/usr/bin/pikko-shellctl lock" /></keybind>
     <!-- The volume and brightness keys change the level through the shell,
          which shows the OSD. -->
