@@ -398,7 +398,8 @@ pub fn prepare(ctx: &Ctx, r: &dyn Runner) -> Result<Prepared> {
             .iter()
             .find(|s| &s.id == next)
             .is_some_and(|s| !retention::is_stale(s, &current_sha));
-        if fresh {
+        if fresh || !is_prepared_update(ctx, &snaps, next) {
+            // A root the user chose with `rollback` is theirs to keep: leave it alone.
             return Ok(Prepared::AlreadyPrepared(next.clone()));
         }
         // stale: it would drop packages installed since; replace it
@@ -443,6 +444,26 @@ pub fn prepare(ctx: &Ctx, r: &dyn Runner) -> Result<Prepared> {
             Err(e)
         }
     }
+}
+
+/// True only for a root that an earlier `prepare` produced and that has not started yet: an
+/// update snapshot, the newest one, and newer than the running root. Anything else named by
+/// `next_root` (the base `@`, an older saved version) is a rollback target and is never deleted.
+fn is_prepared_update(ctx: &Ctx, snaps: &[Snap], id: &str) -> bool {
+    let Some(snap) = snaps.iter().find(|s| s.id == id) else {
+        return false;
+    };
+    if snap.kind != SnapKind::Update {
+        return false;
+    }
+    if snaps.iter().any(|s| s.created_unix > snap.created_unix) {
+        return false;
+    }
+    let running = running_root(ctx);
+    snaps
+        .iter()
+        .find(|s| s.id == running)
+        .is_none_or(|r| r.created_unix < snap.created_unix)
 }
 
 fn discard_attempt(ctx: &Ctx, r: &dyn Runner, id: &str) {
@@ -613,7 +634,8 @@ pub fn confirm(ctx: &Ctx, r: &dyn Runner) -> Result<()> {
     Ok(())
 }
 
-/// Drops the prepared root (it never started). The running root is never deleted.
+/// Drops the prepared root (it never started). The running root is never deleted. A rollback
+/// target is only unset: its saved files stay.
 pub fn discard(ctx: &Ctx, r: &dyn Runner) -> Result<Option<String>> {
     let _lock = lock(ctx)?;
     let env = env_list(ctx, r)?;
@@ -625,10 +647,13 @@ pub fn discard(ctx: &Ctx, r: &dyn Runner) -> Result<Option<String>> {
             "That version is the one running now; it cannot be discarded.".into(),
         ));
     }
-    env_unset(ctx, r, &["next_root", "tries"])?;
-    delete_snapshot_files(ctx, r, &next)?;
     let mut snaps = load_snaps(ctx);
-    snaps.retain(|s| s.id != next);
+    let delete = is_prepared_update(ctx, &snaps, &next);
+    env_unset(ctx, r, &["next_root", "tries"])?;
+    if delete {
+        delete_snapshot_files(ctx, r, &next)?;
+        snaps.retain(|s| s.id != next);
+    }
     save_snaps(ctx, &snaps)?;
     write_entries(ctx, r, &snaps)?;
     save_status(ctx, None, last_outcome(ctx))?;

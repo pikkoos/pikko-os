@@ -7,3 +7,9 @@ Order of a prepare: marker, snapshot, staged kernel folder, update, rename into 
 Left out (P36, no tests): tests and rig runs were not run; the test files from the earlier run are kept as written. Only `cargo check -p pikko-snapup --all-targets` was run (passes).
 
 Concerns: nothing has been exercised on a real btrfs root; it needs the founder's rig run later. The polkit action file org.pikkoos.snapup is assumed to be covered by an earlier task (not verified here).
+
+## Fix round 1
+
+- prepare (stale next_root branch): the stale replace now runs only when `next_root` is a prepared update (new helper `is_prepared_update`: SnapKind::Update, newest snapshot, newer than the running root). Any other `next_root` (a rollback target, or `@`) returns `AlreadyPrepared` and is left alone, so nothing is deleted and `@` no longer errors.
+- discard: always unsets `next_root`/`tries`, but deletes the snapshot files and drops the `snaps.json` row only for a prepared update. A rollback target keeps its saved files; `@` no longer errors.
+- Checked with `cargo check -p pikko-snapup` only (no tests, per P36).
