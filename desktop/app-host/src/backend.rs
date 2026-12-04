@@ -16,6 +16,7 @@ use pikko_web_host::scheme::Dynamic;
 
 use crate::apps::calculator::Calculator;
 use crate::apps::files::Files;
+use crate::apps::madeapp::MadeApp;
 use crate::apps::notes::Notes;
 use crate::window::WindowHandle;
 
@@ -85,6 +86,17 @@ pub trait AppBackend {
         None
     }
 
+    /// The page a new view loads, relative to `pikko://app/<page>/`; `None`
+    /// for the app's own `index.html`. (A made app's is its current version.)
+    fn start_page(&self) -> Option<String> {
+        None
+    }
+
+    /// The window's title when it opens; `None` for the app's usual name.
+    fn window_title(&self) -> Option<String> {
+        None
+    }
+
     /// The window is closing (`closing_last`: it is the last one) or the app
     /// is being hidden (`false`): keep what the person has typed.
     fn flush(&self, _closing_last: bool) {}
@@ -115,8 +127,14 @@ impl AppBackend for NoCalls {
     }
 }
 
-pub fn backend_for(app: AppId) -> Rc<dyn AppBackend> {
+/// The backend of `app`. `made` is the made app's id for `AppId::MadeApp`.
+pub fn backend_for(app: AppId, made: Option<&str>) -> Rc<dyn AppBackend> {
     match app {
+        AppId::MadeApp => match made.map(MadeApp::open) {
+            Some(Ok(m)) => Rc::new(m) as Rc<dyn AppBackend>,
+            Some(Err(e)) => Rc::new(NoCalls::because(AppId::MadeApp, e)) as Rc<dyn AppBackend>,
+            None => Rc::new(NoCalls(AppId::MadeApp, None)) as Rc<dyn AppBackend>,
+        },
         AppId::Calculator => Rc::new(Calculator::new()),
         AppId::Notes => match Notes::new() {
             Ok(n) => Rc::<Notes>::new(n) as Rc<dyn AppBackend>,

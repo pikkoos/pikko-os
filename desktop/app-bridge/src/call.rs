@@ -273,6 +273,24 @@ pub enum AppCall {
     FilesConnect {
         address: String,
     },
+    /// Made app: the value kept under `key` (`{"value": <json or null>}`).
+    /// `key` is `^[a-z0-9_-]{1,40}$`; the host checks it.
+    MadeDataGet {
+        key: String,
+    },
+    /// Made app: keep `value` (at most 256 KB of JSON) under `key`.
+    MadeDataSet {
+        key: String,
+        #[ts(type = "unknown")]
+        value: serde_json::Value,
+    },
+    /// Made app: every key kept (`{"keys": [...]}`).
+    MadeDataList,
+    /// Made app: show a banner under the app's own name, only when its
+    /// manifest has the notify capability. Plain text, at most 200 characters.
+    MadeNotify {
+        text: String,
+    },
 }
 
 /// One line of Notes' list.
@@ -547,6 +565,10 @@ impl AppCall {
             | AppCall::FilesMount { .. }
             | AppCall::FilesEject { .. }
             | AppCall::FilesConnect { .. } => AppNs::Files,
+            AppCall::MadeDataGet { .. }
+            | AppCall::MadeDataSet { .. }
+            | AppCall::MadeDataList
+            | AppCall::MadeNotify { .. } => AppNs::MadeApp,
         }
     }
 }

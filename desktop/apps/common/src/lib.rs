@@ -19,6 +19,7 @@ pub mod approval;
 pub mod chunks;
 pub mod dialogs;
 pub mod invoker;
+pub mod notify;
 pub mod tokens;
 
 pub use approval::{ApprovalError, NeedsApproval, Settlement};

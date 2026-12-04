@@ -56,9 +56,25 @@ fn targets_of(args: &[String], cwd: Option<&Path>) -> Vec<TokenTarget> {
         .collect()
 }
 
-pub fn build(app_id: AppId) -> gtk4::Application {
+/// The GApplication id: `AppId::app_id()`, except that each made app is its
+/// own process and so its own id (`org.pikkoos.MadeApp.a-<id>`; the `a-` keeps
+/// an id that starts with a digit valid). Its window class stays
+/// `org.pikkoos.MadeApp`, which its launcher's StartupWMClass names.
+fn application_id(app_id: AppId, made: Option<&str>) -> String {
+    match made {
+        Some(id) if app_id == AppId::MadeApp => format!("{}.a-{id}", app_id.app_id()),
+        _ => app_id.app_id().to_owned(),
+    }
+}
+
+pub fn build(app_id: AppId, made: Option<&str>) -> gtk4::Application {
+    if app_id == AppId::MadeApp {
+        // The window class every made app shares (GTK takes it from the program name).
+        glib::set_prgname(Some(app_id.app_id()));
+    }
+    let made = made.map(str::to_owned);
     let app = gtk4::Application::builder()
-        .application_id(app_id.app_id())
+        .application_id(application_id(app_id, made.as_deref()))
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
     let env: Rc<OnceCell<Rc<AppEnv>>> = Rc::new(OnceCell::new());
@@ -70,7 +86,7 @@ pub fn build(app_id: AppId) -> gtk4::Application {
             // pikko-web-host has logged why (an inspector variable is set).
             Err(_) => std::process::exit(1),
         };
-        let backend = backend_for(app_id);
+        let backend = backend_for(app_id, made.as_deref());
         let dynamic: Dynamic = backend.dynamic().unwrap_or_else(|| Rc::new(|_| None));
         scheme::register_with_csp(views.context(), assets::ASSETS, dynamic, backend.csp());
         // Canonical, so a home reached through a link still contains the

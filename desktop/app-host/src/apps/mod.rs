@@ -2,4 +2,5 @@
 
 pub mod calculator;
 pub mod files;
+pub mod madeapp;
 pub mod notes;

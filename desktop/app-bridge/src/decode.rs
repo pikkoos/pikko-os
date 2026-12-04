@@ -7,6 +7,10 @@ use serde_json::Value;
 use crate::call::{AppCall, AppEnvelope, AppId, AppNs, allowed};
 use pikko_bridge::MAX_MESSAGE_BYTES;
 
+/// What a made app's `made_data_set` message may take: a 256 KB value (as
+/// JSON) and room for the envelope and the key.
+pub const MAX_MADE_MESSAGE_BYTES: usize = 256 * 1024 + 1024;
+
 /// The longest window title, in characters.
 pub const MAX_TITLE_CHARS: usize = 120;
 /// The longest saved page state, in bytes.
@@ -61,10 +65,16 @@ impl std::error::Error for AppError {}
 /// key whose value is `null` may be left out (JSON.stringify drops
 /// `undefined`).
 pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
-    if raw.len() > MAX_MESSAGE_BYTES {
+    // A made app may send one value of up to 256 KB (`made_data_set`); that is
+    // the only message anyone may send over the usual cap, and only a made app.
+    let cap = if a == AppId::MadeApp { MAX_MADE_MESSAGE_BYTES } else { MAX_MESSAGE_BYTES };
+    if raw.len() > cap {
         return Err(AppError::TooLarge);
     }
     let env: AppEnvelope = parse_exact(raw)?;
+    if raw.len() > MAX_MESSAGE_BYTES && !matches!(env.body, AppCall::MadeDataSet { .. }) {
+        return Err(AppError::TooLarge);
+    }
     let ns = env.body.namespace();
     if !allowed(a, ns) {
         return Err(AppError::NotAllowed(ns));

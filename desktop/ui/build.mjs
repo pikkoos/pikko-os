@@ -31,6 +31,7 @@ const TITLES = {
   calculator: "Calculator",
   files: "Files",
   notes: "Notes",
+  made: "App",
   testapp: "Pikko test app",
   viewer: "Viewer",
 };
@@ -52,15 +53,27 @@ const apps = folders(
 
 rmSync("dist", { recursive: true, force: true });
 
+// The made-app window is the page folder "made" (pikko-app's `made <id>`), and
+// besides its own page it builds capability.js, the API the host adds to
+// every made app's page.
+const pageFolder = (name) => (name === "madeapp" ? "made" : name);
+const extraEntries = (name) =>
+  name === "madeapp" ? { capability: "src/apps/madeapp/capability.ts" } : {};
+
 const pages = [
-  ...surfaces.map((name) => ({ name, entry: `src/surfaces/${name}/index.tsx`, outdir: `dist/${name}` })),
-  ...apps.map((name) => ({ name, entry: `src/apps/${name}/index.tsx`, outdir: `dist/apps/${name}` })),
+  ...surfaces.map((name) => ({ name, entry: `src/surfaces/${name}/index.tsx`, outdir: `dist/${name}`, extra: {} })),
+  ...apps.map((name) => ({
+    name: pageFolder(name),
+    entry: `src/apps/${name}/index.tsx`,
+    outdir: `dist/apps/${pageFolder(name)}`,
+    extra: extraEntries(name),
+  })),
 ];
 
-for (const { name, entry, outdir } of pages) {
+for (const { name, entry, outdir, extra } of pages) {
   mkdirSync(outdir, { recursive: true });
   await esbuild.build({
-    entryPoints: { index: entry },
+    entryPoints: { index: entry, ...extra },
     outdir,
     bundle: true,
     format: "iife",

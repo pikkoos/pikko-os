@@ -120,9 +120,13 @@ impl AppEnv {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let (w, h) = default_size(self.app);
+        let title = self
+            .backend
+            .window_title()
+            .unwrap_or_else(|| title_of(self.app).to_owned());
         let window = gtk4::ApplicationWindow::builder()
             .application(app)
-            .title(title_of(self.app))
+            .title(title)
             .decorated(false)
             .default_width(w)
             .default_height(h)
@@ -291,7 +295,8 @@ impl AppWindow {
                 v.grab_focus();
             }
         });
-        web.load_uri(&format!("{prefix}index.html"));
+        let page = env.backend.start_page().unwrap_or_else(|| "index.html".to_owned());
+        web.load_uri(&format!("{prefix}{page}"));
         self.window.set_child(Some(&web));
         *self.view.borrow_mut() = Some(web);
     }

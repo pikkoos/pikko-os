@@ -22,6 +22,8 @@ pikko-app-bridge = { path = "../app-bridge" }
 pikko-apps-common = { path = "../apps/common", features = ["gtk"] }
 pikko-apps-core = { path = "../apps-core" }
 pikko-appsrc = { path = "../../core/pikko-appsrc" }
+pikko-genapp = { path = "../../core/pikko-genapp" }
+pikko-madeapp = { path = "../apps/madeapp" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }

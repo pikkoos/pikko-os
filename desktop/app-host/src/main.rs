@@ -35,5 +35,12 @@ fn main() -> gtk4::glib::ExitCode {
     };
     // SAFETY: first thing in main, before GTK, WebKit or any other thread.
     unsafe { pikko_web_host::view::scrub_inspector_env() };
-    app::build(args.app).run()
+    // A made app that is not in the store never starts a window.
+    if let Some(id) = &args.made
+        && !apps::madeapp::exists(id)
+    {
+        eprintln!("pikko-app: there is no made app '{id}'");
+        std::process::exit(1);
+    }
+    app::build(args.app, args.made.as_deref()).run()
 }
