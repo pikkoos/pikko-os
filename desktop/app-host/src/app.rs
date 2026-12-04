@@ -72,7 +72,14 @@ pub fn build(app_id: AppId) -> gtk4::Application {
         };
         let backend = backend_for(app_id);
         let dynamic: Dynamic = backend.dynamic().unwrap_or_else(|| Rc::new(|_| None));
-        scheme::register_with_csp(views.context(), assets::ASSETS, dynamic, backend.csp());
+        let policy = backend.clone();
+        scheme::register_with_policy(
+            views.context(),
+            assets::ASSETS,
+            dynamic,
+            backend.ranged(),
+            Rc::new(move |key: &str| policy.csp_for(key)),
+        );
         // Canonical, so a home reached through a link still contains the
         // canonical paths Files checks against it.
         let home = glib::home_dir();

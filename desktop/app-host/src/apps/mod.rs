@@ -4,3 +4,4 @@ pub mod calculator;
 pub mod files;
 pub mod notes;
 pub mod viewer;
+pub mod viewer_pdf;

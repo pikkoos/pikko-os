@@ -266,6 +266,10 @@ pub enum AppCall {
         #[ts(type = "number")]
         offset: u64,
     },
+    /// Viewer: the PDF this window was opened on (a [`ViewerPdfInfoReply`]).
+    /// Like `ViewerInfo` it has no argument; the reply carries the token the
+    /// page reads the bytes from, at `pikko://app/viewer/doc/<token>`.
+    ViewerPdfInfo,
 }
 
 /// One line of Notes' list.
@@ -354,6 +358,19 @@ pub struct ViewerInfoReply {
     pub encoding: String,
     /// The file is not text: nothing is shown and `ViewerText` has no text.
     pub binary: bool,
+    /// The file's size in bytes.
+    #[ts(type = "number")]
+    pub size: u64,
+}
+
+/// The reply to `ViewerPdfInfo`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct ViewerPdfInfoReply {
+    /// The file's name, cleaned for showing.
+    pub name: String,
+    /// What the page reads the bytes with: `pikko://app/viewer/doc/<token>`.
+    pub token: String,
     /// The file's size in bytes.
     #[ts(type = "number")]
     pub size: u64,
@@ -560,7 +577,9 @@ impl AppCall {
             | AppCall::FilesMount { .. }
             | AppCall::FilesEject { .. }
             | AppCall::FilesConnect { .. } => AppNs::Files,
-            AppCall::ViewerInfo | AppCall::ViewerText { .. } => AppNs::Viewer,
+            AppCall::ViewerInfo | AppCall::ViewerText { .. } | AppCall::ViewerPdfInfo => {
+                AppNs::Viewer
+            }
         }
     }
 }

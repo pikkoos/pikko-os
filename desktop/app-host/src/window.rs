@@ -130,8 +130,13 @@ impl AppEnv {
         for t in &launch.targets {
             tokens.issue(t.clone());
         }
+        let page = self
+            .backend
+            .page_for(&launch)
+            .unwrap_or_else(|| self.page.clone());
         let win = Rc::new(AppWindow {
             id,
+            page,
             window,
             view: Rc::new(RefCell::new(None)),
             state: RefCell::new(None),
@@ -212,6 +217,9 @@ fn default_size(app: AppId) -> (i32, i32) {
 pub struct AppWindow {
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))] // the test hooks list it
     pub id: u32,
+    /// The folder of this window's page: the app's own, or the one its
+    /// backend chose for how the window was launched (the Viewer's PDF page).
+    page: String,
     pub window: gtk4::ApplicationWindow,
     view: Rc<RefCell<Option<webkit6::WebView>>>,
     /// What the page last kept (`app_save_state`).
@@ -245,7 +253,7 @@ impl AppWindow {
         if self.has_view() {
             return;
         }
-        let prefix = scheme::app_prefix(&env.page);
+        let prefix = scheme::app_prefix(&self.page);
         let web = env.views.borrow_mut().create_in(prefix.clone());
         let weak_env = Rc::downgrade(env);
         let weak_win = Rc::downgrade(self);

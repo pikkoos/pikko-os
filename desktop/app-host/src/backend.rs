@@ -12,13 +12,13 @@ use pikko_app_bridge::roots::Roots;
 use pikko_app_bridge::token::TokenTable;
 use pikko_app_bridge::{AppCall, AppId, PasteMode};
 use pikko_shell_core::agent::AgentClient;
-use pikko_web_host::scheme::Dynamic;
+use pikko_web_host::scheme::{Dynamic, Ranged};
 
 use crate::apps::calculator::Calculator;
 use crate::apps::files::Files;
 use crate::apps::notes::Notes;
 use crate::apps::viewer::Viewer;
-use crate::window::WindowHandle;
+use crate::window::{Launch, WindowHandle};
 
 /// Every app's policy unless its backend says otherwise: everything from
 /// `pikko:` only, and no fetch, XHR, WebSocket or EventSource at all.
@@ -78,6 +78,25 @@ pub trait AppBackend {
     /// The policy the app's pages are served with.
     fn csp(&self) -> &'static str {
         DEFAULT_CSP
+    }
+
+    /// The policy for the page or file with this key (`<app>/<path>`). The
+    /// default is [`AppBackend::csp`] for every key; only the Viewer's PDF
+    /// page is served with another.
+    fn csp_for(&self, _key: &str) -> &'static str {
+        self.csp()
+    }
+
+    /// The folder of the page a window launched with `launch` shows, when it
+    /// is not the app's own (the Viewer's PDF page); `None` for the default.
+    fn page_for(&self, _launch: &Launch) -> Option<String> {
+        None
+    }
+
+    /// Big bodies served a range at a time at `pikko://app/<key>` (the PDF's
+    /// bytes); `None` for none.
+    fn ranged(&self) -> Option<Ranged> {
+        None
     }
 
     /// Pages and files the backend serves itself from memory at

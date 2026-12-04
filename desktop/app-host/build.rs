@@ -22,7 +22,12 @@ fn run(cmd: &mut Command) {
 fn mime(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()) {
         Some("html") => "text/html",
-        Some("js") => "text/javascript",
+        // pdf.js's worker is a module script.
+        Some("js" | "mjs") => "text/javascript",
+        Some("wasm") => "application/wasm",
+        Some("pfb" | "bcmap" | "icc") => "application/octet-stream",
+        Some("ttf") => "font/ttf",
+        Some("txt") => "text/plain",
         Some("css") => "text/css",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",

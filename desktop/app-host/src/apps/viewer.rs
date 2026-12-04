@@ -18,6 +18,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use async_trait::async_trait;
 use gtk4::gio::{self, prelude::*};
@@ -26,7 +27,10 @@ use pikko_apps_core::files::display_name;
 use pikko_apps_core::viewer::{MAX_FILE, TOO_BIG, open_codec, read_chunk};
 use serde_json::Value;
 
-use crate::backend::{AppBackend, AppCtx, TokenTarget};
+use crate::apps::viewer_pdf::{PDF_CSP, PDF_PAGE, PdfDocs, is_pdf, is_pdf_page_key};
+use crate::backend::{AppBackend, AppCtx, DEFAULT_CSP, TokenTarget};
+use crate::window::Launch;
+use pikko_web_host::scheme::Ranged;
 
 pub const NO_FILE: &str = "There is no file to show. Open a file from Files, or with Open with.";
 pub const NOT_THERE: &str = "That file isn't there any more.";
@@ -53,6 +57,12 @@ fn open_err(e: io::Error) -> String {
 /// `raw` canonicalised and opened read-only, with its size: or the plain
 /// words for why it was not.
 pub fn open_file(raw: &Path) -> Result<(File, PathBuf, u64), String> {
+    open_limited(raw, MAX_FILE, TOO_BIG)
+}
+
+/// [`open_file`] with another size limit and the words for going over it
+/// (the PDF page's is 100 MB).
+pub fn open_limited(raw: &Path, max: u64, too_big: &str) -> Result<(File, PathBuf, u64), String> {
     let canon = std::fs::canonicalize(raw).map_err(open_err)?;
     if REFUSED.iter().any(|p| canon.starts_with(p)) {
         return Err(NOT_A_FILE.to_owned());
@@ -67,8 +77,8 @@ pub fn open_file(raw: &Path) -> Result<(File, PathBuf, u64), String> {
     if !meta.is_file() {
         return Err(NOT_A_FILE.to_owned());
     }
-    if meta.len() > MAX_FILE {
-        return Err(TOO_BIG.to_owned());
+    if meta.len() > max {
+        return Err(too_big.to_owned());
     }
     Ok((file, canon, meta.len()))
 }
@@ -109,17 +119,20 @@ fn work(raw: &Path, call: &AppCall) -> Result<Value, String> {
 }
 
 #[derive(Default)]
-pub struct Viewer;
+pub struct Viewer {
+    /// The PDFs' tokens (see `viewer_pdf`).
+    docs: Rc<PdfDocs>,
+}
 
 impl Viewer {
     pub fn new() -> Viewer {
-        Viewer
+        Viewer::default()
     }
 }
 
-/// The path the window was launched with (its first argument).
-fn launched(ctx: &AppCtx) -> Result<PathBuf, String> {
-    match ctx.launch.first() {
+/// The path a window was launched with (its first argument).
+pub fn launched_path(launch: &[TokenTarget]) -> Result<PathBuf, String> {
+    match launch.first() {
         Some(TokenTarget::Path(p)) => Ok(p.clone()),
         Some(TokenTarget::Uri(u)) => gio::File::for_uri(u)
             .path()
@@ -134,11 +147,35 @@ impl AppBackend for Viewer {
         AppId::Viewer
     }
 
+    /// Only the PDF page gets the PDF policy; the text page keeps the default.
+    fn csp_for(&self, key: &str) -> &'static str {
+        if is_pdf_page_key(key) {
+            PDF_CSP
+        } else {
+            DEFAULT_CSP
+        }
+    }
+
+    fn page_for(&self, launch: &Launch) -> Option<String> {
+        let raw = launched_path(&launch.targets).ok()?;
+        is_pdf(&raw).then(|| PDF_PAGE.to_owned())
+    }
+
+    fn ranged(&self) -> Option<Ranged> {
+        Some(self.docs.ranged())
+    }
+
     async fn handle(&self, call: AppCall, ctx: &AppCtx) -> Result<Value, String> {
-        if !matches!(call, AppCall::ViewerInfo | AppCall::ViewerText { .. }) {
+        if !matches!(
+            call,
+            AppCall::ViewerInfo | AppCall::ViewerText { .. } | AppCall::ViewerPdfInfo
+        ) {
             return Err("That isn't something the Viewer does.".to_owned());
         }
-        let raw = launched(ctx)?;
+        let raw = launched_path(&ctx.launch)?;
+        if matches!(call, AppCall::ViewerPdfInfo) {
+            return self.docs.info(raw).await;
+        }
         gio::spawn_blocking(move || work(&raw, &call))
             .await
             .map_err(|_| CANT_OPEN.to_owned())?

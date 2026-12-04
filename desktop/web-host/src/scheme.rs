@@ -109,6 +109,53 @@ pub fn find(assets: &[Asset], key: &str) -> Option<(&'static [u8], &'static str)
         .map(|(_, bytes, mime)| (*bytes, *mime))
 }
 
+/// A byte range a page asked for with `Range: bytes=START-END` (END
+/// inclusive, `None` for "to the end"). Only the one-range forms
+/// `bytes=a-b` and `bytes=a-` are understood.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ByteRange {
+    pub start: u64,
+    pub end: Option<u64>,
+}
+
+/// Reads a `Range` header value: `bytes=0-65535`, `bytes=100-`. Anything
+/// else (suffix ranges, several ranges, other units, a backwards range) is
+/// `None`, which is treated as no range at all.
+pub fn parse_range(value: &str) -> Option<ByteRange> {
+    let spec = value.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        return None;
+    }
+    let (a, b) = spec.split_once('-')?;
+    let start: u64 = a.trim().parse().ok()?;
+    let end = match b.trim() {
+        "" => None,
+        e => Some(e.parse::<u64>().ok()?),
+    };
+    if end.is_some_and(|e| e < start) {
+        return None;
+    }
+    Some(ByteRange { start, end })
+}
+
+/// What a ranged callback answers with: the bytes from `start`, and how long
+/// the whole body is. It may be shorter than asked (a server may answer less);
+/// it is the whole body when `start` is 0 and the lengths match.
+pub struct Slice {
+    pub bytes: glib::Bytes,
+    pub mime: String,
+    pub start: u64,
+    pub total: u64,
+}
+
+/// Serves bodies too big to hold in memory, a piece at a time: the key and
+/// the range the page asked for (`None`: all of it) in, a [`Slice`] out;
+/// `None` for a key it does not own, which then falls to the other sources.
+pub type Ranged = Rc<dyn Fn(&str, Option<ByteRange>) -> Option<Slice>>;
+
+/// Picks the policy for the page or file with this key.
+pub type CspFor = Rc<dyn Fn(&str) -> &'static str>;
+
 /// Registers `pikko://` on `ctx`. `pikko` is a secure scheme (pages are
 /// secure contexts); it is not local, so its pages can't reach `file://`.
 pub fn register(ctx: &webkit6::WebContext, assets: &'static [Asset], dynamic: Dynamic) {
@@ -116,26 +163,69 @@ pub fn register(ctx: &webkit6::WebContext, assets: &'static [Asset], dynamic: Dy
 }
 
 /// [`register`] with the policy `csp` on every response (an app that needs
-/// more than [`CSP`], such as the Viewer's PDF view, says so here).
+/// more than [`CSP`] says so here).
 pub fn register_with_csp(
     ctx: &webkit6::WebContext,
     assets: &'static [Asset],
     dynamic: Dynamic,
     csp: &'static str,
 ) {
+    register_with_policy(ctx, assets, dynamic, None, Rc::new(move |_: &str| csp));
+}
+
+/// [`register`] with a policy chosen per key (the Viewer's PDF page alone
+/// gets the wider one) and, optionally, a source of ranged bodies.
+pub fn register_with_policy(
+    ctx: &webkit6::WebContext,
+    assets: &'static [Asset],
+    dynamic: Dynamic,
+    ranged: Option<Ranged>,
+    csp_for: CspFor,
+) {
     if let Some(security) = ctx.security_manager() {
         security.register_uri_scheme_as_secure(SCHEME);
     }
     ctx.register_uri_scheme(SCHEME, move |request| {
         let uri = request.uri().unwrap_or_default();
-        let found = asset_key(&uri).and_then(|key| {
-            find(assets, &key)
-                .map(|(bytes, mime)| (glib::Bytes::from_static(bytes), mime.to_owned()))
-                .or_else(|| dynamic(&key))
-        });
-        let (status, bytes, mime) = match found {
-            Some((bytes, mime)) => (200, bytes, mime),
-            None => (
+        let key = asset_key(&uri);
+        let csp = key.as_deref().map_or(CSP, |k| csp_for(k));
+        let asked = request
+            .http_headers()
+            .and_then(|h| h.one("Range"))
+            .and_then(|v| parse_range(&v));
+        let mut found: Option<(glib::Bytes, String)> = None;
+        let mut slice: Option<Slice> = None;
+        if let Some(key) = &key {
+            if let Some((bytes, mime)) = find(assets, key) {
+                found = Some((glib::Bytes::from_static(bytes), mime.to_owned()));
+            } else if let Some(s) = ranged.as_ref().and_then(|r| r(key, asked)) {
+                slice = Some(s);
+            } else {
+                found = dynamic(key);
+            }
+        }
+        let mut extra: Vec<(&str, String)> = Vec::new();
+        let (status, bytes, mime) = match (found, slice) {
+            (Some((bytes, mime)), _) => (200, bytes, mime),
+            (None, Some(s)) => {
+                let len = s.bytes.len() as u64;
+                extra.push(("Accept-Ranges", "bytes".to_owned()));
+                if s.start == 0 && len == s.total {
+                    (200, s.bytes, s.mime)
+                } else {
+                    extra.push((
+                        "Content-Range",
+                        format!(
+                            "bytes {}-{}/{}",
+                            s.start,
+                            (s.start + len).saturating_sub(1),
+                            s.total
+                        ),
+                    ));
+                    (206, s.bytes, s.mime)
+                }
+            }
+            (None, None) => (
                 404,
                 glib::Bytes::from_static(b"Not found"),
                 "text/plain".to_owned(),
@@ -153,6 +243,9 @@ pub fn register_with_csp(
         for (name, value) in headers_with_csp(csp) {
             headers.append(name, value);
         }
+        for (name, value) in &extra {
+            headers.append(name, value);
+        }
         response.set_http_headers(headers);
         request.finish_with_response(&response);
     });
@@ -161,6 +254,34 @@ pub fn register_with_csp(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn range_headers_read_plainly() {
+        assert_eq!(
+            parse_range("bytes=0-65535"),
+            Some(ByteRange {
+                start: 0,
+                end: Some(65535)
+            })
+        );
+        assert_eq!(
+            parse_range("bytes=100-"),
+            Some(ByteRange {
+                start: 100,
+                end: None
+            })
+        );
+        for bad in [
+            "bytes=-5",
+            "bytes=1-2,4-5",
+            "items=0-1",
+            "bytes=9-3",
+            "bytes=a-b",
+            "",
+        ] {
+            assert_eq!(parse_range(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn keys_for_plain_shell_uris() {
