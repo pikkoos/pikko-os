@@ -26,7 +26,7 @@ need() { # PATH WHAT
 export PIKKO_UI_DIST="$ROOT/desktop/ui/dist"
 
 # pikko (the agent core and the pikko command)
-cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli
+cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli -p pikko-input-helper
 cargo deb --manifest-path core/Cargo.toml -p agentd --no-build --deb-version "$VERSION" --output "$OUT/"
 
 # pikko-desktop, pikko-apps and pikko-greeter: the shipped crates only, never

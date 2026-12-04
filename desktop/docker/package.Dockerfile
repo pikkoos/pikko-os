@@ -25,7 +25,7 @@ COPY desktop/ desktop/
 # The shell builds pikko-wl-protocols, whose bindings read these XML files.
 COPY os/pikko-labwc/protocols/ os/pikko-labwc/protocols/
 # pikko (agentd and the pikko command), which pikko-desktop depends on.
-RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli \
+RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli -p pikko-input-helper \
  && cargo deb --manifest-path core/Cargo.toml -p agentd --no-build --output /out/
 # The shipped crates only: never rig-probe, never the test-hooks feature.
 # The UI is built once, here: three crates (shell, greeter, lock) embed it, and

@@ -21,7 +21,7 @@ WORKDIR /src
 COPY core/ core/
 COPY desktop/ desktop/
 # pikko (agentd and the pikko command), which pikko-desktop depends on.
-RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli \
+RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli -p pikko-input-helper \
  && cargo deb --manifest-path core/Cargo.toml -p agentd --no-build --output /out/
 # The shipped crates only: never rig-probe, never the test-hooks feature.
 # The shell's and the app host's build.rs build the UI (npm ci, node build.mjs)
