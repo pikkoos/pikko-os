@@ -12,6 +12,7 @@ import type { SheetFormat } from "../../gen/apps/SheetFormat";
 import type { Where } from "../../gen/Where";
 import { appCall } from "../../lib/appbridge";
 import { type AppApi, startApp } from "../_shell";
+import { OnlyOfficeButton } from "../office/OnlyOffice";
 import { AskPanel, type AskResult } from "./Ask";
 import { Charts } from "./Charts";
 import { FormulaBar } from "./FormulaBar";
@@ -606,6 +607,20 @@ function Sheets({ app }: { app: AppApi }) {
         <button type="button" class="quiet" aria-disabled={busy ? "true" : undefined} onClick={() => void exportAs("pdf")}>
           Export PDF
         </button>
+        <OnlyOfficeButton
+          run={(step) => appCall({ call: "sheets_edit_in_only_office", args: { step } })}
+          beforeOpen={async () => {
+            // The copy is made from the saved file, so save first.
+            if (cur.current.dirty || !cur.current.hasFile) {
+              if (!(await save(false))) return false;
+            }
+            return true;
+          }}
+          buttonClass="quiet"
+          disabled={busy}
+          onNotice={(text, bad) => setNotice({ text, bad })}
+          words={words}
+        />
         <label class="fmt">
           <span class="hint">Format</span>
           <select

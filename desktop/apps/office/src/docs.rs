@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pikko_app_bridge::ExportFormat;
+use pikko_app_bridge::{ExportFormat, HandoffStep};
 use pikko_app_bridge::roots::Roots;
 use pikko_apps_common::approval::{self, Events};
 use pikko_apps_common::chunks::{Assembler, ChunkError, UploadId};
@@ -40,6 +40,8 @@ use pikko_ipc::{Request, Settled, Where};
 use pikko_shell_core::agent::AgentClient;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+use crate::onlyoffice::Handoff;
 
 /// The extension of Pikko's own document files.
 pub const EXTENSION: &str = "pikkodoc";
@@ -149,6 +151,7 @@ pub struct DocsModule {
     drafts: DraftStore,
     pid: u32,
     export_program: PathBuf,
+    handoff: Handoff,
     /// Set while one approval is waiting on the dock.
     waiting: Mutex<bool>,
 }
@@ -326,6 +329,7 @@ impl DocsModule {
             drafts: DraftStore::new(&state_dir, "docs", pid, pid_start),
             state_dir,
             pid,
+            handoff: Handoff::new(export_program.clone()),
             export_program,
             waiting: Mutex::new(false),
         })
@@ -741,6 +745,29 @@ impl DocsModule {
             return Err("I couldn't make that copy. Your document wasn't changed.".to_owned());
         }
         Ok(json!({ "name": name, "format": word }))
+    }
+
+    // ------------------------------------------------------- OnlyOffice
+
+    /// Heavy editing in OnlyOffice, on a copy of the saved document. The page
+    /// saves first; the copy is not synced back.
+    pub async fn edit_in_onlyoffice(
+        &self,
+        win: u32,
+        step: HandoffStep,
+        roots: &Roots,
+    ) -> Result<Value, String> {
+        match step {
+            HandoffStep::Check => Ok(self.handoff.check().await),
+            HandoffStep::Install => self.handoff.install(),
+            HandoffStep::Open => {
+                let target = self.with(win, |s| {
+                    s.target.clone().ok_or_else(|| SAVE_FIRST.to_owned())
+                })?;
+                let input = existing_file(roots, &target).map_err(|_| SAVE_FIRST.to_owned())?;
+                self.handoff.open(&input, "docx").await
+            }
+        }
     }
 
     // --------------------------------------------------------------- the ask

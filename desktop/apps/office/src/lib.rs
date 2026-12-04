@@ -10,6 +10,7 @@
 //!   turns into paths (checked against the window's roots) before calling in.
 
 pub mod docs;
+pub mod onlyoffice;
 pub mod sheets;
 pub mod slides;
 

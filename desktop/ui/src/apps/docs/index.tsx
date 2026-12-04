@@ -23,6 +23,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Where } from "../../gen/Where";
 import { appCall, onHostEvent } from "../../lib/appbridge";
 import { type AppApi, startApp } from "../_shell";
+import { OnlyOfficeButton } from "../office/OnlyOffice";
 import { AskPanel, type AskResult, type MakeState, type Range, type Source } from "./AskPanel";
 import { plugins } from "./commands";
 import "./docs.css";
@@ -575,6 +576,20 @@ function Docs({ app }: { app: AppApi }) {
         <button type="button" class="quiet" aria-disabled={busy ? "true" : undefined} onClick={() => void exportAs("pdf")}>
           Export PDF
         </button>
+        <OnlyOfficeButton
+          run={(step) => appCall({ call: "docs_edit_in_only_office", args: { step } })}
+          beforeOpen={async () => {
+            // The copy is made from the saved file, so save first.
+            if (cur.current.dirty || !cur.current.hasFile) {
+              if (!(await save(false))) return false;
+            }
+            return true;
+          }}
+          buttonClass="quiet"
+          disabled={busy}
+          onNotice={(text, bad) => setNotice({ text, bad })}
+          words={words}
+        />
         <span class="spacer" />
         <button type="button" class="quiet" aria-pressed={panel} onClick={() => setPanel(!panel)}>
           Ask the assistant

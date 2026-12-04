@@ -21,7 +21,7 @@ pub mod token;
 pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
     CalcLoadReply, CalcState, CalcTab, ConvCategory, ConvertState, EvalMode, ExportFormat, FileResultView,
-    GroupingView, HistoryRow, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary,
+    GroupingView, HandoffStep, HistoryRow, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary,
     PasteMode, Recovered, SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat, SlideExportFormat, UnitGroup, UnitView, allowed,
 };
 pub use files::{

@@ -171,6 +171,13 @@ impl AppBackend for SheetsApp {
             AppCall::SheetsRecoverFind => self.blocking(|m| Ok(m.recover_find())).await,
             AppCall::SheetsRecoverTake => self.blocking(move |m| m.recover_take(win)).await,
             AppCall::SheetsRecoverDrop => self.blocking(|m| Ok(m.recover_drop())).await,
+            AppCall::SheetsEditInOnlyOffice { step } => {
+                let module = self.module.clone();
+                self.rt()?
+                    .spawn(async move { module.edit_in_onlyoffice(win, step, &roots).await })
+                    .await
+                    .unwrap_or_else(|_| Err(INTERRUPTED.to_owned()))
+            }
             AppCall::SheetsExport { format } => {
                 let module = self.module.clone();
                 self.rt()?

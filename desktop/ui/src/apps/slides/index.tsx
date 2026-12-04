@@ -10,6 +10,7 @@ import type { Where } from "../../gen/Where";
 import { appCall, onHostEvent } from "../../lib/appbridge";
 import { type AppApi, startApp } from "../_shell";
 import { byteLength, MAX_BODY_BYTES, splitChunks } from "../docs/upload";
+import { OnlyOfficeButton } from "../office/OnlyOffice";
 import { Editor } from "./Editor";
 import { Present } from "./Present";
 import { Presenter } from "./Presenter";
@@ -412,6 +413,20 @@ function Slides({ app }: { app: AppApi }) {
         <button type="button" class="slides-key" onClick={() => void doExport("pdf")} disabled={busy}>
           Export PDF
         </button>
+        <OnlyOfficeButton
+          run={(step) => appCall({ call: "slides_edit_in_only_office", args: { step } })}
+          beforeOpen={async () => {
+            // The copy is made from the saved file, so save first.
+            if (!cur.current.hasFile || cur.current.dirty) {
+              if (!(await save())) return false;
+            }
+            return true;
+          }}
+          buttonClass="slides-key"
+          disabled={busy}
+          onNotice={(text, bad) => setNotice({ text, bad })}
+          words={words}
+        />
         <button type="button" class="slides-key" onClick={() => void present(index)}>
           Present from here
         </button>

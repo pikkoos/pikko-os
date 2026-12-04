@@ -30,7 +30,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pikko_app_bridge::SlideExportFormat;
+use pikko_app_bridge::{HandoffStep, SlideExportFormat};
 use pikko_app_bridge::roots::Roots;
 use pikko_apps_common::chunks::{Assembler, ChunkError, UploadId};
 use pikko_apps_common::tokens::{existing_file, save_target};
@@ -40,6 +40,8 @@ use pikko_doc::{
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+use crate::onlyoffice::Handoff;
 
 use crate::docs::{
     DocsModule, GENERIC, MakeStart, Waiter, file_name, lock, mime_of, save_words, stem,
@@ -159,6 +161,7 @@ struct Inner {
 pub struct SlidesModule {
     inner: Mutex<Inner>,
     export_program: PathBuf,
+    handoff: Handoff,
     /// The dock flow for `docs.create` (one question at a time) is Docs'.
     maker: Arc<DocsModule>,
     hold: Arc<dyn PresentingHold>,
@@ -200,6 +203,7 @@ impl SlidesModule {
     ) -> Arc<SlidesModule> {
         Arc::new(SlidesModule {
             inner: Mutex::new(Inner::default()),
+            handoff: Handoff::new(export_program.clone()),
             export_program,
             maker,
             hold,
@@ -498,6 +502,29 @@ impl SlidesModule {
             return Err("I couldn't make that copy. Your deck wasn't changed.".to_owned());
         }
         Ok(json!({ "name": name, "format": word }))
+    }
+
+    // ------------------------------------------------------- OnlyOffice
+
+    /// Heavy editing in OnlyOffice, on a copy of the saved deck. The page
+    /// saves first; the copy is not synced back.
+    pub async fn edit_in_onlyoffice(
+        &self,
+        win: u32,
+        step: HandoffStep,
+        roots: &Roots,
+    ) -> Result<Value, String> {
+        match step {
+            HandoffStep::Check => Ok(self.handoff.check().await),
+            HandoffStep::Install => self.handoff.install(),
+            HandoffStep::Open => {
+                let target = self.with(win, |s| {
+                    s.target.clone().ok_or_else(|| SAVE_FIRST.to_owned())
+                })?;
+                let input = existing_file(roots, &target).map_err(|_| SAVE_FIRST.to_owned())?;
+                self.handoff.open(&input, "pptx").await
+            }
+        }
     }
 
     // ------------------------------------------------- make from a document

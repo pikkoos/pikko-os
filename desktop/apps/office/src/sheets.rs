@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pikko_app_bridge::roots::Roots;
-use pikko_app_bridge::{SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat};
+use pikko_app_bridge::{HandoffStep, SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat};
 use pikko_apps_common::invoker::{
     DocKind, InvokeReply, Invoker, MAX_SELECTION_BYTES, docs_rewrite_args,
 };
@@ -42,6 +42,7 @@ use pikko_ipc::Request;
 use pikko_shell_core::agent::AgentClient;
 use serde_json::{Value, json};
 
+use crate::onlyoffice::Handoff;
 use crate::docs::{
     CHOOSE_FIRST, GENERIC, SAVE_FIRST, file_name, lock, now_unix, plain_or, save_words, stem,
     text_of, where_of, write_atomic,
@@ -328,6 +329,7 @@ pub struct SheetsModule {
     drafts: DraftStore,
     pid: u32,
     export_program: PathBuf,
+    handoff: Handoff,
 }
 
 fn blank_workbook() -> Workbook {
@@ -450,6 +452,7 @@ impl SheetsModule {
             drafts: DraftStore::new(&state_dir, "sheets", pid, pid_start),
             state_dir,
             pid,
+            handoff: Handoff::new(export_program.clone()),
             export_program,
         })
     }
@@ -973,6 +976,34 @@ impl SheetsModule {
             let _ = self.drafts.clear(&d.doc);
         }
         Value::Null
+    }
+
+    // ------------------------------------------------------- OnlyOffice
+
+    /// Heavy editing in OnlyOffice, on a copy of the saved workbook. The page
+    /// saves first; the copy is not synced back.
+    pub async fn edit_in_onlyoffice(
+        &self,
+        win: u32,
+        step: HandoffStep,
+        roots: &Roots,
+    ) -> Result<Value, String> {
+        match step {
+            HandoffStep::Check => Ok(self.handoff.check().await),
+            HandoffStep::Install => self.handoff.install(),
+            HandoffStep::Open => {
+                let (target, dirty) = self.with(win, |s| Ok((s.target.clone(), s.dirty)))?;
+                let target = target.ok_or_else(|| SAVE_FIRST.to_owned())?;
+                if dirty {
+                    return Err(
+                        "Save the workbook first, so the copy has everything you changed."
+                            .to_owned(),
+                    );
+                }
+                let input = existing_file(roots, &target).map_err(|_| SAVE_FIRST.to_owned())?;
+                self.handoff.open(&input, "xlsx").await
+            }
+        }
     }
 
     // -------------------------------------------------------------- export

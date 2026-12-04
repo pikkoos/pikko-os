@@ -254,6 +254,13 @@ impl AppBackend for DocsApp {
                     }
                 }
             }
+            AppCall::DocsEditInOnlyOffice { step } => {
+                let module = self.module.clone();
+                self.rt()?
+                    .spawn(async move { module.edit_in_onlyoffice(win, step, &roots).await })
+                    .await
+                    .unwrap_or_else(|_| Err(INTERRUPTED.to_owned()))
+            }
             AppCall::DocsExport { format } => {
                 let module = self.module.clone();
                 self.rt()?

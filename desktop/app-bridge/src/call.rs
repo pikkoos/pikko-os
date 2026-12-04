@@ -384,6 +384,10 @@ pub enum AppCall {
     DocsExport {
         format: ExportFormat,
     },
+    /// Docs: heavy editing in OnlyOffice, on a copy (see [`HandoffStep`]).
+    DocsEditInOnlyOffice {
+        step: HandoffStep,
+    },
     /// Docs: ask the assistant to rewrite `selection` as `instruction` says.
     /// The reply is the suggestion as text with where it was worked out, or
     /// the assistant's plain refusal.
@@ -458,6 +462,10 @@ pub enum AppCall {
     SheetsExport {
         #[ts(type = "\"xlsx\" | \"pdf\"")]
         format: SheetExportFormat,
+    },
+    /// Sheets: heavy editing in OnlyOffice, on a copy (see [`HandoffStep`]).
+    SheetsEditInOnlyOffice {
+        step: HandoffStep,
     },
     /// Sheets: ask the assistant to change cells. The module sends the range
     /// (at most 20 KB as `row,col: input` lines) and checks every edit that
@@ -535,6 +543,10 @@ pub enum AppCall {
     SlidesExport {
         format: SlideExportFormat,
     },
+    /// Slides: heavy editing in OnlyOffice, on a copy (see [`HandoffStep`]).
+    SlidesEditInOnlyOffice {
+        step: HandoffStep,
+    },
     /// Slides: make a new deck from a document, named by a host token. The
     /// module resolves the token to a path only inside the one request to the
     /// assistant (`docs.create { kind: "deck" }`). Sending the document to the
@@ -588,6 +600,20 @@ pub enum ExportFormat {
 pub enum SlideExportFormat {
     Pptx,
     Pdf,
+}
+
+/// The steps of the OnlyOffice hand-off. The page names a step and nothing
+/// else; the module picks the file, the programs and their arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum HandoffStep {
+    /// Is OnlyOffice offered here (x86_64) and is it installed?
+    Check,
+    /// Open a copy of the saved document in OnlyOffice (or say it is not installed).
+    Open,
+    /// Open the App store on OnlyOffice's page, where the normal install runs.
+    Install,
 }
 
 /// How a Sheets cell's number is shown.
@@ -929,6 +955,7 @@ impl AppCall {
             | AppCall::DocsPickOpen
             | AppCall::DocsPickSource
             | AppCall::DocsExport { .. }
+            | AppCall::DocsEditInOnlyOffice { .. }
             | AppCall::DocsAsk { .. }
             | AppCall::DocsMakeFromPrompt { .. } => AppNs::Docs,
             AppCall::SheetsOpen { .. }
@@ -945,6 +972,7 @@ impl AppCall {
             | AppCall::SheetsRecoverTake
             | AppCall::SheetsRecoverDrop
             | AppCall::SheetsExport { .. }
+            | AppCall::SheetsEditInOnlyOffice { .. }
             | AppCall::SheetsAsk { .. }
             | AppCall::SheetsApply { .. }
             | AppCall::SheetsCharts { .. }
@@ -959,6 +987,7 @@ impl AppCall {
             | AppCall::SlidesAddImage
             | AppCall::SlidesPickDocument
             | AppCall::SlidesExport { .. }
+            | AppCall::SlidesEditInOnlyOffice { .. }
             | AppCall::SlidesFromDocument { .. }
             | AppCall::SlidesPresent { .. }
             | AppCall::SlidesEndPresent => AppNs::Slides,
