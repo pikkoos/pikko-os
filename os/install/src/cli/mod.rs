@@ -19,7 +19,8 @@ pub use args::{
     Command, UsageError, code_for, exit, parse_args, stage_before, stages_for, target_allowed,
 };
 pub use payload::{
-    BadRequest, ModeName, Request, check_json, choose_disk, mode_for, old_attempt_leftovers,
-    parse_payload, payload_matches, planner_refusals,
+    BadRequest, ModeName, Request, as_named, check_json, choose_disk, mode_for,
+    old_attempt_leftovers, parse_payload, payload_matches, payload_matches_on, planner_refusals,
+    rename_node,
 };
 pub use run::{Env, Finish, SIDE_FILE, main};

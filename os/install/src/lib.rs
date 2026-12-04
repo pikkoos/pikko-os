@@ -22,7 +22,7 @@ pub use checks::{
 pub use disk::{DiskSetup, rollback_to_windows};
 pub use guard::{
     FailureReport, Guard, Inhibit, MediumWatch, PowerWatch, RollbackOutcome, StickPolicy,
-    failure_report,
+    failure_report, failure_report_at,
 };
 pub use journal::{
     Answers, ESP_JOURNAL, InstallJournal, JOURNAL_VERSION, LAYOUT_VERSION, OriginalFacts,

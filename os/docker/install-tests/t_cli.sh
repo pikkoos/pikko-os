@@ -79,6 +79,29 @@ cli_disk() {
   DISKS="$L"
   SETTLE="partx -u $IT_LOOP;partx -a $IT_LOOP;bash $HERE_IT/mknod-parts.sh --fresh $IT_LOOP"
 }
+# reattach: the same image under ANOTHER loop number, as a restart with a stick in can make
+# the kernel call sda sdb. Sets IT_LOOP L DISKS SETTLE to the new name.
+reattach() {
+  local old="$IT_LOOP" k dev
+  losetup -d "$old" || { bad reattach "could not detach $old"; return 1; }
+  rm -f "$old"p[0-9]*
+  it_loop_nodes
+  for k in $(seq 0 31); do
+    dev="/dev/loop$k"
+    [ "$dev" = "$old" ] && continue
+    losetup "$dev" >/dev/null 2>&1 && continue
+    losetup -P "$dev" "$IMG" 2>/dev/null && break
+    dev=""
+  done
+  [ -n "$dev" ] && [ "$dev" != "$old" ] || { bad reattach "no other loop device"; return 1; }
+  IT_LOOP="$dev"
+  sleep 1
+  bash "$HERE_IT/mknod-parts.sh" --fresh "$IT_LOOP"
+  OLD_L="$(basename "$old")"
+  L="$(basename "$IT_LOOP")"
+  DISKS="$L"
+  SETTLE="partx -u $IT_LOOP;partx -a $IT_LOOP;bash $HERE_IT/mknod-parts.sh --fresh $IT_LOOP"
+}
 cli_disk_done() { cli_unmount; [ -n "${W:-}" ] && it_cleanup_one "$W"; W=""; }
 win_esp_sha() { # hash of Windows' files on the ESP, through a read-only mount of p1
   local m="$IT_WORK/espro" h
@@ -190,9 +213,12 @@ J="$(state)/esp/EFI/pikko-install"
 dump0="$(sha256sum "$J/ptable.dump" | cut -d' ' -f1)"
 res="$(PIKKO_INSTALL_KILL_AT=CreatePartitions drive "$W/choice" --password-file "$W/pw" --capture "$CAP" CreatePartitions)"
 echo "$res" | grep -q '^STAGE CreatePartitions 137$' && ok power_cut_during_create_partitions || bad power_cut_during_create_partitions "$res"
-# the computer restarts: /run is gone, nothing is mounted
+# the computer restarts: /run is gone, nothing is mounted, and the disk has ANOTHER kernel name
 cli_unmount
 rm -rf "$(state)"
+reattach || exit 1
+echo "renamed $OLD_L -> $L"
+choice "$W/choice" beside 40960 "$L" ""
 out="$(cli resume)"; rc=$?
 echo "$out" >"$LOG/resume.json"
 if [ "$rc" = 0 ] && [ "$(echo "$out" | jq -c '[.done, .verdict, .mode]')" = '[["Checks","SavePtable"],"continue","beside"]' ]; then
@@ -216,6 +242,11 @@ if mountpoint -q "$(state)/esp"; then
   findmnt -n -o OPTIONS "$(state)/esp" | grep -qE '(^|,)ro(,|$)' && ok refused_request_keeps_the_esp_read_only || bad refused_request_keeps_the_esp_read_only "$(findmnt -n -o OPTIONS "$(state)/esp")"
 fi
 res="$(drive "$W/choice" --password-file "$W/pw" --capture "$CAP" --show Checks SavePtable CreatePartitions Format MountTarget CopySystem)"
+if [ -s "$J/journal.json" ] && ! compgen -G "$J/journal.json.*" >/dev/null && [ "$(jq -r .original.disk_id "$J/journal.json")" = "$OLD_L" ]; then
+  ok beside_after_a_name_change_resumes_and_sets_nothing_aside
+else
+  bad beside_after_a_name_change_resumes_and_sets_nothing_aside "$(ls "$J"; jq -r .original.disk_id "$J/journal.json")"
+fi
 eq stages_in_order_on_a_loop_disk "Checks=0 SavePtable=0 CreatePartitions=0 Format=0 MountTarget=0 CopySystem=0" "$(echo "$res" | codes)"
 eq kill_then_resume_skips_done_stages '"skipped" "skipped" "done"' "$(echo "$res" | grep '^LINE' | head -3 | sed 's/^LINE //' | jq -r '.result' | sed 's/.*/"&"/' | tr '\n' ' ' | sed 's/ $//')"
 eq saved_table_not_saved_again "$dump0" "$(sha256sum "$J/ptable.dump" | cut -d' ' -f1)"
@@ -282,6 +313,8 @@ deadend() { # NAME: an unfinished Beside with its partitions made, then Windows'
   [ "$(echo "$res" | codes)" = "Checks=0 SavePtable=0 CreatePartitions=0" ] || { bad "$1" "setup stages: $res"; return 1; }
   cli_unmount
   rm -rf "$(state)"
+  reattach || return 1   # the journal names the disk by its old name from here on
+  choice "$W/choice" beside 40960 "$L" ""
   sfdisk --no-reread --no-tell-kernel --delete "$IT_LOOP" 3 >/dev/null 2>&1   # the recovery entry goes
 }
 deadend deadend || exit 1
@@ -312,8 +345,13 @@ cli_disk_done
 # way out 2: keep Windows, remove the leftovers in Windows' Disk Management, start again
 deadend deadend2 || exit 1
 sfdisk --no-reread --no-tell-kernel --delete "$IT_LOOP" 4 5 >/dev/null 2>&1   # what Disk Management does
+# ...and a Windows update adds a recovery partition, outside the space Pikko had planned into
+# (that space starts right after C: at 301 MiB and is 40960 MiB long).
+echo "start=$(((301 + 41000) * 2048)), size=$((500 * 2048)), type=DE94BBA4-06D1-4D40-A16A-BFD50179D6AC" |
+  sfdisk --append --no-reread --no-tell-kernel "$IT_LOOP" >/dev/null 2>&1 || bad recovery_added "sfdisk"
 out="$(cli check --json)"
 if ! echo "$out" | kinds | grep -q UnfinishedInstall && echo "$out" | jq -e '.notes | any(test("set aside"))' >/dev/null; then ok check_says_it_will_be_set_aside; else bad check_says_it_will_be_set_aside "$out"; fi
+eq a_new_windows_partition_outside_the_region_never_blocks "[]" "$(echo "$out" | kinds | jq -c 'map(select(. == "UnfinishedInstall"))')"
 eq keep_windows_is_the_way_out "Checks=0" "$(drive "$W/choice" --password-file "$W/pw" --capture "$CAP" Checks | codes)"
 J2="$(state)/esp/EFI/pikko-install"
 [ -s "$J2/journal.json.abandoned" ] && [ "$(jq -c .done "$J2/journal.json")" = '["Checks"]' ] && ok unfinished_install_is_never_a_silent_dead_end || bad unfinished_install_is_never_a_silent_dead_end "$(ls "$J2")"

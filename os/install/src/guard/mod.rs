@@ -13,7 +13,8 @@ mod medium;
 mod power;
 
 pub use failure::{
-    FailureReport, LOG_FILE, RollbackOutcome, failure_report, save_log_to, writable_drives,
+    FailureReport, LOG_FILE, RollbackOutcome, failure_report, failure_report_at, save_log_to,
+    writable_drives,
 };
 pub use inhibit::{INHIBIT_WHAT, Inhibit, inhibit_argv};
 pub use medium::{

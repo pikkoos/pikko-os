@@ -1,7 +1,8 @@
 # The exact words of the installer's hard-case screens. Plain words, no jargon: the lint in
 # tests/lint-copy.py rejects technical terms in every value. The id of each refusal screen is
 # the snake_case name of a `Refusal` variant (os/install/src/refusal.rs); `stick_removed`,
-# `needs_secrets`, `refused` and `generic_failure` have no Refusal behind them.
+# `needs_secrets`, `refused` and `generic_failure` have no Refusal behind them; `unfinished_replace`
+# is `UnfinishedInstall` with `replace_started`.
 # Placeholders: {percent}, {need}, {have}, {leftover}. `action` is the label of the primary button.
 
 [on_battery]
@@ -48,6 +49,11 @@ action = "Go back"
 title = "An earlier install did not finish"
 body = "An earlier install of Pikko OS on this drive stopped part way, and the drive has changed since, so it can't carry on. It left new partitions of about {leftover} right after Windows, which have no drive letter. Pikko won't remove them by itself, because a mistake there could harm Windows. To keep Windows: start Windows, open Disk Management, delete only the partitions with no drive letter that add up to about {leftover}, then start the installer again. Or choose Replace to use the whole drive, which erases everything on it."
 action = "Replace the whole drive instead"
+
+[unfinished_replace]
+title = "An earlier install did not finish"
+body = "An earlier install of Pikko OS was replacing everything on this drive and stopped part way, so what was on the drive before is already gone. The drive has changed since, so that install can't carry on. It left about {leftover} of new partitions. Choose Replace to start again on the whole drive; it erases everything on it."
+action = "Replace the whole drive"
 
 [windows_hibernated]
 title = "Windows is only half asleep"

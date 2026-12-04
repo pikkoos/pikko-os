@@ -1,0 +1,44 @@
+error[E0432]: unresolved imports `pikko_install::cli::as_named`, `pikko_install::cli::payload_matches_on`, `pikko_install::cli::rename_node`
+ --> install/tests/cli.rs:7:38
+  |
+7 |     self, Command, Finish, ModeName, as_named, check_json, choose_disk, code_for, mode_for,
+--
+error[E0061]: this function takes 2 arguments but 4 arguments were supplied
+   --> install/tests/cli.rs:574:13
+    |
+574 |     assert!(old_attempt_leftovers(&j, &now_with(w), region, &[]).is_empty());
+--
+error[E0061]: this function takes 2 arguments but 4 arguments were supplied
+   --> install/tests/cli.rs:575:13
+    |
+575 |     assert!(old_attempt_leftovers(&j, &now_with(windows_now()), region, &[]).is_empty());
+--
+error[E0061]: this function takes 2 arguments but 4 arguments were supplied
+   --> install/tests/cli.rs:581:9
+    |
+581 |         old_attempt_leftovers(&j, &now_with(ours), region, &[]),
+--
+error[E0061]: this function takes 2 arguments but 4 arguments were supplied
+   --> install/tests/cli.rs:593:13
+    |
+593 |     assert!(old_attempt_leftovers(&r, &now_with(windows_now()), None, &[]).is_empty());
+--
+error[E0061]: this function takes 2 arguments but 4 arguments were supplied
+   --> install/tests/cli.rs:600:16
+    |
+600 |     assert_eq!(old_attempt_leftovers(&r, &now_with(wiped), None, &[]).len(), 2);
+--
+error[E0061]: this function takes 2 arguments but 4 arguments were supplied
+   --> install/tests/cli.rs:606:13
+    |
+606 |     assert!(old_attempt_leftovers(&a, &now_with(extra), None, &[]).is_empty());
+--
+error[E0061]: this function takes 2 arguments but 4 arguments were supplied
+   --> install/tests/cli.rs:626:13
+    |
+626 |     assert!(old_attempt_leftovers(&j, &now_with(w.clone()), region, &[]).is_empty());
+--
+ERROR: test_every_refusal_gets_its_own_title_from_preps_mapping (__main__.Job.test_every_refusal_gets_its_own_title_from_preps_mapping)
+FAIL: test_a_replace_attempt_gets_replace_words_not_keep_windows (__main__.UnfinishedReplace.test_a_replace_attempt_gets_replace_words_not_keep_windows)
+Ran 42 tests in 3.652s
+FAILED (failures=1, errors=1)

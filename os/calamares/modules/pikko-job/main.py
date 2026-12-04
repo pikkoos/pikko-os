@@ -115,16 +115,25 @@ def run_stage(argv, payload):
     return p.returncode, (line if isinstance(line, dict) else None)
 
 
-def snake(name):
-    return "".join("_" + c.lower() if c.isupper() and i else c.lower() for i, c in enumerate(name))
+# Refusal variant -> screen id. The SAME table as prep.py's SCREEN_OF (a unit test pins them equal;
+# a Calamares job cannot import the preflight module, so it is kept here as a copy).
+SCREEN_OF = {
+    "BitLocker": "bitlocker", "IntelRst": "intel_rst", "DiskErrors": "disk_errors",
+    "WindowsHibernated": "windows_hibernated", "WindowsMarkedForCheck": "windows_marked_for_check",
+    "NeedPower": "on_battery", "NotEnoughSpace": "not_enough_space", "BiosBoot": "bios_boot",
+    "NoUefiWindows": "no_uefi_windows", "DiskNameMismatch": "disk_name_mismatch",
+    "UnsupportedLayout": "unsupported_layout", "UnfinishedInstall": "unfinished_install",
+}
 
 
 def refusal_screen(line, words):
     """The screen id of the refusal in the CLI's line ("BitLocker" or {"NeedPower": {...}})."""
     r = (line or {}).get("refusal")
     name = r if isinstance(r, str) else (next(iter(r)) if isinstance(r, dict) and len(r) == 1 else None)
-    sid = snake(name) if isinstance(name, str) else None
-    return sid if sid in words and sid not in ("generic_failure",) else "refused"
+    sid = SCREEN_OF.get(name) if isinstance(name, str) else None
+    if sid == "unfinished_install" and isinstance(r, dict) and (r.get(name) or {}).get("replace_started"):
+        sid = "unfinished_replace"
+    return sid if sid in words else "refused"
 
 
 def failure_for(code, words, line=None):

@@ -4,9 +4,9 @@
 //! which are refused before any program is started.
 
 use pikko_install::cli::{
-    self, Command, Finish, ModeName, check_json, choose_disk, code_for, mode_for,
-    old_attempt_leftovers, parse_args, parse_payload, payload_matches, planner_refusals,
-    stage_before, stages_for, target_allowed,
+    self, Command, Finish, ModeName, as_named, check_json, choose_disk, code_for, mode_for,
+    old_attempt_leftovers, parse_args, parse_payload, payload_matches, payload_matches_on,
+    planner_refusals, rename_node, stage_before, stages_for, target_allowed,
 };
 use pikko_install::*;
 use std::io::Write;
@@ -524,18 +524,44 @@ fn dump_of(disk: &str, parts: &[(u32, u64, u64)]) -> String {
     s
 }
 
-fn on_disk(nodes: &[&str]) -> DiskFacts {
+fn at(node: &str, start_mb: u64, size_mb: u64, kind: PartKind) -> PartFacts {
+    PartFacts {
+        node: node.into(),
+        start_mb,
+        size_mb,
+        kind,
+        encrypted: Encrypted::No,
+    }
+}
+
+fn now_with(parts: Vec<PartFacts>) -> DiskFacts {
     let mut d = disk("sda", 200_000, true, false);
-    d.partitions = nodes.iter().map(|n| part(n, PartKind::Other)).collect();
+    d.partitions = parts;
     d
+}
+
+/// The table as the Windows-like disk has it: ESP, C:, recovery (sectors).
+fn windows_dump() -> String {
+    dump_of(
+        "sda",
+        &[(1, 2048, 204800), (2, 206848, 409600), (3, 616448, 204800)],
+    )
+}
+
+fn windows_now() -> Vec<PartFacts> {
+    vec![
+        at("sda1", 1, 100, PartKind::Esp),
+        at("sda2", 101, 200, PartKind::WindowsNtfs { used_mb: 1 }),
+        at("sda3", 301, 100, PartKind::WindowsRecovery),
+    ]
 }
 
 #[test]
 fn old_attempt_leftovers_are_only_partitions_it_made() {
-    let dump = dump_of(
-        "sda",
-        &[(1, 2048, 204800), (2, 206848, 409600), (3, 616448, 204800)],
-    );
+    let region = Some(FreeExtent {
+        start_mb: 401,
+        size_mb: 40960,
+    });
     let mut j = journal(
         Mode::Beside {
             windows_node: "sda2".into(),
@@ -543,16 +569,26 @@ fn old_attempt_leftovers_are_only_partitions_it_made() {
         },
         "sda",
     );
-    j.original.ptable_dump = dump.clone();
-    // Nothing made yet, even if Windows itself changed since (sda3 gone).
-    assert!(old_attempt_leftovers(&j, &on_disk(&["sda1", "sda2"])).is_empty());
-    assert!(old_attempt_leftovers(&j, &on_disk(&["sda1", "sda2", "sda3"])).is_empty());
-    // Our two new partitions are still there.
+    j.original.ptable_dump = windows_dump();
+    // Nothing made yet, even if Windows itself changed since (the recovery entry gone).
+    let mut w = windows_now();
+    w.pop();
+    assert!(old_attempt_leftovers(&j, &now_with(w), region, &[]).is_empty());
+    assert!(old_attempt_leftovers(&j, &now_with(windows_now()), region, &[]).is_empty());
+    // Our two new partitions, inside the planned region, are still there.
+    let mut ours = windows_now();
+    ours.push(at("sda4", 401, 1024, PartKind::Other));
+    ours.push(at(
+        "sda5",
+        1425,
+        39936,
+        PartKind::Linux { fs: "btrfs".into() },
+    ));
     assert_eq!(
-        old_attempt_leftovers(&j, &on_disk(&["sda1", "sda2", "sda3", "sda4", "sda5"])),
+        old_attempt_leftovers(&j, &now_with(ours), region, &[]),
         vec!["sda4".to_string(), "sda5".to_string()]
     );
-    // Replace rewrote the whole table once it started: everything counts.
+    // Replace rewrote the whole table once it started: every new entry counts.
     let mut r = journal(
         Mode::Replace {
             disk_id: "sda".into(),
@@ -560,29 +596,173 @@ fn old_attempt_leftovers_are_only_partitions_it_made() {
         },
         "sda",
     );
-    r.original.ptable_dump = dump.clone();
-    assert!(old_attempt_leftovers(&r, &on_disk(&["sda1", "sda2", "sda3"])).is_empty());
+    r.original.ptable_dump = windows_dump();
+    assert!(old_attempt_leftovers(&r, &now_with(windows_now()), None, &[]).is_empty());
     r.done = vec![StageId::Checks, StageId::SavePtable];
     r.current = Some((StageId::CreatePartitions, 0));
+    let wiped = vec![
+        at("sda1", 1, 512, PartKind::Esp),
+        at("sda2", 513, 1024, PartKind::Other),
+    ];
     assert_eq!(
-        old_attempt_leftovers(&r, &on_disk(&["sda1", "sda2"])).len(),
+        old_attempt_leftovers(&r, &now_with(wiped), None, &[]).len(),
         2
     );
     // Advanced never made a partition of its own.
     let mut a = journal(Mode::Advanced, "sda");
-    a.original.ptable_dump = dump;
-    assert!(old_attempt_leftovers(&a, &on_disk(&["sda1", "sda9"])).is_empty());
+    a.original.ptable_dump = windows_dump();
+    let mut extra = windows_now();
+    extra.push(at("sda9", 500, 10, PartKind::Other));
+    assert!(old_attempt_leftovers(&a, &now_with(extra), None, &[]).is_empty());
+}
+
+#[test]
+fn a_new_windows_partition_outside_the_region_never_blocks() {
+    let region = Some(FreeExtent {
+        start_mb: 401,
+        size_mb: 40960,
+    });
+    let mut j = journal(
+        Mode::Beside {
+            windows_node: "sda2".into(),
+            linux_mb: 40960,
+        },
+        "sda",
+    );
+    j.original.ptable_dump = windows_dump();
+    // A Windows update added a recovery partition at the end of the disk.
+    let mut w = windows_now();
+    w.push(at("sda4", 150_000, 750, PartKind::WindowsRecovery));
+    assert!(old_attempt_leftovers(&j, &now_with(w.clone()), region, &[]).is_empty());
+    // ...even when it is an unknown kind, outside the region.
+    let mut u = windows_now();
+    u.push(at("sda4", 150_000, 750, PartKind::Other));
+    assert!(old_attempt_leftovers(&j, &now_with(u), region, &[]).is_empty());
+    // A Windows kind inside the region is Windows', not ours.
+    let mut wi = windows_now();
+    wi.push(at("sda4", 401, 750, PartKind::WindowsRecovery));
+    assert!(old_attempt_leftovers(&j, &now_with(wi), region, &[]).is_empty());
+    // One the attempt made, inside the region, does block.
+    let mut ours = w;
+    ours.push(at("sda5", 401, 1024, PartKind::Linux { fs: "ext4".into() }));
+    assert_eq!(
+        old_attempt_leftovers(&j, &now_with(ours), region, &[]),
+        vec!["sda5".to_string()]
+    );
+    // Pikko's own name counts wherever it is, and with no region known.
+    let mut named = windows_now();
+    named.push(at("sda6", 120_000, 1024, PartKind::Other));
+    assert_eq!(
+        old_attempt_leftovers(&j, &now_with(named), None, &["sda6".to_string()]),
+        vec!["sda6".to_string()]
+    );
+}
+
+#[test]
+fn a_disk_found_under_another_name_is_renamed_back_for_the_journal() {
+    assert_eq!(rename_node("sdb1", "sdb", "sda"), "sda1");
+    assert_eq!(rename_node("nvme1n1p2", "nvme1n1", "nvme0n1"), "nvme0n1p2");
+    assert_eq!(rename_node("loop7p1", "loop7", "loop5"), "loop5p1");
+    assert_eq!(
+        rename_node("sdc1", "sdb", "sda"),
+        "sdc1",
+        "another disk's node is left as it is"
+    );
+    let mut d = disk("sdb", 200_000, true, false);
+    d.partitions = vec![part("sdb1", PartKind::Esp), part("sdb2", PartKind::Other)];
+    let n = as_named(&d, "sda");
+    assert_eq!(n.id, "sda");
+    assert_eq!(
+        n.partitions
+            .iter()
+            .map(|p| p.node.as_str())
+            .collect::<Vec<_>>(),
+        vec!["sda1", "sda2"]
+    );
+    // The request names the disk by its name now; the journal by the old one.
+    let req = parse_payload(
+        &mut job_payload("beside", None)
+            .replace("\"sda\"", "\"sdb\"")
+            .into_bytes(),
+    )
+    .unwrap()
+    .0;
+    let j = journal(
+        Mode::Beside {
+            windows_node: "sda2".into(),
+            linux_mb: 40960,
+        },
+        "sda",
+    );
+    assert!(
+        !payload_matches(&j, &req),
+        "by name alone it is another disk"
+    );
+    assert!(
+        payload_matches_on(&j, &req, true),
+        "the same disk, proven another way"
+    );
+    assert!(!payload_matches_on(&j, &req, false));
 }
 
 #[test]
 fn unfinished_install_words_give_a_way_forward() {
-    let w = Refusal::UnfinishedInstall { leftover_mb: 40960 }.words();
+    let w = Refusal::UnfinishedInstall {
+        leftover_mb: 40960,
+        replace_started: false,
+    }
+    .words();
     assert!(w.contains("40 GB"), "{w}");
     assert!(w.contains("Disk Management"), "{w}");
     assert!(w.contains("Replace"), "{w}");
     assert!(w.contains("no drive letter"), "{w}");
-    let v = serde_json::to_value(Refusal::UnfinishedInstall { leftover_mb: 7 }).unwrap();
+    assert!(w.contains("To keep Windows"), "{w}");
+    // A Replace that had started: no "keep Windows", no Disk Management steps.
+    let r = Refusal::UnfinishedInstall {
+        leftover_mb: 40960,
+        replace_started: true,
+    }
+    .words();
+    assert!(!r.contains("To keep Windows"), "{r}");
+    assert!(!r.contains("Disk Management"), "{r}");
+    assert!(!r.contains("right after Windows"), "{r}");
+    assert!(r.contains("Replace"), "{r}");
+    let v = serde_json::to_value(Refusal::UnfinishedInstall {
+        leftover_mb: 7,
+        replace_started: true,
+    })
+    .unwrap();
     assert_eq!(v["UnfinishedInstall"]["leftover_mb"], 7);
+    assert_eq!(v["UnfinishedInstall"]["replace_started"], true);
+}
+
+#[test]
+fn failure_words_say_where_the_log_really_is() {
+    let tmp = std::env::temp_dir().join(format!("pikko-30a-log-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let jpath = tmp.join("run/journal.json");
+    let j = journal(Mode::Advanced, "sda");
+    j.save(&jpath).unwrap();
+    let p = PartitionPlan {
+        ops: vec![DiskOp::SavePtable],
+        layout: Layout {
+            subvols: SUBVOLS,
+            boot_mb: BOOT_MB,
+            region: None,
+            reuse_esp: None,
+        },
+    };
+    let setup = DiskSetup::new("/dev/sda", p, &tmp.join("target"));
+    let rec = pikko_os_core::Recorder::new();
+    let err = StageError::Failed("x".into());
+    let kept = failure_report_at(&setup, &rec, &jpath, &j, &err, &[], false);
+    assert!(kept.log_on_esp.is_some());
+    assert!(!kept.words.contains("saved on the drive"), "{}", kept.words);
+    assert!(kept.words.contains("this session only"), "{}", kept.words);
+    let on = failure_report(&setup, &rec, &jpath, &j, &err, &[]);
+    assert!(on.words.contains("saved on the drive"), "{}", on.words);
+    assert!(rec.calls().is_empty(), "nothing to undo, nothing started");
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]

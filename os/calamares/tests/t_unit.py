@@ -227,6 +227,22 @@ class UnfinishedInstall(unittest.TestCase):
         self.assertIn("Replace", soft[0]["body"])
 
 
+class UnfinishedReplace(unittest.TestCase):
+    def test_a_replace_attempt_gets_replace_words_not_keep_windows(self):
+        check = {"refusals": [{"UnfinishedInstall": {"leftover_mb": 41000, "replace_started": True}}],
+                 "disk": {"id": "sda", "name": "Disk", "size_mb": 200000, "free": [], "partitions": []},
+                 "resume": None, "notes": []}
+        d = prep.build(check, SCREENS, WORDS)
+        ids = [x["id"] for x in d["soft"]]
+        self.assertIn("unfinished_replace", ids)
+        self.assertNotIn("unfinished_install", ids)
+        body = [x for x in d["soft"] if x["id"] == "unfinished_replace"][0]["body"]
+        self.assertNotIn("To keep Windows", body)
+        self.assertIn("Replace", body)
+        self.assertTrue(d["install_enabled"])
+        self.assertFalse(d["beside_enabled"])
+
+
 class Job(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -373,6 +389,15 @@ class Job(unittest.TestCase):
         r = job.run(self.fake_line("Checks", 3, None))
         self.assertEqual(r, (SCREENS["refused"]["title"], SCREENS["refused"]["body"]))
         self.assertNotIn("put things back", r[1])
+
+    def test_every_refusal_gets_its_own_title_from_preps_mapping(self):
+        # The job and prep.py name the screens the same way (BitLocker is bitlocker, not bit_locker).
+        self.assertEqual(job.SCREEN_OF, prep.SCREEN_OF)
+        self.write_choice(mode="beside", linux_mb=1)
+        for variant, sid in prep.SCREEN_OF.items():
+            line = {"result": "refused", "refusal": variant, "words": "W " + variant}
+            r = job.run(self.fake_line("Checks", 3, line))
+            self.assertEqual(r, (SCREENS[sid]["title"], "W " + variant), variant)
 
     def test_exit_1_uses_the_installers_words_and_claims_no_rollback_itself(self):
         self.assertNotIn("put things back", SCREENS["generic_failure"]["body"])

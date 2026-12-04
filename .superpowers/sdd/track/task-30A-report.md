@@ -108,3 +108,38 @@ pikko-live `Depends` (squashfs-tools, grub-efi/shim, and the tools the CLI runs)
 ### Concerns left
 - The Calamares UI rig still uses the stub. The refusal words are checked through the job's own functions and the real binary, not on screen.
 - Bootloader, Finish and verify-boot on real firmware are for Task 31.
+
+## Fix round 2
+Base 18b670f. Commits: `908b55b docs: task 30A finds a journal by its disk's own start-up partition, and counts only the attempt's own partitions` (plan), then `os: pikko-install finds an unfinished install after a disk name change and counts only its own partitions` (head: see git log).
+
+RED first, captured in `task-30A-fix2-red.txt`:
+- The Rust `cli` test did not compile: no `as_named`, `rename_node`, `payload_matches_on` or `failure_report_at`, and leftovers had the old signature.
+- `t_unit`: `test_every_refusal_gets_its_own_title_from_preps_mapping` errored (the job had no SCREEN_OF; BitLocker would get `bit_locker`, so the generic title). `test_a_replace_attempt_gets_replace_words_not_keep_windows` failed.
+
+### Blocking
+1. **A disk is identified by its own start-up partition (ESP), not by the kernel's name for it.** I chose this over the GPT disk GUID because a Replace rewrites the GUID with its new table. A journal found on the disk's own ESP is always that disk's, whatever name it recorded.
+   - **Where it applies:** `on_disk_ro` no longer filters by name. `this_boot` accepts the journal on the ESP mounted at the fixed place when that ESP is a partition of the request's disk. It keeps the name filter only for the journal kept in /run, because names do not change within a boot.
+   - **Safety:** `resume_verdict` still checks size and table consistency, on the disk's facts renamed back to the journal's names (`as_named`, `rename_node`). The journal, its `plan_hash` and the saved table are never rewritten.
+   - **Disk stages:** they plan from the saved facts under the old names, then run on the disk's current devices (`disk_setup(.., cur_id)`, with `reuse_esp` renamed). `settle_home` also uses the current name.
+   - **Matching:** `payload_matches_on(j, req, same_disk)` replaces matching by name.
+   - **No silent set-aside:** `start()` now refuses (exit 3) when an unfinished journal sits where the new one would go and it was not the one checked for leftovers. A set-aside without the leftover check is no longer possible.
+   - **Docker test (real rename):** after the power cut and restart, the image is re-attached under another loop number (`renamed loop0 -> loop1`). Then `resume` and `check` find the journal, and Replace with a wrong name or for `loop999` is refused with the ESP sha256 and dirty byte unchanged. Beside resumes and finishes Format through CopySystem on the new devices, with nothing set aside and `original.disk_id` still the old name (`beside_after_a_name_change_resumes_and_sets_nothing_aside`). Both dead-end flows also run after a rename.
+2. **Leftovers by start, size and planned region.** `old_attempt_leftovers(j, now, region, pikko_named)` counts a partition only if it is absent from the saved table by (start, size) and either:
+   - carries Pikko's own partition name, or
+   - overlaps the free space the attempt was planned into and is not a Windows or ESP kind.
+
+   The region is `plan(mode, saved facts).layout.region`, read from the notes next to the journal. A Replace that started counts every new entry; Advanced counts none.
+   - Unit test `a_new_windows_partition_outside_the_region_never_blocks`: a Windows recovery partition outside the region does not count, nor does an unknown one outside it, nor a Windows kind inside it. One the attempt made inside the region counts, and so does a pikko-named one anywhere.
+   - Docker test: after the leftovers are deleted, a recovery-type partition is added outside the region. `check` reports no UnfinishedInstall and Beside goes ahead.
+
+### Minors
+- **Refusal titles:** main.py now has `SCREEN_OF`, a copy of prep.py's that a unit test pins equal. A Calamares job cannot import the preflight module. Every refusal variant gets its own title.
+- **Failure log words:** `failure_report_at(.., on_drive)` says "saved on the drive" only when the journal is on the ESP. Otherwise it says the log "was kept for this session only: it is gone once the computer restarts".
+- **UnfinishedInstall wording:** it now carries `replace_started`. A Beside attempt keeps the "right after Windows / To keep Windows" words. A Replace attempt that had started gets plain words about choosing Replace again, with its own screen `unfinished_replace` in prep.
+
+### Results
+- Native: `cargo test -p pikko-install` all pass (cli 18); clippy (with and without fault-injection) and fmt clean. `t_unit` 42 OK, `t_contract` 7 OK, lint-copy 0 problems, shellcheck clean.
+- Docker (one slot job, `run.sh t_cli` twice): both runs `renamed loop0 -> loop1`, unit tests ok, t_cli 84/84 ok, `INSTALL DISK TESTS OK`, exit 0 (`task-30A-fix2-green2x.txt`).
+
+### Concern
+A rollback after a name change writes the saved table, whose lines carry the old device name, to the disk under its new name. Windows is safe either way: our partitions are deleted first by start sector. But sfdisk may reject the old names, and then the rollback reports NotAllowed rather than restoring the table. This is untested.

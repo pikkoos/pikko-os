@@ -120,6 +120,21 @@ pub fn failure_report(
     error: &StageError,
     log: &[String],
 ) -> FailureReport {
+    failure_report_at(setup, runner, journal_path, journal, error, log, true)
+}
+
+/// [`failure_report`], saying where the log really is: `on_drive` is false
+/// while the journal (and so the log) is still kept in memory (`/run`)
+/// because the install has no start-up partition of its own yet.
+pub fn failure_report_at(
+    setup: &DiskSetup,
+    runner: &dyn Runner,
+    journal_path: &Path,
+    journal: &InstallJournal,
+    error: &StageError,
+    log: &[String],
+    on_drive: bool,
+) -> FailureReport {
     let outcome = if !stage_started(journal, StageId::CreatePartitions) {
         RollbackOutcome::NothingToUndo
     } else {
@@ -147,8 +162,11 @@ pub fn failure_report(
             .to_string(),
     };
     let second = match &log_on_esp {
-        Some(_) => " A log of what happened was saved on the drive. You can also choose \
-            \"Save log\" to keep a copy on another drive."
+        Some(_) if on_drive => " A log of what happened was saved on the drive. You can also \
+            choose \"Save log\" to keep a copy on another drive."
+            .to_string(),
+        Some(_) => " A log of what happened was kept for this session only: it is gone once \
+            the computer restarts. Choose \"Save log\" to keep a copy on another drive."
             .to_string(),
         None => " The log could not be saved on the drive. Choose \"Save log\" to keep a copy \
             on another drive."

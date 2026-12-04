@@ -27,6 +27,9 @@ pub enum Refusal {
     /// Pikko never removes them by itself: that could harm Windows.
     UnfinishedInstall {
         leftover_mb: u64,
+        /// The attempt was a Replace that had started rewriting the drive:
+        /// Windows is no longer there whole, so there is nothing to keep.
+        replace_started: bool,
     },
 }
 
@@ -90,7 +93,10 @@ impl Refusal {
             Refusal::DiskNameMismatch => "The name you typed doesn't match the drive's name \
                 exactly. Type it again, with the same capital letters and no extra spaces."
                 .into(),
-            Refusal::UnfinishedInstall { leftover_mb } => format!(
+            Refusal::UnfinishedInstall {
+                leftover_mb,
+                replace_started: false,
+            } => format!(
                 "An earlier install of Pikko OS on this drive stopped part way, and the drive \
                  has changed since, so it can't carry on. It left new partitions of about {} \
                  right after Windows, which have no drive letter. Pikko won't remove them by \
@@ -99,6 +105,17 @@ impl Refusal {
                  letter that add up to about {}, then start the installer again. Or choose \
                  Replace to use the whole drive, which erases everything on it.",
                 gb(*leftover_mb),
+                gb(*leftover_mb)
+            ),
+            Refusal::UnfinishedInstall {
+                leftover_mb,
+                replace_started: true,
+            } => format!(
+                "An earlier install of Pikko OS was replacing everything on this drive and \
+                 stopped part way, so what was on the drive before is already gone. The drive \
+                 has changed since, so that install can't carry on. It left about {} of new \
+                 partitions. Choose Replace to start again on the whole drive; it erases \
+                 everything on it.",
                 gb(*leftover_mb)
             ),
             Refusal::UnsupportedLayout(why) => format!(
