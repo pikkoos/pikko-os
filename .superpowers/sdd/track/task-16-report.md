@@ -16,3 +16,11 @@ Tests (P36). The brief's `Done { place: Some(Device) }` always-local behaviour (
 ## Concerns
 - The place tag is the only "in the cloud" statement; the message text does not repeat it, unless a fallback notice applies. The add-on UI must show the tag.
 - If the cloud fails, the chooser falls back to this device with a notice (existing behaviour); page text never goes anywhere but the device then.
+
+## Fix round 1
+
+- summarise.rs now calls the chooser with Route::Local, so page text can never reach the cloud, whatever key or "This device only" setting is present.
+- Removed the CloudUse tracking and the Used::Cloud / Where::Cloud branches. Done and Refused replies always carry place Some(Where::Device).
+- The chooser notice is ignored, so no cloud-key message is prepended to a summary.
+- Header comment rewritten: page summaries are local only; P35 covers the Notes Summarise button, not browser pages.
+- `cargo check -p pikko-agent` passes. No tests run (P36).

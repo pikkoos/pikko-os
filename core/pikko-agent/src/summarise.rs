@@ -1,17 +1,12 @@
-//! Summarise a web page for the browser add-on. The request itself is the
-//! person's press of the Summarise button, so it is the only thing that lets
-//! page text leave the device (ruling P35): it goes to the cloud only when a
-//! key is set, "This device only" is off and the spend cap allows it, and the
-//! reply says where it ran. Otherwise it stays on this device, and with no
-//! on-device model the reply says so. The model gets no tools and the page is
-//! fenced as untrusted, so nothing on a page can make the assistant act.
+//! Summarise a web page for the browser add-on. Page text is the person's
+//! browsing, so it is always summarised by the on-device model and never goes
+//! to the cloud, whatever key or setting is present. With no on-device model
+//! the reply says so. The model gets no tools and the page is fenced as
+//! untrusted, so nothing on a page can make the assistant act.
 
-use std::sync::Mutex;
-
-use crate::events::CloudUse;
 use crate::guard::{mask_secrets, wrap_untrusted};
 use crate::ipc::{Response, Where};
-use crate::model::{Msg, Reply, Used};
+use crate::model::{Msg, Reply};
 use crate::router::Route;
 use crate::service::Service;
 
@@ -57,38 +52,21 @@ impl Service {
         let title = mask_secrets(&truncate_chars(title.trim(), MAX_TITLE_CHARS));
         let msgs = [Msg::system(SUMMARISE_PROMPT), Msg::user(&wrap_untrusted(&format!("page: {title}"), &page))];
 
-        let cloud: Mutex<Option<CloudUse>> = Mutex::new(None);
-        let on_route = |used: Used| {
-            let mut c = cloud.lock().unwrap_or_else(|e| e.into_inner());
-            *c = match used {
-                Used::Cloud => Some(c.take().unwrap_or_else(|| self.events.cloud_use())),
-                Used::Local => None,
-            };
-        };
-        // An empty tool list: the model cannot ask for any action.
-        let routed = self.chooser.chat_routed_observed(Route::Cloud, &msgs, &[], &on_route).await;
-        drop(cloud.lock().unwrap_or_else(|e| e.into_inner()).take());
+        // Local only, with an empty tool list: page text never leaves the
+        // device and the model cannot ask for any action.
+        let routed = self.chooser.chat_routed_observed(Route::Local, &msgs, &[], &|_| {}).await;
 
         match routed {
-            Ok((Reply::Text(t), used, notice)) => {
-                let summary = truncate_chars(t.trim(), MAX_OUTPUT_CHARS);
-                let message = match notice {
-                    Some(n) => format!("{n}\n{summary}"),
-                    None => summary,
-                };
-                let place = match used {
-                    Used::Local => Where::Device,
-                    Used::Cloud => Where::Cloud,
-                };
-                Response::Done { message, place: Some(place), change_id: None, result: None }
-            }
+            Ok((Reply::Text(t), _, _)) => Response::Done {
+                message: truncate_chars(t.trim(), MAX_OUTPUT_CHARS),
+                place: Some(Where::Device),
+                change_id: None,
+                result: None,
+            },
             // Tool calls are never run from a page summary.
-            Ok((Reply::ToolCalls(_), used, _)) => Response::Refused {
+            Ok((Reply::ToolCalls(_), _, _)) => Response::Refused {
                 message: "I couldn't make a summary of that page.".into(),
-                place: Some(match used {
-                    Used::Local => Where::Device,
-                    Used::Cloud => Where::Cloud,
-                }),
+                place: Some(Where::Device),
             },
             Err(crate::model::ModelError::LocalUnavailable) => {
                 Response::Refused { message: NO_LOCAL_MODEL.into(), place: None }
