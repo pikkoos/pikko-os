@@ -11,7 +11,8 @@ import * as esbuild from "esbuild";
 import type { Page } from "@playwright/test";
 import type { Event } from "../src/gen/Event";
 import type { MockReply } from "../src/lib/mock-bridge";
-export type { MockApp } from "../src/lib/mock-appbridge";
+import type { MockNote } from "../src/lib/mock-appbridge";
+export type { MockApp, MockNote } from "../src/lib/mock-appbridge";
 
 const UI = resolve(import.meta.dirname, "..");
 const DIST = join(UI, "dist");
@@ -148,6 +149,10 @@ export interface MountAppOptions {
   grouping?: "western" | "indian";
   /** What the host kept from the last run (calc_load_state's state). */
   saved?: unknown;
+  /** Notes: the files the host has. */
+  notes?: MockNote[];
+  /** Notes: what start-up recovery kept. */
+  recovered?: unknown[];
 }
 
 /**
@@ -165,17 +170,25 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
     format: "iife",
     target: "es2023",
   }).outputFiles[0]!.text;
-  await page.setViewportSize({ width: 380, height: 600 });
+  await page.setViewportSize(app === "notes" ? { width: 960, height: 640 } : { width: 380, height: 600 });
   await page.addInitScript({ content: appMockScript });
   await page.addInitScript(
     (o) => {
       window.__mockApp!.grouping = o.grouping;
       window.__mockApp!.saved = o.saved as never;
+      window.__mockApp!.notes = o.notes as never;
+      window.__mockApp!.recovered = o.recovered as never;
     },
-    { grouping: opts.grouping ?? "indian", saved: opts.saved ?? null },
+    { grouping: opts.grouping ?? "indian", saved: opts.saved ?? null, notes: opts.notes ?? [], recovered: opts.recovered ?? [] },
   );
   await page.goto(`${base}/apps/${app}/index.html`);
   await page.waitForFunction(() => window.__mockApp!.calls.some((c) => c.call === "app_ready"));
+  if (app === "notes") {
+    await page.getByRole("button", { name: "New note" }).waitFor();
+    await page.evaluate(
+      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50)))),
+    );
+  }
   if (app === "calculator") {
     // The page draws only after the host has answered its two load calls, and
     // registers its keyboard handler in an effect after that first draw.
@@ -184,6 +197,11 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
       () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50)))),
     );
   }
+}
+
+/** Sends an event to an app page, as the host does (the event's JSON text). */
+export function emitApp(page: Page, event: unknown) {
+  return page.evaluate((e) => window.__pikko!.onEvent(JSON.stringify(e)), event);
 }
 
 /** The calls an app page made so far (bodies, in order). */

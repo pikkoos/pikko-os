@@ -20,7 +20,8 @@ pub mod token;
 pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
     CalcLoadReply, CalcState, CalcTab, ConvCategory, ConvertState, EvalMode, FileResultView,
-    GroupingView, HistoryRow, PasteMode, UnitGroup, UnitView, allowed,
+    GroupingView, HistoryRow, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary,
+    PasteMode, Recovered, UnitGroup, UnitView, allowed,
 };
 pub use decode::{
     AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_STATE_BYTES, MAX_TITLE_CHARS, decode,

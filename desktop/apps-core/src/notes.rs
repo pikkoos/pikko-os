@@ -172,6 +172,11 @@ impl NotesStore {
         Ok(out)
     }
 
+    /// The body a recovery replaced (`<id>.prev`), when there is one.
+    pub fn backup(&self, id: Uuid) -> Option<String> {
+        fs::read_to_string(self.prev_path(id)).ok()
+    }
+
     pub fn get(&self, id: Uuid) -> io::Result<Note> {
         Self::read(&self.path(id))
     }

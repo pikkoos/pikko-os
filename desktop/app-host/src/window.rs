@@ -149,6 +149,9 @@ impl AppEnv {
             if let (Some(env), Some(win)) = (env.upgrade(), weak.upgrade()) {
                 win.release_view(false);
                 env.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, &win));
+                // What was typed is kept; with no window left, so is the
+                // rule that nothing nobody typed into stays.
+                env.backend.flush(env.windows.borrow().is_empty());
             }
             glib::Propagation::Proceed
         });
@@ -165,6 +168,9 @@ impl AppEnv {
     pub fn set_hidden(self: &Rc<Self>, hidden: bool) {
         if self.hidden.replace(hidden) == hidden {
             return;
+        }
+        if hidden {
+            self.backend.flush(false);
         }
         let windows: Vec<_> = self.windows.borrow().clone();
         for w in windows {

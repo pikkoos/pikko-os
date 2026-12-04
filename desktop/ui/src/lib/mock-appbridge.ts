@@ -10,9 +10,28 @@ import type { AppEnvelope } from "../gen/apps/AppEnvelope";
 import type { CalcState } from "../gen/apps/CalcState";
 import type { ConvCategory } from "../gen/apps/ConvCategory";
 import type { HistoryRow } from "../gen/apps/HistoryRow";
+import type { NotesSummary } from "../gen/apps/NotesSummary";
+import type { Recovered } from "../gen/apps/Recovered";
 import type { UnitGroup } from "../gen/apps/UnitGroup";
 
+export interface MockNote {
+  id: string;
+  body: string;
+  pinned: boolean;
+  /** Unix seconds. */
+  updated: number;
+  /** What a start-up recovery replaced. */
+  backup?: string;
+}
+
 export interface MockApp {
+  /** Notes: the files the host has (see answer(), the notes_* calls). */
+  notes: MockNote[];
+  bin: MockNote[];
+  /** What `notes_list` says start-up recovery kept (said once). */
+  recovered: Recovered[];
+  /** What `notes_summarise` answers; the default is a plain answer from this device. */
+  summary: NotesSummary | null;
   /** Every call's body, in the order the page made them. */
   calls: AppCall[];
   /** What the host keeps for the page: `calc_load_state`'s state. */
@@ -155,6 +174,10 @@ function convert(category: ConvCategory, from: string, to: string, value: string
 }
 
 const mock: MockApp = {
+  notes: [],
+  bin: [],
+  recovered: [],
+  summary: null,
   calls: [],
   saved: null,
   grouping: "indian",
@@ -163,6 +186,25 @@ const mock: MockApp = {
     mock.calls.length = 0;
   },
 };
+
+class HostErr extends Error {}
+
+const ITEM = /^(\s*)- \[( |x|X)\] /;
+
+function titleOf(body: string): string {
+  const line = body.split("\n").map((l) => l.trim()).find((l) => l !== "");
+  return [...(line ?? "")].slice(0, 80).join("");
+}
+
+function noteView(n: MockNote) {
+  return { id: n.id, body: n.body, pinned: n.pinned, updated: n.updated, backup: n.backup ?? null };
+}
+
+function noteOf(id: string): MockNote {
+  const n = mock.notes.find((x) => x.id === id);
+  if (!n) throw new HostErr("That note isn't there any more.");
+  return n;
+}
 
 function answer(body: AppCall): unknown {
   switch (body.call) {
@@ -194,6 +236,58 @@ function answer(body: AppCall): unknown {
         return { text: "", error: e instanceof CalcErr ? e.message : SYNTAX, history: mock.history };
       }
     }
+    case "notes_list": {
+      const notes = [...mock.notes]
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated - a.updated)
+        .map((n) => ({ id: n.id, title: titleOf(n.body), updated: n.updated, pinned: n.pinned }));
+      const recovered = mock.recovered;
+      mock.recovered = [];
+      return { notes, recovered };
+    }
+    case "notes_get":
+      return noteView(noteOf(body.args.id));
+    case "notes_new": {
+      const n: MockNote = { id: crypto.randomUUID(), body: "", pinned: false, updated: Math.floor(Date.now() / 1000) };
+      mock.notes.push(n);
+      return noteView(n);
+    }
+    case "notes_draft":
+      noteOf(body.args.id);
+      return null;
+    case "notes_save": {
+      const n = noteOf(body.args.id);
+      n.body = body.args.body;
+      n.pinned = body.args.pinned;
+      n.updated = Math.floor(Date.now() / 1000);
+      return noteView(n);
+    }
+    case "notes_delete": {
+      const n = noteOf(body.args.id);
+      mock.notes = mock.notes.filter((x) => x !== n);
+      mock.bin.push(n);
+      return null;
+    }
+    case "notes_restore": {
+      const n = mock.bin.find((x) => x.id === body.args.id);
+      if (!n) throw new HostErr("That note isn't there any more.");
+      mock.bin = mock.bin.filter((x) => x !== n);
+      mock.notes.push(n);
+      return null;
+    }
+    case "notes_toggle_item": {
+      const n = noteOf(body.args.id);
+      n.body = n.body
+        .split("\n")
+        .map((l, i) => {
+          const m = ITEM.exec(l);
+          return i === body.args.line && m ? `${m[1]}- [${m[2] === " " ? "x" : " "}] ${l.slice(m[0].length)}` : l;
+        })
+        .join("\n");
+      return noteView(n);
+    }
+    case "notes_summarise":
+      noteOf(body.args.id);
+      return mock.summary ?? { kind: "done", message: "Milk, eggs and bread.", place: "device" };
     default:
       return null;
   }
@@ -206,7 +300,12 @@ window.webkit = {
       postMessage(message: string): Promise<unknown> {
         const env = JSON.parse(message) as AppEnvelope;
         mock.calls.push(env.body);
-        return Promise.resolve({ id: env.id, ok: answer(env.body), err: null });
+        try {
+          return Promise.resolve({ id: env.id, ok: answer(env.body), err: null });
+        } catch (e) {
+          if (e instanceof HostErr) return Promise.resolve({ id: env.id, ok: null, err: e.message });
+          throw e;
+        }
       },
     },
   },

@@ -14,6 +14,7 @@ use pikko_app_bridge::{AppCall, AppId, PasteMode};
 use pikko_shell_core::agent::AgentClient;
 
 use crate::apps::calculator::Calculator;
+use crate::apps::notes::Notes;
 use crate::window::WindowHandle;
 
 /// Every app's policy unless its backend says otherwise: everything from
@@ -70,11 +71,22 @@ pub trait AppBackend {
     fn csp(&self) -> &'static str {
         DEFAULT_CSP
     }
+
+    /// The window is closing (`closing_last`: it is the last one) or the app
+    /// is being hidden (`false`): keep what the person has typed.
+    fn flush(&self, _closing_last: bool) {}
 }
 
-/// An app with no calls of its own yet: Notes, Files and Viewer each get
-/// theirs in their own task (6, 10, 22), which replace this.
-pub struct NoCalls(pub AppId);
+/// An app with no calls of its own yet (Files and Viewer get theirs in their
+/// own tasks, 10 and 22, which replace this), or one whose backend could not
+/// start: then every call answers with the reason.
+pub struct NoCalls(pub AppId, pub Option<String>);
+
+impl NoCalls {
+    fn because(app: AppId, why: String) -> NoCalls {
+        NoCalls(app, Some(why))
+    }
+}
 
 #[async_trait(?Send)]
 impl AppBackend for NoCalls {
@@ -83,13 +95,20 @@ impl AppBackend for NoCalls {
     }
 
     async fn handle(&self, _call: AppCall, _ctx: &AppCtx) -> Result<serde_json::Value, String> {
-        Err("That isn't in this preview of Pikko yet.".into())
+        Err(self
+            .1
+            .clone()
+            .unwrap_or_else(|| "That isn't in this preview of Pikko yet.".into()))
     }
 }
 
 pub fn backend_for(app: AppId) -> Rc<dyn AppBackend> {
     match app {
         AppId::Calculator => Rc::new(Calculator::new()),
-        other => Rc::new(NoCalls(other)),
+        AppId::Notes => match Notes::new() {
+            Ok(n) => Rc::<Notes>::new(n) as Rc<dyn AppBackend>,
+            Err(e) => Rc::<NoCalls>::new(NoCalls::because(AppId::Notes, e)) as Rc<dyn AppBackend>,
+        },
+        other => Rc::new(NoCalls(other, None)),
     }
 }

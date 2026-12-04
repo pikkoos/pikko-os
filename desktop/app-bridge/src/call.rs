@@ -108,6 +108,123 @@ pub enum AppCall {
     },
     /// Calculator: how numbers are grouped here (a [`CalcGroupingReply`]).
     CalcGrouping,
+    /// Notes: every note's title, pinned first (a [`NotesListReply`]). The
+    /// first one after the app starts also says what start-up recovery kept.
+    NotesList,
+    /// Notes: one note's text (a [`NoteView`]).
+    NotesGet {
+        id: Uuid,
+    },
+    /// Notes: a new, empty note, written to disk at once so a draft always
+    /// names a file that exists (a [`NoteView`]).
+    NotesNew,
+    /// Notes: the text as typed so far, kept in a draft (the page sends at
+    /// most one every 300 ms). The host commits it to the note after 2 s
+    /// without another, and says so with a [`NotesEvent::Saved`].
+    NotesDraft {
+        id: Uuid,
+        body: String,
+    },
+    /// Notes: commit now (blur, pinning). The reply is a [`NoteView`].
+    NotesSave {
+        id: Uuid,
+        body: String,
+        pinned: bool,
+    },
+    /// Notes: move the note to the bin.
+    NotesDelete {
+        id: Uuid,
+    },
+    /// Notes: take a note back out of the bin (the 10 seconds Undo).
+    NotesRestore {
+        id: Uuid,
+    },
+    /// Notes: ask the assistant for a short summary of this note, once, when
+    /// the person presses Summarise (a [`NotesSummary`]).
+    NotesSummarise {
+        id: Uuid,
+    },
+    /// Notes: flip the check box on this line of the note (a [`NoteView`]).
+    NotesToggleItem {
+        id: Uuid,
+        line: u32,
+    },
+}
+
+/// One line of Notes' list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct NoteRow {
+    pub id: Uuid,
+    /// The first line of the note, at most 80 characters (empty for a blank note).
+    pub title: String,
+    /// Unix seconds; plain number on the wire.
+    #[ts(type = "number")]
+    pub updated: i64,
+    pub pinned: bool,
+}
+
+/// What start-up recovery did for one note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct Recovered {
+    pub id: Uuid,
+    /// The title of the text that was replaced; empty when there was none
+    /// (the note's file was gone and was made again from the draft).
+    pub earlier_title: String,
+    /// Whether `NotesGet` on this id carries the earlier text as `backup`.
+    pub has_backup: bool,
+}
+
+/// The reply to `NotesList`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct NotesListReply {
+    pub notes: Vec<NoteRow>,
+    pub recovered: Vec<Recovered>,
+}
+
+/// One note, as the editor shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct NoteView {
+    pub id: Uuid,
+    pub body: String,
+    pub pinned: bool,
+    #[ts(type = "number")]
+    pub updated: i64,
+    /// The text a start-up recovery replaced, for a read-only look.
+    pub backup: Option<String>,
+}
+
+/// The reply to `NotesSummarise`. The words are the host's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum NotesSummary {
+    /// The assistant's text and where it was worked out.
+    Done {
+        message: String,
+        #[ts(as = "Option<WhereTs>")]
+        place: Option<Where>,
+    },
+    /// The assistant wanted to do something instead; nothing was changed.
+    Stopped { message: String },
+    /// The assistant isn't running.
+    Down { message: String },
+}
+
+/// What the host tells a Notes page on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "event", content = "data", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum NotesEvent {
+    /// The draft of this note was committed to its file (at Unix seconds).
+    Saved {
+        id: Uuid,
+        #[ts(type = "number")]
+        at: i64,
+    },
 }
 
 /// The Calculator's tabs. There is no currency tab (ruling 6).
@@ -263,6 +380,15 @@ impl AppCall {
             | AppCall::CalcLoadState
             | AppCall::CalcSaveState { .. }
             | AppCall::CalcGrouping => AppNs::Calc,
+            AppCall::NotesList
+            | AppCall::NotesGet { .. }
+            | AppCall::NotesNew
+            | AppCall::NotesDraft { .. }
+            | AppCall::NotesSave { .. }
+            | AppCall::NotesDelete { .. }
+            | AppCall::NotesRestore { .. }
+            | AppCall::NotesSummarise { .. }
+            | AppCall::NotesToggleItem { .. } => AppNs::Notes,
         }
     }
 }

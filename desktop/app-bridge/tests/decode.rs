@@ -437,7 +437,7 @@ fn no_call_takes_a_path_or_command() {
     let call_inline = &types[0].1;
     assert_eq!(
         call_inline.matches("{ \"call\": ").count(),
-        13,
+        22,
         "{call_inline}"
     );
 
@@ -522,6 +522,10 @@ fn bindings_are_current() {
     CalcEvalReply::export_all(&cfg).unwrap();
     pikko_app_bridge::CalcLoadReply::export_all(&cfg).unwrap();
     pikko_app_bridge::CalcGroupingReply::export_all(&cfg).unwrap();
+    pikko_app_bridge::NotesListReply::export_all(&cfg).unwrap();
+    pikko_app_bridge::NoteView::export_all(&cfg).unwrap();
+    pikko_app_bridge::NotesSummary::export_all(&cfg).unwrap();
+    pikko_app_bridge::NotesEvent::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen/apps"));
     let committed = read_dir_files(&committed_gen_dir());
@@ -537,4 +541,81 @@ fn bindings_are_current() {
             "desktop/ui/src/gen/apps/{name} is out of date: run `cargo test -p pikko-app-bridge` and commit it"
         );
     }
+}
+
+const NOTE_ID: &str = "00000000-0000-0000-0000-0000000000a1";
+
+#[test]
+fn notes_calls_decode_and_are_the_notes_namespace() {
+    let ok = [
+        r#"{"id":7,"body":{"call":"notes_list"}}"#.to_string(),
+        call("notes_get", &format!(r#"{{"id":"{NOTE_ID}"}}"#)),
+        r#"{"id":7,"body":{"call":"notes_new"}}"#.to_string(),
+        call(
+            "notes_draft",
+            &format!(r#"{{"id":"{NOTE_ID}","body":"milk\n- [ ] eggs"}}"#),
+        ),
+        call(
+            "notes_save",
+            &format!(r#"{{"id":"{NOTE_ID}","body":"milk","pinned":true}}"#),
+        ),
+        call("notes_delete", &format!(r#"{{"id":"{NOTE_ID}"}}"#)),
+        call("notes_restore", &format!(r#"{{"id":"{NOTE_ID}"}}"#)),
+        call("notes_summarise", &format!(r#"{{"id":"{NOTE_ID}"}}"#)),
+        call(
+            "notes_toggle_item",
+            &format!(r#"{{"id":"{NOTE_ID}","line":2}}"#),
+        ),
+    ];
+    for raw in &ok {
+        let env = decode(AppId::Notes, raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        assert_eq!(env.body.namespace(), AppNs::Notes, "{raw}");
+        for other in [AppId::Calculator, AppId::Files, AppId::Viewer] {
+            assert_eq!(
+                decode(other, raw),
+                Err(AppError::NotAllowed(AppNs::Notes)),
+                "{other:?} {raw}"
+            );
+        }
+    }
+}
+
+#[test]
+fn notes_calls_refuse_extras_paths_and_bad_ids() {
+    let bad = [
+        // a path where an id goes, an unknown field, a negative line, a float line
+        call("notes_get", r#"{"id":"../../etc/passwd"}"#),
+        call(
+            "notes_get",
+            &format!(r#"{{"id":"{NOTE_ID}","path":"/etc"}}"#),
+        ),
+        call(
+            "notes_toggle_item",
+            &format!(r#"{{"id":"{NOTE_ID}","line":-1}}"#),
+        ),
+        call(
+            "notes_toggle_item",
+            &format!(r#"{{"id":"{NOTE_ID}","line":1.5}}"#),
+        ),
+        call("notes_draft", &format!(r#"{{"id":"{NOTE_ID}","body":5}}"#)),
+        call(
+            "notes_save",
+            &format!(r#"{{"id":"{NOTE_ID}","body":"x","pinned":"yes"}}"#),
+        ),
+    ];
+    for raw in &bad {
+        assert!(
+            matches!(decode(AppId::Notes, raw), Err(AppError::Malformed(_))),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn notes_may_not_call_the_agent_or_files() {
+    let raw = call("agent_ask", r#"{"text":"summarise"}"#);
+    assert_eq!(
+        decode(AppId::Notes, &raw),
+        Err(AppError::NotAllowed(AppNs::Agent))
+    );
 }

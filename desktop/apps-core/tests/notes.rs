@@ -229,3 +229,30 @@ fn recover_keeps_previous_body_in_prev() {
     s.recover(&draft(n.id, "third")).unwrap();
     assert_eq!(std::fs::read_to_string(&prev).unwrap(), "second");
 }
+
+#[test]
+fn backup_is_the_body_before_a_recovery() {
+    use pikko_apps_core::drafts::Draft;
+    use pikko_apps_core::notes::{Note, NotesStore};
+    let dir = tempfile::tempdir().unwrap();
+    let s = NotesStore::open(dir.path()).unwrap();
+    let n = Note {
+        id: uuid::Uuid::new_v4(),
+        created: 10,
+        updated: 10,
+        pinned: false,
+        body: "old text".into(),
+    };
+    s.save(&n).unwrap();
+    assert_eq!(s.backup(n.id), None);
+    s.recover(&Draft {
+        app: "notes".into(),
+        doc: n.id.to_string(),
+        saved_at: 20,
+        text: "new text".into(),
+        pid: 1,
+        pid_start: 1,
+    })
+    .unwrap();
+    assert_eq!(s.backup(n.id).as_deref(), Some("old text"));
+}

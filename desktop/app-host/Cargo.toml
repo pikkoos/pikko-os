@@ -28,9 +28,10 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 gtk4.workspace = true
 serde = "1"
 serde_json = "1"
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time", "sync"] }
+uuid = { version = "~1.29", features = ["v4"] }
 webkit6.workspace = true
 
 [dev-dependencies]
 pikko-bridge = { path = "../bridge" }
 tempfile = "3"
-uuid = "~1.29"

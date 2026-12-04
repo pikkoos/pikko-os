@@ -32,3 +32,32 @@ export async function appCall(c: AppCall): Promise<unknown> {
   }
   return reply.ok;
 }
+
+declare global {
+  interface Window {
+    __pikko?: { onEvent(e: string): void };
+  }
+}
+
+const hostListeners = new Set<(event: unknown) => void>();
+
+/** Calls `cb` with each event the host pushes (the event's JSON, parsed and
+ * never evaluated); returns a function that stops it. */
+export function onHostEvent(cb: (event: unknown) => void): () => void {
+  hostListeners.add(cb);
+  return () => {
+    hostListeners.delete(cb);
+  };
+}
+
+window.__pikko = {
+  onEvent(text: string) {
+    let event: unknown;
+    try {
+      event = JSON.parse(text);
+    } catch {
+      return;
+    }
+    for (const cb of [...hostListeners]) cb(event);
+  },
+};
