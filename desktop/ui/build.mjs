@@ -22,6 +22,7 @@ const TITLES = {
   dock: "Dock",
   history: "Notification history",
   menubar: "Menu bar",
+  shotbar: "Screenshot bar",
   osd: "Volume and brightness",
   overview: "Overview",
   testpage: "Pikko test page",

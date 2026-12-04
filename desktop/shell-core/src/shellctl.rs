@@ -34,6 +34,7 @@ pub const XML: &str = r#"<node>
     <method name="FocusDesktop"/>
     <method name="FocusCard"/>
     <method name="ToggleOverview"/>
+    <method name="ScreenshotBar"/>
     <method name="CannedAsk">
       <arg name="kind" type="s" direction="in"/>
     </method>
@@ -95,6 +96,8 @@ pub enum Shell1 {
     FocusCard,
     /// Super+Tab: the overview opens, or closes when it is open.
     ToggleOverview,
+    /// Shift+Print: the screenshot bar opens, or closes when it is open.
+    ScreenshotBar,
 }
 
 impl Shell1 {
@@ -118,6 +121,7 @@ impl Shell1 {
             Shell1::FocusDesktop => "FocusDesktop",
             Shell1::FocusCard => "FocusCard",
             Shell1::ToggleOverview => "ToggleOverview",
+            Shell1::ScreenshotBar => "ScreenshotBar",
         }
     }
 
@@ -152,6 +156,7 @@ impl Shell1 {
             ("FocusDesktop", None) => Some(Shell1::FocusDesktop),
             ("FocusCard", None) => Some(Shell1::FocusCard),
             ("ToggleOverview", None) => Some(Shell1::ToggleOverview),
+            ("ScreenshotBar", None) => Some(Shell1::ScreenshotBar),
             _ => None,
         }
     }
@@ -195,6 +200,8 @@ pub enum Verb {
     FocusCard,
     /// Super+Tab.
     ToggleOverview,
+    /// Shift+Print.
+    ScreenshotBar,
 }
 
 impl Verb {
@@ -218,6 +225,7 @@ impl Verb {
         Verb::FocusDesktop,
         Verb::FocusCard,
         Verb::ToggleOverview,
+        Verb::ScreenshotBar,
     ];
 
     /// The verb as typed.
@@ -242,6 +250,7 @@ impl Verb {
             Verb::FocusDesktop => "focus-desktop",
             Verb::FocusCard => "focus-card",
             Verb::ToggleOverview => "toggle-overview",
+            Verb::ScreenshotBar => "screenshot-bar",
         }
     }
 
@@ -267,6 +276,7 @@ impl Verb {
             Verb::FocusDesktop => Shell1::FocusDesktop,
             Verb::FocusCard => Shell1::FocusCard,
             Verb::ToggleOverview => Shell1::ToggleOverview,
+            Verb::ScreenshotBar => Shell1::ScreenshotBar,
         }
     }
 

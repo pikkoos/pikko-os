@@ -93,14 +93,11 @@ fn setting_the_default_key_drops_the_override() {
 }
 
 #[test]
-fn live_ids_exclude_screenshot_bar_until_added() {
+fn every_shortcut_id_is_live() {
     let live = ShortcutId::live();
     assert!(live.contains(&ShortcutId::Overview));
-    assert!(!live.contains(&ShortcutId::ScreenshotBar));
-    assert_eq!(live.len(), ShortcutId::ALL.len() - 1);
+    assert_eq!(live.len(), ShortcutId::ALL.len());
     for id in ShortcutId::ALL {
-        if id != ShortcutId::ScreenshotBar {
-            assert!(live.contains(&id), "{id:?} should be live");
-        }
+        assert!(live.contains(&id), "{id:?} should be live");
     }
 }

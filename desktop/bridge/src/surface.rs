@@ -24,6 +24,9 @@ pub enum Surface {
     Overview,
     /// Every app, in sections (the dock's All apps, the command bar's Apps).
     AppsGrid,
+    /// The screenshot and screen-recording bar (Shift+Print, the command
+    /// bar's "Screenshot bar").
+    ScreenshotBar,
     TestPage,
 }
 
@@ -54,6 +57,8 @@ pub enum Namespace {
     Present,
     /// Spaces and the timeline (the overview).
     Spaces,
+    /// Screenshots and screen recording (the screenshot bar).
+    Capture,
 }
 
 /// Whether surface `s` may make calls in namespace `ns`. Anything not
@@ -87,6 +92,7 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
         Surface::WallpaperPicker => matches!(ns, N::Surface | N::Wallpaper),
         Surface::Overview => matches!(ns, N::Surface | N::Spaces | N::Windows | N::Agent),
         Surface::AppsGrid => matches!(ns, N::Surface | N::Apps | N::Agent),
+        Surface::ScreenshotBar => matches!(ns, N::Surface | N::Capture),
         Surface::TestPage => matches!(ns, N::Surface),
     }
 }

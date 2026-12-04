@@ -93,5 +93,11 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends wl-mirror \
  && rm -rf /var/lib/apt/lists/*
 
+# Screen recording (SP4 Task 32): the screenshot bar runs wf-recorder. The
+# rig's tests replace it with a fake that logs its argv.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends wf-recorder \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /src
 CMD ["bash"]

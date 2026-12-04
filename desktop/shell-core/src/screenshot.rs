@@ -134,3 +134,31 @@ fn screenshots_dir(pictures: &OwnedFd, me: u32) -> io::Result<OwnedFd> {
 pub fn now() -> NaiveDateTime {
     chrono::Local::now().naive_local()
 }
+
+/// The picture's pixels for a rectangle dragged in the screen's logical
+/// pixels: `(x, y, width, height)` from the top-left corner, bounded to the
+/// screen (`logical` is its size as the shell sees it, `pixels` the
+/// picture's size; they differ on a scaled screen). `None` when nothing is
+/// left (an empty drag, or one wholly off the screen), so nothing is saved.
+pub fn picture_rect(
+    rect: (u32, u32, u32, u32),
+    logical: (u32, u32),
+    pixels: (u32, u32),
+) -> Option<(u32, u32, u32, u32)> {
+    let (x, y, w, h) = rect;
+    let (lw, lh) = logical;
+    let (pw, ph) = pixels;
+    if lw == 0 || lh == 0 || pw == 0 || ph == 0 || w == 0 || h == 0 || x >= lw || y >= lh {
+        return None;
+    }
+    let x2 = x.saturating_add(w).min(lw);
+    let y2 = y.saturating_add(h).min(lh);
+    // Rounded outwards so the whole dragged area is kept; u64 so a 16K
+    // screen can't overflow.
+    let scale = |v: u32, l: u32, p: u32| (u64::from(v) * u64::from(p)).div_ceil(u64::from(l));
+    let px1 = (u64::from(x) * u64::from(pw) / u64::from(lw)) as u32;
+    let py1 = (u64::from(y) * u64::from(ph) / u64::from(lh)) as u32;
+    let px2 = (scale(x2, lw, pw) as u32).min(pw);
+    let py2 = (scale(y2, lh, ph) as u32).min(ph);
+    (px2 > px1 && py2 > py1).then_some((px1, py1, px2 - px1, py2 - py1))
+}

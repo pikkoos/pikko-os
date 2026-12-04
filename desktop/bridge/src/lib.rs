@@ -18,7 +18,7 @@ mod event;
 mod surface;
 
 pub use call::{
-    Call, Envelope, PlugChoice, PowerAction, Rect, ResultAction, SearchMode, ShellTarget, Side,
+    Call, CaptureMode, Envelope, PlugChoice, PowerAction, Rect, ResultAction, SearchMode, ShellTarget, Side,
     ToastChoice, WindowAction,
 };
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};

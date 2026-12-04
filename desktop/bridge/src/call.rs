@@ -159,6 +159,26 @@ pub enum Call {
         id: String,
     },
 
+    /// The screenshot bar's buttons. `Area` has the page show its drag
+    /// overlay (the picture is taken by [`Call::CaptureRect`]); `Screen`
+    /// saves the main screen as Print does; `Window` is refused until the
+    /// shell knows window geometry; `Record` starts a screen recording
+    /// (one at a time, no audio) and the bar's button becomes Stop.
+    CaptureStart {
+        mode: CaptureMode,
+    },
+    /// The rectangle the user dragged in Area mode, in the screen's own
+    /// (logical) pixels from its top-left corner. The host bounds it to the
+    /// screen; an empty rectangle saves nothing.
+    CaptureRect {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
+    /// Stops the screen recording that is running (a no-op when none is).
+    CaptureStopRecording,
+
     /// Acts on one app window, by the id the host reported for it.
     WindowsAct {
         id: u32,
@@ -435,6 +455,17 @@ pub enum WindowAction {
     Close,
 }
 
+/// What [`Call::CaptureStart`] may start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum CaptureMode {
+    Area,
+    Window,
+    Screen,
+    Record,
+}
+
 /// What [`Call::ShellOpen`] may open: a closed list, nothing free-form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -501,6 +532,9 @@ impl Call {
             | Call::AppsGridList
             | Call::AppsPin { .. }
             | Call::AppsRemove { .. } => Namespace::Apps,
+            Call::CaptureStart { .. }
+            | Call::CaptureRect { .. }
+            | Call::CaptureStopRecording => Namespace::Capture,
             Call::WindowsAct { .. } | Call::WindowsList => Namespace::Windows,
             Call::NetWifiList | Call::NetWifiSetEnabled { .. } | Call::NetWifiConnect { .. } => {
                 Namespace::Net

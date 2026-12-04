@@ -29,6 +29,8 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
 };
 
+use pikko_shell_core::screenshot::picture_rect;
+
 use super::socket_path;
 
 /// How long the compositor may take to answer.
@@ -53,6 +55,8 @@ pub enum CaptureError {
     Failed(String),
     /// The pixels couldn't be made a PNG.
     Encode,
+    /// The chosen area holds nothing (empty, or off the screen).
+    Nothing,
 }
 
 impl fmt::Display for CaptureError {
@@ -64,6 +68,7 @@ impl fmt::Display for CaptureError {
             CaptureError::Format => write!(f, "no buffer format Pikko can read"),
             CaptureError::Failed(e) => write!(f, "the copy failed: {e}"),
             CaptureError::Encode => write!(f, "the picture couldn't be encoded"),
+            CaptureError::Nothing => write!(f, "nothing in the chosen area"),
         }
     }
 }
@@ -205,6 +210,46 @@ pub fn screenshot(output: Option<&str>) -> Result<Vec<u8>, CaptureError> {
         return Err(CaptureError::Encode);
     }
     Ok(png.to_vec())
+}
+
+/// `png` cut to `rect` (`x, y, width, height` in the screen's logical
+/// pixels, `logical` its size), as a PNG: bounded to the screen and scaled
+/// to the picture's pixels by `pikko_shell_core::screenshot::picture_rect`.
+/// Nothing is written to disk.
+pub fn crop_png(
+    png: &[u8],
+    rect: (u32, u32, u32, u32),
+    logical: (u32, u32),
+) -> Result<Vec<u8>, CaptureError> {
+    let texture = gdk::Texture::from_bytes(&glib::Bytes::from(png))
+        .map_err(|_| CaptureError::Encode)?;
+    let (tw, th) = (texture.width() as u32, texture.height() as u32);
+    let (x, y, w, h) =
+        picture_rect(rect, logical, (tw, th)).ok_or(CaptureError::Nothing)?;
+    if w == 0 || h == 0 || x.saturating_add(w) > tw || y.saturating_add(h) > th {
+        return Err(CaptureError::Encode);
+    }
+    // Cairo's ARGB32 (little-endian B, G, R, A, premultiplied), 4 bytes a pixel.
+    let stride = tw as usize * 4;
+    let mut all = vec![0u8; stride * th as usize];
+    texture.download(&mut all, stride);
+    let mut cut = Vec::with_capacity(w as usize * h as usize * 4);
+    for row in y..y + h {
+        let start = row as usize * stride + x as usize * 4;
+        cut.extend_from_slice(&all[start..start + w as usize * 4]);
+    }
+    let cropped = gdk::MemoryTexture::new(
+        w as i32,
+        h as i32,
+        gdk::MemoryFormat::B8g8r8a8Premultiplied,
+        &glib::Bytes::from_owned(cut),
+        w as usize * 4,
+    );
+    let out = cropped.save_to_png_bytes();
+    if out.is_empty() {
+        return Err(CaptureError::Encode);
+    }
+    Ok(out.to_vec())
 }
 
 /// The GDK layout of a little-endian `wl_shm` format Pikko reads.

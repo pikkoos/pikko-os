@@ -80,6 +80,10 @@ fn main() -> glib::ExitCode {
         let held = Rc::downgrade(&shell);
         services::lock::on_hold(move |on| {
             if let Some(host) = held.upgrade() {
+                // A recording never goes on behind a locked screen.
+                if on {
+                    host.stop_recording_for_lock();
+                }
                 host.notifications().lock_service_hold(on);
             }
         });

@@ -617,7 +617,8 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "LogOut",
             "FocusDesktop",
             "FocusCard",
-            "ToggleOverview"
+            "ToggleOverview",
+            "ScreenshotBar"
         ]
     );
     // The two step methods take one i32 each; the rest take nothing.
@@ -679,6 +680,8 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
         (Verb::FocusCard, "focus-card", Shell1::FocusCard),
         // Task 30: Super+Tab, the overview.
         (Verb::ToggleOverview, "toggle-overview", Shell1::ToggleOverview),
+        // Task 32: Shift+Print, the screenshot bar.
+        (Verb::ScreenshotBar, "screenshot-bar", Shell1::ScreenshotBar),
     ];
     assert_eq!(Verb::ALL.len(), table.len());
     for (verb, name, call) in table {

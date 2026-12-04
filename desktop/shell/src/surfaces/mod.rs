@@ -9,5 +9,6 @@ pub mod dock;
 pub mod history;
 pub mod menubar;
 pub mod osd;
+pub mod shotbar;
 pub mod overview;
 pub mod panel;

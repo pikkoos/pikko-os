@@ -51,12 +51,14 @@ mod appsgrid;
 mod bin;
 mod overview;
 mod power;
+mod shotbar;
 
 use crate::assistant::{self, Assistant};
 use crate::native::icons::DesktopIcons;
 use crate::native::secret_prompt;
 use crate::native::wallpaper::{self, MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
 use crate::services::clock::{self, ClockNews};
+use crate::services::recorder::Recorder;
 use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{
     a11y, apps, bluez, brightness, lock, logind, nm, sound, status, systemd, upower,
@@ -140,6 +142,8 @@ pub struct Host {
     dock_agent: RefCell<DockAgent>,
     /// Kept: `pinned-apps` changes are followed while it lives.
     dock_settings: RefCell<Option<gio::Settings>>,
+    /// The screen recording, when one is running (the screenshot bar).
+    recorder: RefCell<Recorder>,
     /// The host gave the dock the keyboard (Exclusive) and hasn't had it
     /// back yet.
     dock_engaged: Cell<bool>,
@@ -301,6 +305,7 @@ impl Host {
             dock: RefCell::new(DockState::default()),
             dock_agent: RefCell::new(DockAgent::new()),
             dock_settings: RefCell::new(None),
+            recorder: RefCell::new(Recorder::default()),
             dock_engaged: Cell::new(false),
             dock_page: RefCell::new(None),
             dock_backlog: RefCell::new(Vec::new()),
@@ -679,6 +684,7 @@ impl Host {
             }
             Surface::Overview => self.overview_opened(),
             Surface::AppsGrid => self.appsgrid_opened(),
+            Surface::ScreenshotBar => self.shotbar_opened(),
             _ => {}
         }
     }
@@ -730,10 +736,10 @@ impl Host {
         // The overview's view goes at once (0 at rest), not after a minute.
         if panel::frees_at_once(surface) {
             self.panel.borrow_mut().cancel_free(surface);
-            if surface == Surface::Overview {
-                self.overview_closed();
-            } else {
-                self.appsgrid_closed();
+            match surface {
+                Surface::Overview => self.overview_closed(),
+                Surface::ScreenshotBar => self.shotbar_closed(),
+                _ => self.appsgrid_closed(),
             }
             return;
         }
@@ -2724,51 +2730,44 @@ impl Host {
     /// and the file are made off the main loop; the picture goes nowhere
     /// else.
     pub fn screenshot(self: &Rc<Self>) {
-        let output = self
-            .main_monitor()
-            .and_then(|m| m.connector())
-            .map(|c| c.to_string());
-        let pictures = glib::user_special_dir(glib::UserDirectory::Pictures)
-            .unwrap_or_else(|| glib::home_dir().join("Pictures"));
-        let host = Rc::downgrade(self);
-        glib::MainContext::default().spawn_local(async move {
-            let saved = gio::spawn_blocking(move || {
-                let png = capture::screenshot(output.as_deref()).map_err(|e| e.to_string())?;
-                screenshot::save(&pictures, &png, screenshot::now()).map_err(|e| e.to_string())
-            })
-            .await;
-            let Some(host) = host.upgrade() else { return };
-            match saved {
-                Ok(Ok(path)) => {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    host.notifications.notify_own(
-                        screenshot::saved_notification(&name),
-                        move |action| {
-                            if action != screenshot::OPEN_ACTION {
-                                return;
+        self.take_screenshot(None);
+    }
+
+    /// A picture was taken and saved, or wasn't: the notification says so.
+    fn screenshot_saved(
+        self: &Rc<Self>,
+        saved: Result<Result<std::path::PathBuf, String>, Box<dyn std::any::Any + Send>>,
+    ) {
+        match saved {
+            Ok(Ok(path)) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.notifications.notify_own(
+                    screenshot::saved_notification(&name),
+                    move |action| {
+                        if action != screenshot::OPEN_ACTION {
+                            return;
+                        }
+                        let path = path.clone();
+                        glib::MainContext::default().spawn_local(async move {
+                            if let Err(e) = apps::open_file(&path).await {
+                                eprintln!("pikko-shell: the screenshot didn't open: {e:?}");
                             }
-                            let path = path.clone();
-                            glib::MainContext::default().spawn_local(async move {
-                                if let Err(e) = apps::open_file(&path).await {
-                                    eprintln!("pikko-shell: the screenshot didn't open: {e:?}");
-                                }
-                            });
-                        },
-                    );
-                }
-                Ok(Err(e)) => {
-                    eprintln!("pikko-shell: no screenshot: {e}");
-                    host.notifications.notify(screenshot::failed_notification());
-                }
-                Err(_) => {
-                    eprintln!("pikko-shell: no screenshot: the capture stopped");
-                    host.notifications.notify(screenshot::failed_notification());
-                }
+                        });
+                    },
+                );
             }
-        });
+            Ok(Err(e)) => {
+                eprintln!("pikko-shell: no screenshot: {e}");
+                self.notifications.notify(screenshot::failed_notification());
+            }
+            Err(_) => {
+                eprintln!("pikko-shell: no screenshot: the capture stopped");
+                self.notifications.notify(screenshot::failed_notification());
+            }
+        }
     }
 
     /// What Esc does inside each surface, as a method (no key is bound to
@@ -2782,6 +2781,7 @@ impl Host {
             Surface::WallpaperPicker,
             Surface::Overview,
             Surface::AppsGrid,
+            Surface::ScreenshotBar,
         ] {
             if let Some((w, _)) = self.panel_entry(surface)
                 && w.is_visible()
@@ -3672,7 +3672,8 @@ async fn handle(
                     | Surface::CommandBar
                     | Surface::WallpaperPicker
                     | Surface::Overview
-                    | Surface::AppsGrid,
+                    | Surface::AppsGrid
+                    | Surface::ScreenshotBar,
                 ) => {
                     host.panel_opened(surface);
                 }
@@ -3849,6 +3850,12 @@ async fn handle(
         c @ (Call::AppsGridList | Call::AppsPin { .. } | Call::AppsRemove { .. }) => {
             let host = host.ok_or(NOT_OPEN)?;
             host.appsgrid_call(surface, c)
+        }
+        c @ (Call::CaptureStart { .. }
+        | Call::CaptureRect { .. }
+        | Call::CaptureStopRecording) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.shotbar_call(surface, c)
         }
         Call::AppsLaunch { desktop_id } => apps::launch(&desktop_id)
             .await

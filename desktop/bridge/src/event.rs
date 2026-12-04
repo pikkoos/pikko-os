@@ -658,6 +658,11 @@ pub enum Event {
         can_make: bool,
         store: bool,
     },
+    /// What the screenshot bar shows: `recording` (the Record button is
+    /// Stop), `window` (Window mode is offered: only once the shell knows
+    /// window geometry). Sent when the page is ready and when a recording
+    /// starts or ends.
+    ShotBar { recording: bool, window: bool },
 }
 
 /// What an app in the Apps grid is.

@@ -14,6 +14,7 @@ pub mod nm_agent;
 pub mod notifications;
 pub mod overview;
 pub mod packagekit;
+pub mod recorder;
 pub mod sound;
 pub mod status;
 pub mod systemd;

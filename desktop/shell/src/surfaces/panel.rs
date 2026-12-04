@@ -37,13 +37,14 @@ pub const WALLPAPER_NAMESPACE: &str = "pikko-wallpaper-picker";
 pub const FREE_AFTER: Duration = Duration::from_secs(60);
 
 /// The surfaces that are panels (hidden on close, freed later).
-pub const PANELS: [Surface; 6] = [
+pub const PANELS: [Surface; 7] = [
     Surface::ControlCentre,
     Surface::NotificationHistory,
     Surface::CommandBar,
     Surface::WallpaperPicker,
     Surface::Overview,
     Surface::AppsGrid,
+    Surface::ScreenshotBar,
 ];
 
 /// Whether `surface` is a panel (hidden on close, freed later).
@@ -60,7 +61,10 @@ pub fn frees_after_close(surface: Surface) -> bool {
 /// Whether `surface`'s view is freed the moment it closes (the overview
 /// and the Apps grid: 0 at rest).
 pub fn frees_at_once(surface: Surface) -> bool {
-    matches!(surface, Surface::Overview | Surface::AppsGrid)
+    matches!(
+        surface,
+        Surface::Overview | Surface::AppsGrid | Surface::ScreenshotBar
+    )
 }
 
 /// Where a panel sits: over the free area of `monitor` (the compositor's
@@ -72,11 +76,16 @@ pub fn spec(surface: Surface, monitor: Option<&gdk::Monitor>) -> LayerSpec {
         Surface::WallpaperPicker => WALLPAPER_NAMESPACE,
         Surface::Overview => super::overview::NAMESPACE,
         Surface::AppsGrid => super::appsgrid::NAMESPACE,
+        Surface::ScreenshotBar => super::shotbar::NAMESPACE,
         _ => NAMESPACE,
     };
     // The overview covers the whole screen, under the menu bar and dock;
     // the other panels sit in the free area between them.
-    let exclusive = if surface == Surface::Overview { -1 } else { 0 };
+    let exclusive = if matches!(surface, Surface::Overview | Surface::ScreenshotBar) {
+        -1
+    } else {
+        0
+    };
     LayerSpec {
         layer: Layer::Overlay,
         anchors: Edges {

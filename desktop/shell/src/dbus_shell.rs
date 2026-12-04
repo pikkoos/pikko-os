@@ -122,6 +122,11 @@ pub fn register(
                     host.screenshot();
                     invocation.return_value(None);
                 }
+                // Shift+Print: the screenshot bar, on the main screen.
+                Some(Shell1::ScreenshotBar) => {
+                    host.toggle_shotbar();
+                    invocation.return_value(None);
+                }
                 // Super+L: the swaylock stopgap (ruling P6).
                 Some(Shell1::Lock) => {
                     lock::lock_now();
