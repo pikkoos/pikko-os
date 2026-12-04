@@ -19,6 +19,7 @@ impl CommandRunner for FakeSystem {
         Ok(match argv {
             ["brightnessctl", "-m"] => "fake,backlight,500,50%,1000".to_string(),
             ["wpctl", "get-volume", ..] => "Volume: 0.50".to_string(),
+            ["gsettings", "get", "org.gnome.desktop.interface", "text-scaling-factor"] => "1.0".to_string(),
             _ => String::new(),
         })
     }

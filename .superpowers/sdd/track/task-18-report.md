@@ -23,3 +23,6 @@ Also: StatusInfo literal and exhaustive-match fixes in existing tests (compat.rs
 - Mac platform has no gsettings; the tool reports a plain-words failure there.
 - The fake system (fake.rs) does not answer gsettings, so the tool will fail in the fake rig until a later task adds it.
 - cargo check passes for pikko-ipc, pikko-agent, agentd.
+
+## Fix round 1
+- Added a gsettings text-scaling-factor arm (returns "1.0") to FakeSystem in core/agentd/src/fake.rs, so display.adjust_text_scale can read the current size under the fake/rig agentd.
