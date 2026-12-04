@@ -14,7 +14,7 @@ thiserror = "2"
 gstreamer = { version = "0.25", optional = true }
 gstreamer-app = { version = "0.25", optional = true }
 gtk4 = { workspace = true, optional = true }
-ashpd = { version = "0.14.3", optional = true }
+ashpd = { version = "0.14.3", optional = true, features = ["camera"] }
 async-channel = { version = "2.5", optional = true }
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }

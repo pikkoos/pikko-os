@@ -18,7 +18,7 @@ use pikko_bridge::{
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
 
-const ALL_SURFACES: [Surface; 15] = [
+const ALL_SURFACES: [Surface; 14] = [
     Surface::MenuBar,
     Surface::Dock,
     Surface::ControlCentre,
@@ -35,7 +35,7 @@ const ALL_SURFACES: [Surface; 15] = [
     Surface::TestPage,
 ];
 
-const ALL_NAMESPACES: [Namespace; 23] = [
+const ALL_NAMESPACES: [Namespace; 22] = [
     Namespace::Surface,
     Namespace::Shell,
     Namespace::Agent,
@@ -1497,7 +1497,7 @@ fn banners_cannot_touch_net() {
 #[test]
 fn permission_table_matches_spec_7_4() {
     use Namespace as N;
-    let table: [(Surface, &[Namespace]); 15] = [
+    let table: [(Surface, &[Namespace]); 14] = [
         (
             Surface::MenuBar,
             &[N::Surface, N::Shell, N::Power, N::Present],
@@ -2124,7 +2124,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 68, "{call_inline}");
+    assert_eq!(variants, 64, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {

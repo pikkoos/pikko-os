@@ -3881,12 +3881,6 @@ async fn handle(
                 (Some(host), Some(_), Surface::ComputerControlBar) => host.cc_bar_ready(),
                 (Some(host), Some(w), Surface::Dialog) => host.dialog_ready(w),
                 (Some(host), Some(w), Surface::FirstRun) => host.first_run_ready(w),
-                (Some(host), Some(_), Surface::BinWindow) => {
-                    let host = host.clone();
-                    glib::MainContext::default().spawn_local(async move {
-                        let _ = host.bin_refresh().await;
-                    });
-                }
                 _ => {}
             }
             Ok(json!(true))

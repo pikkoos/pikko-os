@@ -337,11 +337,11 @@ impl ComputerService {
             active.as_ref().map(|a| (a.stop.clone(), a.finished.clone()))
         };
         let Some((stop, mut finished)) = found else {
-            return Response::Done { message: NOTHING_RUNNING.into(), place: None, change_id: None };
+            return Response::Done { message: NOTHING_RUNNING.into(), place: None, change_id: None, result: None };
         };
         stop.notify_one();
         let _ = tokio::time::timeout(Duration::from_secs(10), finished.wait_for(|done| *done)).await;
-        Response::Done { message: STOPPED_WORDS.into(), place: None, change_id: None }
+        Response::Done { message: STOPPED_WORDS.into(), place: None, change_id: None, result: None }
     }
 
     /// The step log of the last session, while it is still within `LOG_KEEP`.
@@ -507,7 +507,7 @@ impl ComputerService {
         // A risky click inside the running session: the driver carries on.
         if let Question::Click { answers, .. } = &what {
             let _ = answers.send(Answer::Yes);
-            return Some(Response::Done { message: "Okay, I'll go ahead.".into(), place: None, change_id: None });
+            return Some(Response::Done { message: "Okay, I'll go ahead.".into(), place: None, change_id: None, result: None });
         }
         // The switch, the lock and "This device only" are read again: they may have changed while it waited.
         if let Some(refusal) = self.gate() {
@@ -530,9 +530,9 @@ impl ComputerService {
         let (_, what) = self.questions.take(id, self.clock.now())?;
         if let Question::Click { answers, .. } = &what {
             let _ = answers.send(Answer::No);
-            return Some(Response::Done { message: "Okay, I'll skip that.".into(), place: None, change_id: None });
+            return Some(Response::Done { message: "Okay, I'll skip that.".into(), place: None, change_id: None, result: None });
         }
-        Some(Response::Done { message: "Okay, I won't do that.".into(), place: None, change_id: None })
+        Some(Response::Done { message: "Okay, I won't do that.".into(), place: None, change_id: None, result: None })
     }
 
     fn helper(&self) -> Result<Arc<dyn InputHelper>, String> {

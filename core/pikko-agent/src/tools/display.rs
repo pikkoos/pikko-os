@@ -161,7 +161,7 @@ impl Tool for AdjustTextScale {
     async fn apply(&self, plan: &ActionPlan, _args: &Value) -> Result<Outcome, ToolError> {
         // Already at the edge: nothing to change.
         let Some(value) = plan.details.first() else {
-            return Ok(Outcome::Done { message: plan.summary.clone() });
+            return Ok(Outcome::Done { message: plan.summary.clone(), result: None });
         };
         let factor: f64 = value
             .parse()
@@ -171,6 +171,6 @@ impl Tool for AdjustTextScale {
         run_argv(&self.runner, self.platform.text_scale_set(factor))
             .await
             .map_err(|e| tool_error(self.platform, e, None))?;
-        Ok(Outcome::Done { message: plan.summary.clone() })
+        Ok(Outcome::Done { message: plan.summary.clone(), result: None })
     }
 }

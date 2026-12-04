@@ -87,7 +87,7 @@ RUN apt-get update \
 # libheif-plugin-libde265 is in universe (accepted by the founder).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      libvte-2.91-gtk4-dev zsh gvfs-backends gvfs-daemons \
+      libvte-2.91-gtk4-dev libflatpak-dev zsh gvfs-backends gvfs-daemons \
       desktop-file-utils libheif-dev libheif-plugin-libde265 libheif-plugin-aomdec \
       libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
       gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \

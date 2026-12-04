@@ -76,6 +76,7 @@ fn done_passes_through() {
         message: "Playing.".into(),
         place: Some(Where::Cloud),
         change_id: Some(Uuid::nil()),
+        result: None,
     };
     assert_eq!(lock_card(r), LockCard::Done { message: "Playing.".into() });
     assert_eq!(lock_card(Response::Working { place: Some(Where::Cloud) }), LockCard::Working);
