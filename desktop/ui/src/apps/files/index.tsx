@@ -232,6 +232,7 @@ function Files({ app }: { app: AppApi }) {
     statusTimer.current = window.setTimeout(() => setStatus(null), STATUS_MS);
   };
   const fail = (e: unknown) => say(words(e));
+  const renameDone = useRef(false);
   const focusList = () => listRef.current?.focus();
 
   // ---- loading ----------------------------------------------------------------
@@ -640,6 +641,7 @@ function Files({ app }: { app: AppApi }) {
       setRows((r) => [...r, e]);
       setSelected([e.token]);
       setCursor(e.token);
+      renameDone.current = false;
       setRenaming({ token: e.token, value: e.name });
     } catch (e) {
       fail(e);
@@ -649,10 +651,13 @@ function Files({ app }: { app: AppApi }) {
   const startRename = () => {
     const r = chosen();
     if (r.length !== 1 || latest.current.view.kind === "bin") return;
+    renameDone.current = false;
     setRenaming({ token: r[0]!.token, value: r[0]!.name });
   };
 
   const finishRename = async (commit: boolean) => {
+    if (renameDone.current) return;
+    renameDone.current = true;
     const r = renaming;
     setRenaming(null);
     focusList();

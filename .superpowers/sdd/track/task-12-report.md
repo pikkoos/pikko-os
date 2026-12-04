@@ -24,3 +24,9 @@ Base: d81a0b4. No tests written or run (P36). Checked with `npx tsc --noEmit`, `
 - Selecting a result by name is ambiguous only if names repeat, which a single folder does not allow.
 - Window title is set to "Files: <folder>" per window.
 - The toast and the card share the same bottom spot (a card hides the status line).
+
+## Fix round 1
+
+- Finding 1: added a `renameDone` ref in the Files app. `finishRename` returns early if it is already set, and sets it before `setRenaming(null)` and `focusList()`. The blur from moving focus no longer re-enters, so Esc cancels without renaming and Enter sends `files_rename` once. The ref is reset where rename starts (`startRename` and new folder).
+- Finding 2: review-range note only, no change.
+- No tests run (P36). `tsc --noEmit` run in desktop/ui.
