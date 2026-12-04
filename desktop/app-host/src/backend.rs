@@ -12,8 +12,10 @@ use pikko_app_bridge::roots::Roots;
 use pikko_app_bridge::token::TokenTable;
 use pikko_app_bridge::{AppCall, AppId, PasteMode};
 use pikko_shell_core::agent::AgentClient;
+use pikko_web_host::scheme::Dynamic;
 
 use crate::apps::calculator::Calculator;
+use crate::apps::files::Files;
 use crate::apps::notes::Notes;
 use crate::window::WindowHandle;
 
@@ -31,7 +33,6 @@ pub enum TokenTarget {
 }
 
 /// What Files cut, copied or is dragging.
-#[allow(dead_code)] // read by Files' backend (Task 10)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipEntry {
     pub targets: Vec<TokenTarget>,
@@ -39,8 +40,7 @@ pub struct ClipEntry {
 }
 
 /// Shared by every window of the process (ruling 20): the Files cut/copy/drag
-/// payload. Task 10 fills it.
-#[allow(dead_code)] // read by Files' backend (Task 10)
+/// payload (filled by Files' backend).
 #[derive(Debug, Default)]
 pub struct AppShared {
     pub clipboard: RefCell<Option<ClipEntry>>,
@@ -72,13 +72,19 @@ pub trait AppBackend {
         DEFAULT_CSP
     }
 
+    /// Pages and files the backend serves itself from memory at
+    /// `pikko://app/<key>` (Files' thumbnails); `None` for none.
+    fn dynamic(&self) -> Option<Dynamic> {
+        None
+    }
+
     /// The window is closing (`closing_last`: it is the last one) or the app
     /// is being hidden (`false`): keep what the person has typed.
     fn flush(&self, _closing_last: bool) {}
 }
 
-/// An app with no calls of its own yet (Files and Viewer get theirs in their
-/// own tasks, 10 and 22, which replace this), or one whose backend could not
+/// An app with no calls of its own yet (the Viewer gets its own in Task 22,
+/// which replaces this), or one whose backend could not
 /// start: then every call answers with the reason.
 pub struct NoCalls(pub AppId, pub Option<String>);
 
@@ -109,6 +115,7 @@ pub fn backend_for(app: AppId) -> Rc<dyn AppBackend> {
             Ok(n) => Rc::<Notes>::new(n) as Rc<dyn AppBackend>,
             Err(e) => Rc::<NoCalls>::new(NoCalls::because(AppId::Notes, e)) as Rc<dyn AppBackend>,
         },
+        AppId::Files => Rc::new(Files::new()),
         other => Rc::new(NoCalls(other, None)),
     }
 }

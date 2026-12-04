@@ -222,6 +222,17 @@ impl AgentClient {
         text: &str,
         on_working: impl FnMut(Option<Where>),
     ) -> Result<Response, AgentDown> {
+        self.ask_accepting(text, Vec::new(), on_working).await
+    }
+
+    /// [`ask`](AgentClient::ask) for a client that can show structured
+    /// answers: `accept` names the kinds (`"file_results"`).
+    pub async fn ask_accepting(
+        &self,
+        text: &str,
+        accept: Vec<String>,
+        on_working: impl FnMut(Option<Where>),
+    ) -> Result<Response, AgentDown> {
         let report = self.activity.clone().map(|tx| AskReport {
             ask: AskId::next(),
             tx,
@@ -229,6 +240,7 @@ impl AgentClient {
         self.run(
             Job::Ask {
                 text: clean_ask_text(text),
+                accept,
                 report,
             },
             on_working,
@@ -323,6 +335,7 @@ impl AgentClient {
 enum Job {
     Ask {
         text: String,
+        accept: Vec<String>,
         report: Option<AskReport>,
     },
     Undo {
@@ -368,10 +381,18 @@ async fn exchange(
     let mut report = None;
     let mut c = Conn::open(&socket).await.map_err(|_| AgentDown)?;
     let req = match job {
-        Job::Ask { text, report: r } => {
+        Job::Ask {
+            text,
+            accept,
+            report: r,
+        } => {
             report = r;
             let stream = c.protocol().await? >= 2;
-            Request::Ask { text, stream, accept: vec![] }
+            Request::Ask {
+                text,
+                stream,
+                accept,
+            }
         }
         Job::Undo {
             change_id,

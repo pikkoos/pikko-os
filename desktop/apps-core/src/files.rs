@@ -140,7 +140,14 @@ fn name_cmp(a: &str, b: &str) -> Ordering {
 
 /// Folders always come first, whatever the key or direction.
 pub fn sort_entries(v: &mut [EntryMeta], s: SortSpec) {
+    sort_by_meta(v, s, |m| m);
+}
+
+/// [`sort_entries`] for items that carry an [`EntryMeta`] (a row with its
+/// token), in the same order.
+pub fn sort_by_meta<T>(v: &mut [T], s: SortSpec, meta: impl Fn(&T) -> &EntryMeta) {
     v.sort_by(|a, b| {
+        let (a, b) = (meta(a), meta(b));
         if a.is_dir != b.is_dir {
             return if a.is_dir { Ordering::Less } else { Ordering::Greater };
         }
@@ -318,6 +325,9 @@ pub enum UndoStep {
     Restore { bin_uri: String },
     TrashCopies { paths: Vec<PathBuf> },
     RemoveEmptyFolder { path: PathBuf },
+    /// One action that touched several items (a paste, a trash of a
+    /// selection): undone together, in reverse order.
+    Batch(Vec<UndoStep>),
 }
 
 pub const UNDO_CAPACITY: usize = 20;

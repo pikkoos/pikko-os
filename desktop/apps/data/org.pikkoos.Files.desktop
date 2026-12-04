@@ -5,8 +5,9 @@ Comment=Look at your files and folders
 Exec=pikko-app files %U
 Icon=system-file-manager
 Terminal=false
-# A stub: the app's own task completes this entry and removes NoDisplay.
-NoDisplay=true
+Categories=System;FileManager;
+Keywords=files;folders;documents;downloads;bin;trash;
+MimeType=inode/directory;
 StartupNotify=true
 StartupWMClass=org.pikkoos.Files
 DBusActivatable=false

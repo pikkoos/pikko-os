@@ -7,6 +7,8 @@
 
 use pikko_bridge::{AgentCard, WhereTs};
 use pikko_ipc::Where;
+
+use crate::files::SmartFolder;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -148,6 +150,91 @@ pub enum AppCall {
     NotesToggleItem {
         id: Uuid,
         line: u32,
+    },
+    /// Files: the sidebar (a `Vec<Place>`).
+    FilesPlaces,
+    /// Files: one page of 500 entries of a folder (a [`Listing`]).
+    FilesList {
+        token: String,
+        offset: u32,
+    },
+    /// Files: open a file with its default program; a folder is for the page
+    /// to show (an [`OpenReply`]).
+    FilesOpen {
+        token: String,
+    },
+    /// Files: the programs that can open this file (a `Vec<OpenWithApp>`).
+    FilesOpenWithList {
+        token: String,
+    },
+    /// Files: open it with one of the programs `FilesOpenWithList` gave.
+    FilesOpenWith {
+        token: String,
+        desktop_id: String,
+    },
+    /// Files: a new folder in `parent` (the new [`Entry`]).
+    FilesNewFolder {
+        parent: String,
+        name: String,
+    },
+    /// Files: rename in place (the renamed [`Entry`]).
+    FilesRename {
+        token: String,
+        name: String,
+    },
+    /// Files: Ctrl+C / Ctrl+X. Replaces what was held.
+    FilesClipboardSet {
+        items: Vec<String>,
+        mode: PasteMode,
+    },
+    /// Files: paste what was held into `dest` (a [`FilesDone`]).
+    FilesPaste {
+        dest: String,
+    },
+    /// Files: a drag starts (the same payload as the clipboard's, held by the
+    /// host so a drag between two Files windows works).
+    FilesDragStart {
+        items: Vec<String>,
+        mode: PasteMode,
+    },
+    /// Files: dropped on `dest`. With no drag in progress it does nothing.
+    FilesDrop {
+        dest: String,
+        copy: bool,
+    },
+    FilesDragEnd,
+    /// Files: move to the Bin (a [`FilesDone`]).
+    FilesTrash {
+        tokens: Vec<String>,
+    },
+    /// Files: delete for good. Only in the Bin, or on a drive with no Bin.
+    FilesDeleteForever {
+        tokens: Vec<String>,
+    },
+    /// Files: take back the last thing done (a [`FilesDone`]).
+    FilesUndo,
+    /// Files: the Bin and "Moved by Pikko" (a [`BinListReply`]).
+    FilesBinList,
+    /// Files: put a Bin item back where it came from.
+    FilesBinRestore {
+        token: String,
+    },
+    /// Files: how many items Empty Bin would delete (a [`BinEmptyAsk`]).
+    FilesBinEmptyRequest,
+    /// Files: delete the items the last request counted.
+    FilesBinEmptyConfirm,
+    /// Files: the start of a file, or a small picture of it (a [`Preview`]).
+    FilesPreview {
+        token: String,
+    },
+    /// Files: names under this folder that contain `text` (a [`Listing`]).
+    FilesSearch {
+        token: String,
+        text: String,
+    },
+    /// Files: a smart folder (a [`Listing`]).
+    FilesSmart {
+        which: SmartFolder,
     },
 }
 
@@ -389,6 +476,28 @@ impl AppCall {
             | AppCall::NotesRestore { .. }
             | AppCall::NotesSummarise { .. }
             | AppCall::NotesToggleItem { .. } => AppNs::Notes,
+            AppCall::FilesPlaces
+            | AppCall::FilesList { .. }
+            | AppCall::FilesOpen { .. }
+            | AppCall::FilesOpenWithList { .. }
+            | AppCall::FilesOpenWith { .. }
+            | AppCall::FilesNewFolder { .. }
+            | AppCall::FilesRename { .. }
+            | AppCall::FilesClipboardSet { .. }
+            | AppCall::FilesPaste { .. }
+            | AppCall::FilesDragStart { .. }
+            | AppCall::FilesDrop { .. }
+            | AppCall::FilesDragEnd
+            | AppCall::FilesTrash { .. }
+            | AppCall::FilesDeleteForever { .. }
+            | AppCall::FilesUndo
+            | AppCall::FilesBinList
+            | AppCall::FilesBinRestore { .. }
+            | AppCall::FilesBinEmptyRequest
+            | AppCall::FilesBinEmptyConfirm
+            | AppCall::FilesPreview { .. }
+            | AppCall::FilesSearch { .. }
+            | AppCall::FilesSmart { .. } => AppNs::Files,
         }
     }
 }

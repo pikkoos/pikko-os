@@ -14,6 +14,7 @@
 
 mod call;
 mod decode;
+mod files;
 pub mod roots;
 pub mod token;
 
@@ -22,6 +23,10 @@ pub use call::{
     CalcLoadReply, CalcState, CalcTab, ConvCategory, ConvertState, EvalMode, FileResultView,
     GroupingView, HistoryRow, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary,
     PasteMode, Recovered, UnitGroup, UnitView, allowed,
+};
+pub use files::{
+    BinEmptyAsk, BinItem, BinListReply, Crumb, Entry, FileKind, FilesDone, Listing, MovedItem,
+    OpenReply, OpenWithApp, Place, PlaceKind, Preview, SmartFolder,
 };
 pub use decode::{
     AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_STATE_BYTES, MAX_TITLE_CHARS, decode,

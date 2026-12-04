@@ -15,8 +15,9 @@ use pikko_shell_core::dock::{MAX_CARD_MESSAGE, card_for, card_text};
 /// `down`: agentd isn't running (`r` is then ignored).
 ///
 /// `Response::FileResults` becomes `AppAgentReply::Files` with no results
-/// here (Task 10 fills them through `Roots`, which drops what is outside
-/// home and drives); every other answer is a card.
+/// here (Files' backend fills them through `Roots`, which drops what is
+/// outside home and drives, and counts the dropped); every other answer is a
+/// card.
 pub fn card_from_response(r: &Response, down: bool) -> AppAgentReply {
     if down {
         return AppAgentReply::Card(card_for(Err(AgentDown)));

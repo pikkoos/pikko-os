@@ -80,7 +80,71 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
         return Err(AppError::Malformed("state too large".into()));
     }
     check_calc(&env.body)?;
+    check_files(&env.body)?;
     Ok(env)
+}
+
+/// The most items one Files call may name.
+pub const MAX_FILES_ITEMS: usize = 5_000;
+/// The longest token, name or program id Files is sent, in characters
+/// (a name may be 255 bytes; the host checks that itself).
+const MAX_FILES_FIELD_CHARS: usize = 255;
+/// The longest search text, in characters.
+pub const MAX_FILES_SEARCH_CHARS: usize = 200;
+
+/// Files' size limits: a page can't make the host resolve or hold more than
+/// a fixed amount.
+fn check_files(call: &AppCall) -> Result<(), AppError> {
+    let too_long = |s: &str| s.chars().count() > MAX_FILES_FIELD_CHARS;
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::FilesClipboardSet { items, .. } | AppCall::FilesDragStart { items, .. } => {
+            if items.len() > MAX_FILES_ITEMS {
+                return bad("too many items");
+            }
+            if items.iter().any(|t| too_long(t)) {
+                return bad("token too long");
+            }
+            Ok(())
+        }
+        AppCall::FilesTrash { tokens } | AppCall::FilesDeleteForever { tokens } => {
+            if tokens.len() > MAX_FILES_ITEMS {
+                return bad("too many items");
+            }
+            if tokens.iter().any(|t| too_long(t)) {
+                return bad("token too long");
+            }
+            Ok(())
+        }
+        AppCall::FilesList { token, .. }
+        | AppCall::FilesOpen { token }
+        | AppCall::FilesOpenWithList { token }
+        | AppCall::FilesBinRestore { token }
+        | AppCall::FilesPreview { token } => {
+            if too_long(token) {
+                return bad("token too long");
+            }
+            Ok(())
+        }
+        AppCall::FilesPaste { dest } | AppCall::FilesDrop { dest, .. } if too_long(dest) => {
+            bad("token too long")
+        }
+        AppCall::FilesOpenWith { token, desktop_id } if too_long(token) || too_long(desktop_id) => {
+            bad("field too long")
+        }
+        AppCall::FilesNewFolder { parent, name } if too_long(parent) || name.len() > 1024 => {
+            bad("field too long")
+        }
+        AppCall::FilesRename { token, name } if too_long(token) || name.len() > 1024 => {
+            bad("field too long")
+        }
+        AppCall::FilesSearch { token, text }
+            if too_long(token) || text.chars().count() > MAX_FILES_SEARCH_CHARS =>
+        {
+            bad("search too long")
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The Calculator's size limits: a page can't make the host hold or write

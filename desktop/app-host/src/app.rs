@@ -71,10 +71,13 @@ pub fn build(app_id: AppId) -> gtk4::Application {
             Err(_) => std::process::exit(1),
         };
         let backend = backend_for(app_id);
-        let no_dynamic: Dynamic = Rc::new(|_| None);
-        scheme::register_with_csp(views.context(), assets::ASSETS, no_dynamic, backend.csp());
+        let dynamic: Dynamic = backend.dynamic().unwrap_or_else(|| Rc::new(|_| None));
+        scheme::register_with_csp(views.context(), assets::ASSETS, dynamic, backend.csp());
+        // Canonical, so a home reached through a link still contains the
+        // canonical paths Files checks against it.
+        let home = glib::home_dir();
         let roots = Roots {
-            home: glib::home_dir(),
+            home: std::fs::canonicalize(&home).unwrap_or(home),
             drives: Vec::new(),
         };
         let agent = AgentClient::from_env()
