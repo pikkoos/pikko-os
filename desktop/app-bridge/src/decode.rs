@@ -9,6 +9,8 @@ use pikko_bridge::MAX_MESSAGE_BYTES;
 
 /// The longest window title, in characters.
 pub const MAX_TITLE_CHARS: usize = 120;
+/// The longest saved page state, in bytes.
+pub const MAX_STATE_BYTES: usize = 32 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppError {
@@ -63,6 +65,11 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
         && title.chars().count() > MAX_TITLE_CHARS
     {
         return Err(AppError::Malformed("title too long".into()));
+    }
+    if let AppCall::AppSaveState { state } = &env.body
+        && state.len() > MAX_STATE_BYTES
+    {
+        return Err(AppError::Malformed("state too large".into()));
     }
     Ok(env)
 }

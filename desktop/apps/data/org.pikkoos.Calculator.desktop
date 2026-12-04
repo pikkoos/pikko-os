@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Comment=Do sums and convert units
+Exec=pikko-app calculator
+Icon=accessories-calculator
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=sum;maths;arithmetic;convert;
+StartupNotify=true
+StartupWMClass=org.pikkoos.Calculator
+DBusActivatable=false

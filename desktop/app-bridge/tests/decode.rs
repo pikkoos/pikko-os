@@ -166,6 +166,32 @@ fn title_is_at_most_120_chars() {
 }
 
 #[test]
+fn saved_state_is_at_most_32_kb_and_every_app_may_keep_it() {
+    let ok = "a".repeat(32 * 1024);
+    let env = |s: &str| call("app_save_state", &format!(r#"{{"state":"{s}"}}"#));
+    for app in ALL_APPS {
+        assert!(decode(app, &env(&ok)).is_ok(), "{app:?}");
+    }
+    let long = "a".repeat(32 * 1024 + 1);
+    assert!(matches!(
+        decode(AppId::Calculator, &env(&long)),
+        Err(AppError::Malformed(_))
+    ));
+    assert_eq!(
+        AppCall::AppSaveState { state: "x".into() }.namespace(),
+        AppNs::App
+    );
+    // Only the one field.
+    assert!(
+        decode(
+            AppId::Calculator,
+            &call("app_save_state", r#"{"state":"x","path":"/etc"}"#)
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn error_words_are_plain_english() {
     for e in [
         AppError::TooLarge,
@@ -302,7 +328,7 @@ fn no_call_takes_a_path_or_command() {
     let call_inline = &types[0].1;
     assert_eq!(
         call_inline.matches("{ \"call\": ").count(),
-        7,
+        8,
         "{call_inline}"
     );
 
@@ -317,7 +343,7 @@ fn no_call_takes_a_path_or_command() {
             seen.push(f);
         }
     }
-    for expected in ["call", "args", "title", "text", "id", "change_id"] {
+    for expected in ["call", "args", "title", "text", "id", "change_id", "state"] {
         assert!(seen.iter().any(|f| f == expected), "{expected}: {seen:?}");
     }
     // The scanner does catch a bad name.

@@ -52,7 +52,9 @@ pub struct AppEnvelope {
 )]
 #[ts(export, export_to = "../../ui/src/gen/apps/")]
 pub enum AppCall {
-    /// The page has drawn its first frame and may be shown.
+    /// The page has drawn its first frame and may be shown. The reply is
+    /// `{"state": <text or null>}`: what `app_save_state` last kept for this
+    /// window.
     AppReady,
     /// The window title (at most 120 characters).
     AppSetTitle {
@@ -60,6 +62,12 @@ pub enum AppCall {
     },
     /// The page asks to close its window.
     AppRequestClose,
+    /// The page's state as text (at most 32 KB), kept by the host with the
+    /// window. When the window's web process is released (the app is hidden)
+    /// the page is gone, and the next `app_ready` reply hands this text back.
+    AppSaveState {
+        state: String,
+    },
     /// Ask the assistant (Files only).
     AgentAsk {
         text: String,
@@ -92,9 +100,10 @@ pub enum AppNs {
 impl AppCall {
     pub fn namespace(&self) -> AppNs {
         match self {
-            AppCall::AppReady | AppCall::AppSetTitle { .. } | AppCall::AppRequestClose => {
-                AppNs::App
-            }
+            AppCall::AppReady
+            | AppCall::AppSetTitle { .. }
+            | AppCall::AppRequestClose
+            | AppCall::AppSaveState { .. } => AppNs::App,
             AppCall::AgentAsk { .. }
             | AppCall::AgentApprove { .. }
             | AppCall::AgentDecline { .. }

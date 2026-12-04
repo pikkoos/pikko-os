@@ -20,5 +20,5 @@ pub mod token;
 pub use call::{
     AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, FileResultView, PasteMode, allowed,
 };
-pub use decode::{AppError, MAX_TITLE_CHARS, decode};
+pub use decode::{AppError, MAX_STATE_BYTES, MAX_TITLE_CHARS, decode};
 pub use pikko_bridge::{AgentCard, MAX_MESSAGE_BYTES, Reply};

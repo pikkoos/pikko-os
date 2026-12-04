@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Notes
+Comment=Write things down
+Exec=pikko-app notes %U
+Icon=accessories-text-editor
+Terminal=false
+# A stub: the app's own task completes this entry and removes NoDisplay.
+NoDisplay=true
+StartupNotify=true
+StartupWMClass=org.pikkoos.Notes
+DBusActivatable=false

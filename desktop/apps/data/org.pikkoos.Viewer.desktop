@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Viewer
+Comment=Look at a picture, a document or a page of text
+Exec=pikko-app viewer %U
+Icon=image-x-generic
+Terminal=false
+# A stub: the app's own task completes this entry and removes NoDisplay.
+NoDisplay=true
+StartupNotify=true
+StartupWMClass=org.pikkoos.Viewer
+DBusActivatable=false
