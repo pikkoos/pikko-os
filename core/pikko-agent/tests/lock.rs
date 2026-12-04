@@ -291,7 +291,11 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::GetPrefs
         | Request::SetPref { .. }
         | Request::Spend
-        | Request::GroupWindows { .. } => false,
+        | Request::GroupWindows { .. }
+        | Request::Look { .. }
+        | Request::Do { .. }
+        | Request::Stop
+        | Request::Pending => false,
     }
 }
 
@@ -315,6 +319,10 @@ fn every_request() -> Vec<Request> {
         Request::SetPref { pref: pikko_ipc::AiPref::WindowSort(false) },
         Request::Spend,
         Request::GroupWindows { windows: vec![] },
+        Request::Look { window: None },
+        Request::Do { goal: "open it".into(), allow_while_shared: false },
+        Request::Stop,
+        Request::Pending,
     ]
 }
 

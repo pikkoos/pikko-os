@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use clap::Parser;
+use pikko_agent::computer::consent::GsettingsAccess;
+use pikko_agent::computer::service::{ChooserVision, ComputerService, DEFAULT_IDLE_CLOSE, RemoteHelperFactory, VisionSource};
+use pikko_agent::computer::{ChildLauncher, SystemClock};
 use pikko_agent::ipc::{Request, Response, wipe};
 use pikko_agent::lock::{FileLock, LockWatch};
 use pikko_agent::paths::{SocketPathError, default_socket};
@@ -50,6 +53,30 @@ struct Args {
     /// on-device model in this release, so without it grouping is refused.
     #[arg(long, requires = "fake_system", hide = !cfg!(debug_assertions))]
     fake_local_groups: Option<PathBuf>,
+    /// With --fake-system: screen looks are answered by a pretend model in this
+    /// process, which writes the picture it was given to DIR/last.png (the only
+    /// way a screenshot reaches disk; test builds only).
+    #[cfg(feature = "test-hooks")]
+    #[arg(long, requires = "fake_system", value_name = "DIR")]
+    fake_vision_dump: Option<PathBuf>,
+    /// The pretend model's answer (test builds only).
+    #[cfg(feature = "test-hooks")]
+    #[arg(long, requires = "fake_system", value_name = "TEXT")]
+    fake_vision_text: Option<String>,
+    /// With --fake-system: `do` takes its actions from this JSON file, an array
+    /// of `{"tool": ..., "args": {...}}`, one per model call (debug test builds only).
+    #[cfg(all(feature = "test-hooks", debug_assertions))]
+    #[arg(long, requires = "fake_system", value_name = "FILE")]
+    fake_vision_script: Option<PathBuf>,
+    /// The pretend model takes this long to answer (test builds only).
+    #[cfg(feature = "test-hooks")]
+    #[arg(long, requires = "fake_system", value_name = "MS")]
+    fake_vision_delay_ms: Option<u64>,
+    /// With --fake-vision-script: each action the script plays takes this long
+    /// to arrive, a slow model (debug test builds only).
+    #[cfg(all(feature = "test-hooks", debug_assertions))]
+    #[arg(long, requires = "fake_vision_script", value_name = "MS")]
+    fake_vision_step_delay_ms: Option<u64>,
 }
 
 /// Settings that could redirect where requests go are honoured in debug builds only.
@@ -94,6 +121,59 @@ fn system_lock() -> Arc<dyn LockWatch> {
     {
         Arc::new(pikko_agent::lock::NeverLocked)
     }
+}
+
+/// Screen looking for this service. The switch is always read through
+/// `gsettings`, in the rig too (R9). The helper is `pikko-input-helper` beside
+/// agentd, started with the trusted display from `trusted.env` (R8).
+fn with_computer(service: Service, args: &Args) -> std::io::Result<Service> {
+    let _ = args;
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    #[allow(unused_mut)]
+    let mut idle = DEFAULT_IDLE_CLOSE;
+    #[cfg(feature = "test-hooks")]
+    if let Some(ms) = std::env::var("PIKKO_CC_IDLE_CLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+        idle = Duration::from_millis(ms);
+    }
+    #[allow(unused_mut)]
+    let mut vision: Arc<dyn VisionSource> = Arc::new(ChooserVision(service.chooser.vision_handle()));
+    #[cfg(feature = "test-hooks")]
+    {
+        #[cfg(debug_assertions)]
+        let script = args.fake_vision_script.clone();
+        #[cfg(not(debug_assertions))]
+        let script: Option<PathBuf> = None;
+        if args.fake_vision_dump.is_some()
+            || args.fake_vision_text.is_some()
+            || args.fake_vision_delay_ms.is_some()
+            || script.is_some()
+        {
+            let looks = fake::FakeVision {
+                dump: args.fake_vision_dump.clone(),
+                text: args.fake_vision_text.clone().unwrap_or_else(|| "(pretend screen description)".into()),
+                delay: Duration::from_millis(args.fake_vision_delay_ms.unwrap_or(0)),
+            };
+            let model: Arc<dyn pikko_agent::computer::VisionModel> = match script {
+                #[cfg(debug_assertions)]
+                Some(file) => match fake::ScriptedVision::load(&file, looks) {
+                    Ok(m) => Arc::new(m.with_step_delay(Duration::from_millis(args.fake_vision_step_delay_ms.unwrap_or(0)))),
+                    Err(words) => return Err(std::io::Error::other(words)),
+                },
+                _ => Arc::new(looks),
+            };
+            vision = Arc::new(fake::FakeVisionSource { handle: service.chooser.vision_handle(), model });
+        }
+    }
+    let computer = ComputerService::new(
+        Arc::new(GsettingsAccess::system()),
+        service.lock.clone(),
+        service.events.clone(),
+        vision,
+        Arc::new(RemoteHelperFactory::new(ChildLauncher::beside_this_program()?, runtime)),
+        Arc::new(SystemClock),
+        idle,
+    );
+    Ok(service.with_computer(computer))
 }
 
 /// The service, and the staging folder to tidy (if any).
@@ -149,7 +229,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         if let Some(file) = args.fake_local_groups.as_ref().filter(|_| cfg!(debug_assertions)) {
             service = service.with_group_model(Arc::new(fake::ScriptedLocal(std::fs::read_to_string(file)?)));
         }
-        return Ok((service, None));
+        return Ok((with_computer(service, args)?, None));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -196,7 +276,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     }
     .with_prefs(prefs, Some(prefs_path))
     .with_cloud_log(CloudLog::load(&data.join("cloud-log.json")));
-    Ok((service, Some(staging)))
+    Ok((with_computer(service, args)?, Some(staging)))
 }
 
 /// The bytes one request line may take.

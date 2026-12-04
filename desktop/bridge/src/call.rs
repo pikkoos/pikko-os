@@ -56,6 +56,15 @@ pub enum Call {
     SurfaceSetInputRects {
         rects: Vec<Rect>,
     },
+    /// Where the page shows things computer control must never touch (an
+    /// approval card, a banner), in the surface's own pixels, rounded
+    /// outward. An empty list says none remain. The host adds the
+    /// surface's place on the screen and keeps the result for the guard;
+    /// a surface that says nothing, or nonsense, is covered by its input
+    /// region instead.
+    SurfaceSetProtectedRects {
+        rects: Vec<Rect>,
+    },
     /// The height the content needs (panels that grow with their content).
     SurfaceRequestHeight {
         px: u32,
@@ -301,6 +310,13 @@ pub enum Call {
         id: u32,
     },
 
+    /// The computer-control bar's Pause button: queues one `pause` for the
+    /// helper (a second press before the helper takes it adds nothing).
+    CcPause,
+    /// The bar's Resume button (also on `needs_you`).
+    CcResume,
+    /// The bar's Stop button, or Esc while paused.
+    CcStop,
     /// The first-plug card's answer for the monitor `head` (its connector
     /// name, as the card was given it): extend, mirror or use only the
     /// monitor. The host takes only a head plugged in now, and remembers
@@ -453,6 +469,30 @@ pub enum WindowAction {
     Minimise,
     Maximise,
     Close,
+    /// Place it (Pikko's compositor only; the host hides these from the
+    /// command bar on a stock one): left half of its screen.
+    SnapLeftHalf,
+    SnapRightHalf,
+    ThirdLeft,
+    ThirdMiddle,
+    ThirdRight,
+    /// Centre it at its current size.
+    Centre,
+    /// Move it to the screen on the right (wrapping round to the leftmost).
+    NextScreen,
+}
+
+impl WindowAction {
+    /// The placement actions: the ones that need Pikko's compositor.
+    pub fn is_place(self) -> bool {
+        !matches!(
+            self,
+            WindowAction::Activate
+                | WindowAction::Minimise
+                | WindowAction::Maximise
+                | WindowAction::Close
+        )
+    }
 }
 
 /// What [`Call::CaptureStart`] may start.
@@ -509,6 +549,7 @@ impl Call {
         match self {
             Call::SurfaceReady
             | Call::SurfaceSetInputRects { .. }
+            | Call::SurfaceSetProtectedRects { .. }
             | Call::SurfaceRequestHeight { .. }
             | Call::SurfaceClose
             | Call::SurfaceReleaseKeyboard
@@ -556,6 +597,7 @@ impl Call {
             | Call::SnippetSave { .. }
             | Call::SnippetDelete { .. }
             | Call::SnippetCopy { .. } => Namespace::Snippets,
+            Call::CcPause | Call::CcResume | Call::CcStop => Namespace::Cc,
             Call::DisplaysChoose { .. }
             | Call::DisplaysMakeMain { .. }
             | Call::DisplaysSide { .. } => Namespace::Displays,

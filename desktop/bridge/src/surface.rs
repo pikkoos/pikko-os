@@ -27,6 +27,10 @@ pub enum Surface {
     /// The screenshot and screen-recording bar (Shift+Print, the command
     /// bar's "Screenshot bar").
     ScreenshotBar,
+    /// The "Pikko is using your computer" bar (computer control), one per
+    /// screen. Its folder and test-hook name are `ccbar`.
+    #[serde(rename = "ccbar")]
+    ComputerControlBar,
     TestPage,
 }
 
@@ -53,6 +57,8 @@ pub enum Namespace {
     Bin,
     Displays,
     Wallpaper,
+    /// Pause, resume or stop a computer-control session (the bar's buttons).
+    Cc,
     /// Presenting on another screen (the menu bar's item).
     Present,
     /// Spaces and the timeline (the overview).
@@ -93,6 +99,7 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
         Surface::Overview => matches!(ns, N::Surface | N::Spaces | N::Windows | N::Agent),
         Surface::AppsGrid => matches!(ns, N::Surface | N::Apps | N::Agent),
         Surface::ScreenshotBar => matches!(ns, N::Surface | N::Capture),
+        Surface::ComputerControlBar => matches!(ns, N::Surface | N::Cc),
         Surface::TestPage => matches!(ns, N::Surface),
     }
 }

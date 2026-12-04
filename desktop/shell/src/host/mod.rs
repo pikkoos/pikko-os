@@ -21,6 +21,7 @@ use pikko_bridge::{
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::a11y::{A11yPrefs, web_zoom_level, xft_dpi};
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
+use pikko_shell_core::cc::{BarPress, CcState};
 use pikko_shell_core::clip as clipboard;
 use pikko_shell_core::cmdbar::{ESC_GRACE, EscKeys, Escape, OneSearch, Turn, window_views};
 use pikko_shell_core::control::{ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, tier_summary};
@@ -33,6 +34,7 @@ use pikko_shell_core::outputs::{
     DISPLAYS_FILE, Head, Layout, MirrorRestarts, MirrorWindows, NOT_CONNECTED, Screens,
     WindowMoves, moved_toast, moved_windows,
 };
+use pikko_shell_core::protected::{self as protected_core, Rect as ProtectedRect, Snapshot};
 use pikko_shell_core::recent::{self, SearchBudget};
 use pikko_shell_core::screenshot;
 use pikko_shell_core::snippets::{self, SnippetError};
@@ -50,6 +52,7 @@ pub use pikko_web_host::{layer, scheme, view};
 mod appsgrid;
 mod bin;
 mod overview;
+mod cc;
 mod power;
 mod shotbar;
 
@@ -57,6 +60,7 @@ use crate::assistant::{self, Assistant};
 use crate::native::icons::DesktopIcons;
 use crate::native::secret_prompt;
 use crate::native::wallpaper::{self, MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
+use crate::protect;
 use crate::services::clock::{self, ClockNews};
 use crate::services::recorder::Recorder;
 use crate::services::notifications::{self, Server as Notifications};
@@ -217,6 +221,19 @@ pub struct Host {
     /// The installed apps are being read off the main loop (for Windows
     /// mode's names).
     apps_loading: Cell<bool>,
+    /// The compositor is Pikko's and can place windows (it offers
+    /// `pikko_shell_control_v1`); false on stock labwc.
+    can_place: Cell<bool>,
+    /// Computer control: the bar's state and events, how many calls the
+    /// service answered, the timer that looks for a share while a session
+    /// or look runs, and its latest answer.
+    cc: RefCell<CcState>,
+    cc_calls: Cell<u32>,
+    cc_poll_timer: RefCell<Option<glib::SourceId>>,
+    cc_share: RefCell<Option<(std::time::Instant, bool)>>,
+    /// The helper's bus name being watched, and the watchdog timer (Task 36).
+    cc_watch: RefCell<Option<(String, gio::WatcherId)>>,
+    cc_dog: RefCell<Option<glib::SourceId>>,
     /// The Bin window's list, its Put back and Empty Bin's question.
     bin: RefCell<bin::BinState>,
     /// Shut down, Restart and Log out under way, the restart toast, and
@@ -294,6 +311,7 @@ impl Host {
             mirrors_given_up: RefCell::new(Vec::new()),
             mirror_windows: RefCell::new(MirrorWindows::default()),
             window_moves: RefCell::new(WindowMoves::default()),
+            can_place: Cell::new(false),
             panel_lost: RefCell::new(None),
             presenting_held: Cell::new(false),
             menubar: RefCell::new(MenuBarState::default()),
@@ -338,6 +356,12 @@ impl Host {
             clip_items: RefCell::new(None),
             snippets: RefCell::new(None),
             apps_loading: Cell::new(false),
+            cc: RefCell::new(CcState::default()),
+            cc_calls: Cell::new(0),
+            cc_poll_timer: RefCell::new(None),
+            cc_share: RefCell::new(None),
+            cc_watch: RefCell::new(None),
+            cc_dog: RefCell::new(None),
             bin: RefCell::new(bin::BinState::default()),
             power: RefCell::new(power::PowerState::default()),
             a11y: Cell::new(A11yPrefs::default()),
@@ -377,6 +401,7 @@ impl Host {
             window: window.clone(),
             view: Some(view.clone()),
         });
+        protect_window(surface, &window);
         view.load_uri(&format!("{}{query}", scheme::surface_prefix(surface)));
         window
     }
@@ -1219,6 +1244,7 @@ impl Host {
             self.sync_dock(&current);
         }
         self.sync_main_screen_surfaces(&current);
+        self.cc_sync_bars(&current);
         self.sync_card(&current);
         self.sync_panels(&current);
         self.wallpaper_changed();
@@ -2806,6 +2832,9 @@ impl Host {
                 .ok_or("That window is closed.")?;
             w.minimised
         };
+        if action.is_place() && !self.can_place.get() {
+            return Err("This desktop can't place windows.".to_owned());
+        }
         let cmds = match action {
             WindowAction::Activate if minimised => {
                 vec![WlCommand::Unminimise(id), WlCommand::Activate(id)]
@@ -2814,6 +2843,7 @@ impl Host {
             WindowAction::Minimise => vec![WlCommand::Minimise(id)],
             WindowAction::Maximise => vec![WlCommand::Maximise(id)],
             WindowAction::Close => vec![WlCommand::Close(id)],
+            place => vec![WlCommand::Action(id, place)],
         };
         for c in cmds {
             self.window_command(c);
@@ -3148,6 +3178,7 @@ impl Host {
             },
             SearchMode::Windows => Event::Windows {
                 windows: self.window_list(&text),
+                place: self.can_place.get(),
             },
             _ => return,
         };
@@ -3386,6 +3417,10 @@ impl Host {
                         }
                     }
                     WlEvent::Gamma(infos) => *host.gamma.borrow_mut() = infos,
+                    WlEvent::CanPlace(on) => {
+                        host.can_place.set(on);
+                        host.cmdbar_list_changed(SearchMode::Windows);
+                    }
                     WlEvent::Clip(items) => {
                         *host.clip_items.borrow_mut() = Some(items);
                         host.cmdbar_list_changed(SearchMode::Clipboard);
@@ -3408,6 +3443,7 @@ impl Host {
         eprintln!("pikko-shell: Wayland worker disconnected; windows are no longer tracked");
         self.windows.borrow_mut().clear();
         *self.spaces.borrow_mut() = pikko_syscore::spaces::Spaces::new();
+        self.can_place.set(false);
         *self.wl.borrow_mut() = None;
         *self.clip_items.borrow_mut() = None;
         self.front_changed();
@@ -3456,6 +3492,29 @@ impl Host {
             })
             .map(|w| w.downgrade());
         handler(Rc::downgrade(self), surface, window)
+    }
+
+    /// Everything computer control must never touch, now (layout points),
+    /// and whether the keyboard is in a window that holds some. Positions
+    /// are read from the windows first, so a surface that moved since its
+    /// last report (a dock that grew) is where it is, not where it was.
+    pub fn protected_snapshot(&self) -> Snapshot {
+        let now = std::time::Instant::now();
+        for o in self.open.borrow().iter() {
+            let name = protect::surface_name(o.surface);
+            if protected_core::web_what(&name).is_none() || !o.window.is_mapped() {
+                continue;
+            }
+            let origin = protect::origin_of(&o.window);
+            let input = protect::input_region(&o.window);
+            protect::with(|r| {
+                r.set_origin(&name, origin);
+                r.mark_surface_mapped(&name, &input, now);
+            });
+        }
+        secret_prompt::refresh_protected();
+        self.cc_refresh_protected();
+        protect::with(|r| r.snapshot(now))
     }
 
     /// What is open, for the test hooks.
@@ -3541,6 +3600,56 @@ pub fn handler(
         let host = host.upgrade();
         async move { handle(host, surface, envelope.body, window).await }.boxed_local()
     })
+}
+
+/// A protected kind of surface (cards, banners) is followed from the moment
+/// it maps: the 250 ms to report starts, the keyboard is tracked, and its
+/// rectangles go when it unmaps.
+fn protect_window(surface: Surface, window: &gtk4::Window) {
+    let name = protect::surface_name(surface);
+    if protected_core::web_what(&name).is_none() {
+        return;
+    }
+    let n = name.clone();
+    window.connect_map(move |w| {
+        let input = protect::input_region(w);
+        protect::with(|r| r.mark_surface_mapped(&n, &input, std::time::Instant::now()));
+    });
+    let n = name.clone();
+    window.connect_is_active_notify(move |w| {
+        protect::with(|r| r.set_keyboard_focus(&n, w.is_active()));
+    });
+    window.connect_unmap(move |_| protect::with(|r| r.remove(&name)));
+}
+
+/// A page said where its protected elements are (surface pixels): the
+/// registry adds the surface's place on the screen. Surfaces of kinds that
+/// aren't protected are ignored.
+fn set_protected_rects(surface: Surface, window: &gtk4::Window, rects: &[pikko_bridge::Rect]) {
+    let name = protect::surface_name(surface);
+    let Some(what) = protected_core::web_what(&name) else {
+        return;
+    };
+    let rects: Vec<ProtectedRect> = rects
+        .iter()
+        .map(|r| {
+            ProtectedRect::new(
+                f64::from(r.x),
+                f64::from(r.y),
+                f64::from(r.width),
+                f64::from(r.height),
+            )
+        })
+        .collect();
+    let origin = protect::origin_of(window);
+    let input = protect::input_region(window);
+    let now = std::time::Instant::now();
+    protect::with(|reg| {
+        if window.is_mapped() {
+            reg.mark_surface_mapped(&name, &input, now);
+        }
+        reg.set_web(&name, origin, &rects, what, now);
+    });
 }
 
 const NOT_OPEN: &str = "This surface isn't open.";
@@ -3681,6 +3790,7 @@ async fn handle(
                     host.emit_to(Surface::Banners, &host.notifications.banners());
                 }
                 (Some(host), Some(_), Surface::Osd) => host.osd_page_ready(),
+                (Some(host), Some(_), Surface::ComputerControlBar) => host.cc_bar_ready(),
                 (Some(host), Some(w), Surface::Dialog) => host.dialog_ready(w),
                 (Some(host), Some(_), Surface::BinWindow) => {
                     let host = host.clone();
@@ -3695,6 +3805,11 @@ async fn handle(
         Call::SurfaceSetInputRects { rects } => {
             let w = window.ok_or(NOT_OPEN)?;
             layer::set_input_rects(&w, &rects);
+            Ok(json!(true))
+        }
+        Call::SurfaceSetProtectedRects { rects } => {
+            let w = window.ok_or(NOT_OPEN)?;
+            set_protected_rects(surface, &w, &rects);
             Ok(json!(true))
         }
         Call::SurfaceRequestHeight { px } => {
@@ -3887,7 +4002,7 @@ async fn handle(
         Call::WindowsList => {
             let host = host.ok_or(NOT_OPEN)?;
             host.cmdbar_shows(surface, SearchMode::Windows, "");
-            Ok(json!({ "windows": host.window_list("") }))
+            Ok(json!({ "windows": host.window_list(""), "place": host.can_place.get() }))
         }
         Call::ShellOpen { target } => shell_open(host.as_ref(), target, window.as_ref()),
         // Only the menu bar and the command bar ask (the dialog surface
@@ -4004,7 +4119,7 @@ async fn handle(
                 SearchMode::Snippets => Ok(host.snippet_list(surface, &text)),
                 SearchMode::Windows => {
                     host.cmdbar_shows(surface, mode, &text);
-                    Ok(json!({ "windows": host.window_list(&text) }))
+                    Ok(json!({ "windows": host.window_list(&text), "place": host.can_place.get() }))
                 }
                 SearchMode::AiChat => Err(ASK_WITH_ENTER.to_owned()),
             }
@@ -4055,6 +4170,9 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.snippet_copy(id)
         }
+        Call::CcPause => cc_pressed(host, BarPress::Pause),
+        Call::CcResume => cc_pressed(host, BarPress::Resume),
+        Call::CcStop => cc_pressed(host, BarPress::Stop),
         // The first-plug card: from the card that is open, about its own
         // monitor (by the connector name it was given), checked against
         // the screens plugged in now.
@@ -4085,6 +4203,12 @@ async fn handle(
             host.wallpaper_set(&name, output.as_deref())
         }
     }
+}
+
+/// A button on the computer-control bar.
+fn cc_pressed(host: Option<Rc<Host>>, what: BarPress) -> Result<Value, String> {
+    host.ok_or(NOT_OPEN)?.cc_press(what);
+    Ok(json!(true))
 }
 
 /// The tallest a surface may grow: its screen, less the menu bar for a

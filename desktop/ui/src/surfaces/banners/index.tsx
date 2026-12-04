@@ -77,7 +77,7 @@ function Banners() {
   return (
     <div class="stack" ref={stackRef} role="status" aria-label="Notifications">
       {list.map((n) => (
-        <Notification key={n.id} n={n} showApp onAction={act} onDismiss={dismiss} />
+        <Notification key={n.id} n={n} showApp protect onAction={act} onDismiss={dismiss} />
       ))}
     </div>
   );

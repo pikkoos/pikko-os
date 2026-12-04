@@ -51,6 +51,8 @@ impl PermissionStatus {
             Permission::Accessibility => self.accessibility,
             Permission::ScreenRecording => self.screen_recording,
             Permission::InputMonitoring => self.input_monitoring,
+            // Pikko's own switch is not an OS permission; the agent checks it.
+            Permission::PikkoScreenAccess => true,
         }
     }
 
@@ -70,6 +72,7 @@ fn pane(p: Permission) -> &'static str {
             "Screen & System Audio Recording (called Screen Recording on older Macs)"
         }
         Permission::InputMonitoring => "Input Monitoring",
+        Permission::PikkoScreenAccess => "Pikko screen access",
     }
 }
 
@@ -78,6 +81,7 @@ fn label(p: Permission) -> &'static str {
         Permission::Accessibility => "Accessibility",
         Permission::ScreenRecording => "Screen Recording",
         Permission::InputMonitoring => "Input Monitoring",
+        Permission::PikkoScreenAccess => "Pikko screen access",
     }
 }
 
@@ -369,11 +373,47 @@ pub fn visible(frame: &Rect, screens: &[Rect]) -> bool {
 
 /// R8: every element that must be hidden comes first and is never cut;
 /// then the rest, at most `cap` of them, in their original order.
+///
+/// N1: the window default buttons, known or unreadable, come right after
+/// the must-hide ones and are never cut either: Enter presses them, so the
+/// session has to see every one before it judges Enter or Space. They are
+/// found here, before the cap, not among the first `cap` of the rest.
 pub fn order_for_redaction(all: Vec<Element>, never_show: &NeverShow, cap: usize) -> Vec<Element> {
-    let (mut hidden, rest): (Vec<Element>, Vec<Element>) =
+    let (mut out, rest): (Vec<Element>, Vec<Element>) =
         all.into_iter().partition(|e| must_hide(e, never_show));
-    hidden.extend(rest.into_iter().take(cap));
-    hidden
+    let (defaults, rest): (Vec<Element>, Vec<Element>) =
+        rest.into_iter().partition(|e| e.default_button || e.default_button_unknown);
+    out.extend(defaults);
+    out.extend(rest.into_iter().take(cap));
+    out
+}
+
+// ---- Hidden targets (M3) ---------------------------------------------------
+
+const NOT_ALLOWED: &str = "I'm not allowed to use that app or window.";
+
+/// What stands for "the window with this title" when only a title is known.
+pub fn window_named(title: &str) -> Element {
+    Element {
+        id: ElementId(String::new()),
+        role: "AXWindow".into(),
+        name: String::new(),
+        frame: Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
+        secure: false,
+        enabled: true,
+        app_bundle: String::new(),
+        window_title: title.to_string(),
+        default_button: false,
+        default_button_unknown: false,
+    }
+}
+
+/// M3, defence in depth: the helper itself refuses a picture of a never-show
+/// window or a click by id on anything that must be hidden, whatever the
+/// daemon's rules said. Every backend calls this before it captures a window
+/// or acts on an element by id.
+pub fn refuse_hidden_target(e: &Element, never_show: &NeverShow) -> Option<HelperError> {
+    must_hide(e, never_show).then(|| HelperError::Failed(NOT_ALLOWED.into()))
 }
 
 // ---- Input -----------------------------------------------------------------
@@ -393,6 +433,9 @@ pub fn scroll_lines(dir: Dir, amount: u8) -> (i32, i32) {
 /// splitting a character. Control characters (Enter, Tab and the like) are
 /// refused: those are separate key presses, judged on their own.
 pub fn type_chunks(text: &str) -> Result<Vec<Vec<u16>>, HelperError> {
+    if text.chars().nth(MAX_TYPED_CHARS).is_some() {
+        return Err(HelperError::Failed(TOO_MUCH_TO_TYPE.into()));
+    }
     if text.chars().any(char::is_control) {
         return Err(HelperError::Failed(
             "I can only type plain text. Enter, Tab and other keys are pressed as their own step."
@@ -414,6 +457,9 @@ pub fn type_chunks(text: &str) -> Result<Vec<Vec<u16>>, HelperError> {
     }
     Ok(chunks)
 }
+
+/// The most characters one `Type` action may carry.
+pub use pikko_agent::computer::helper_protocol::{MAX_TYPED_CHARS, TOO_MUCH_TO_TYPE};
 
 /// UTF-16 units per key event; macOS ignores more than 20.
 const MAX_CHUNK: usize = 20;
@@ -449,7 +495,7 @@ pub fn app_name_ok(name: &str) -> bool {
 }
 
 /// The answer to an action that Stop prevented or cut short (M1).
-pub const STOPPED: &str = "Stopped.";
+pub const STOPPED: &str = pikko_agent::computer::helper::INPUT_CUT_SHORT;
 
 /// Posts `groups` in order through `post`, checking `stop` before each one.
 /// Each group leaves no key or button down, so stopping between groups is
@@ -884,6 +930,58 @@ mod tests {
         list.push(el("mine", "AXWindow", "com.example.vault", ""));
         let out = order_for_redaction(list, &custom, 0);
         assert_eq!(out.iter().map(|e| e.id.0.as_str()).collect::<Vec<_>>(), ["mine"]);
+    }
+
+    #[test]
+    fn default_buttons_are_found_before_the_cap() {
+        // N1: Enter presses the window's default button, so those are never cut by the cap,
+        // whether known or unreadable, or the session can't tell what Enter will do.
+        let ns = NeverShow::default();
+        let mut all: Vec<Element> =
+            (0..500).map(|i| el(&format!("1:{i}"), "AXButton", "com.apple.finder", "Files")).collect();
+        all[450].default_button = true;
+        all[460].default_button_unknown = true;
+        let out = order_for_redaction(all, &ns, OUTLINE_CAP);
+        let ids: Vec<&str> = out.iter().map(|e| e.id.0.as_str()).collect();
+        assert_eq!(&ids[..2], ["1:450", "1:460"], "after what must be hidden, before the rest");
+        assert_eq!(out.len(), 2 + OUTLINE_CAP);
+        assert_eq!(ids[2], "1:0");
+        assert!(!ids[2..].contains(&"1:450"), "listed once");
+    }
+
+    #[test]
+    fn never_show_window_cannot_be_captured_or_clicked_by_id() {
+        let ns = NeverShow::default();
+        let refused = Some(HelperError::Failed("I'm not allowed to use that app or window.".into()));
+        // A picture of a window by its title (M3).
+        assert_eq!(refuse_hidden_target(&window_named("Private Browsing"), &ns), refused);
+        assert_eq!(refuse_hidden_target(&window_named("my private browsing tab"), &ns), refused);
+        assert_eq!(refuse_hidden_target(&window_named("Inbox"), &ns), None);
+        // A click by id on something that must be hidden: a password box, a vault app, a banner.
+        assert_eq!(refuse_hidden_target(&el("pw", "AXSecureTextField", "com.apple.Safari", "Home"), &ns), refused);
+        assert_eq!(refuse_hidden_target(&el("vault", "AXWindow", "com.1password.1password", "Vault"), &ns), refused);
+        assert_eq!(
+            refuse_hidden_target(&el("b", "AXWindow", "com.apple.notificationcenterui", ""), &ns),
+            refused
+        );
+        let mut web_pw = el("webpw", "AXTextField", "com.apple.Safari", "Home");
+        web_pw.secure = true;
+        assert_eq!(refuse_hidden_target(&web_pw, &ns), refused);
+        // The user's own never-show entries count.
+        let mine = NeverShow::from_toml("bundle_ids = [\"com.example.vault\"]").unwrap();
+        assert_eq!(refuse_hidden_target(&el("m", "AXButton", "com.example.vault", ""), &mine), refused);
+        // Ordinary things are not refused.
+        assert_eq!(refuse_hidden_target(&el("ok", "AXButton", "com.apple.finder", "Downloads"), &ns), None);
+    }
+
+    #[test]
+    fn typed_text_has_a_cap_in_characters() {
+        let long = "é".repeat(MAX_TYPED_CHARS + 1);
+        assert_eq!(
+            type_chunks(&long),
+            Err(HelperError::Failed("That's too much to type at once.".into()))
+        );
+        assert!(type_chunks(&"é".repeat(MAX_TYPED_CHARS)).is_ok());
     }
 
     #[test]

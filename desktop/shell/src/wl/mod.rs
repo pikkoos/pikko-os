@@ -33,6 +33,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
+use pikko_bridge::WindowAction;
 use pikko_shell_core::clip::{ClipId, Item as ClipItem};
 use pikko_shell_core::outputs::{Head, Layout};
 use rustix::event::{PollFd, PollFlags, poll};
@@ -61,6 +62,10 @@ pub enum WlEvent {
     /// failed). No `Closed` follows for the windows it reported: forget
     /// them all. Commands sent from now on go nowhere.
     Disconnected,
+    /// Whether the compositor can place windows (it offers
+    /// `pikko_shell_control_v1`: Pikko's labwc on the trusted socket).
+    /// Sent once, when the worker has read the compositor's globals.
+    CanPlace(bool),
 }
 
 /// What the main loop asks of the compositor. Ids are [`ToplevelId`]s
@@ -86,6 +91,10 @@ pub enum WlCommand {
     /// Sets the screens up so (tested, then applied; nothing when they
     /// already are).
     ApplyLayout(Layout),
+    /// Places a window (halves, thirds, centre, next screen) through
+    /// `pikko_shell_control_v1`. Only the placement actions; ignored when
+    /// the compositor has no such global.
+    Action(ToplevelId, WindowAction),
 }
 
 /// Sends commands to the worker thread. Cheap to clone.
@@ -279,6 +288,9 @@ fn run(
     gamma::bind(&mut state, &globals, &qh);
     clip::bind(&mut state, &globals, &qh);
     outputs::bind(&mut state, &globals, &qh);
+    toplevel::bind_control(&mut state, &globals, &qh);
+    let can_place = state.toplevels.can_place();
+    state.emit(WlEvent::CanPlace(can_place));
 
     loop {
         queue

@@ -65,7 +65,7 @@ EOF
 # systemd's user manager: StartTransientUnit and the apps' environment (an
 # apps' socket that isn't the shell's own).
 rig_mock_systemd
-ln -s "$RIG_RUNTIME/wayland-0" "$RIG_RUNTIME/wayland-1"
+ln -s "$(rig_real_display)" "$RIG_RUNTIME/wayland-1"
 # An app's own service runs from the mock, as systemd starts it.
 rig_mock_systemd_units
 gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \

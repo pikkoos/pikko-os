@@ -53,6 +53,7 @@ const EMPTY: BarState = {
   wifi: null,
   network: "offline",
   battery: null,
+  looking: false,
 };
 
 /** The glass behind the bar: this screen's blurred wallpaper slice, at the
@@ -368,6 +369,9 @@ function MenuBar() {
           <MenuButton onClick={() => void open("ask_bar")}>Ask to change</MenuButton>
         </div>
         <div class="side right">
+          {bar.looking && (
+            <span class="looking" data-part="looking" role="img" aria-label="Pikko is looking at your screen" title="Pikko is looking at your screen" />
+          )}
           <Indicator state={indicator} />
           {network}
           {bar.battery && (

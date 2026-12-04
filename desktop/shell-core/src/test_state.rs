@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::toplevel::Toplevel;
 
 /// The shell as a test sees it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ShellTestState {
     /// Every surface that exists now (surfaces exist only while open).
     pub surfaces: Vec<SurfaceInfo>,
@@ -39,6 +39,32 @@ pub struct ShellTestState {
     /// Night light's gamma controls, one per output the worker knows.
     #[serde(default)]
     pub gamma: Vec<GammaInfo>,
+    /// What computer control must never touch, as the registry holds it
+    /// now (layout points).
+    #[serde(default)]
+    pub protected: Vec<ProtectedInfo>,
+    /// The computer-control bar's state (`hidden`, `looking`, `working`,
+    /// `paused`, `needs_you`; "" before the service is up).
+    #[serde(default)]
+    pub cc_bar: String,
+    /// Calls the computer-control service answered (callers it refused are
+    /// not counted).
+    #[serde(default)]
+    pub cc_calls: u32,
+    /// The menu bar's "Pikko is looking at your screen" dot is on.
+    #[serde(default)]
+    pub looking: bool,
+}
+
+/// One protected rectangle (`State().protected`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProtectedInfo {
+    /// The surface name or native id it belongs to.
+    pub surface: String,
+    /// `card`, `banner`, `secret prompt` or `bar`.
+    pub what: String,
+    /// `[x, y, width, height]` in layout points.
+    pub rect: [f64; 4],
 }
 
 /// One output's gamma control, as the Wayland worker last reported it.

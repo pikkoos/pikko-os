@@ -7,6 +7,7 @@ pub mod appsource;
 pub mod bluez;
 pub mod brightness;
 pub mod clock;
+pub mod computer_control;
 pub mod lock;
 pub mod logind;
 pub mod nm;

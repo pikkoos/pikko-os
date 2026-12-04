@@ -58,6 +58,7 @@ for f in \
   /usr/lib/systemd/user/evolution-calendar-factory.service.d/pikko-skip.conf \
   /usr/lib/systemd/user/evolution-addressbook-factory.service.d/pikko-skip.conf \
   /usr/share/glib-2.0/schemas/org.pikkoos.shell.gschema.xml \
+  /usr/share/glib-2.0/schemas/org.pikkoos.privacy.gschema.xml \
   /usr/share/xdg-desktop-portal/pikko-portals.conf; do
   [ -f "$f" ] || fail "$f is missing"
 done
@@ -116,7 +117,7 @@ python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.a
 # bar timings), the test page, the session's systemd recorder, failure
 # switch and labwc overrides. A pattern, not a list, so a new hook named
 # like the others is caught too. (PIKKO_WL_DIR is the session's own.)
-HOOKS='PIKKO_(TEST|SESSION_(NO_SYSTEMD|RECORD|LABWC|START|FAIL)|SYSFS_ROOT|CLIP_READ|CMDBAR_KEEP)|ShellTest1|Pikko test page'
+HOOKS='PIKKO_(TEST|SESSION_(NO_SYSTEMD|RECORD|LABWC|START|FAIL)|SYSFS_ROOT|CLIP_READ|CMDBAR_KEEP)|ShellTest1|Pikko test page|PIKKO_PW_DUMP|cc_calls'
 for b in /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
   /usr/libexec/pikko/pikko-session-start /usr/libexec/pikko/pikko-lock-stopgap \
   /usr/libexec/pikko/pikko-safe /usr/libexec/pikko/pikko-not-in-pikko; do

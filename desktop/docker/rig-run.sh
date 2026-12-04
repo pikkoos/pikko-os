@@ -54,6 +54,12 @@ ENVS=()
 if [ -n "${RIG_OUT:-}" ]; then
   ENVS=(-e "RIG_OUT=$RIG_OUT")
 fi
+if [ -n "${RIG_LABWC:-}" ]; then
+  ENVS+=(-e "RIG_LABWC=$RIG_LABWC")
+fi
+if [ -n "${RIG_TRUSTED:-}" ]; then
+  ENVS+=(-e "RIG_TRUSTED=$RIG_TRUSTED")
+fi
 
 # For this repository's code, locally or on throwaway CI runners: the container's seccomp and /proc masks are lifted.
 # Commands run as the unprivileged `ubuntu` user, like a desktop session.

@@ -13,7 +13,8 @@
 //   it focused (Esc too) and Delete taking a click only a moment after the
 //   question shows, and only a press that started on it; one delete per
 //   question.
-// - Windows: the app windows open (Switch to, Maximise, Minimise, Close).
+// - Windows: the app windows open (Switch to, Maximise, Minimise, Close, and on
+//   Pikko's compositor a "Place" group: halves, thirds, centre, next screen).
 // - AI chat: a thread of asks to Pikko's assistant, each reply with where it
 //   ran. Only what is typed in this mode is sent; the thread lives in this
 //   page only, so it goes when the shell frees the view.
@@ -85,6 +86,17 @@ const KIND_LABELS: Record<ResultKind, string> = {
   commands: "Command",
   calculator: "Answer",
 };
+/** The Actions menu's "Place" group (offered when the host says the
+ * compositor can place windows). */
+const PLACE_ACTIONS: [string, WindowAction][] = [
+  ["Left half", "snap_left_half"],
+  ["Right half", "snap_right_half"],
+  ["Left third", "third_left"],
+  ["Middle third", "third_middle"],
+  ["Right third", "third_right"],
+  ["Centre", "centre"],
+  ["Next screen", "next_screen"],
+];
 const MODES: { mode: SearchMode; label: string }[] = [
   { mode: "all", label: "All" },
   { mode: "clipboard", label: "Clipboard" },
@@ -242,6 +254,9 @@ function CommandBar() {
   const [clips, setClips] = useState<ClipView[]>([]);
   const [snippets, setSnippets] = useState<SnippetView[]>([]);
   const [windows, setWindows] = useState<WindowView[]>([]);
+  // The host says the compositor can place windows (Pikko's own does; a
+  // stock one does not, and then the Place actions are not offered).
+  const [canPlace, setCanPlace] = useState(false);
   const [sel, setSel] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -291,8 +306,12 @@ function CommandBar() {
       case "windows":
         (blank ? call({ call: "windows_list" }) : call({ call: "search_query", args: { text: value, mode: m } }))
           .then((ok) => {
-            const items = (ok as { windows?: WindowView[] } | null)?.windows;
-            if (fresh() && Array.isArray(items)) setWindows(items);
+            const reply = ok as { windows?: WindowView[]; place?: boolean } | null;
+            const items = reply?.windows;
+            if (fresh() && Array.isArray(items)) {
+              setWindows(items);
+              setCanPlace(reply?.place === true);
+            }
           })
           .catch(fail);
         break;
@@ -338,7 +357,10 @@ function CommandBar() {
         if (modeRef.current === "clipboard") setClips(d.items);
       }),
       on("windows", (d) => {
-        if (modeRef.current === "windows") setWindows(d.windows);
+        if (modeRef.current === "windows") {
+          setWindows(d.windows);
+          setCanPlace(d.place);
+        }
       }),
       on("agent_card", (card) => {
         // agentd named where the pending ask runs.
@@ -482,6 +504,11 @@ function CommandBar() {
     if (!w.maximised) menu.push({ label: "Maximise", onSelect: () => winAct("maximise") });
     if (!w.minimised) menu.push({ label: "Minimise", onSelect: () => winAct("minimise") });
     menu.push({ label: "Close", onSelect: () => winAct("close") });
+    if (canPlace) {
+      for (const [label, action] of PLACE_ACTIONS) {
+        menu.push({ label, group: "Place", onSelect: () => winAct(action) });
+      }
+    }
     return {
       key: `window-${w.id}`,
       title: w.title,

@@ -176,3 +176,212 @@ fn user_never_show_entries_keep_the_defaults() {
     assert!(ns.app_names.contains(&"1Password".to_string()));
     assert!(ns.title_words.contains(&"Incognito".to_string()));
 }
+
+// ---- Task 4: platform-neutral words and the carried rules ----------------
+
+#[test]
+fn pikko_prompt_owner_hands_over_with_neutral_words() {
+    assert!(is_system_prompt_owner("org.pikkoos.shell.prompt"));
+    assert!(is_system_prompt_owner("org.pikkoos.polkit"));
+    assert!(is_system_prompt_owner("com.apple.SecurityAgent"));
+    assert!(!is_system_prompt_owner("org.gnome.Nautilus"));
+    for owner in ["org.pikkoos.shell.prompt", "org.pikkoos.polkit", "com.apple.SecurityAgent"] {
+        let mut e = el("AXButton", "OK");
+        e.app_bundle = owner.into();
+        e.window_title = "Authentication Required".into();
+        assert_eq!(
+            judge_click(&e),
+            Verdict::HandOver {
+                reason: "This needs you: Your computer is asking you to prove it's you.".into()
+            },
+            "{owner}"
+        );
+    }
+}
+
+#[test]
+fn never_show_defaults_include_keepassxc_mixed_case() {
+    let ns = NeverShow::default();
+    for id in [
+        "org.keepassxc.KeePassXC",
+        "com.bitwarden.desktop",
+        "com.1password.1password",
+        "org.gnome.seahorse.Application",
+        "org.gnome.World.Secrets",
+        "org.pikkoos.shell.bar",
+    ] {
+        assert!(ns.bundle_ids.iter().any(|b| b.eq_ignore_ascii_case(id)), "{id}");
+    }
+    assert!(ns.hides_app_name("Passwords and Keys"));
+    assert!(ns.hides_app_name("secrets"));
+    let mut e = el("AXButton", "Go");
+    e.app_bundle = "org.keepassxc.keepassxc".into();
+    assert!(ns.hides(&e));
+    e.app_bundle = "ORG.KEEPASSXC.KEEPASSXC".into();
+    assert!(ns.hides(&e));
+}
+
+#[test]
+fn design_in_figma_title_does_not_hand_over() {
+    let mut e = el("AXButton", "Continue");
+    e.window_title = "Design in Figma".into();
+    assert_eq!(judge_click(&e), Verdict::Allow);
+    e.window_title = "Please Sign In".into();
+    assert!(matches!(judge_click(&e), Verdict::HandOver { .. }));
+    e.window_title = "Log in - Example".into();
+    assert!(matches!(judge_click(&e), Verdict::HandOver { .. }));
+    e.window_title = "Catalog interest".into();
+    assert_eq!(judge_click(&e), Verdict::Allow);
+}
+
+#[test]
+fn plural_and_suffixed_secret_names_hand_over() {
+    for name in ["Passwords", "Passcodes", "Password1", "cvv2", "Enter your passwords"] {
+        assert!(matches!(judge_click(&el("AXTextField", name)), Verdict::HandOver { .. }), "{name}");
+    }
+}
+
+#[test]
+fn rule_regexes_are_built_once() {
+    for _ in 0..100 {
+        let _ = judge_click(&el("AXButton", "Send"));
+    }
+    assert_eq!(rule_regex_builds(), 1);
+}
+
+#[test]
+fn press_combo_case_is_normalised_by_judge() {
+    let judge_press = |c: &str| {
+        judge(&ComputerAction::Press { combo: c.into() }, None, None, &screens(), &NeverShow::default())
+    };
+    assert_eq!(judge_press("Cmd+C"), judge_press("cmd+c"));
+    assert_eq!(judge_press("Cmd+C"), Verdict::Allow);
+    assert_eq!(judge_press(" ENTER "), judge_press("enter"));
+    assert!(matches!(judge_press("Cmd+Q"), Verdict::Reject { .. }));
+}
+
+#[test]
+fn type_and_press_with_never_show_focus_are_refused() {
+    let mut f = el("AXTextField", "Search");
+    f.app_bundle = "org.keepassxc.KeePassXC".into();
+    for a in [ComputerAction::Type { text: "x".into() }, ComputerAction::Press { combo: "enter".into() }] {
+        let v = judge(&a, None, Some(&f), &screens(), &NeverShow::default());
+        assert!(matches!(v, Verdict::Reject { .. }), "{a:?}");
+    }
+}
+
+#[test]
+fn scroll_and_drag_onto_hard_stop_targets_ask() {
+    let secure = {
+        let mut f = el("AXSecureTextField", "Field");
+        f.secure = true;
+        f
+    };
+    let scroll = ComputerAction::Scroll { dir: Dir::Down, amount: 3, element: Some(ElementId("e1".into())) };
+    let v = judge(&scroll, Some(&secure), None, &screens(), &NeverShow::default());
+    assert!(matches!(v, Verdict::HandOver { .. }), "{v:?}");
+    let drag = ComputerAction::Drag { from: Point { x: 20.0, y: 20.0 }, to: Point { x: 30.0, y: 20.0 } };
+    let v = judge(&drag, Some(&secure), None, &screens(), &NeverShow::default());
+    assert!(matches!(v, Verdict::HandOver { .. }), "{v:?}");
+    // Dragging something called Delete asks first, like clicking it.
+    let v = judge(&drag, Some(&el("AXButton", "Delete")), None, &screens(), &NeverShow::default());
+    assert!(matches!(v, Verdict::AskFirst { .. }), "{v:?}");
+    // A plain target is fine.
+    let v = judge(&drag, Some(&el("AXImage", "Photo")), None, &screens(), &NeverShow::default());
+    assert_eq!(v, Verdict::Allow);
+}
+
+#[test]
+fn disabled_element_is_not_clicked() {
+    let mut e = el("AXButton", "Continue");
+    e.enabled = false;
+    assert!(matches!(judge_click(&e), Verdict::Reject { .. }));
+    e.enabled = true;
+    assert_eq!(judge_click(&e), Verdict::Allow);
+}
+
+#[test]
+fn never_show_name_with_version_suffix_is_refused() {
+    let ns = NeverShow::default();
+    assert!(ns.hides_app_name("1Password 7"));
+    assert!(ns.hides_app_name("1password 8 beta"));
+    assert!(ns.hides_app_name("Passwords and Keys"));
+    assert!(!ns.hides_app_name("1Passwordless"));
+    assert!(!ns.hides_app_name("Notes 2"));
+    let a = ComputerAction::OpenApp { name: "1Password 7".into() };
+    assert!(matches!(judge(&a, None, None, &screens(), &ns), Verdict::Reject { .. }));
+}
+
+#[test]
+fn open_app_by_desktop_id_of_a_never_show_app_is_refused() {
+    for name in ["org.keepassxc.KeePassXC.desktop", "org.keepassxc.keepassxc", "org.gnome.World.Secrets.desktop"] {
+        let a = ComputerAction::OpenApp { name: name.into() };
+        assert!(matches!(judge(&a, None, None, &screens(), &NeverShow::default()), Verdict::Reject { .. }), "{name}");
+    }
+    let ok = ComputerAction::OpenApp { name: "org.gnome.Nautilus.desktop".into() };
+    assert_eq!(judge(&ok, None, None, &screens(), &NeverShow::default()), Verdict::Allow);
+}
+
+#[test]
+fn permission_pikko_screen_access_words_name_the_setting() {
+    let p = Permission::PikkoScreenAccess;
+    assert_eq!(
+        p.how_to_turn_on(),
+        "Pikko can't see or use the screen because screen access is off. To turn it on, open Settings, \
+         choose AI & privacy, and switch on \"Let Pikko see and use the screen\". From a terminal: \
+         pikko screen-access on. Then ask me again."
+    );
+    assert_eq!(p.settings_url(), "");
+    assert_eq!(serde_json::to_string(&p).unwrap(), "\"pikko_screen_access\"");
+}
+
+#[test]
+fn bar_state_looking_round_trips_on_the_wire() {
+    let json = serde_json::to_string(&BarState::Looking).unwrap();
+    assert_eq!(json, r#"{"state":"looking"}"#);
+    assert_eq!(serde_json::from_str::<BarState>(&json).unwrap(), BarState::Looking);
+    let req = serde_json::to_string(&Request::Bar { state: BarState::Looking }).unwrap();
+    assert_eq!(req, r#"{"op":"bar","state":{"state":"looking"}}"#);
+    assert_eq!(serde_json::from_str::<Request>(&req).unwrap(), Request::Bar { state: BarState::Looking });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_prompt_says_cmd_is_ctrl() {
+    assert_eq!(platform_note(), "On this computer, cmd means the Ctrl key.");
+    assert!(system_prompt().contains("On this computer, cmd means the Ctrl key."));
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn mac_prompt_has_no_platform_note() {
+    assert_eq!(platform_note(), "");
+    assert!(!system_prompt().contains("Ctrl key"));
+}
+
+// ---- Task 35: Pikko's own surfaces ------------------------------------------
+
+#[test]
+fn click_or_type_on_pikkos_own_surface_hands_over_in_its_own_words() {
+    let want = Verdict::HandOver { reason: "That belongs to Pikko, so I didn't touch it.".into() };
+    for owner in ["org.pikkoos.shell", "org.pikkoos.shell.banner", "org.pikkoos.shell.bar"] {
+        // The shell's protected rectangles come as must-hide (secure) elements.
+        let mut e = el("AXGroup", "approval card");
+        e.app_bundle = owner.into();
+        e.window_title = String::new();
+        e.secure = true;
+        assert_eq!(judge_click(&e), want, "click on {owner}");
+        let typed = judge(&ComputerAction::Type { text: "x".into() }, None, Some(&e), &screens(), &NeverShow::default());
+        assert_eq!(typed, want, "type while {owner} has focus");
+        let enter = judge(&ComputerAction::Press { combo: "enter".into() }, None, Some(&e), &screens(), &NeverShow::default());
+        assert_eq!(enter, want, "enter while {owner} has focus");
+    }
+    // The prompt keeps its own words.
+    let mut p = el("AXWindow", "Authentication");
+    p.app_bundle = "org.pikkoos.shell.prompt".into();
+    p.secure = true;
+    assert_eq!(
+        judge_click(&p),
+        Verdict::HandOver { reason: "This needs you: Your computer is asking you to prove it's you.".into() }
+    );
+}

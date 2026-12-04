@@ -16,11 +16,14 @@ type Props = {
   n: NotificationView;
   /** Show the app's name (banners; history groups by it instead). */
   showApp?: boolean;
+  /** The card is a protected element (banners): computer control never
+   * touches it. */
+  protect?: boolean;
   onAction: (id: number, action: string) => void;
   onDismiss: (id: number) => void;
 };
 
-export function Notification({ n, showApp, onAction, onDismiss }: Props) {
+export function Notification({ n, showApp, protect, onAction, onDismiss }: Props) {
   const summaryId = useId();
   const text = (
     <>
@@ -35,7 +38,11 @@ export function Notification({ n, showApp, onAction, onDismiss }: Props) {
     </>
   );
   return (
-    <article class={showApp ? "note with-app" : "note"} aria-labelledby={summaryId}>
+    <article
+      class={showApp ? "note with-app" : "note"}
+      aria-labelledby={summaryId}
+      data-pikko-protected={protect ? "" : undefined}
+    >
       {showApp && (
         <span class="note-app" dir="auto">
           {n.app}

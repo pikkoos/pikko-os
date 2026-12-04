@@ -16,7 +16,7 @@ use pikko_bridge::{
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
 
-const ALL_SURFACES: [Surface; 11] = [
+const ALL_SURFACES: [Surface; 12] = [
     Surface::MenuBar,
     Surface::Dock,
     Surface::ControlCentre,
@@ -27,10 +27,11 @@ const ALL_SURFACES: [Surface; 11] = [
     Surface::BinWindow,
     Surface::Dialog,
     Surface::WallpaperPicker,
+    Surface::ComputerControlBar,
     Surface::TestPage,
 ];
 
-const ALL_NAMESPACES: [Namespace; 19] = [
+const ALL_NAMESPACES: [Namespace; 20] = [
     Namespace::Surface,
     Namespace::Shell,
     Namespace::Agent,
@@ -49,6 +50,7 @@ const ALL_NAMESPACES: [Namespace; 19] = [
     Namespace::Bin,
     Namespace::Displays,
     Namespace::Wallpaper,
+    Namespace::Cc,
     Namespace::Present,
 ];
 
@@ -69,6 +71,7 @@ fn unknown_field_rejected() {
         // An extra key inside a variant's args.
         r#"{"id":1,"body":{"call":"agent_ask","args":{"text":"hi","stream":true}}}"#,
         r#"{"id":1,"body":{"call":"surface_set_input_rects","args":{"rects":[{"x":0,"y":0,"width":1,"height":1,"z":0}]}}}"#,
+        r#"{"id":1,"body":{"call":"surface_set_protected_rects","args":{"rects":[{"x":0,"y":0,"width":-1,"height":1}]}}}"#,
         // A call nobody defined.
         r#"{"id":1,"body":{"call":"shell_run","args":{"command":"rm -rf ~"}}}"#,
         // Args given to a call that takes none.
@@ -302,7 +305,19 @@ fn dock_opens_apps_and_acts_on_windows() {
     };
     assert_eq!(
         wire(WindowAction::inline(&Config::new())),
-        ["activate", "close", "maximise", "minimise"]
+        [
+            "activate",
+            "centre",
+            "close",
+            "maximise",
+            "minimise",
+            "next_screen",
+            "snap_left_half",
+            "snap_right_half",
+            "third_left",
+            "third_middle",
+            "third_right"
+        ]
     );
 }
 
@@ -1083,12 +1098,13 @@ fn clip_snippet_and_windows_events_have_the_documented_shape() {
             minimised: false,
             maximised: true,
         }],
+        place: true,
     };
     assert_eq!(
         serde_json::to_value(&windows).unwrap(),
         serde_json::json!({"event":"windows","data":{"windows":[
             {"id":7,"title":"notes.txt — Text Editor","app":"Text Editor","active":true,
-                "minimised":false,"maximised":true}]}})
+                "minimised":false,"maximised":true}],"place":true}})
     );
 }
 
@@ -1570,7 +1586,7 @@ fn banners_cannot_touch_net() {
 #[test]
 fn permission_table_matches_spec_7_4() {
     use Namespace as N;
-    let table: [(Surface, &[Namespace]); 11] = [
+    let table: [(Surface, &[Namespace]); 12] = [
         (
             Surface::MenuBar,
             &[N::Surface, N::Shell, N::Power, N::Present],
@@ -1613,6 +1629,7 @@ fn permission_table_matches_spec_7_4() {
         (Surface::BinWindow, &[N::Surface, N::Bin, N::Agent]),
         (Surface::Dialog, &[N::Surface, N::Power, N::Displays]),
         (Surface::WallpaperPicker, &[N::Surface, N::Wallpaper]),
+        (Surface::ComputerControlBar, &[N::Surface, N::Cc]),
         (Surface::TestPage, &[N::Surface]),
     ];
     for (s, list) in table {
@@ -1634,6 +1651,18 @@ fn every_call_decodes_and_names_its_namespace() {
         (
             serde_json::json!({"call":"surface_set_input_rects","args":{"rects":[{"x":-4,"y":0,"width":40,"height":32}]}}),
             Call::SurfaceSetInputRects {
+                rects: vec![Rect {
+                    x: -4,
+                    y: 0,
+                    width: 40,
+                    height: 32,
+                }],
+            },
+            Namespace::Surface,
+        ),
+        (
+            serde_json::json!({"call":"surface_set_protected_rects","args":{"rects":[{"x":-4,"y":0,"width":40,"height":32}]}}),
+            Call::SurfaceSetProtectedRects {
                 rects: vec![Rect {
                     x: -4,
                     y: 0,
@@ -1865,6 +1894,21 @@ fn every_call_decodes_and_names_its_namespace() {
             Namespace::Snippets,
         ),
         (
+            serde_json::json!({"call":"cc_pause"}),
+            Call::CcPause,
+            Namespace::Cc,
+        ),
+        (
+            serde_json::json!({"call":"cc_resume"}),
+            Call::CcResume,
+            Namespace::Cc,
+        ),
+        (
+            serde_json::json!({"call":"cc_stop"}),
+            Call::CcStop,
+            Namespace::Cc,
+        ),
+        (
             serde_json::json!({"call":"windows_list"}),
             Call::WindowsList,
             Namespace::Windows,
@@ -1975,6 +2019,8 @@ fn every_call_decodes_and_names_its_namespace() {
             Surface::ControlCentre
         } else if ns == Namespace::Notify {
             Surface::NotificationHistory
+        } else if ns == Namespace::Cc {
+            Surface::ComputerControlBar
         } else if ns == Namespace::Displays {
             Surface::Dialog
         } else if ns == Namespace::Present {
@@ -2124,7 +2170,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 55, "{call_inline}");
+    assert_eq!(variants, 59, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -2416,6 +2462,7 @@ fn menu_bar_event_has_the_documented_shape() {
             percent: 82,
             charging: false,
         }),
+        looking: true,
     };
     assert_eq!(
         serde_json::to_value(&ev).unwrap(),
@@ -2423,7 +2470,7 @@ fn menu_bar_event_has_the_documented_shape() {
             "front_app":"Firefox","front_detail":"org.mozilla.firefox · Pikko OS",
             "clock":"Fri 27 Nov  10:42",
             "wifi":{"ssid":"Home","strength":74},"network":"wifi",
-            "battery":{"percent":82,"charging":false}}})
+            "battery":{"percent":82,"charging":false},"looking":true}})
     );
     let bare = Event::MenuBar {
         front_app: None,
@@ -2432,12 +2479,13 @@ fn menu_bar_event_has_the_documented_shape() {
         wifi: None,
         network: NetworkKind::Cable,
         battery: None,
+        looking: false,
     };
     assert_eq!(
         serde_json::to_value(&bare).unwrap(),
         serde_json::json!({"event":"menu_bar","data":{
             "front_app":null,"front_detail":null,"clock":"Fri 27 Nov  10:42",
-            "wifi":null,"network":"cable","battery":null}})
+            "wifi":null,"network":"cable","battery":null,"looking":false}})
     );
     // The wallpaper changed: glass slices are new (the number only grows).
     assert_eq!(
@@ -2637,4 +2685,52 @@ fn a_queued_chat_card_has_its_own_event() {
     let v = serde_json::to_value(Event::AgentCardQueued(card.clone())).unwrap();
     assert_eq!(v["event"], "agent_card_queued");
     assert_eq!(v["data"], serde_json::to_value(&card).unwrap());
+}
+
+/// Task 21: the computer-control bar is the only surface that may pause,
+/// resume or stop a session, its page folder and test-hook name are
+/// `ccbar`, and the calls take no arguments (a page can't name what to do
+/// beyond the three).
+#[test]
+fn only_the_computer_control_bar_may_call_cc() {
+    for s in ALL_SURFACES {
+        assert_eq!(
+            allowed(s, Namespace::Cc),
+            s == Surface::ComputerControlBar,
+            "{s:?}"
+        );
+        for call in [
+            serde_json::json!({"call":"cc_pause"}),
+            serde_json::json!({"call":"cc_resume"}),
+            serde_json::json!({"call":"cc_stop"}),
+        ] {
+            let ok = decode(s, &body(call)).is_ok();
+            assert_eq!(ok, s == Surface::ComputerControlBar, "{s:?}");
+        }
+    }
+    assert_eq!(
+        serde_json::to_value(Surface::ComputerControlBar).unwrap(),
+        "ccbar"
+    );
+    // No arguments are accepted.
+    assert!(
+        decode(
+            Surface::ComputerControlBar,
+            &body(serde_json::json!({"call":"cc_stop","args":{"why":"x"}}))
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn the_bar_event_carries_kind_text_and_step() {
+    let v = serde_json::to_value(Event::CcBar {
+        kind: "working".into(),
+        text: "Pikko is using your computer".into(),
+        step: "Opening Files".into(),
+    })
+    .unwrap();
+    assert_eq!(v["event"], "cc_bar");
+    assert_eq!(v["data"]["kind"], "working");
+    assert_eq!(v["data"]["step"], "Opening Files");
 }

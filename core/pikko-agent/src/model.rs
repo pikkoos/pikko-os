@@ -462,7 +462,7 @@ pub struct ModelChooser {
     cloud_model: Mutex<String>,
     secrets: Arc<dyn SecretStore>,
     spend: Arc<SpendTracker>,
-    device_only: AtomicBool,
+    device_only: Arc<AtomicBool>,
     fallback_usd_per_token: f64,
     secret_timeout: Duration,
     key_save_timeout: Duration,
@@ -497,68 +497,31 @@ pub struct VisionRoute {
     pub used: Used,
 }
 
-impl ModelChooser {
-    pub fn new(
-        local: Arc<dyn ChatClient>,
-        cloud_base_url: String,
-        cloud_model: String,
-        secrets: Arc<dyn SecretStore>,
-        spend: Arc<SpendTracker>,
-    ) -> Self {
-        ModelChooser {
-            local,
-            cloud_base_url,
-            cloud_model: Mutex::new(cloud_model),
-            secrets,
-            spend,
-            device_only: AtomicBool::new(false),
-            fallback_usd_per_token: DEFAULT_FALLBACK_USD_PER_TOKEN,
-            secret_timeout: Duration::from_secs(5),
-            key_save_timeout: CLOUD_KEY_SAVE_TIMEOUT,
-            cloud_client: None,
-            local_url: DEFAULT_LOCAL_URL.into(),
-            models_file: None,
-        }
-    }
+/// See [`ModelChooser::vision_handle`].
+#[derive(Clone)]
+pub struct VisionHandle {
+    secrets: Arc<dyn SecretStore>,
+    spend: Arc<SpendTracker>,
+    device_only: Arc<AtomicBool>,
+    cloud_base_url: String,
+    local_url: String,
+    models_file: Option<PathBuf>,
+    fallback_usd_per_token: f64,
+    secret_timeout: Duration,
+}
 
-    /// Sends cloud requests to this client instead of the real cloud: no key,
-    /// no spending, no network. For pretend systems and tests only. The
-    /// "This device only" switch still applies.
-    pub fn with_cloud_client(mut self, client: Arc<dyn ChatClient>) -> Self {
-        self.cloud_client = Some(client);
-        self
-    }
-
-    /// Where the on-device assistant listens (for screen-reading).
-    pub fn with_local_url(mut self, url: String) -> Self {
-        self.local_url = url;
-        self
-    }
-
-    /// The file that names the screen-reading models (default `~/.config/pikko/models.toml`).
-    pub fn with_models_file(mut self, file: PathBuf) -> Self {
-        self.models_file = Some(file);
-        self
-    }
-
-    fn models_path(&self) -> Option<PathBuf> {
-        self.models_file.clone().or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|h| !h.is_empty())
-                .map(|h| PathBuf::from(h).join(".config/pikko/models.toml"))
-        })
+impl VisionHandle {
+    pub fn is_device_only(&self) -> bool {
+        self.device_only.load(Ordering::SeqCst)
     }
 
     fn configured_model(&self, key: &str) -> Option<String> {
-        let text = std::fs::read_to_string(self.models_path()?).ok()?;
-        let table: toml::Table = text.parse().ok()?;
-        table.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+        let m = crate::models_cmd::read_models(self.models_file.as_ref()?).ok()?;
+        if key == "local_vision_model" { m.local_vision_model } else { m.cloud_vision_model }
     }
 
-    /// Picks the screen-reading model: the one on this device in "This device
-    /// only" mode, else the cloud one. Model names come from `models.toml`.
-    pub async fn vision_routed(&self, device_only: bool) -> Result<VisionRoute, VisionSetupError> {
-        let local = device_only || self.is_device_only();
+    /// The cloud model with its spending check (`local` false), whatever the switch says.
+    pub async fn route(&self, local: bool) -> Result<VisionRoute, VisionSetupError> {
         let key_name = if local { "local_vision_model" } else { "cloud_vision_model" };
         let Some(model) = self.configured_model(key_name) else {
             return Err(VisionSetupError(format!(
@@ -593,6 +556,88 @@ impl ModelChooser {
             budget: Arc::new(SpendBudget::new(self.spend.clone(), self.fallback_usd_per_token)),
             used: Used::Cloud,
         })
+    }
+
+}
+
+impl ModelChooser {
+    pub fn new(
+        local: Arc<dyn ChatClient>,
+        cloud_base_url: String,
+        cloud_model: String,
+        secrets: Arc<dyn SecretStore>,
+        spend: Arc<SpendTracker>,
+    ) -> Self {
+        ModelChooser {
+            local,
+            cloud_base_url,
+            cloud_model: Mutex::new(cloud_model),
+            secrets,
+            spend,
+            device_only: Arc::new(AtomicBool::new(false)),
+            fallback_usd_per_token: DEFAULT_FALLBACK_USD_PER_TOKEN,
+            secret_timeout: Duration::from_secs(5),
+            key_save_timeout: CLOUD_KEY_SAVE_TIMEOUT,
+            cloud_client: None,
+            local_url: DEFAULT_LOCAL_URL.into(),
+            models_file: None,
+        }
+    }
+
+    /// Sends cloud requests to this client instead of the real cloud: no key,
+    /// no spending, no network. For pretend systems and tests only. The
+    /// "This device only" switch still applies.
+    pub fn with_cloud_client(mut self, client: Arc<dyn ChatClient>) -> Self {
+        self.cloud_client = Some(client);
+        self
+    }
+
+    /// Where the on-device assistant listens (for screen-reading).
+    pub fn with_local_url(mut self, url: String) -> Self {
+        self.local_url = url;
+        self
+    }
+
+    /// The file that names the screen-reading models (default `~/.config/pikko/models.toml`).
+    pub fn with_models_file(mut self, file: PathBuf) -> Self {
+        self.models_file = Some(file);
+        self
+    }
+
+    fn models_path(&self) -> Option<PathBuf> {
+        self.models_file.clone().or_else(crate::models_cmd::default_models_file)
+    }
+
+    /// Picks the screen-reading model: the one on this device in "This device
+    /// only" mode, else the cloud one. Model names come from `models.toml`.
+    pub async fn vision_routed(&self, device_only: bool) -> Result<VisionRoute, VisionSetupError> {
+        self.vision_for(device_only || self.is_device_only()).await
+    }
+
+    /// The cloud screen-reading model, whatever the switch says. The caller
+    /// has already refused when "This device only" is on.
+    pub async fn cloud_vision_routed(&self) -> Result<VisionRoute, VisionSetupError> {
+        self.vision_for(false).await
+    }
+
+    async fn vision_for(&self, local: bool) -> Result<VisionRoute, VisionSetupError> {
+        self.vision_handle().route(local).await
+    }
+
+    /// Everything needed to pick the screen-reading model, shareable with the
+    /// part of agentd that looks at the screen. It follows the "This device
+    /// only" switch; the other settings are those at the time it is made.
+    pub fn vision_handle(&self) -> VisionHandle {
+        VisionHandle {
+            secrets: self.secrets.clone(),
+            spend: self.spend.clone(),
+            device_only: self.device_only.clone(),
+            cloud_base_url: self.cloud_base_url.clone(),
+            local_url: self.local_url.clone(),
+            models_file: self.models_path(),
+            fallback_usd_per_token: self.fallback_usd_per_token,
+            secret_timeout: self.secret_timeout,
+        }
     }
 
     /// How long to wait for the keyring before giving up.

@@ -15,6 +15,7 @@ import * as esbuild from "esbuild";
 const TITLES = {
   banners: "Notifications",
   appsgrid: "Apps",
+  ccbar: "Computer control",
   bin: "Bin",
   cmdbar: "Command bar",
   control: "Control centre",

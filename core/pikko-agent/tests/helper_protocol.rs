@@ -16,6 +16,52 @@ use pikko_agent::computer::{
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
+/// Counts the bytes each thread has live, and the most it ever had, so a test
+/// can say how much memory one step needs. Per thread, so tests running side
+/// by side don't disturb each other.
+struct Counting;
+
+thread_local! {
+    static LIVE: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    static PEAK: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+fn track(delta: isize) {
+    let _ = LIVE.try_with(|live| {
+        live.set(live.get() + delta);
+        let _ = PEAK.try_with(|peak| peak.set(peak.get().max(live.get())));
+    });
+}
+
+// SAFETY: every call goes straight to the system allocator; the counters
+// are plain thread-local cells that never allocate.
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        track(l.size() as isize);
+        unsafe { std::alloc::System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        track(-(l.size() as isize));
+        unsafe { std::alloc::System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, new: usize) -> *mut u8 {
+        track(new as isize - l.size() as isize);
+        unsafe { std::alloc::System.realloc(p, l, new) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// The most memory `f` held at once on this thread beyond what was live when
+/// it started, and what it returned (so the result outlives the measuring).
+fn peak_bytes<T>(f: impl FnOnce() -> T) -> (isize, T) {
+    let base = LIVE.with(std::cell::Cell::get);
+    PEAK.with(|p| p.set(base));
+    let out = f();
+    (PEAK.with(std::cell::Cell::get) - base, out)
+}
+
 /// Serves `stream` from FakeHelper on the current runtime.
 fn serve_in_process(fake: Arc<FakeHelper>, stream: StdStream) {
     tokio::runtime::Handle::current().spawn(async move {
@@ -497,4 +543,158 @@ fn permission_steps_name_agentd_and_explain_the_terminal() {
         assert!(steps.contains("turn on agentd (the Pikko service)"), "{steps}");
         assert!(steps.contains("terminal"), "{steps}");
     }
+}
+
+// ---- Task 3: Mac review carry ---------------------------------------------
+
+/// A helper that counts what it is asked and answers `events` after `delay`.
+struct Counted {
+    launches: AtomicUsize,
+    asked: Arc<Vec<AtomicUsize>>,
+    delay: Vec<Duration>,
+    /// Each far end, kept so the test can see whether the client closed it.
+    ends: Mutex<Vec<Arc<StdStream>>>,
+}
+
+impl Launch for Counted {
+    fn launch(&self) -> std::io::Result<(StdStream, Option<std::process::Child>)> {
+        let n = self.launches.fetch_add(1, Ordering::SeqCst);
+        let (ours, theirs) = StdStream::pair()?;
+        let theirs = Arc::new(theirs);
+        self.ends.lock().unwrap().push(theirs.clone());
+        let asked = self.asked.clone();
+        let delay = self.delay[n.min(self.delay.len() - 1)];
+        std::thread::spawn(move || {
+            use std::io::{BufRead, Write};
+            let mut r = std::io::BufReader::new(theirs.try_clone().unwrap());
+            let mut w = theirs.try_clone().unwrap();
+            let mut line = String::new();
+            while r.read_line(&mut line).unwrap_or(0) > 0 {
+                asked[n].fetch_add(1, Ordering::SeqCst);
+                let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+                std::thread::sleep(delay);
+                let answer = format!("{{\"id\":{},\"kind\":\"events\",\"value\":[\"stop\"]}}\n", v["id"]);
+                if w.write_all(answer.as_bytes()).is_err() {
+                    return;
+                }
+                line.clear();
+            }
+        });
+        Ok((ours, None))
+    }
+}
+
+#[tokio::test]
+async fn m2_client_timeout_sends_no_second_request_and_cancels() {
+    let launcher = Arc::new(Counted {
+        launches: AtomicUsize::new(0),
+        asked: Arc::new((0..3).map(|_| AtomicUsize::new(0)).collect()),
+        delay: vec![Duration::from_millis(500), Duration::ZERO],
+        ends: Mutex::new(Vec::new()),
+    });
+    let remote = RemoteHelper::new(Box::new(ArcLaunch(launcher.clone()))).with_timeout(Duration::from_millis(100));
+
+    assert_eq!(
+        remote.events().await,
+        Err(HelperError::Failed("The screen helper took too long to answer.".into()))
+    );
+    assert_eq!(launcher.asked[0].load(Ordering::SeqCst), 1, "the timed-out request was sent once");
+    // Past the slow answer's arrival: nothing more is sent to that helper, and it is cancelled.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(launcher.asked[0].load(Ordering::SeqCst), 1, "no second request to the first helper");
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 1, "nothing started a helper by itself");
+    // The next call starts a fresh helper; the late answer never reaches it.
+    assert_eq!(remote.events().await, Ok(vec![HelperEvent::Stop]));
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
+    assert_eq!(launcher.asked[0].load(Ordering::SeqCst), 1);
+    assert_eq!(launcher.asked[1].load(Ordering::SeqCst), 1);
+    // And that one is kept for the call after.
+    assert_eq!(remote.events().await, Ok(vec![HelperEvent::Stop]));
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn typed_text_over_cap_is_refused_in_the_helper() {
+    let fake = Arc::new(FakeHelper::new());
+    let (remote, _) = in_process(fake.clone());
+    let too_much = HelperError::Failed("That's too much to type at once.".into());
+
+    let long = ComputerAction::Type { text: "a".repeat(2001) };
+    assert_eq!(remote.perform(&long).await, Err(too_much.clone()));
+    // Counted in characters, not bytes: 2001 of these is 6003 bytes.
+    let wide = ComputerAction::Type { text: "é".repeat(2001) };
+    assert_eq!(remote.perform(&wide).await, Err(too_much));
+    assert!(fake.performed().is_empty(), "nothing was typed");
+
+    // Exactly at the cap is fine, and the connection stays usable.
+    let edge = ComputerAction::Type { text: "é".repeat(2000) };
+    remote.perform(&edge).await.unwrap();
+    assert_eq!(fake.performed(), vec![edge]);
+    // Other actions are not touched by the cap.
+    remote.perform(&ComputerAction::Press { combo: "tab".into() }).await.unwrap();
+}
+
+#[test]
+fn wire_capture_does_not_flatten_the_png_twice() {
+    use pikko_agent::computer::helper_protocol::WireCapture;
+    let png: Vec<u8> = (0..3_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    let c = Capture { png: png.clone(), origin: Point { x: -1440.0, y: 0.0 }, scale: 2.0 };
+
+    // Sending: the line is the PNG's base64 and a little framing, nothing else.
+    let owned = c.clone();
+    let (sent_peak, line) = peak_bytes(|| {
+        let mut out = Vec::new();
+        pikko_agent::computer::helper_protocol::write_envelope(
+            &mut out,
+            &Envelope { id: 3, body: Response::Capture(WireCapture::from(owned)) },
+        )
+        .unwrap();
+        out
+    });
+    assert!((sent_peak as usize) < png.len() * 3 / 2, "sending needed {sent_peak} bytes for a {} byte image", png.len());
+    let framing = 200;
+    assert!(line.len() <= png.len() * 4 / 3 + framing + 3, "line is {} for a {} byte image", line.len(), png.len());
+    assert!(line.ends_with(b"\n"));
+
+    // The shape is the plain one: no flattened fields next to the kind.
+    let head = String::from_utf8_lossy(&line[..60]).to_string();
+    assert!(head.starts_with(r#"{"id":3,"kind":"capture","value":{"png":""#), "{head}");
+
+    // Receiving: parsing and decoding holds the line and the image, not more
+    // copies of the text.
+    let (peak, got) = peak_bytes(|| {
+        let env: Envelope<Response> = serde_json::from_slice(&line).unwrap();
+        match env.body {
+            Response::Capture(w) => w.into_capture(),
+            other => panic!("{other:?}"),
+        }
+    });
+    assert_eq!(got, c);
+    assert!(
+        (peak as usize) < png.len() * 3 / 2,
+        "parsing needed {peak} bytes for a {} byte image",
+        png.len()
+    );
+}
+
+#[tokio::test]
+async fn ask_does_not_drop_a_healthy_new_connection_on_mismatch() {
+    // First helper answers the wrong kind; the one started after it is fine.
+    let launcher = Arc::new(Scripted {
+        launches: AtomicUsize::new(0),
+        what: |n, s| {
+            if n == 0 {
+                answer_each_request_with(s, r#""kind":"active","value":true"#);
+            } else {
+                answer_each_request_with(s, r#""kind":"events","value":["pause"]"#);
+            }
+        },
+    });
+    let remote = Arc::new(RemoteHelper::new(Box::new(ArcLaunch(launcher.clone()))));
+    assert!(remote.events().await.is_err(), "the mismatch is an error");
+    // Two callers at once: neither may drop or replace the healthy new connection.
+    let (a, b) = tokio::join!(remote.events(), remote.events());
+    assert_eq!((a, b), (Ok(vec![HelperEvent::Pause]), Ok(vec![HelperEvent::Pause])));
+    assert_eq!(remote.events().await, Ok(vec![HelperEvent::Pause]));
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 2, "one bad helper, one good one, kept");
 }

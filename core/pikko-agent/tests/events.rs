@@ -124,7 +124,7 @@ async fn status_reports_protocol_2_and_no_key() {
             features: vec!["prefs".into(), "spend".into(), "window_groups".into()],
         }
     );
-    assert_eq!(s.protocol, 2);
+    assert_eq!(s.protocol, 3);
     // The same answer over the protocol.
     assert_eq!(svc.handle(Request::Status).await, Response::Status(s));
 }
