@@ -33,6 +33,7 @@ pub const XML: &str = r#"<node>
     <method name="LogOut"/>
     <method name="FocusDesktop"/>
     <method name="FocusCard"/>
+    <method name="ToggleOverview"/>
     <method name="CannedAsk">
       <arg name="kind" type="s" direction="in"/>
     </method>
@@ -92,6 +93,8 @@ pub enum Shell1 {
     /// Super+P: the keyboard goes into the first-plug card while it is up
     /// (its Esc closes it), or, while the card holds it, comes back.
     FocusCard,
+    /// Super+Tab: the overview opens, or closes when it is open.
+    ToggleOverview,
 }
 
 impl Shell1 {
@@ -114,6 +117,7 @@ impl Shell1 {
             Shell1::LogOut => "LogOut",
             Shell1::FocusDesktop => "FocusDesktop",
             Shell1::FocusCard => "FocusCard",
+            Shell1::ToggleOverview => "ToggleOverview",
         }
     }
 
@@ -147,6 +151,7 @@ impl Shell1 {
             ("LogOut", None) => Some(Shell1::LogOut),
             ("FocusDesktop", None) => Some(Shell1::FocusDesktop),
             ("FocusCard", None) => Some(Shell1::FocusCard),
+            ("ToggleOverview", None) => Some(Shell1::ToggleOverview),
             _ => None,
         }
     }
@@ -188,6 +193,8 @@ pub enum Verb {
     FocusDesktop,
     /// Super+P.
     FocusCard,
+    /// Super+Tab.
+    ToggleOverview,
 }
 
 impl Verb {
@@ -210,6 +217,7 @@ impl Verb {
         Verb::LogOut,
         Verb::FocusDesktop,
         Verb::FocusCard,
+        Verb::ToggleOverview,
     ];
 
     /// The verb as typed.
@@ -233,6 +241,7 @@ impl Verb {
             Verb::LogOut => "log-out",
             Verb::FocusDesktop => "focus-desktop",
             Verb::FocusCard => "focus-card",
+            Verb::ToggleOverview => "toggle-overview",
         }
     }
 
@@ -257,6 +266,7 @@ impl Verb {
             Verb::LogOut => Shell1::LogOut,
             Verb::FocusDesktop => Shell1::FocusDesktop,
             Verb::FocusCard => Shell1::FocusCard,
+            Verb::ToggleOverview => Shell1::ToggleOverview,
         }
     }
 

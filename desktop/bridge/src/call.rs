@@ -320,6 +320,42 @@ pub enum Call {
     /// "Delete forever" on that question: once per question, and only a
     /// moment after it was asked. Exactly the items it counted go.
     BinEmptyConfirm,
+
+    /// The overview's spaces and the windows in them, as an
+    /// `Event::Overview` (also the reply). Window titles stay in the shell.
+    SpacesList,
+    /// Go to the space `id` names (one the latest list showed): its windows
+    /// come back and the other spaces' windows are minimised. Nothing is
+    /// closed.
+    SpacesGo {
+        id: u32,
+    },
+    /// Moves one open window to another space (both ids from the latest
+    /// list; anything else changes nothing).
+    SpacesMove {
+        window: u32,
+        to: u32,
+    },
+    /// Renames a space; the host cleans and shortens the name.
+    SpacesRename {
+        id: u32,
+        name: String,
+    },
+    /// "Group my windows by app" (or "Sort my windows into spaces" when the
+    /// assistant has an on-device model): makes spaces from the groups.
+    /// Only with the on-device model are titles and app names sent anywhere
+    /// (to it, never the cloud); the call carries nothing.
+    SpacesSort,
+    /// Puts the spaces back as they were before the last sort.
+    SpacesUndoSort,
+    /// What the assistant did today, oldest first, as an `Event::Overview`
+    /// (also the reply).
+    TimelineList,
+    /// "Put back" on the overview's own question: the same as `agent_undo`
+    /// for a change the latest timeline listed, once.
+    TimelineRestore {
+        change_id: Uuid,
+    },
 }
 
 /// The first-plug card's three answers.
@@ -396,6 +432,7 @@ pub enum ShellTarget {
     About,
     BinWindow,
     WallpaperPicker,
+    Overview,
 }
 
 /// What [`Call::PowerRequest`] may ask for.
@@ -474,6 +511,14 @@ impl Call {
             | Call::BinRestore { .. }
             | Call::BinEmptyRequest
             | Call::BinEmptyConfirm => Namespace::Bin,
+            Call::SpacesList
+            | Call::SpacesGo { .. }
+            | Call::SpacesMove { .. }
+            | Call::SpacesRename { .. }
+            | Call::SpacesSort
+            | Call::SpacesUndoSort
+            | Call::TimelineList
+            | Call::TimelineRestore { .. } => Namespace::Spaces,
         }
     }
 }

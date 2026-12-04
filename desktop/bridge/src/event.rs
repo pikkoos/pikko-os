@@ -633,6 +633,53 @@ pub enum Event {
     /// What the shut-down dialog shows (sent when its page is ready and
     /// whenever it changes, such as an app closing meanwhile).
     Power(PowerView),
+    /// What the overview shows: the spaces with their windows, the
+    /// timeline of what the assistant did today (oldest first, ending with
+    /// "Now"), a note when sorting fell back ("I couldn't sort just now, so
+    /// I grouped by app."), whether the assistant has an on-device model
+    /// (the button then reads "Sort my windows into spaces") and whether a
+    /// sort can be undone. Sent when the page is ready and after any change.
+    Overview {
+        spaces: Vec<SpaceTile>,
+        timeline: Vec<TimelineEntry>,
+        note: Option<String>,
+        local_model: bool,
+        can_undo_sort: bool,
+    },
+}
+
+/// One space in the overview. `current`: the one being shown now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct SpaceTile {
+    pub id: u32,
+    pub name: String,
+    pub current: bool,
+    pub windows: Vec<SpaceWindow>,
+}
+
+/// A window in a space: an icon (the app's first letter) and title tile.
+/// `app` and `title` are outside text, made plain and short by the host,
+/// shown as text nodes only and never sent to agentd (a sort sends them to
+/// the on-device model only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct SpaceWindow {
+    pub id: u32,
+    pub app: String,
+    pub title: String,
+}
+
+/// One item of the "Go back in time" strip. `label` is "11:03" (or "Now");
+/// `summary` is agentd's words made plain and short; `change_id` names the
+/// change for `agent_undo` (only when `undoable`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct TimelineEntry {
+    pub label: String,
+    pub summary: String,
+    pub change_id: Option<Uuid>,
+    pub undoable: bool,
 }
 
 /// The shut-down dialog (design 9.5.3) for `action` (shut down, restart

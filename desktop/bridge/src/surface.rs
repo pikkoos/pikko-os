@@ -19,6 +19,9 @@ pub enum Surface {
     BinWindow,
     Dialog,
     WallpaperPicker,
+    /// The full-screen overview of spaces and the go-back-in-time strip
+    /// (Super+Tab).
+    Overview,
     TestPage,
 }
 
@@ -47,6 +50,8 @@ pub enum Namespace {
     Wallpaper,
     /// Presenting on another screen (the menu bar's item).
     Present,
+    /// Spaces and the timeline (the overview).
+    Spaces,
 }
 
 /// Whether surface `s` may make calls in namespace `ns`. Anything not
@@ -78,6 +83,7 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
         Surface::BinWindow => matches!(ns, N::Surface | N::Bin | N::Agent),
         Surface::Dialog => matches!(ns, N::Surface | N::Power | N::Displays),
         Surface::WallpaperPicker => matches!(ns, N::Surface | N::Wallpaper),
+        Surface::Overview => matches!(ns, N::Surface | N::Spaces | N::Windows | N::Agent),
         Surface::TestPage => matches!(ns, N::Surface),
     }
 }

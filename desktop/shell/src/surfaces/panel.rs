@@ -5,7 +5,9 @@
 //! centre (`pikko://shell/control/`), the notification history
 //! (`pikko://shell/history/`, [`super::history`]), the command bar
 //! (`pikko://shell/cmdbar/`, [`super::cmdbar`]) and the wallpaper picker
-//! (`pikko://shell/wallpaper/`, opened by the desktop's Wallpaper icon).
+//! (`pikko://shell/wallpaper/`, opened by the desktop's Wallpaper icon) and
+//! the overview (`pikko://shell/overview/`, [`super::overview`]), whose view
+//! is freed as soon as it closes instead of after [`FREE_AFTER`].
 //!
 //! A closed panel is hidden, not destroyed: opened again within
 //! [`FREE_AFTER`] it comes back at once, with its page as it was. After
@@ -34,11 +36,12 @@ pub const WALLPAPER_NAMESPACE: &str = "pikko-wallpaper-picker";
 pub const FREE_AFTER: Duration = Duration::from_secs(60);
 
 /// The surfaces that are panels (hidden on close, freed later).
-pub const PANELS: [Surface; 4] = [
+pub const PANELS: [Surface; 5] = [
     Surface::ControlCentre,
     Surface::NotificationHistory,
     Surface::CommandBar,
     Surface::WallpaperPicker,
+    Surface::Overview,
 ];
 
 /// Whether `surface` is a panel (hidden on close, freed later).
@@ -52,6 +55,12 @@ pub fn frees_after_close(surface: Surface) -> bool {
     surface != Surface::CommandBar
 }
 
+/// Whether `surface`'s view is freed the moment it closes (the overview:
+/// 0 at rest, board Overview).
+pub fn frees_at_once(surface: Surface) -> bool {
+    surface == Surface::Overview
+}
+
 /// Where a panel sits: over the free area of `monitor` (the compositor's
 /// choice, the screen in use, when `None`).
 pub fn spec(surface: Surface, monitor: Option<&gdk::Monitor>) -> LayerSpec {
@@ -59,8 +68,12 @@ pub fn spec(surface: Surface, monitor: Option<&gdk::Monitor>) -> LayerSpec {
         Surface::NotificationHistory => super::history::NAMESPACE,
         Surface::CommandBar => super::cmdbar::NAMESPACE,
         Surface::WallpaperPicker => WALLPAPER_NAMESPACE,
+        Surface::Overview => super::overview::NAMESPACE,
         _ => NAMESPACE,
     };
+    // The overview covers the whole screen, under the menu bar and dock;
+    // the other panels sit in the free area between them.
+    let exclusive = if surface == Surface::Overview { -1 } else { 0 };
     LayerSpec {
         layer: Layer::Overlay,
         anchors: Edges {
@@ -69,7 +82,7 @@ pub fn spec(surface: Surface, monitor: Option<&gdk::Monitor>) -> LayerSpec {
             left: true,
             right: true,
         },
-        exclusive: 0,
+        exclusive,
         keyboard: KeyboardMode::Exclusive,
         monitor: monitor.cloned(),
         namespace,

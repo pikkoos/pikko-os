@@ -107,6 +107,11 @@ pub fn register(
                     host.focus_card();
                     invocation.return_value(None);
                 }
+                // Super+Tab: the overview, on the screen in use.
+                Some(Shell1::ToggleOverview) => {
+                    host.toggle_overview();
+                    invocation.return_value(None);
+                }
                 // Super+E: file://$HOME in the default folder app.
                 Some(Shell1::OpenHome) => {
                     host.open_home();

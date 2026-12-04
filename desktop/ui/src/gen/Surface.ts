@@ -4,4 +4,4 @@
  * A web surface the shell hosts. The host knows which surface a message
  * came from; the message itself never says.
  */
-export type Surface = "menu_bar" | "dock" | "control_centre" | "notification_history" | "banners" | "osd" | "command_bar" | "bin_window" | "dialog" | "wallpaper_picker" | "test_page";
+export type Surface = "menu_bar" | "dock" | "control_centre" | "notification_history" | "banners" | "osd" | "command_bar" | "bin_window" | "dialog" | "wallpaper_picker" | "overview" | "test_page";

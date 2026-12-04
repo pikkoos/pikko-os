@@ -164,11 +164,13 @@ body {
 .app:hover {
   background: rgba(255, 255, 255, 0.14);
 }
-.all-apps {
+.all-apps,
+.overview-btn {
   flex: none;
   color: var(--soft);
 }
-.all-apps:hover {
+.all-apps:hover,
+.overview-btn:hover {
   color: var(--mist);
 }
 .app:active {

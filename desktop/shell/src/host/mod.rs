@@ -48,6 +48,7 @@ use webkit6::prelude::*;
 pub use pikko_web_host::{layer, scheme, view};
 
 mod bin;
+mod overview;
 mod power;
 
 use crate::assistant::{self, Assistant};
@@ -220,6 +221,10 @@ pub struct Host {
     /// keeps them followed.
     a11y: Cell<A11yPrefs>,
     a11y_watch: RefCell<Option<a11y::Watch>>,
+    /// The shell-owned spaces (named sets of windows, for this session)
+    /// and what the overview keeps between its opens.
+    spaces: RefCell<pikko_syscore::spaces::Spaces>,
+    overview: RefCell<overview::OverviewState>,
 }
 
 /// Key presses that add up while one is being applied.
@@ -331,6 +336,8 @@ impl Host {
             power: RefCell::new(power::PowerState::default()),
             a11y: Cell::new(A11yPrefs::default()),
             a11y_watch: RefCell::new(None),
+            spaces: RefCell::new(pikko_syscore::spaces::Spaces::new()),
+            overview: RefCell::new(overview::OverviewState::default()),
         }))
     }
 
@@ -663,6 +670,7 @@ impl Host {
             Surface::WallpaperPicker => {
                 self.emit_to(Surface::WallpaperPicker, &self.wallpaper_event(true));
             }
+            Surface::Overview => self.overview_opened(),
             _ => {}
         }
     }
@@ -710,6 +718,12 @@ impl Host {
         w.set_visible(false);
         if surface == Surface::CommandBar {
             self.cmdbar_closed();
+        }
+        // The overview's view goes at once (0 at rest), not after a minute.
+        if panel::frees_at_once(surface) {
+            self.panel.borrow_mut().cancel_free(surface);
+            self.overview_closed();
+            return;
         }
         if !panel::frees_after_close(surface) {
             // Its time ran out while it was open: freed now.
@@ -2753,6 +2767,7 @@ impl Host {
             Surface::ControlCentre,
             Surface::NotificationHistory,
             Surface::WallpaperPicker,
+            Surface::Overview,
         ] {
             if let Some((w, _)) = self.panel_entry(surface)
                 && w.is_visible()
@@ -3340,11 +3355,14 @@ impl Host {
                                 );
                             }
                         }
+                        let tracked = ev.clone();
                         let closed = match &ev {
                             ToplevelEvent::Closed(id) => Some(*id),
                             _ => None,
                         };
                         host.windows.borrow_mut().apply(ev);
+                        // After the list has it, so the overview shows it.
+                        host.spaces_track(&tracked);
                         host.front_changed();
                         host.cmdbar_list_changed(SearchMode::Windows);
                         if let Some(id) = closed {
@@ -3373,6 +3391,7 @@ impl Host {
     fn wayland_gone(&self) {
         eprintln!("pikko-shell: Wayland worker disconnected; windows are no longer tracked");
         self.windows.borrow_mut().clear();
+        *self.spaces.borrow_mut() = pikko_syscore::spaces::Spaces::new();
         *self.wl.borrow_mut() = None;
         *self.clip_items.borrow_mut() = None;
         self.front_changed();
@@ -3603,7 +3622,11 @@ fn agent_card_refusal(surface: Surface, call: &Call) -> Option<&'static str> {
             (surface != Surface::Dock).then_some(NOT_ON_DOCK)
         }
         Call::AgentUndo { .. } => {
-            (!matches!(surface, Surface::Dock | Surface::CommandBar)).then_some(NOT_FROM_HERE)
+            (!matches!(
+                surface,
+                Surface::Dock | Surface::CommandBar | Surface::Overview
+            ))
+            .then_some(NOT_FROM_HERE)
         }
         Call::AgentStartAssistant => (surface != Surface::Dock).then_some(NOT_FROM_HERE),
         _ => None,
@@ -3631,7 +3654,8 @@ async fn handle(
                     Surface::ControlCentre
                     | Surface::NotificationHistory
                     | Surface::CommandBar
-                    | Surface::WallpaperPicker,
+                    | Surface::WallpaperPicker
+                    | Surface::Overview,
                 ) => {
                     host.panel_opened(surface);
                 }
@@ -3708,6 +3732,26 @@ async fn handle(
         {
             Err(Host::bin_agent_refused())
         }
+        // The overview: Put back for a change its timeline listed (the
+        // list is its history); nothing else of the assistant's.
+        Call::AgentUndo { change_id } if surface == Surface::Overview => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.overview_undo(change_id).await
+        }
+        Call::AgentHistory if surface == Surface::Overview => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.overview_refresh().await
+        }
+        Call::AgentAsk { .. }
+        | Call::AgentApprove { .. }
+        | Call::AgentDecline { .. }
+        | Call::AgentStartAssistant
+        | Call::AgentSetDeviceOnly { .. }
+        | Call::AgentTiers
+            if surface == Surface::Overview =>
+        {
+            Err(Host::overview_agent_refused())
+        }
         // The command bar's AI chat: the answer is the reply.
         Call::AgentAsk { text } if surface == Surface::CommandBar => {
             let host = host.ok_or(NOT_OPEN)?;
@@ -3767,6 +3811,17 @@ async fn handle(
         | Call::BinEmptyConfirm) => {
             let host = host.ok_or(NOT_OPEN)?;
             host.bin_call(surface, c).await
+        }
+        c @ (Call::SpacesList
+        | Call::SpacesGo { .. }
+        | Call::SpacesMove { .. }
+        | Call::SpacesRename { .. }
+        | Call::SpacesSort
+        | Call::SpacesUndoSort
+        | Call::TimelineList
+        | Call::TimelineRestore { .. }) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.overview_call(surface, c).await
         }
         Call::AppsList => Ok(Value::Array(
             apps::list()
@@ -4133,6 +4188,12 @@ fn shell_open(
         ShellTarget::BinWindow => {
             let host = host.ok_or(NOT_OPEN)?;
             host.open_bin_window(false);
+            Ok(json!(true))
+        }
+        // The dock's Overview button: on the screen in use.
+        ShellTarget::Overview => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.toggle_overview();
             Ok(json!(true))
         }
     }

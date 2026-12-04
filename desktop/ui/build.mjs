@@ -22,6 +22,7 @@ const TITLES = {
   history: "Notification history",
   menubar: "Menu bar",
   osd: "Volume and brightness",
+  overview: "Overview",
   testpage: "Pikko test page",
   wallpaper: "Wallpaper",
 };

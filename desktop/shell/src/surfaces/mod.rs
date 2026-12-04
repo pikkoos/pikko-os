@@ -8,4 +8,5 @@ pub mod dock;
 pub mod history;
 pub mod menubar;
 pub mod osd;
+pub mod overview;
 pub mod panel;

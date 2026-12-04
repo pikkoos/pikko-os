@@ -26,8 +26,8 @@ pub use event::{
     AgentCard, AppGroup, BatteryView, BinEmptyAsk, BinItem, ClipKind, ClipView,
     DEFAULT_APPROVE_LABEL, DockApp, Event, FirstPlugView, IndicatorKind, IndicatorView, MovedItem,
     NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, PowerView, Reply,
-    ResultGroup, ResultItem, ResultKind, SnippetView, SoundOutput, TextScale, TierGroup, TierKind,
-    WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
+    ResultGroup, ResultItem, ResultKind, SnippetView, SoundOutput, SpaceTile, SpaceWindow, TextScale, TierGroup, TierKind,
+    TimelineEntry, WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
 };
 pub use pikko_syscore::canned::CannedAsk;
 pub use surface::{Namespace, Surface, allowed};

@@ -62,13 +62,14 @@ impl ShortcutId {
     ];
 
     /// Ids whose verb and `rc.xml` keybind exist today (ruling 23). Task 30
-    /// adds `Overview` and Task 32 adds `ScreenshotBar`, each in the commit
-    /// that adds its verb and keybind.
+    /// added `Overview` (`toggle-overview`, Super+Tab); Task 32 adds
+    /// `ScreenshotBar`, in the commit that adds its verb and keybind.
     pub fn live() -> &'static [ShortcutId] {
-        const LIVE: [ShortcutId; 19] = [
+        const LIVE: [ShortcutId; 20] = [
             ShortcutId::CommandBar,
             ShortcutId::ControlCentre,
             ShortcutId::Notifications,
+            ShortcutId::Overview,
             ShortcutId::Lock,
             ShortcutId::FocusMenuBar,
             ShortcutId::FocusDock,
