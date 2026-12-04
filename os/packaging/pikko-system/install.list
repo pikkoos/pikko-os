@@ -8,4 +8,4 @@ packaging/pikko-os/org.pikkoos.bootctl.policy usr/share/polkit-1/actions/org.pik
 target/release/pikko-recovery usr/bin/pikko-recovery 755
 recovery/data/pikko-recovery.target usr/lib/systemd/system/pikko-recovery.target 644
 recovery/data/pikko-recovery.service usr/lib/systemd/system/pikko-recovery.service 644
-../pikko-recovery.service usr/lib/systemd/system/pikko-recovery.target.wants/pikko-recovery.service link
+/usr/lib/systemd/system/pikko-recovery.service usr/lib/systemd/system/pikko-recovery.target.wants/pikko-recovery.service link
