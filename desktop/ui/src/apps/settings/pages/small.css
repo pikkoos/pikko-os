@@ -99,3 +99,15 @@
 .small-low {
   color: var(--peach);
 }
+/* Storage's bar: the meaning is also in words and in the meter's own text. */
+.storage-bar {
+  height: 0.75rem;
+  margin: 0.25rem 0.75rem 0.5rem;
+  border-radius: 0.375rem;
+  background: rgba(234, 240, 245, 0.12);
+  overflow: hidden;
+}
+.storage-fill {
+  height: 100%;
+  background: var(--grey);
+}

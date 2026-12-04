@@ -17,8 +17,10 @@ pub mod power;
 pub mod power_sys;
 pub mod print;
 pub mod prefs;
+pub mod security;
 pub mod sound;
 pub mod sound_sys;
+pub mod storage;
 pub mod time;
 
 /// Where a backend's events go: the window's page. The host implements this

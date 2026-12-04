@@ -14,7 +14,9 @@ import { Language } from "./pages/Language";
 import { Notifications } from "./pages/Notifications";
 import { Power } from "./pages/Power";
 import { Printers } from "./pages/Printers";
+import { Security } from "./pages/Security";
 import { Sound } from "./pages/Sound";
+import { Storage } from "./pages/Storage";
 import { Time } from "./pages/Time";
 import { Wifi } from "./pages/Wifi";
 
@@ -33,6 +35,8 @@ startApp(() => (
     <Input />
     <Apps />
     <Accessibility />
+    <Storage />
+    <Security />
     <Time />
     <About />
     <Developers />

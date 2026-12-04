@@ -606,6 +606,22 @@ pub enum AppCall {
     ScanToPdf {
         token: String,
     },
+    /// Settings, Storage & Bin: the disk, the drives and the old desktop row
+    /// (a `StorageInfoReply`).
+    StorageInfo,
+    /// Asks the assistant to free up space, as the fixed ask "free up space"
+    /// through the dock. Carries no text; the assistant asks first.
+    StorageFreeUp,
+    /// The Bin's item count and size (a `BinInfoReply`).
+    StorageBinInfo,
+    /// How many items Empty Bin would delete, with the exact question (a
+    /// `BinEmptyAsk`). Remembers which, so nothing binned later is lost.
+    StorageBinEmptyRequest,
+    /// Deletes the items the last request counted (a `BinEmptyDone`).
+    StorageBinEmptyConfirm,
+    /// Settings, Security: firewall, disk encryption and Secure Boot, read
+    /// only (a `SecurityInfoReply`).
+    SecurityInfo,
 }
 
 /// A setting's value on the wire. Numbers with a fraction travel as whole
@@ -1018,7 +1034,13 @@ impl AppCall {
             | AppCall::AboutInfo
             | AppCall::DevInfo
             | AppCall::DevSetSsh { .. }
-            | AppCall::DevAskTools => AppNs::Sys,
+            | AppCall::DevAskTools
+            | AppCall::SecurityInfo => AppNs::Sys,
+            AppCall::StorageInfo
+            | AppCall::StorageFreeUp
+            | AppCall::StorageBinInfo
+            | AppCall::StorageBinEmptyRequest
+            | AppCall::StorageBinEmptyConfirm => AppNs::Storage,
             AppCall::PrintList
             | AppCall::PrintSetDefault { .. }
             | AppCall::PrintSetA4 { .. }

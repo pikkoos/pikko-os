@@ -76,6 +76,8 @@ pub struct SettingsBackend {
     about: backend::about::About,
     developers: backend::developers::Developers,
     print: backend::print::Print,
+    storage: backend::storage::Storage,
+    security: backend::security::Security,
 }
 
 impl SettingsBackend {
@@ -96,6 +98,8 @@ impl SettingsBackend {
         let about = backend::about::About::production();
         let developers = backend::developers::Developers::production();
         let print = backend::print::Print::new();
+        let storage = backend::storage::Storage::production(ports.shell.clone());
+        let security = backend::security::Security::production();
         SettingsBackend {
             ports,
             prefs,
@@ -114,6 +118,8 @@ impl SettingsBackend {
             about,
             developers,
             print,
+            storage,
+            security,
         }
     }
 
@@ -297,6 +303,12 @@ impl SettingsBackend {
             AppCall::TimeSetAuto { on } => self.time.set_auto(on).await,
             AppCall::TimeSetZone { zone } => self.time.set_zone(&zone).await,
             AppCall::AboutInfo => self.about.info(),
+            AppCall::StorageInfo => self.storage.info(),
+            AppCall::StorageFreeUp => self.storage.free_up(),
+            AppCall::StorageBinInfo => self.storage.bin_info(),
+            AppCall::StorageBinEmptyRequest => self.storage.empty_request(),
+            AppCall::StorageBinEmptyConfirm => self.storage.empty_confirm(),
+            AppCall::SecurityInfo => self.security.info(),
             AppCall::PrintList => self.print.list().await,
             AppCall::PrintSetDefault { name } => self.print.set_default(&name).await,
             AppCall::PrintSetA4 { name } => self.print.set_a4(&name).await,

@@ -27,6 +27,7 @@ mod power;
 mod print;
 pub mod roots;
 mod sound;
+mod storage;
 mod system;
 pub mod token;
 
@@ -55,6 +56,10 @@ pub use apps::{
 };
 pub use language::{
     ImChoice, LangChoice, LangFormats, LangInfoReply, LangSource, LangSourceKind, LayoutChoice,
+};
+pub use storage::{
+    BinEmptyDone, BinInfoReply, OldDesktopView, SecurityInfoReply, SecurityRow, StorageDriveView,
+    StorageInfoReply,
 };
 pub use system::{AboutInfoReply, DevInfoReply, SshState, TimeInfoReply};
 pub use notify::{NotifyAppView, NotifyRule, NotifyRulesReply};

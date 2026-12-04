@@ -1333,6 +1333,7 @@ dependencies = [
  "pikko-session",
  "pikko-shell-core",
  "pikko-syscore",
+ "rustix",
  "serde_json",
  "toml",
  "zbus",
