@@ -3,4 +3,4 @@
 /**
  * What [`Call::WindowsAct`] may do to a window.
  */
-export type WindowAction = "activate" | "minimise" | "maximise" | "close";
+export type WindowAction = "activate" | "minimise" | "maximise" | "close" | "snap_left_half" | "snap_right_half" | "third_left" | "third_middle" | "third_right" | "centre" | "next_screen";

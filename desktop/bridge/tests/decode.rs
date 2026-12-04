@@ -305,7 +305,19 @@ fn dock_opens_apps_and_acts_on_windows() {
     };
     assert_eq!(
         wire(WindowAction::inline(&Config::new())),
-        ["activate", "close", "maximise", "minimise"]
+        [
+            "activate",
+            "centre",
+            "close",
+            "maximise",
+            "minimise",
+            "next_screen",
+            "snap_left_half",
+            "snap_right_half",
+            "third_left",
+            "third_middle",
+            "third_right"
+        ]
     );
 }
 
@@ -1071,12 +1083,13 @@ fn clip_snippet_and_windows_events_have_the_documented_shape() {
             minimised: false,
             maximised: true,
         }],
+        place: true,
     };
     assert_eq!(
         serde_json::to_value(&windows).unwrap(),
         serde_json::json!({"event":"windows","data":{"windows":[
             {"id":7,"title":"notes.txt — Text Editor","app":"Text Editor","active":true,
-                "minimised":false,"maximised":true}]}})
+                "minimised":false,"maximised":true}],"place":true}})
     );
 }
 

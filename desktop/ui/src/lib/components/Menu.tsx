@@ -1,10 +1,14 @@
 // A menu that drops from a button (WAI-ARIA menu button pattern): opens with
 // focus on its first (or last) item; Up/Down move and wrap, Home/End jump,
 // Escape or Tab close it and give focus back to the button.
+import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
 export interface MenuItem {
   label: string;
+  /** Items next to each other with the same group are drawn under one
+   * heading (a role="group" with that name). */
+  group?: string;
   onSelect(): void;
 }
 
@@ -60,23 +64,50 @@ export function Menu({ id, label, items, start, onClose }: Props) {
     e.stopPropagation();
   };
 
+  const button = (item: MenuItem, i: number) => (
+    <button
+      key={item.label}
+      type="button"
+      role="menuitem"
+      class="menu-item"
+      tabIndex={-1}
+      ref={(el) => {
+        refs.current[i] = el;
+      }}
+      onClick={() => item.onSelect()}
+    >
+      {item.label}
+    </button>
+  );
+
+  // Runs of items with the same group go under one heading; focus still
+  // moves through all the items in order (the index is the item's own).
+  const parts: ComponentChildren[] = [];
+  let i = 0;
+  while (i < items.length) {
+    const item = items[i];
+    if (item === undefined) break;
+    if (item.group === undefined) {
+      parts.push(button(item, i));
+      i += 1;
+      continue;
+    }
+    const group = item.group;
+    const first = i;
+    while (i < items.length && items[i]?.group === group) i += 1;
+    parts.push(
+      <div key={`group-${group}-${first}`} role="group" aria-label={group} class="menu-group">
+        <div class="menu-heading" aria-hidden="true">
+          {group}
+        </div>
+        {items.slice(first, i).map((it, k) => button(it, first + k))}
+      </div>,
+    );
+  }
+
   return (
     <div class="menu" role="menu" id={id} aria-label={label} onKeyDown={onKeyDown}>
-      {items.map((item, i) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          class="menu-item"
-          tabIndex={-1}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-          onClick={() => item.onSelect()}
-        >
-          {item.label}
-        </button>
-      ))}
+      {parts}
     </div>
   );
 }

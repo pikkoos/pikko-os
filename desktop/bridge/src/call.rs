@@ -398,6 +398,30 @@ pub enum WindowAction {
     Minimise,
     Maximise,
     Close,
+    /// Place it (Pikko's compositor only; the host hides these from the
+    /// command bar on a stock one): left half of its screen.
+    SnapLeftHalf,
+    SnapRightHalf,
+    ThirdLeft,
+    ThirdMiddle,
+    ThirdRight,
+    /// Centre it at its current size.
+    Centre,
+    /// Move it to the screen on the right (wrapping round to the leftmost).
+    NextScreen,
+}
+
+impl WindowAction {
+    /// The placement actions: the ones that need Pikko's compositor.
+    pub fn is_place(self) -> bool {
+        !matches!(
+            self,
+            WindowAction::Activate
+                | WindowAction::Minimise
+                | WindowAction::Maximise
+                | WindowAction::Close
+        )
+    }
 }
 
 /// What [`Call::ShellOpen`] may open: a closed list, nothing free-form.

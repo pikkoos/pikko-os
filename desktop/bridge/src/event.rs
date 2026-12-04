@@ -597,9 +597,12 @@ pub enum Event {
     },
     /// The command bar's Windows mode: the app windows that match, in the
     /// order they opened. Sent again when windows change while that mode
-    /// is shown.
+    /// is shown. `place` is true when the compositor can place windows
+    /// (Pikko's own: halves, thirds, centre, next screen); the bar hides
+    /// those actions otherwise.
     Windows {
         windows: Vec<WindowView>,
+        place: bool,
     },
     /// The first-plug card's monitor (sent when the card's page is ready,
     /// and again after each change it makes).

@@ -16,6 +16,7 @@ test-hooks = ["pikko-web-host/test-hooks"]
 [dependencies]
 pikko-bridge = { path = "../bridge" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
+pikko-wl-protocols = { path = "../../core/pikko-wl-protocols" }
 pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }
 async-channel = "2"

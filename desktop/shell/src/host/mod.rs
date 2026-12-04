@@ -212,6 +212,9 @@ pub struct Host {
     /// The installed apps are being read off the main loop (for Windows
     /// mode's names).
     apps_loading: Cell<bool>,
+    /// The compositor is Pikko's and can place windows (it offers
+    /// `pikko_shell_control_v1`); false on stock labwc.
+    can_place: Cell<bool>,
     /// Computer control: the bar's state and events, how many calls the
     /// service answered, the timer that looks for a share while a session
     /// or look runs, and its latest answer.
@@ -295,6 +298,7 @@ impl Host {
             mirrors_given_up: RefCell::new(Vec::new()),
             mirror_windows: RefCell::new(MirrorWindows::default()),
             window_moves: RefCell::new(WindowMoves::default()),
+            can_place: Cell::new(false),
             panel_lost: RefCell::new(None),
             presenting_held: Cell::new(false),
             menubar: RefCell::new(MenuBarState::default()),
@@ -2771,6 +2775,9 @@ impl Host {
                 .ok_or("That window is closed.")?;
             w.minimised
         };
+        if action.is_place() && !self.can_place.get() {
+            return Err("This desktop can't place windows.".to_owned());
+        }
         let cmds = match action {
             WindowAction::Activate if minimised => {
                 vec![WlCommand::Unminimise(id), WlCommand::Activate(id)]
@@ -2779,6 +2786,7 @@ impl Host {
             WindowAction::Minimise => vec![WlCommand::Minimise(id)],
             WindowAction::Maximise => vec![WlCommand::Maximise(id)],
             WindowAction::Close => vec![WlCommand::Close(id)],
+            place => vec![WlCommand::Action(id, place)],
         };
         for c in cmds {
             self.window_command(c);
@@ -3111,6 +3119,7 @@ impl Host {
             },
             SearchMode::Windows => Event::Windows {
                 windows: self.window_list(&text),
+                place: self.can_place.get(),
             },
             _ => return,
         };
@@ -3346,6 +3355,10 @@ impl Host {
                         }
                     }
                     WlEvent::Gamma(infos) => *host.gamma.borrow_mut() = infos,
+                    WlEvent::CanPlace(on) => {
+                        host.can_place.set(on);
+                        host.cmdbar_list_changed(SearchMode::Windows);
+                    }
                     WlEvent::Clip(items) => {
                         *host.clip_items.borrow_mut() = Some(items);
                         host.cmdbar_list_changed(SearchMode::Clipboard);
@@ -3367,6 +3380,7 @@ impl Host {
     fn wayland_gone(&self) {
         eprintln!("pikko-shell: Wayland worker disconnected; windows are no longer tracked");
         self.windows.borrow_mut().clear();
+        self.can_place.set(false);
         *self.wl.borrow_mut() = None;
         *self.clip_items.borrow_mut() = None;
         self.front_changed();
@@ -3871,7 +3885,7 @@ async fn handle(
         Call::WindowsList => {
             let host = host.ok_or(NOT_OPEN)?;
             host.cmdbar_shows(surface, SearchMode::Windows, "");
-            Ok(json!({ "windows": host.window_list("") }))
+            Ok(json!({ "windows": host.window_list(""), "place": host.can_place.get() }))
         }
         Call::ShellOpen { target } => shell_open(host.as_ref(), target, window.as_ref()),
         // Only the menu bar and the command bar ask (the dialog surface
@@ -3988,7 +4002,7 @@ async fn handle(
                 SearchMode::Snippets => Ok(host.snippet_list(surface, &text)),
                 SearchMode::Windows => {
                     host.cmdbar_shows(surface, mode, &text);
-                    Ok(json!({ "windows": host.window_list(&text) }))
+                    Ok(json!({ "windows": host.window_list(&text), "place": host.can_place.get() }))
                 }
                 SearchMode::AiChat => Err(ASK_WITH_ENTER.to_owned()),
             }
