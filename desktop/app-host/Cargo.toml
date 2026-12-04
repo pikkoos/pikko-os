@@ -24,6 +24,7 @@ pikko-apps-core = { path = "../apps-core" }
 pikko-appsrc = { path = "../../core/pikko-appsrc" }
 pikko-genapp = { path = "../../core/pikko-genapp" }
 pikko-madeapp = { path = "../apps/madeapp" }
+pikko-office = { path = "../apps/office" }
 pikko-store = { path = "../apps/store" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-shell-core = { path = "../shell-core" }

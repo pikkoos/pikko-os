@@ -15,6 +15,7 @@ use pikko_shell_core::agent::AgentClient;
 use pikko_web_host::scheme::Dynamic;
 
 use crate::apps::calculator::Calculator;
+use crate::apps::docs::DocsApp;
 use crate::apps::files::Files;
 use crate::apps::madeapp::MadeApp;
 use crate::apps::notes::Notes;
@@ -50,6 +51,9 @@ pub struct AppShared {
 #[allow(dead_code)] // read by the apps' backends (Tasks 6, 10, 22)
 pub struct AppCtx {
     pub window: WindowHandle,
+    /// This window's number, never reused in this process (a module keeps
+    /// one small session per window under it).
+    pub win_id: u32,
     /// This window's tokens.
     pub tokens: Rc<RefCell<TokenTable<TokenTarget>>>,
     /// This process's.
@@ -145,6 +149,10 @@ pub fn backend_for(app: AppId, made: Option<&str>) -> Rc<dyn AppBackend> {
         AppId::Store => match StoreApp::new() {
             Ok(s) => Rc::new(s) as Rc<dyn AppBackend>,
             Err(e) => Rc::new(NoCalls::because(AppId::Store, e)) as Rc<dyn AppBackend>,
+        },
+        AppId::Docs => match DocsApp::new() {
+            Ok(d) => Rc::new(d) as Rc<dyn AppBackend>,
+            Err(e) => Rc::new(NoCalls::because(AppId::Docs, e)) as Rc<dyn AppBackend>,
         },
         other => Rc::new(NoCalls(other, None)),
     }

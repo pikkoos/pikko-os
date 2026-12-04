@@ -92,6 +92,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_calc(&env.body)?;
     check_files(&env.body)?;
     check_store(&env.body)?;
+    check_docs(&env.body)?;
     Ok(env)
 }
 
@@ -124,6 +125,52 @@ fn check_store(call: &AppCall) -> Result<(), AppError> {
             if name.len() > 400 || site.len() > MAX_STORE_SITE_BYTES =>
         {
             bad("field too long")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The longest typed instruction Docs takes, in characters (the module's own
+/// limit is 1000; this keeps a page from handing it a huge string).
+const MAX_DOCS_INSTRUCTION_CHARS: usize = 4_000;
+/// The longest description for a new document, in characters (the tool's is 4000).
+const MAX_DOCS_PROMPT_CHARS: usize = 16_000;
+/// The longest selection Docs sends to be rewritten, in bytes (the tool's is 20 KB).
+const MAX_DOCS_SELECTION_BYTES: usize = 40_000;
+/// The most files a new document may be described from.
+const MAX_DOCS_SOURCES: usize = 5;
+/// The most bytes of one chunk of an upload (the assembler checks it again).
+pub const MAX_DOCS_CHUNK_BYTES: usize = 48 * 1024;
+
+/// Docs' size limits.
+fn check_docs(call: &AppCall) -> Result<(), AppError> {
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::DocsOpen { token } if token.chars().count() > 255 => bad("token too long"),
+        AppCall::DocsSaveChunk { text, .. } if text.len() > MAX_DOCS_CHUNK_BYTES => {
+            bad("chunk too large")
+        }
+        AppCall::DocsAsk {
+            instruction,
+            selection,
+        } => {
+            if instruction.chars().count() > MAX_DOCS_INSTRUCTION_CHARS {
+                return bad("instruction too long");
+            }
+            if selection.len() > MAX_DOCS_SELECTION_BYTES {
+                return bad("selection too large");
+            }
+            Ok(())
+        }
+        AppCall::DocsMakeFromPrompt { prompt, sources } => {
+            if prompt.chars().count() > MAX_DOCS_PROMPT_CHARS {
+                return bad("description too long");
+            }
+            if sources.len() > MAX_DOCS_SOURCES || sources.iter().any(|t| t.chars().count() > 255)
+            {
+                return bad("too many files");
+            }
+            Ok(())
         }
         _ => Ok(()),
     }

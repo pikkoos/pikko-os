@@ -344,6 +344,20 @@ pub async fn handle_message(
             if env.app == AppId::Store {
                 reply["launch"] = json!({ "detail": win.launch.detail });
             }
+            // Docs learns the file it was asked to open (a command-line
+            // argument or Files' hand-off) as a token, never a path. The
+            // token is checked against the roots when `docs_open` resolves it.
+            if env.app == AppId::Docs {
+                let open: Vec<String> = win
+                    .launch
+                    .targets
+                    .iter()
+                    .filter(|t| matches!(t, TokenTarget::Path(_)))
+                    .take(1)
+                    .map(|t| win.tokens.borrow_mut().issue(t.clone()))
+                    .collect();
+                reply["launch"] = json!({ "open": open });
+            }
             Reply::ok(id, reply)
         }
         AppCall::AppSetTitle { title } => {
@@ -361,6 +375,7 @@ pub async fn handle_message(
         other => {
             let ctx = AppCtx {
                 window: win.handle(),
+                win_id: win.id,
                 tokens: win.tokens.clone(),
                 shared: env.shared.clone(),
                 // Home, plus the drives and network folders that are open now.

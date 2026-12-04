@@ -321,6 +321,83 @@ pub enum AppCall {
     StoreMadeRemove {
         id: String,
     },
+    /// Docs: open the document a host token names (a token from the launch
+    /// arguments, the open dialog or the Files hand-off, never a path). The
+    /// body comes back at `pikko://app/docs/body/<token>` (at most 5 MiB), with
+    /// the document's pictures as `pikko://app/docs/asset/<sha256>`. A Word or
+    /// other Office file is not imported: the reply says so and names the
+    /// OnlyOffice hand-off instead.
+    DocsOpen {
+        token: String,
+    },
+    /// Docs: a new, blank, unsaved document (the same reply as `DocsOpen`).
+    DocsNew,
+    /// Docs: start sending the editor's `Document` JSON up in chunks (the
+    /// bridge cap is 64 KB; a chunk is at most 48 KB). `total` is the exact
+    /// byte length of the whole text. The reply is `{ upload }`. Over 5 MiB is
+    /// refused in plain words.
+    DocsSaveBegin {
+        total: u32,
+    },
+    /// Docs: chunk number `seq` (the first is 0) of an upload.
+    DocsSaveChunk {
+        upload: u32,
+        seq: u32,
+        text: String,
+    },
+    /// Docs: the upload is whole. The module assembles, parses, validates and
+    /// writes the file the window's document lives in (chosen with
+    /// `DocsSaveAs` the first time).
+    DocsSaveEnd {
+        upload: u32,
+    },
+    /// Docs: the upload is the autosave text; it goes to the window's draft
+    /// slot, never to the document's file.
+    DocsDraftEnd {
+        upload: u32,
+    },
+    /// Docs: this window's draft is not needed any more (saved, or the person
+    /// chose not to keep the changes).
+    DocsDraftClear,
+    /// Docs: is there unsaved text kept from an earlier run whose owner is
+    /// gone? (`{ found, message }`).
+    DocsRecoverFind,
+    /// Docs: open that kept text as a new, unsaved document.
+    DocsRecoverTake,
+    /// Docs: throw the kept text away (the person said so).
+    DocsRecoverDrop,
+    /// Docs: the native Save As dialog. The place chosen is kept by the host
+    /// for the next `DocsSaveEnd`; the reply is `{ name }` or `{ cancelled }`.
+    DocsSaveAs,
+    /// Docs: the native open dialog for a picture. The module sniffs PNG or
+    /// JPEG, keeps it and answers `{ asset, url }`.
+    DocsAddImage,
+    /// Docs: the native open dialog for a document to open (Pikko's own, or an
+    /// Office file, which `DocsOpen` then answers with the hand-off). The reply
+    /// is `{ token, name }` for `DocsOpen`, or `{ cancelled }`.
+    DocsPickOpen,
+    /// Docs: the native open dialog for a file to describe a new document
+    /// from; the reply is `{ token, name }` for `DocsMakeFromPrompt`.
+    DocsPickSource,
+    /// Docs: write a Word or PDF copy beside the saved document (never over
+    /// another file). No assistant is involved.
+    DocsExport {
+        format: ExportFormat,
+    },
+    /// Docs: ask the assistant to rewrite `selection` as `instruction` says.
+    /// The reply is the suggestion as text with where it was worked out, or
+    /// the assistant's plain refusal.
+    DocsAsk {
+        instruction: String,
+        selection: String,
+    },
+    /// Docs: ask the assistant to make a new document from a description and
+    /// at most five files, given as host tokens. Sending files to the cloud
+    /// asks first, on the shell's dock.
+    DocsMakeFromPrompt {
+        prompt: String,
+        sources: Vec<String>,
+    },
     /// Made app: the value kept under `key` (`{"value": <json or null>}`).
     /// `key` is `^[a-z0-9_-]{1,40}$`; the host checks it.
     MadeDataGet {
@@ -339,6 +416,15 @@ pub enum AppCall {
     MadeNotify {
         text: String,
     },
+}
+
+/// The Office-style copies an app can write beside a document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum ExportFormat {
+    Docx,
+    Pdf,
 }
 
 /// One line of Notes' list.
@@ -623,6 +709,23 @@ impl AppCall {
             | AppCall::StoreWebAppRemove { .. }
             | AppCall::StoreMadeApps
             | AppCall::StoreMadeRemove { .. } => AppNs::Store,
+            AppCall::DocsOpen { .. }
+            | AppCall::DocsNew
+            | AppCall::DocsSaveBegin { .. }
+            | AppCall::DocsSaveChunk { .. }
+            | AppCall::DocsSaveEnd { .. }
+            | AppCall::DocsDraftEnd { .. }
+            | AppCall::DocsDraftClear
+            | AppCall::DocsRecoverFind
+            | AppCall::DocsRecoverTake
+            | AppCall::DocsRecoverDrop
+            | AppCall::DocsSaveAs
+            | AppCall::DocsAddImage
+            | AppCall::DocsPickOpen
+            | AppCall::DocsPickSource
+            | AppCall::DocsExport { .. }
+            | AppCall::DocsAsk { .. }
+            | AppCall::DocsMakeFromPrompt { .. } => AppNs::Docs,
             AppCall::MadeDataGet { .. }
             | AppCall::MadeDataSet { .. }
             | AppCall::MadeDataList

@@ -20,7 +20,7 @@ pub mod token;
 
 pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
-    CalcLoadReply, CalcState, CalcTab, ConvCategory, ConvertState, EvalMode, FileResultView,
+    CalcLoadReply, CalcState, CalcTab, ConvCategory, ConvertState, EvalMode, ExportFormat, FileResultView,
     GroupingView, HistoryRow, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary,
     PasteMode, Recovered, UnitGroup, UnitView, allowed,
 };
