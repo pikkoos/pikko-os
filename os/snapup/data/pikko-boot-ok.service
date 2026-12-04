@@ -1,0 +1,16 @@
+[Unit]
+Description=Tell the boot loader this start worked, so an update becomes the version to return to
+Documentation=file:///usr/share/doc/pikko-os/README
+After=greetd.service
+Requires=greetd.service
+
+[Service]
+Type=oneshot
+# The sign-in screen must have stayed up for 20 seconds; a screen that appears and dies does not count.
+ExecStartPre=/usr/bin/sleep 20
+ExecStartPre=/usr/bin/systemctl is-active --quiet greetd.service
+ExecStart=/usr/bin/pikko-snapup confirm
+TimeoutStartSec=90
+
+[Install]
+WantedBy=graphical.target

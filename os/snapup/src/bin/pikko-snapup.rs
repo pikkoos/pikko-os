@@ -1,5 +1,6 @@
 //! `pikko-snapup`: snapshot updates and the boot-report verbs used by the systemd units.
 //!   pikko-snapup prepare | confirm | discard | rollback <id>   root only (polkit action org.pikkoos.snapup)
+//!   pikko-snapup guard                 timer: restart a pending root that never confirmed
 //!   pikko-snapup list [--json] | status [--json]
 //!   pikko-snapup mark-clean-shutdown   system unit ExecStop: write the clean-shutdown marker
 //!   pikko-snapup boot-report           system unit ExecStart: read and remove the marker, write the report
@@ -25,7 +26,7 @@ fn main() -> ExitCode {
     let rest: Vec<&str> = args.iter().skip(2).map(String::as_str).collect();
     if matches!(
         verb.as_str(),
-        "prepare" | "confirm" | "discard" | "rollback" | "__inner"
+        "prepare" | "confirm" | "discard" | "rollback" | "guard" | "__inner"
     ) {
         return snap_verb(&verb, &rest);
     }
@@ -133,6 +134,14 @@ fn snap_verb(verb: &str, rest: &[&str]) -> ExitCode {
                 println!("An update is already ready for the next restart: {id}.");
                 ExitCode::SUCCESS
             }
+            Err(e) => fail(e),
+        },
+        ("guard", []) => match backend::pending_unconfirmed(&ctx, &r) {
+            Ok(true) => Command::new("systemctl")
+                .arg("reboot")
+                .status()
+                .map_or_else(fail, |_| ExitCode::SUCCESS),
+            Ok(false) => ExitCode::SUCCESS,
             Err(e) => fail(e),
         },
         ("confirm", []) => backend::confirm(&ctx, &r).map_or_else(fail, |_| ExitCode::SUCCESS),

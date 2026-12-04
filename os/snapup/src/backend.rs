@@ -619,19 +619,32 @@ pub fn confirm(ctx: &Ctx, r: &dyn Runner) -> Result<()> {
         )?;
     }
     env_unset(ctx, r, &["next_root", "tries", "fell_back"])?;
-    let outcome = if was_pending {
+    let outcome = if let Some(failed) = env.get("fell_back").filter(|v| !v.is_empty()) {
+        // GRUB gave up on `failed` and started this root: keep the words for the person
+        // (cleared by the next confirm).
+        Outcome::FellBack { id: failed.clone() }
+    } else if was_pending {
         Outcome::Applied {
             id: running.clone(),
         }
     } else {
         last_outcome(ctx)
     };
+    let fell_back_now = env.get("fell_back").is_some_and(|v| !v.is_empty());
     let outcome = match outcome {
-        Outcome::FellBack { .. } => Outcome::None,
+        Outcome::FellBack { .. } if !fell_back_now => Outcome::None,
         o => o,
     };
     save_status(ctx, None, outcome)?;
     Ok(())
+}
+
+/// True when this start is a pending root that has not confirmed itself yet.
+pub fn pending_unconfirmed(ctx: &Ctx, r: &dyn Runner) -> Result<bool> {
+    let env = env_list(ctx, r)?;
+    let running = running_root(ctx);
+    Ok(env.get("next_root").is_some_and(|n| n == &running)
+        && env.get("tries").is_some_and(|t| !t.is_empty()))
 }
 
 /// Drops the prepared root (it never started). The running root is never deleted. A rollback
