@@ -2,9 +2,10 @@
 //!
 //! The writers are small and hand-made on `zip`, so the output is byte-for-byte the same for
 //! the same input and `today_days` (fixed entry order, fixed entry dates, no clock reads).
-//! PDF comes with a later task and says so plainly until then.
+//! PDF goes through `typst-pdf` (see `pdf.rs`) and needs the fonts in /usr/share/fonts.
 
 mod docx;
+mod pdf;
 mod pptx;
 mod xlsx;
 
@@ -83,9 +84,7 @@ pub fn export(c: &Container, fmt: Format, o: &ExportOptions) -> Result<Vec<u8>, 
         (Format::Pptx, _) => Err(ExportError::Unsupported(
             "Only presentations can be saved as PowerPoint files.".into(),
         )),
-        (Format::Pdf, _) => Err(ExportError::Unsupported(
-            "Saving as PDF is not available yet.".into(),
-        )),
+        (Format::Pdf, _) => pdf::pdf(c, o),
         (Format::Docx, _) => Err(ExportError::Unsupported(
             "Only documents can be saved as Word files.".into(),
         )),
