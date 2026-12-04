@@ -196,8 +196,17 @@ pub fn set_screensaver_inhibited(on: bool) {
     });
 }
 
+/// Whether something holds idle actions off now: presenting, an
+/// `org.freedesktop.ScreenSaver` cookie, or a logind `idle` inhibitor seen
+/// on the last look (use [`logind_idle_blocked`] for a fresh one). A Wayland
+/// idle inhibitor needs no look: the compositor never fires a watch while
+/// one is held.
+pub fn inhibited() -> bool {
+    with(|i| i.inhibit_wanted()).unwrap_or(false)
+}
+
 /// Whether logind has an `idle` inhibitor in block mode.
-async fn logind_idle_blocked() -> bool {
+pub async fn logind_idle_blocked() -> bool {
     logind::inhibitors()
         .await
         .iter()

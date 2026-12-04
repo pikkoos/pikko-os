@@ -8,6 +8,8 @@
 //! timeout at a time ([`set_timeout`], re-registered when the power source
 //! changes) and for the screens off or on ([`screen_power`]). What happens
 //! here is only the protocol. Events go back as [`WlEvent::Idle`].
+//! Beside that single timeout, [`watch`] keeps any number of generic watches
+//! by id (`Idled`/`Resumed` carry the id), for the sleep timer.
 //!
 //! Without the idle notifier, nothing ever fires (logged once); without the
 //! power manager the screens just stay on (logged once), and the lock still
@@ -40,6 +42,10 @@ pub struct Idle {
     /// destroyed notification's late events are ignored).
     notification: Option<ExtIdleNotificationV1>,
     generation: u64,
+    /// The generic watches by id (a registration counter tells a
+    /// destroyed one's late events apart).
+    watches: HashMap<u32, ExtIdleNotificationV1>,
+    watch_generation: u64,
     /// One power control per output while the screens are off.
     controls: HashMap<ObjectId, ZwlrOutputPowerV1>,
     /// The screens are meant to be off now (outputs plugged in meanwhile
@@ -82,6 +88,27 @@ pub fn set_timeout(state: &mut State, timeout: Option<Duration>) {
         qh,
         state.idle.generation,
     ));
+}
+
+/// Registers the generic idle watch `id` for `timeout_ms` (`0`: none), in
+/// place of that id's earlier one. Reported as `Idled { id }` and
+/// `Resumed { id }`; separate from [`set_timeout`].
+pub fn watch(state: &mut State, id: u32, timeout_ms: u32) {
+    if let Some(old) = state.idle.watches.remove(&id) {
+        old.destroy();
+    }
+    state.idle.watch_generation += 1;
+    let (true, Some(notifier), Some(seat), Some(qh)) = (
+        timeout_ms > 0,
+        state.idle.notifier.as_ref(),
+        state.seat.as_ref(),
+        state.idle.qh.as_ref(),
+    ) else {
+        return;
+    };
+    let notification =
+        notifier.get_idle_notification(timeout_ms, seat, qh, (id, state.idle.watch_generation));
+    state.idle.watches.insert(id, notification);
 }
 
 /// Every output's power: off, or back on.
@@ -157,6 +184,27 @@ impl Dispatch<ExtIdleNotificationV1, u64> for State {
         match event {
             ext_idle_notification_v1::Event::Idled => state.emit(WlEvent::Idle(true)),
             ext_idle_notification_v1::Event::Resumed => state.emit(WlEvent::Idle(false)),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ExtIdleNotificationV1, (u32, u64)> for State {
+    fn event(
+        state: &mut Self,
+        notification: &ExtIdleNotificationV1,
+        event: ext_idle_notification_v1::Event,
+        (id, _): &(u32, u64),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // Only the notification registered for this id now counts.
+        if state.idle.watches.get(id) != Some(notification) {
+            return;
+        }
+        match event {
+            ext_idle_notification_v1::Event::Idled => state.emit(WlEvent::Idled { id: *id }),
+            ext_idle_notification_v1::Event::Resumed => state.emit(WlEvent::Resumed { id: *id }),
             _ => {}
         }
     }

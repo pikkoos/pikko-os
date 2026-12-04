@@ -23,6 +23,7 @@ pub mod overview;
 pub mod packagekit;
 pub mod recorder;
 pub mod screensaver;
+pub mod sleep_timer;
 pub mod sleepgate;
 pub mod sound;
 pub mod status;

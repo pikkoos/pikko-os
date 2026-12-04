@@ -69,7 +69,7 @@ use crate::services::clock::{self, ClockNews};
 use crate::services::recorder::Recorder;
 use crate::services::notifications::{self, Server as Notifications};
 use crate::services::{
-    a11y, apps, bluez, brightness, idle, lid, lock, logind, nm, night_light, sound, status, switchuser,
+    a11y, apps, bluez, brightness, idle, lid, lock, logind, nm, night_light, sleep_timer, sound, status, switchuser,
     systemd, upower,
 };
 use crate::surfaces::dock::{self, DockState};
@@ -3520,6 +3520,9 @@ impl Host {
         // Idle: screens off, then the lock, through this worker.
         let idle_handle = handle.clone();
         idle::start(move |cmd| idle_handle.send(cmd));
+        // Sleep after: its own idle watch on the same worker.
+        let sleep_handle = handle.clone();
+        sleep_timer::start(move |cmd| sleep_handle.send(cmd));
         idle::set_presenting(self.notifications.holding(HoldReason::Presenting));
         *self.wl.borrow_mut() = Some(handle);
         // Night light that was on stays on.
@@ -3578,6 +3581,8 @@ impl Host {
                     }
                     WlEvent::Heads(heads) => host.heads_changed(heads),
                     WlEvent::Idle(idled) => idle::on_wayland(idled),
+                    WlEvent::Idled { id } => sleep_timer::on_idled(id),
+                    WlEvent::Resumed { id } => sleep_timer::on_resumed(id),
                     WlEvent::Disconnected => break,
                 }
             }
