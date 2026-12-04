@@ -2740,6 +2740,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-browser-host"
+version = "0.3.0"
+dependencies = [
+ "pikko-agent",
+ "pikko-ipc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pikko-calc"
 version = "0.3.0"
 dependencies = [
