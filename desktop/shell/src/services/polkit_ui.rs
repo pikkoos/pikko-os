@@ -217,6 +217,8 @@ fn spec_for(req: &PromptRequest, note: Option<String>) -> PromptSpec {
         cancel_label: "Not now".to_owned(),
         want_password: true,
         password_label: format!("Password for {}", glib::user_name().to_string_lossy()),
+        confirm_password: false,
+        choice_label: None,
     }
 }
 

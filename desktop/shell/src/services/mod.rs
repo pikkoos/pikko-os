@@ -8,6 +8,7 @@ pub mod brightness;
 pub mod clock;
 pub mod firstrun_store;
 pub mod idle;
+pub mod keyring_ui;
 pub mod lock;
 pub mod lockinfo;
 pub mod lockmgr;

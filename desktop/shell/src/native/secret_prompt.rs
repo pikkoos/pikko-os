@@ -31,11 +31,15 @@ pub fn ask(
         cancel_label: "Cancel".to_owned(),
         want_password: true,
         password_label: prompt_label(network_name),
+        confirm_password: false,
+        choice_label: None,
     };
     async move {
         match prompt::show(spec).await {
             PromptResult::Password(p) => Some(glib::GString::from(p.expose_secret())),
-            PromptResult::Confirmed | PromptResult::Cancelled => None,
+            PromptResult::Confirmed
+            | PromptResult::Cancelled
+            | PromptResult::Answered { .. } => None,
         }
     }
 }

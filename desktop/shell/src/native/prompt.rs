@@ -34,6 +34,10 @@ use crate::host::layer::{self, Edges, LayerSpec};
 /// The prompt's layer-shell namespace.
 pub const NAMESPACE: &str = "pikko-prompt";
 
+/// The second field's label and the note while the two differ.
+const CONFIRM_LABEL: &str = "Type it again to confirm";
+const MISMATCH: &str = "The two passwords don't match.";
+
 /// What the card says and asks.
 #[derive(Debug, Clone)]
 pub struct PromptSpec {
@@ -49,12 +53,24 @@ pub struct PromptSpec {
     /// Whether the card has a password field (otherwise it only confirms).
     pub want_password: bool,
     pub password_label: String,
+    /// A second field that must equal the first (a new password); the card
+    /// says "The two passwords don't match." until it does.
+    pub confirm_password: bool,
+    /// A check box under the fields (the keyring's "stay unlocked" choice).
+    /// Its text is outside text, shown plain.
+    pub choice_label: Option<String>,
 }
 
 pub enum PromptResult {
     Password(SecretString),
     Confirmed,
     Cancelled,
+    /// The answer of a card that has a check box (`choice_label` is set):
+    /// the typed password (when the card has a field) and the box.
+    Answered {
+        password: Option<SecretString>,
+        chosen: bool,
+    },
 }
 
 thread_local! {
@@ -141,6 +157,32 @@ fn build(spec: &PromptSpec, tx: async_channel::Sender<PromptResult>) -> Option<g
         card.append(&entry);
         entry
     });
+    // The second field of a new password, and the note while they differ.
+    let again = (spec.want_password && spec.confirm_password).then(|| {
+        let field_label = label(CONFIRM_LABEL, None);
+        let again = gtk4::PasswordEntry::builder()
+            .show_peek_icon(true)
+            .hexpand(true)
+            .build();
+        again.update_relation(&[gtk4::accessible::Relation::LabelledBy(&[field_label
+            .upcast_ref::<gtk4::Accessible>(
+        )])]);
+        card.append(&field_label);
+        card.append(&again);
+        again
+    });
+    let mismatch = again.as_ref().map(|_| {
+        let n = label(MISMATCH, Some("note"));
+        n.set_accessible_role(gtk4::AccessibleRole::Alert);
+        n.set_visible(false);
+        card.append(&n);
+        n
+    });
+    let choice = spec.choice_label.as_ref().map(|text| {
+        let c = gtk4::CheckButton::with_label(text);
+        card.append(&c);
+        c
+    });
     if let Some(note) = &spec.note {
         let n = label(note, Some("note"));
         n.set_accessible_role(gtk4::AccessibleRole::Alert);
@@ -157,43 +199,88 @@ fn build(spec: &PromptSpec, tx: async_channel::Sender<PromptResult>) -> Option<g
     card.append(&buttons);
     window.set_child(Some(&card));
 
-    // Confirm only once something is typed (its length, not a copy of it).
+    // Confirm only once something is typed (its length, not a copy of it),
+    // and for a new password only once both fields are equal.
     if let Some(entry) = &entry {
-        let c = confirm.downgrade();
-        entry.connect_changed(move |e| {
-            if let Some(c) = c.upgrade() {
-                c.set_sensitive(typed(e));
+        let refresh = {
+            let (c, e, a, m) = (
+                confirm.downgrade(),
+                entry.downgrade(),
+                again.as_ref().map(|a| a.downgrade()),
+                mismatch.as_ref().map(|m| m.downgrade()),
+            );
+            move || {
+                let (Some(c), Some(e)) = (c.upgrade(), e.upgrade()) else {
+                    return;
+                };
+                let a = a.as_ref().and_then(glib::WeakRef::upgrade);
+                let ok = match &a {
+                    Some(a) => typed(&e) && both_equal(&e, a),
+                    None => typed(&e),
+                };
+                c.set_sensitive(ok);
+                if let (Some(a), Some(m)) = (&a, m.as_ref().and_then(glib::WeakRef::upgrade)) {
+                    m.set_visible(typed(a) && !both_equal(&e, a));
+                }
             }
-        });
+        };
+        let r = refresh.clone();
+        entry.connect_changed(move |_| r());
+        if let Some(a) = &again {
+            a.connect_changed(move |_| refresh());
+        }
     }
 
     let submit = {
-        let (e, w, tx) = (
+        let (e, a, ch, w, tx) = (
             entry.as_ref().map(|e| e.downgrade()),
+            again.as_ref().map(|a| a.downgrade()),
+            choice.as_ref().map(|c| c.downgrade()),
             window.downgrade(),
             tx.clone(),
         );
         move || {
             let Some(w) = w.upgrade() else { return };
-            let answer = match &e {
+            let password = match &e {
                 Some(e) => {
                     let Some(e) = e.upgrade() else { return };
                     if !typed(&e) {
                         return;
                     }
+                    if let Some(a) = &a {
+                        // A new password goes out only when both agree.
+                        let Some(a) = a.upgrade() else { return };
+                        if !both_equal(&e, &a) {
+                            return;
+                        }
+                        a.set_text("");
+                    }
                     let text = e.text();
                     e.set_text("");
-                    PromptResult::Password(SecretString::from(text.to_string()))
+                    Some(SecretString::from(text.to_string()))
                 }
-                None => PromptResult::Confirmed,
+                None => None,
+            };
+            let chosen = ch
+                .as_ref()
+                .and_then(glib::WeakRef::upgrade)
+                .is_some_and(|c| c.is_active());
+            let answer = if ch.is_some() {
+                PromptResult::Answered { password, chosen }
+            } else {
+                match password {
+                    Some(p) => PromptResult::Password(p),
+                    None => PromptResult::Confirmed,
+                }
             };
             let _ = tx.try_send(answer);
             w.close();
         }
     };
     let dismiss = {
-        let (e, w, tx) = (
+        let (e, a, w, tx) = (
             entry.as_ref().map(|e| e.downgrade()),
+            again.as_ref().map(|a| a.downgrade()),
             window.downgrade(),
             tx.clone(),
         );
@@ -201,15 +288,32 @@ fn build(spec: &PromptSpec, tx: async_channel::Sender<PromptResult>) -> Option<g
             if let Some(e) = e.as_ref().and_then(glib::WeakRef::upgrade) {
                 e.set_text("");
             }
+            if let Some(a) = a.as_ref().and_then(glib::WeakRef::upgrade) {
+                a.set_text("");
+            }
             let _ = tx.try_send(PromptResult::Cancelled);
             if let Some(w) = w.upgrade() {
                 w.close();
             }
         }
     };
-    if let Some(entry) = &entry {
-        let s = submit.clone();
-        entry.connect_activate(move |_| s());
+    match (&entry, &again) {
+        (Some(e), Some(a)) => {
+            // Enter in the first field goes to the second; in the second it sends.
+            let a2 = a.downgrade();
+            e.connect_activate(move |_| {
+                if let Some(a) = a2.upgrade() {
+                    a.grab_focus();
+                }
+            });
+            let s = submit.clone();
+            a.connect_activate(move |_| s());
+        }
+        (Some(e), None) => {
+            let s = submit.clone();
+            e.connect_activate(move |_| s());
+        }
+        _ => {}
     }
     confirm.connect_clicked(move |_| submit());
     let d = dismiss.clone();
@@ -230,9 +334,13 @@ fn build(spec: &PromptSpec, tx: async_channel::Sender<PromptResult>) -> Option<g
     // However it closes, the caller gets an answer (the first one stands),
     // the field is empty and the registry hears of it.
     let e = entry.as_ref().map(|e| e.downgrade());
+    let a = again.as_ref().map(|a| a.downgrade());
     window.connect_close_request(move |w| {
         if let Some(e) = e.as_ref().and_then(glib::WeakRef::upgrade) {
             e.set_text("");
+        }
+        if let Some(a) = a.as_ref().and_then(glib::WeakRef::upgrade) {
+            a.set_text("");
         }
         let _ = tx.try_send(PromptResult::Cancelled);
         CURRENT.with(|c| {
@@ -277,6 +385,12 @@ fn closed(id: u64) {
         r.any_open()
     });
     dbus_shell::set_system_prompt_open(any);
+}
+
+/// Whether the two fields hold the same text. The texts are compared in
+/// place and neither is logged.
+fn both_equal(a: &gtk4::PasswordEntry, b: &gtk4::PasswordEntry) -> bool {
+    a.text() == b.text()
 }
 
 /// Whether the field holds anything, read from its length alone.

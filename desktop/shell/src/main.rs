@@ -81,6 +81,8 @@ fn main() -> glib::ExitCode {
         services::nm_agent::start();
         // Pikko's own polkit agent (password prompts for system changes).
         services::polkit_ui::start();
+        // gnome-keyring's questions in Pikko's own card (replaces gcr-prompter).
+        services::keyring_ui::start();
         // The lock manager: reconciles with logind at start, and logind's
         // Lock signal locks. (Notifications are held while LockedHint is
         // true; the notification server follows it itself.)

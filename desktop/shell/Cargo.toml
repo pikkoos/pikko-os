@@ -16,6 +16,7 @@ test-hooks = ["pikko-web-host/test-hooks"]
 [dependencies]
 pikko-bridge = { path = "../bridge" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
+pikko-keyring-prompter = { path = "../keyring-prompter" }
 pikko-login = { path = "../login" }
 pikko-polkit = { path = "../polkit" }
 pikko-signin-core = { path = "../signin-core" }
@@ -64,7 +65,7 @@ shell (menu bar, dock and ask bar), theme, wallpapers and user units. \
 pikko-mem says how much memory the desktop uses."""
 section = "x11"
 priority = "optional"
-depends = "$auto, pikko (>= 0.3.0), labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, gnome-keyring, wl-mirror, wireplumber, pipewire-bin, fonts-inter, fonts-sora, fonts-ibm-plex, librsvg2-common"
+depends = "$auto, pikko (>= 0.3.0), labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, libgcr-base-3-1, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, gnome-keyring, wl-mirror, wireplumber, pipewire-bin, fonts-inter, fonts-sora, fonts-ibm-plex, librsvg2-common"
 recommends = "network-manager, upower, ptyxis | gnome-terminal | foot"
 assets = [
   ["target/release/pikko-shell", "usr/bin/", "755"],
