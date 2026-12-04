@@ -686,7 +686,7 @@ fn settings_svc(dir: &std::path::Path, group: Option<Arc<dyn ChatClient>>, choos
         store,
         Arc::new(SpendTracker::new(5.0)),
     );
-    let svc = Service { chooser, ..base }
+    let svc = Service { chooser: Arc::new(chooser), ..base }
         .with_prefs_file(dir.join("prefs.toml"))
         .with_cloud_log(CloudLog::load(&dir.join("cloud-log.json")));
     match group {
@@ -782,10 +782,7 @@ async fn group_windows_off_by_pref_is_refused() {
 async fn spend_view_shows_month_and_recent_without_prompts() {
     let dir = tempfile::tempdir().unwrap();
     let svc = plain_settings_svc(dir.path());
-    let svc = Service {
-        chooser: svc.chooser.with_cloud_client(Arc::new(TextModel("the secret reply"))),
-        ..svc
-    };
+    let svc = svc.edit_chooser(|c| c.with_cloud_client(Arc::new(TextModel("the secret reply"))));
     let resp = svc.handle(ask(CLOUD_ASK, false)).await;
     assert!(matches!(resp, Response::Done { place: Some(Where::Cloud), .. }), "{resp:?}");
     let Response::Spend(v) = svc.handle(Request::Spend).await else { panic!("not spend") };

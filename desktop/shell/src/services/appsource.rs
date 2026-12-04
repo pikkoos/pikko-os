@@ -61,7 +61,7 @@ impl AppSource for Installed {
             .filter(|a| a.should_show())
             .filter_map(|a| {
                 let id = a.id()?.to_string();
-                let desktop = gio::DesktopAppInfo::new(&id)?;
+                let desktop = gio_unix::DesktopAppInfo::new(&id)?;
                 is_builtin_flag(desktop.string(BUILTIN_KEY).as_deref()).then(|| AppItem {
                     name: clean_name(a.name().as_str(), &id),
                     pinned: self.pinned.iter().any(|p| *p == id),

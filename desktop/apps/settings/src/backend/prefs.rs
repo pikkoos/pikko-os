@@ -209,7 +209,7 @@ impl PrefStore for GSettingsStore {
     }
 
     fn set(&self, k: PrefKey, v: PrefValue) -> Result<(), PrefError> {
-        use gio::glib::ToVariant;
+        use gio::glib::prelude::ToVariant;
         use gio::prelude::*;
         let Some(settings) = self.settings(k) else {
             return Err(PrefError::NotInstalled);

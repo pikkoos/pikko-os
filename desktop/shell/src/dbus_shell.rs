@@ -6,7 +6,7 @@
 
 use std::rc::{Rc, Weak};
 
-use gtk4::glib::ToVariant;
+use gtk4::glib::prelude::ToVariant;
 use gtk4::{gio, glib};
 use pikko_bridge::CannedAsk;
 use pikko_shell_core::shellctl::{

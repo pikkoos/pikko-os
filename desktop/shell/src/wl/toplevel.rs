@@ -93,6 +93,7 @@ impl Windows {
             | WlCommand::CopyText(_)
             | WlCommand::ApplyLayout(_)
             | WlCommand::IdleTimeout(_)
+            | WlCommand::IdleWatch { .. }
             | WlCommand::ScreenPower(_) => return,
         };
         let Some(handle) = self.handles.get(&id) else {
@@ -121,6 +122,7 @@ impl Windows {
             | WlCommand::CopyText(_)
             | WlCommand::ApplyLayout(_)
             | WlCommand::IdleTimeout(_)
+            | WlCommand::IdleWatch { .. }
             | WlCommand::ScreenPower(_) => {}
         }
     }

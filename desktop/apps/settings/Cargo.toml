@@ -25,6 +25,7 @@ pikko-session = { path = "../../session" }
 pikko-shell-core = { path = "../../shell-core" }
 pikko-syscore = { path = "../../syscore" }
 rustix = { version = "1", features = ["fs", "process"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "~1.2"
 zbus.workspace = true

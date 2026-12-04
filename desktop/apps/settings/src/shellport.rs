@@ -4,7 +4,7 @@
 //! timeout, and never starts the shell: a missing or stuck shell becomes the
 //! plain sentence [`UNREACHABLE`], never a hang or a technical message.
 
-use gio::glib::ToVariant;
+use gio::glib::prelude::ToVariant;
 use pikko_shell_core::outputs::{Head, heads_from_json};
 use pikko_shell_core::shellctl::{BUS_NAME, CANNED_ASK, HEADS, INTERFACE, PATH, REAPPLY_DISPLAYS};
 use pikko_syscore::canned::CannedAsk;
