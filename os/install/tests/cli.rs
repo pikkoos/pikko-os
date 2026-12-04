@@ -4,8 +4,9 @@
 //! which are refused before any program is started.
 
 use pikko_install::cli::{
-    self, Command, ModeName, check_json, choose_disk, code_for, mode_for, parse_args,
-    parse_payload, payload_matches, planner_refusals, stage_before, stages_for, target_allowed,
+    self, Command, Finish, ModeName, check_json, choose_disk, code_for, mode_for,
+    old_attempt_leftovers, parse_args, parse_payload, payload_matches, planner_refusals,
+    stage_before, stages_for, target_allowed,
 };
 use pikko_install::*;
 use std::io::Write;
@@ -127,7 +128,7 @@ fn target_only_for_mount_target() {
 }
 
 #[test]
-fn payload_is_the_jobs_document_and_refuses_unknown_keys() {
+fn payload_refuses_unknown_keys_and_argv_secrets() {
     let mut buf = job_payload("beside", Some(PW)).into_bytes();
     let (req, secrets) = parse_payload(&mut buf).expect("the job's own document");
     assert_eq!(req.mode, ModeName::Beside);
@@ -175,7 +176,7 @@ fn payload_is_the_jobs_document_and_refuses_unknown_keys() {
 }
 
 #[test]
-fn password_never_in_errors_or_debug_and_buffer_wiped() {
+fn password_never_in_output_and_buffer_wiped() {
     let mut buf = job_payload("beside", Some(PW)).into_bytes();
     let n = buf.len();
     let (req, secrets) = parse_payload(&mut buf).unwrap();
@@ -491,7 +492,7 @@ fn bin(argv: &[&str], stdin: &str) -> (i32, String) {
 }
 
 #[test]
-fn binary_usage_errors_exit_2_before_anything_runs() {
+fn binary_usage_errors_exit_2() {
     assert_eq!(bin(&[], "").0, 2);
     assert_eq!(bin(&["install"], "").0, 2);
     assert_eq!(bin(&["stage", "Checks", "--target", "/mnt"], "").0, 2);
@@ -511,4 +512,126 @@ fn binary_usage_errors_exit_2_before_anything_runs() {
     let j: serde_json::Value = serde_json::from_str(line).expect("one JSON line");
     assert_eq!(j["result"], "bad_request");
     assert!(j["words"].as_str().is_some_and(|w| !w.is_empty()));
+}
+
+// ------------------------------------------------- fix round 1 (review)
+
+fn dump_of(disk: &str, parts: &[(u32, u64, u64)]) -> String {
+    let mut s = format!("label: gpt\ndevice: /dev/{disk}\nunit: sectors\n\n");
+    for (n, start, size) in parts {
+        s += &format!("/dev/{disk}{n} : start={start}, size={size}, type=X\n");
+    }
+    s
+}
+
+fn on_disk(nodes: &[&str]) -> DiskFacts {
+    let mut d = disk("sda", 200_000, true, false);
+    d.partitions = nodes.iter().map(|n| part(n, PartKind::Other)).collect();
+    d
+}
+
+#[test]
+fn old_attempt_leftovers_are_only_partitions_it_made() {
+    let dump = dump_of(
+        "sda",
+        &[(1, 2048, 204800), (2, 206848, 409600), (3, 616448, 204800)],
+    );
+    let mut j = journal(
+        Mode::Beside {
+            windows_node: "sda2".into(),
+            linux_mb: 40960,
+        },
+        "sda",
+    );
+    j.original.ptable_dump = dump.clone();
+    // Nothing made yet, even if Windows itself changed since (sda3 gone).
+    assert!(old_attempt_leftovers(&j, &on_disk(&["sda1", "sda2"])).is_empty());
+    assert!(old_attempt_leftovers(&j, &on_disk(&["sda1", "sda2", "sda3"])).is_empty());
+    // Our two new partitions are still there.
+    assert_eq!(
+        old_attempt_leftovers(&j, &on_disk(&["sda1", "sda2", "sda3", "sda4", "sda5"])),
+        vec!["sda4".to_string(), "sda5".to_string()]
+    );
+    // Replace rewrote the whole table once it started: everything counts.
+    let mut r = journal(
+        Mode::Replace {
+            disk_id: "sda".into(),
+            typed_name: "Disk sda".into(),
+        },
+        "sda",
+    );
+    r.original.ptable_dump = dump.clone();
+    assert!(old_attempt_leftovers(&r, &on_disk(&["sda1", "sda2", "sda3"])).is_empty());
+    r.done = vec![StageId::Checks, StageId::SavePtable];
+    r.current = Some((StageId::CreatePartitions, 0));
+    assert_eq!(
+        old_attempt_leftovers(&r, &on_disk(&["sda1", "sda2"])).len(),
+        2
+    );
+    // Advanced never made a partition of its own.
+    let mut a = journal(Mode::Advanced, "sda");
+    a.original.ptable_dump = dump;
+    assert!(old_attempt_leftovers(&a, &on_disk(&["sda1", "sda9"])).is_empty());
+}
+
+#[test]
+fn unfinished_install_words_give_a_way_forward() {
+    let w = Refusal::UnfinishedInstall { leftover_mb: 40960 }.words();
+    assert!(w.contains("40 GB"), "{w}");
+    assert!(w.contains("Disk Management"), "{w}");
+    assert!(w.contains("Replace"), "{w}");
+    assert!(w.contains("no drive letter"), "{w}");
+    let v = serde_json::to_value(Refusal::UnfinishedInstall { leftover_mb: 7 }).unwrap();
+    assert_eq!(v["UnfinishedInstall"]["leftover_mb"], 7);
+}
+
+#[test]
+fn finish_mirrors_the_finished_journal_into_the_target() {
+    let tmp = std::env::temp_dir().join(format!("pikko-30a-finish-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let target = tmp.join("target");
+    std::fs::create_dir_all(&target).unwrap();
+    let jpath = tmp.join("esp").join(ESP_JOURNAL);
+    let mut j = journal(Mode::Advanced, "sda");
+    j.done = vec![
+        StageId::Checks,
+        StageId::MountTarget,
+        StageId::CopySystem,
+        StageId::Configure,
+        StageId::Bootloader,
+    ];
+    j.save(&jpath).unwrap();
+    std::fs::write(jpath.with_file_name("ptable.dump"), "label: gpt\n").unwrap();
+    let mut e = Engine::new(
+        vec![Box::new(Finish::new(target.clone()))],
+        Box::new(pikko_os_core::Recorder::new()),
+        jpath.clone(),
+    );
+    e.secrets_mut()
+        .set(SecretKind::AccountPassword, PW.to_string());
+    e.run(&mut j, &|_| {}).unwrap();
+    assert!(j.is_complete());
+    let copy = InstallJournal::load(&target.join("var/log/pikko-install/journal.json"))
+        .unwrap()
+        .expect("the journal is in the new system");
+    assert!(copy.is_complete());
+    assert_eq!(copy.current, None);
+    assert_eq!(
+        std::fs::read_to_string(target.join("var/log/pikko-install/ptable.dump")).unwrap(),
+        "label: gpt\n"
+    );
+    for f in [
+        target.join("var/log/pikko-install/journal.json"),
+        jpath.clone(),
+    ] {
+        assert!(!std::fs::read_to_string(f).unwrap().contains(PW));
+    }
+    // Run again: already done, nothing changes.
+    let before = std::fs::read(target.join("var/log/pikko-install/journal.json")).unwrap();
+    e.run(&mut j, &|_| {}).unwrap();
+    assert_eq!(
+        before,
+        std::fs::read(target.join("var/log/pikko-install/journal.json")).unwrap()
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
 }

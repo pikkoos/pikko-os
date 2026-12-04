@@ -1,8 +1,8 @@
 # The exact words of the installer's hard-case screens. Plain words, no jargon: the lint in
 # tests/lint-copy.py rejects technical terms in every value. The id of each refusal screen is
 # the snake_case name of a `Refusal` variant (os/install/src/refusal.rs); `stick_removed`,
-# `needs_secrets` and `generic_failure` have no Refusal behind them.
-# Placeholders: {percent}, {need}, {have}. `action` is the label of the primary button.
+# `needs_secrets`, `refused` and `generic_failure` have no Refusal behind them.
+# Placeholders: {percent}, {need}, {have}, {leftover}. `action` is the label of the primary button.
 
 [on_battery]
 title = "Plug in the charger first"
@@ -36,8 +36,18 @@ action = "Close and start the installer again"
 
 [generic_failure]
 title = "Something went wrong"
-body = "The install stopped and put things back as they were wherever it could. Your files were not touched. A note of what happened was saved so it can be looked at. You can try again, or keep trying Pikko OS from this stick."
+body = "The installer stopped before it finished. You can try again, or keep trying Pikko OS from this stick."
 action = "Close and keep trying Pikko OS"
+
+[refused]
+title = "Pikko OS can't be installed this way"
+body = "Nothing was changed. Go back and choose again, or keep trying Pikko OS from this stick."
+action = "Go back"
+
+[unfinished_install]
+title = "An earlier install did not finish"
+body = "An earlier install of Pikko OS on this drive stopped part way, and the drive has changed since, so it can't carry on. It left new partitions of about {leftover} right after Windows, which have no drive letter. Pikko won't remove them by itself, because a mistake there could harm Windows. To keep Windows: start Windows, open Disk Management, delete only the partitions with no drive letter that add up to about {leftover}, then start the installer again. Or choose Replace to use the whole drive, which erases everything on it."
+action = "Replace the whole drive instead"
 
 [windows_hibernated]
 title = "Windows is only half asleep"

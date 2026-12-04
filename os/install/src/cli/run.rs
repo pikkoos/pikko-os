@@ -11,15 +11,15 @@
 
 use super::args::{Command, code_for, exit, parse_args, stage_before, stages_for, target_allowed};
 use super::payload::{
-    ModeName, Request, check_json, choose_disk, mode_for, parse_payload, payload_matches,
-    planner_refusals,
+    ModeName, Request, check_json, choose_disk, mode_for, old_attempt_leftovers, parse_payload,
+    payload_matches, planner_refusals,
 };
 use crate::boot::{Bootloader, verify_boot};
 use crate::checks::{CheckContext, ReadOnly, checks, probe_disk, probe_disks};
 use crate::disk::{CreatePartitions, DiskSetup, Format, MountTarget, PTABLE_DUMP, SavePtable};
 use crate::guard::{
-    Guard, Inhibit, MediumWatch, PowerWatch, RollbackOutcome, StickPolicy, copy_squashfs_to_ram,
-    failure_report, medium_node, mem_available_mb, stick_policy,
+    Guard, Inhibit, LOG_FILE, MediumWatch, PowerWatch, RollbackOutcome, StickPolicy,
+    copy_squashfs_to_ram, failure_report, medium_node, mem_available_mb, stick_policy,
 };
 use crate::journal::{ESP_JOURNAL, InstallJournal, OriginalFacts};
 use crate::plan::{DiskFacts, Mode, PartKind, plan};
@@ -267,17 +267,19 @@ fn load(path: &Path) -> Option<InstallJournal> {
     InstallJournal::load(path).ok().flatten()
 }
 
-/// This boot's journal: on the mounted ESP, else the one kept in /run.
-fn this_boot(env: &Env, r: &dyn Runner) -> Option<Home> {
+/// This boot's journal for `disk_id`: on the mounted ESP, else the one kept in
+/// /run. A journal of another disk is never this request's.
+fn this_boot(env: &Env, r: &dyn Runner, disk_id: &str) -> Option<Home> {
     let esp = env.esp_dir();
+    let mine = |j: &InstallJournal| j.original.disk_id == disk_id;
     if is_mounted(r, &esp) {
         let path = esp.join(ESP_JOURNAL);
-        if let Some(j) = load(&path) {
+        if let Some(j) = load(&path).filter(mine) {
             return Some(Home { path, journal: j });
         }
     }
     let path = env.run_journal();
-    load(&path).map(|j| Home { path, journal: j })
+    load(&path).filter(mine).map(|j| Home { path, journal: j })
 }
 
 /// An unfinished journal on one of the disk's ESPs, read through a read-only
@@ -290,7 +292,7 @@ fn on_disk_ro(env: &Env, r: &dyn Runner, d: &DiskFacts) -> Option<(String, Insta
         }
         let j = load(&probe.join(ESP_JOURNAL));
         umount(r, &probe);
-        if let Some(j) = j.filter(|j| !j.is_complete()) {
+        if let Some(j) = j.filter(|j| !j.is_complete() && j.original.disk_id == d.id) {
             return Some((node, j));
         }
     }
@@ -299,25 +301,47 @@ fn on_disk_ro(env: &Env, r: &dyn Runner, d: &DiskFacts) -> Option<(String, Insta
 
 /// The journal of the install on `d`, if there is one, for reading only.
 fn find_journal_ro(env: &Env, r: &dyn Runner, d: &DiskFacts) -> Option<InstallJournal> {
-    if let Some(h) = this_boot(env, r) {
+    if let Some(h) = this_boot(env, r, &d.id) {
         return Some(h.journal);
     }
     on_disk_ro(env, r, d).map(|(_, j)| j)
 }
 
-/// The journal for a stage: this boot's, or one found on the disk's ESP after a
-/// restart, which is then mounted read-write at the fixed place.
+/// The journal for a stage on the request's disk: this boot's, or one found on
+/// the disk's ESP after a restart. That ESP is mounted at the fixed place
+/// READ-ONLY: nothing is written (not even FAT's dirty flag) until the request
+/// has been accepted and [`writable`] is called.
 fn find_journal(env: &Env, r: &dyn Runner, d: Option<&DiskFacts>) -> Option<Home> {
-    if let Some(h) = this_boot(env, r) {
+    let d = d?;
+    if let Some(h) = this_boot(env, r, &d.id) {
         return Some(h);
     }
-    let (node, _) = on_disk_ro(env, r, d?)?;
+    let (node, _) = on_disk_ro(env, r, d)?;
     let esp = env.esp_dir();
-    if !mount_esp(r, &node, &esp, false) {
+    if !mount_esp(r, &node, &esp, true) {
         return None;
     }
     let path = esp.join(ESP_JOURNAL);
     load(&path).map(|j| Home { path, journal: j })
+}
+
+/// The ESP at the fixed place, made writable once a request was accepted.
+fn writable(env: &Env, r: &dyn Runner) -> bool {
+    let esp = env.esp_dir();
+    !is_mounted(r, &esp)
+        || matches!(
+            r.run(&["mount", "-o", "remount,rw,nosuid,nodev,noexec", &s(&esp)]),
+            Ok(o) if o.status.success()
+        )
+}
+
+/// The device mounted at `dir`, if any.
+fn source_of(r: &dyn Runner, dir: &Path) -> Option<String> {
+    r.run(&["findmnt", "-n", "-o", "SOURCE", &s(dir)])
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|n| n.starts_with("/dev/"))
 }
 
 fn side_path(journal_path: &Path) -> PathBuf {
@@ -336,7 +360,7 @@ fn save_side(journal_path: &Path, side: &Side) -> io::Result<()> {
 /// Keep an older install's files (never delete them): a fresh start must not
 /// pick up an old saved partition table.
 fn set_aside(journal_path: &Path, why: &str) {
-    for name in ["journal.json", PTABLE_DUMP, SIDE_FILE] {
+    for name in ["journal.json", PTABLE_DUMP, SIDE_FILE, LOG_FILE] {
         let p = journal_path.with_file_name(name);
         if p.exists() {
             let _ = std::fs::rename(&p, p.with_file_name(format!("{name}.{why}")));
@@ -357,31 +381,40 @@ fn settle_home(env: &Env, r: &dyn Runner, home: &mut Home, side: &Side) {
             esp_nodes(&now).into_iter().next()
         }
         Mode::Advanced if j.done.contains(&StageId::MountTarget) => {
-            let efi = side.target.join("boot/efi");
-            r.run(&["findmnt", "-n", "-o", "SOURCE", &s(&efi)])
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                .filter(|n| n.starts_with("/dev/"))
+            source_of(r, &side.target.join("boot/efi"))
         }
         _ => None,
     };
     let Some(node) = node else { return };
     let esp = env.esp_dir();
-    if !is_mounted(r, &esp) && !mount_esp(r, &node, &esp, false) {
+    if is_mounted(r, &esp) {
+        if source_of(r, &esp).as_deref() != Some(dev(&node).as_str()) || !writable(env, r) {
+            return;
+        }
+    } else if !mount_esp(r, &node, &esp, false) {
         return;
     }
     let new = esp.join(ESP_JOURNAL);
     if j.save(&new).is_err() || save_side(&new, side).is_err() {
         return;
     }
-    let dump = home.path.with_file_name(PTABLE_DUMP);
-    if let Ok(body) = std::fs::read_to_string(&dump)
-        && crate::disk::write_atomic(&new.with_file_name(PTABLE_DUMP), &body).is_err()
-    {
-        return;
+    // The saved table and the failure log (if a stage failed earlier) go along.
+    let extra = [PTABLE_DUMP, LOG_FILE].map(|n| home.path.with_file_name(n));
+    for p in &extra {
+        if let Ok(body) = std::fs::read_to_string(p)
+            && crate::disk::write_atomic(
+                &new.with_file_name(p.file_name().unwrap_or_default()),
+                &body,
+            )
+            .is_err()
+        {
+            return;
+        }
     }
-    for p in [&home.path, &side_path(&home.path), &dump] {
+    for p in [&home.path, &side_path(&home.path)]
+        .into_iter()
+        .chain(&extra)
+    {
         let _ = std::fs::remove_file(p);
     }
     home.path = new;
@@ -411,8 +444,14 @@ impl Stage for ChecksDone {
 
 /// `Finish`: the journal (marked finished) and the saved table mirrored into
 /// the new system's `/var/log/pikko-install/`.
-struct Finish {
+pub struct Finish {
     target: PathBuf,
+}
+
+impl Finish {
+    pub fn new(target: PathBuf) -> Finish {
+        Finish { target }
+    }
 }
 
 impl Stage for Finish {
@@ -498,7 +537,7 @@ fn stage_for(
             Box::new(c)
         }
         StageId::Bootloader => Box::new(Bootloader::new(t)),
-        StageId::Finish => Box::new(Finish { target: t }),
+        StageId::Finish => Box::new(Finish::new(t)),
     })
 }
 
@@ -510,6 +549,7 @@ fn start(
     r: &dyn Runner,
     req: &Request,
     facts: &DiskFacts,
+    old: Option<&Home>,
 ) -> Result<(Home, Side), Outcome> {
     let id = Some(StageId::Checks);
     let ctx = CheckContext {
@@ -526,15 +566,63 @@ fn start(
         }
         return Err(refused(id, first.words(), Some(first)));
     }
+    // An earlier attempt that cannot carry on is set aside only when that is
+    // provably safe: for Install beside, only when nothing it made is left on
+    // the drive. Replace and Advanced re-make the drive at the person's word.
+    if let Some(o) = old {
+        if o.journal.original.disk_id != facts.id {
+            return Err(refused(
+                id,
+                "That is not the drive the installer checked. Nothing was changed.",
+                None,
+            ));
+        }
+        if req.mode == ModeName::Beside && !o.journal.is_complete() {
+            let left = leftover_mb(&o.journal, facts);
+            if left > 0 {
+                let e = Refusal::UnfinishedInstall { leftover_mb: left };
+                return Err(refused(id, e.words(), Some(&e)));
+            }
+        }
+    }
     let mode = mode_for(req, facts).map_err(|e| refused(id, e.words(), Some(&e)))?;
     let p = plan(&mode, facts).map_err(|e| refused(id, e.words(), Some(&e)))?;
+    // Accepted. Only from here on is anything changed.
     // A new start: nothing of an earlier attempt in this boot stays mounted
     // (Replace must never format a partition that is still in use).
     let mut earlier = DiskSetup::new(&dev(&facts.id), p.clone(), &env.default_target());
     earlier.top_dir = env.state().join("top");
     crate::disk::unmount_target(&earlier, r);
-    if p.layout.reuse_esp.is_none() && is_mounted(r, &env.esp_dir()) {
-        umount(r, &env.esp_dir());
+    let esp = env.esp_dir();
+    let failed = |w: String| Outcome {
+        code: exit::FAILED,
+        line: json!({"stage": "Checks", "result": "failed", "words": w}),
+    };
+    if let Some(o) = old {
+        if o.path.starts_with(&esp) && !writable(env, r) {
+            return Err(failed(
+                "The start-up partition of the drive could not be opened for writing, so \
+                 nothing was changed."
+                    .into(),
+            ));
+        }
+        let why = if o.journal.is_complete() {
+            "finished"
+        } else if req.mode == ModeName::Replace {
+            "replaced"
+        } else {
+            "abandoned"
+        };
+        set_aside(&o.path, why);
+    }
+    match &p.layout.reuse_esp {
+        Some(node)
+            if is_mounted(r, &esp) && source_of(r, &esp).as_deref() != Some(dev(node).as_str()) =>
+        {
+            umount(r, &esp)
+        }
+        None if is_mounted(r, &esp) => umount(r, &esp),
+        _ => {}
     }
     let dump = ReadOnly::new(r)
         .run(&["sfdisk", "-d", &dev(&facts.id)])
@@ -552,15 +640,15 @@ fn start(
         req.answers.clone(),
         now_unix(),
     );
-    let failed = |w: String| Outcome {
-        code: exit::FAILED,
-        line: json!({"stage": "Checks", "result": "failed", "words": w}),
-    };
     // Install beside keeps the journal on Windows' ESP from the start (R2).
     let path = match &p.layout.reuse_esp {
         Some(node) => {
-            let esp = env.esp_dir();
-            if !is_mounted(r, &esp) && !mount_esp(r, node, &esp, false) {
+            let opened = if is_mounted(r, &esp) {
+                writable(env, r)
+            } else {
+                mount_esp(r, node, &esp, false)
+            };
+            if !opened {
                 return Err(failed(
                     "The start-up partition of the drive could not be opened, so nothing was \
                      changed."
@@ -625,15 +713,18 @@ fn cmd_stage(
         .collect();
     let named = allowed.iter().copied().find(|d| d.id == req.disk_id);
     let mut home = find_journal(env, r, named);
-    // A new start: Replace may start over an unfinished install (the typed
-    // name allows erasing the whole drive); a finished journal is history.
+    // `Checks` over an earlier journal that will not carry on (finished, other
+    // choices, or `resume_verdict` says no): it is set aside by `start`, and only
+    // once the new request has passed every check and the plan.
+    let mut old: Option<Home> = None;
     if id == StageId::Checks
-        && let Some(h) = &home
-        && (h.journal.is_complete()
-            || (!payload_matches(&h.journal, req) && req.mode == ModeName::Replace))
+        && home.as_ref().is_some_and(|h| {
+            h.journal.is_complete()
+                || !payload_matches(&h.journal, req)
+                || named.is_none_or(|n| resume_verdict(&h.journal, n) != Resume::Continue)
+        })
     {
-        set_aside(&h.path, "replaced");
-        home = None;
+        old = home.take();
     }
     let (mut home, mut side) = match home {
         Some(h) => {
@@ -673,13 +764,12 @@ fn cmd_stage(
                     None,
                 );
             };
-            match start(env, r, req, facts) {
+            match start(env, r, req, facts, old.as_ref()) {
                 Ok(x) => x,
                 Err(o) => return o,
             }
         }
     };
-    settle_home(env, r, &mut home, &side);
     let j = &home.journal;
     if let Some(prev) = stage_before(req.mode, id, &j.done) {
         return refused(
@@ -703,6 +793,17 @@ fn cmd_stage(
     if let Resume::Refuse(w) = resume_verdict(j, now) {
         return refused(sid, w, None);
     }
+    // Accepted: only now may the ESP be written (a refusal above left it
+    // mounted read-only, FAT's dirty flag untouched).
+    if !writable(env, r) {
+        return Outcome {
+            code: exit::FAILED,
+            line: json!({"stage": id.name(), "result": "failed",
+                         "words": "The start-up partition of the drive could not be opened for writing, so nothing more was changed."}),
+        };
+    }
+    settle_home(env, r, &mut home, &side);
+    let j = &home.journal;
     if id == StageId::MountTarget && matches!(j.mode, Mode::Advanced) {
         let Some(t) = target else {
             return refused(
@@ -780,6 +881,16 @@ fn cmd_stage(
 
 // ------------------------------------------------------------------- check
 
+/// MiB of partitions an earlier, unfinished attempt left on the disk.
+fn leftover_mb(j: &InstallJournal, now: &DiskFacts) -> u64 {
+    let left = old_attempt_leftovers(j, now);
+    now.partitions
+        .iter()
+        .filter(|p| left.contains(&p.node))
+        .map(|p| p.size_mb.max(1))
+        .sum()
+}
+
 fn cmd_check(env: &Env, r: &dyn Runner) -> Outcome {
     let disks = match candidate_disks(env, r) {
         Ok(d) => d,
@@ -798,10 +909,25 @@ fn cmd_check(env: &Env, r: &dyn Runner) -> Outcome {
     let (mut refusals, notes, resume) = match chosen {
         Some(d) => {
             let rep = checks(d, r, &ctx);
-            let resume = find_journal_ro(env, r, d)
-                .filter(|j| !j.is_complete())
-                .filter(|j| resume_verdict(j, d) == Resume::Continue);
-            (rep.refusals, rep.notes, resume)
+            let (mut refusals, mut notes) = (rep.refusals, rep.notes);
+            let mut resume = None;
+            if let Some(j) = find_journal_ro(env, r, d).filter(|j| !j.is_complete()) {
+                if resume_verdict(&j, d) == Resume::Continue {
+                    resume = Some(j);
+                } else {
+                    // Never a silent dead end: either it can be set aside safely
+                    // when a new install starts, or the person is told what to do.
+                    match leftover_mb(&j, d) {
+                        0 => notes.push(
+                            "an earlier install that cannot carry on left nothing on the drive; \
+                             it is set aside when a new install starts"
+                                .into(),
+                        ),
+                        mb => refusals.push(Refusal::UnfinishedInstall { leftover_mb: mb }),
+                    }
+                }
+            }
+            (refusals, notes, resume)
         }
         None => {
             let mut v = vec![];
@@ -896,7 +1022,14 @@ fn cmd_resume(env: &Env, r: &dyn Runner) -> Outcome {
         }
         Resume::Refuse(w) => {
             v["verdict"] = "refuse".into();
-            v["words"] = w.into();
+            let left = leftover_mb(&j, d);
+            v["leftover_mb"] = left.into();
+            v["words"] = if left > 0 {
+                Refusal::UnfinishedInstall { leftover_mb: left }.words()
+            } else {
+                format!("{w} It left nothing on the drive, so a new install sets it aside.")
+            }
+            .into();
             Outcome {
                 code: exit::REFUSED,
                 line: v,

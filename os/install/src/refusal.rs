@@ -22,6 +22,12 @@ pub enum Refusal {
     NoUefiWindows,
     DiskNameMismatch,
     UnsupportedLayout(String),
+    /// An earlier install on this drive stopped, cannot carry on (the drive
+    /// changed since), and left partitions of its own (`leftover_mb` in all).
+    /// Pikko never removes them by itself: that could harm Windows.
+    UnfinishedInstall {
+        leftover_mb: u64,
+    },
 }
 
 fn gb(mb: u64) -> String {
@@ -84,6 +90,17 @@ impl Refusal {
             Refusal::DiskNameMismatch => "The name you typed doesn't match the drive's name \
                 exactly. Type it again, with the same capital letters and no extra spaces."
                 .into(),
+            Refusal::UnfinishedInstall { leftover_mb } => format!(
+                "An earlier install of Pikko OS on this drive stopped part way, and the drive \
+                 has changed since, so it can't carry on. It left new partitions of about {} \
+                 right after Windows, which have no drive letter. Pikko won't remove them by \
+                 itself, because a mistake there could harm Windows. To keep Windows: start \
+                 Windows, open Disk Management, delete only the partitions with no drive \
+                 letter that add up to about {}, then start the installer again. Or choose \
+                 Replace to use the whole drive, which erases everything on it.",
+                gb(*leftover_mb),
+                gb(*leftover_mb)
+            ),
             Refusal::UnsupportedLayout(why) => format!(
                 "This drive is set up in a way the installer doesn't handle yet ({why}). Nothing \
                  was changed. You can still try Pikko OS."

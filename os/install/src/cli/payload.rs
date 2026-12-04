@@ -188,3 +188,35 @@ pub fn check_json(
         "notes": notes,
     })
 }
+
+/// Partitions on the disk now that an earlier, unfinished attempt made: the
+/// ones not in the table it saved first. Replace rewrote the whole table once
+/// `CreatePartitions` started, so then every partition counts; Advanced never
+/// makes a partition of its own (Calamares's tool did, at the person's word).
+/// Setting the attempt aside is safe only when this is empty: the journal is
+/// then the only thing it left (R13 is not bent: nothing is resumed).
+pub fn old_attempt_leftovers(j: &InstallJournal, now: &DiskFacts) -> Vec<String> {
+    match j.mode {
+        Mode::Advanced => vec![],
+        Mode::Replace { .. }
+            if crate::stages::stage_started(j, crate::stages::StageId::CreatePartitions) =>
+        {
+            now.partitions.iter().map(|p| p.node.clone()).collect()
+        }
+        _ => {
+            let saved: Vec<&str> = j
+                .original
+                .ptable_dump
+                .lines()
+                .filter_map(|l| l.split_once(" : ").map(|(d, _)| d.trim()))
+                .filter(|d| d.starts_with('/'))
+                .filter_map(|d| d.rsplit('/').next())
+                .collect();
+            now.partitions
+                .iter()
+                .filter(|p| !saved.contains(&p.node.as_str()))
+                .map(|p| p.node.clone())
+                .collect()
+        }
+    }
+}

@@ -8,11 +8,12 @@ failure_for) and prep.py's run_check against the real binary instead.
   PIKKO_INSTALL_BIN=BIN PIKKO_INSTALL_TEST_ROOT=DIR python3 -B t_contract.py
       unit tests. BIN must be a test build (feature fault-injection) so the test root keeps it
       away from every real disk; with an empty PIKKO_INSTALL_TEST_DISKS it names no disk at all.
-  PIKKO_INSTALL_BIN=BIN python3 -B t_contract.py drive --choice FILE [--password-file F] [--show] STAGE...
+  PIKKO_INSTALL_BIN=BIN python3 -B t_contract.py drive --choice FILE [--password-file F] [--show] [--capture FILE] STAGE...
       runs the stages one by one exactly as pikko-job does (used by os/docker/install-tests/
       t_cli.sh against loop disks) and prints `STAGE <id> <exit>`, then `SCREEN <title>` for
-      the screen the job would show when a stage does not exit 0. --show also prints the
-      binary's own JSON line (`LINE {...}`); the job itself throws stdout away.
+      the screen the job would show when a stage does not exit 0 (`SCREEN <title>`, `BODY
+      <body>`). --show also prints the binary's JSON line (`LINE {...}`); --capture appends
+      the binary's whole stdout and stderr to FILE.
 """
 import importlib.util
 import json
@@ -89,11 +90,28 @@ class Contract(unittest.TestCase):
         self.assertEqual(int(consts["STICK"]), job.EXIT_STICK)
         self.assertEqual(int(consts["SECRETS"]), job.EXIT_SECRETS)
         self.assertEqual(int(consts["DONE"]), 0)
-        # every pause has its own screen; the rest is generic_failure
-        for code, sid in ((20, "on_battery"), (21, "stick_removed"), (22, "needs_secrets")):
+        self.assertEqual(int(consts["REFUSED"]), job.EXIT_REFUSED)
+        # every pause has its own screen; a refusal its own; the rest is generic_failure
+        for code, sid in ((20, "on_battery"), (21, "stick_removed")):
             self.assertEqual(job.failure_for(code, SCREENS)[0], SCREENS[sid]["title"])
-        for code in (1, 2, 3, 137):
+        self.assertEqual(job.failure_for(3, SCREENS)[0], SCREENS["refused"]["title"])
+        for code in (1, 2, 137):
             self.assertEqual(job.failure_for(code, SCREENS)[0], SCREENS["generic_failure"]["title"])
+
+    def test_exit_22_shows_needs_secrets(self):
+        self.assertEqual(job.failure_for(22, SCREENS)[0], SCREENS["needs_secrets"]["title"])
+
+    def test_a_refusal_shows_the_clis_own_words(self):
+        # No disk in the test root: Checks is refused in plain words, and the job shows them.
+        choice = {"mode": "replace", "linux_mb": "0", "disk_id": "sda", "typed_name": "sda"}
+        code, line = job.run_stage(job.argv_for("Checks", "replace"), job.payload_for(choice, answers(), FIXTURE_PW))
+        self.assertEqual(code, 3)
+        self.assertEqual(line["result"], "refused")
+        title, body = job.failure_for(code, SCREENS, line)
+        self.assertEqual(title, SCREENS["refused"]["title"])
+        self.assertEqual(body, line["words"])
+        self.assertIn("Nothing was changed", body)
+        self.assertNotIn(FIXTURE_PW, json.dumps(line))
 
     def test_every_argv_the_job_builds_is_accepted(self):
         for mode in job.MODES:
@@ -120,8 +138,8 @@ class Contract(unittest.TestCase):
         code, line, _ = run_bin(job.argv_for("Configure", "beside"), payload)
         self.assertEqual(code, 3)
         self.assertTrue(line["words"])
-        # The same through the job's own runner (stdout and stderr thrown away).
-        self.assertEqual(job.run_stage(job.argv_for("Checks", "beside"), payload), 3)
+        # The same through the job's own runner (stderr thrown away, the JSON line kept).
+        self.assertEqual(job.run_stage(job.argv_for("Checks", "beside"), payload)[0], 3)
 
     def test_advanced_target_must_be_a_mount_point(self):
         choice = {"mode": "advanced", "linux_mb": "0", "disk_id": "sda", "typed_name": ""}
@@ -147,7 +165,7 @@ class Contract(unittest.TestCase):
 
 def drive(args):
     """Runs stages exactly as pikko-job does, one exit code per stage."""
-    choice_file, pw_file, show, stages = None, None, False, []
+    choice_file, pw_file, show, capture, stages = None, None, False, None, []
     it = iter(args)
     for a in it:
         if a == "--choice":
@@ -156,6 +174,8 @@ def drive(args):
             pw_file = next(it)
         elif a == "--show":
             show = True
+        elif a == "--capture":
+            capture = next(it)
         else:
             stages.append(a)
     assert BIN and choice_file and stages, "drive --choice FILE [--password-file F] STAGE..."
@@ -167,14 +187,20 @@ def drive(args):
     target = choice.get("target")
     for stage in stages:
         argv = job.argv_for(stage, choice.get("mode"), target)
-        if show:
-            code, line, _ = run_bin(argv, payload)
-            print("LINE " + json.dumps(line), flush=True)
+        if show or capture:
+            code, line, out = run_bin(argv, payload)
+            if capture:  # all of stdout and stderr, for the "never in a log" greps
+                with open(capture, "a", encoding="utf-8") as f:
+                    f.write(out)
+            if show:
+                print("LINE " + json.dumps(line), flush=True)
         else:
-            code = job.run_stage(argv, payload)
+            code, line = job.run_stage(argv, payload)
         print(f"STAGE {stage} {code}", flush=True)
         if code != 0:
-            print(f"SCREEN {job.failure_for(code, words)[0]}", flush=True)
+            title, body = job.failure_for(code, words, line)
+            print(f"SCREEN {title}", flush=True)
+            print(f"BODY {body}", flush=True)
             return 1
     return 0
 

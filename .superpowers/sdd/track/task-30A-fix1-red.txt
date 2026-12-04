@@ -1,0 +1,22 @@
+error[E0432]: unresolved imports `pikko_install::cli::Finish`, `pikko_install::cli::old_attempt_leftovers`
+ --> install/tests/cli.rs:7:20
+  |
+7 |     self, Command, Finish, ModeName, check_json, choose_disk, code_for, mode_for,
+--
+error[E0599]: no variant named `UnfinishedInstall` found for enum `pikko_install::Refusal`
+   --> install/tests/cli.rs:576:22
+    |
+576 |     let w = Refusal::UnfinishedInstall { leftover_mb: 40960 }.words();
+--
+error[E0599]: no variant named `UnfinishedInstall` found for enum `pikko_install::Refusal`
+   --> install/tests/cli.rs:581:43
+    |
+581 |     let v = serde_json::to_value(Refusal::UnfinishedInstall { leftover_mb: 7 }).unwrap();
+--
+error: could not compile `pikko-install` (test "cli") due to 3 previous errors
+ERROR: test_exit_3_shows_the_planners_own_words (__main__.Job.test_exit_3_shows_the_planners_own_words)
+FAIL: test_exit_1_uses_the_installers_words_and_claims_no_rollback_itself (__main__.Job.test_exit_1_uses_the_installers_words_and_claims_no_rollback_itself)
+FAIL: test_run_stage_reads_the_one_json_line (__main__.Job.test_run_stage_reads_the_one_json_line)
+FAIL: test_check_reports_an_unfinished_install_softly (__main__.UnfinishedInstall.test_check_reports_an_unfinished_install_softly)
+Ran 40 tests in 3.599s
+FAILED (failures=3, errors=1)

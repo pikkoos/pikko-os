@@ -212,6 +212,21 @@ def fake_libcalamares(gs, log):
     return m
 
 
+class UnfinishedInstall(unittest.TestCase):
+    def test_check_reports_an_unfinished_install_softly(self):
+        check = {"refusals": [{"UnfinishedInstall": {"leftover_mb": 40960}}],
+                 "disk": {"id": "sda", "name": "Disk", "size_mb": 200000, "free": [{"start_mb": 1, "size_mb": 50000}],
+                          "partitions": [{"node": "sda2", "kind": {"WindowsNtfs": {"used_mb": 1}}}]},
+                 "resume": None, "notes": []}
+        d = prep.build(check, SCREENS, WORDS)
+        self.assertTrue(d["install_enabled"], "Replace stays possible")
+        self.assertFalse(d["beside_enabled"], "Beside would only be refused again")
+        soft = [x for x in d["soft"] if x["id"] == "unfinished_install"]
+        self.assertEqual(len(soft), 1)
+        self.assertIn("40 GB", soft[0]["body"])
+        self.assertIn("Replace", soft[0]["body"])
+
+
 class Job(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -333,6 +348,51 @@ class Job(unittest.TestCase):
         self.assertEqual(r[0], SCREENS["on_battery"]["title"])
         self.assertNotIn("{percent}", r[1])
 
+    def fake_line(self, fail_at, code, line):
+        def f(argv, payload):
+            self.calls.append((argv, payload))
+            return (code, line) if argv[2] == fail_at else (0, {"result": "done"})
+        return f
+
+    def test_exit_3_shows_the_planners_own_words(self):
+        # A refusal changed nothing: the person reads the planner's own words, never the
+        # failure screen's "put things back".
+        self.write_choice(mode="replace", typed_name="disk 1", disk_id="d1", linux_mb=0)
+        line = {"stage": "Checks", "result": "refused", "refusal": "DiskNameMismatch",
+                "words": "PLANNER WORDS: type the name again."}
+        r = job.run(self.fake_line("Checks", 3, line))
+        self.assertEqual(r, (SCREENS["disk_name_mismatch"]["title"], line["words"]))
+        self.assertEqual([c[0][2] for c in self.calls], ["Checks"])
+        # tagged refusal ({"Variant": {...}}) and a refusal with no screen of its own
+        line2 = dict(line, refusal={"NotEnoughSpace": {"need_mb": 1, "have_mb": 0}})
+        self.assertEqual(job.run(self.fake_line("Checks", 3, line2))[0], SCREENS["not_enough_space"]["title"])
+        line3 = {"stage": "Format", "result": "refused", "words": "An earlier step has not finished."}
+        r = job.run(self.fake_line("Checks", 3, line3))
+        self.assertEqual(r, (SCREENS["refused"]["title"], line3["words"]))
+        # no words at all: the refused screen's own body, still never the failure one
+        r = job.run(self.fake_line("Checks", 3, None))
+        self.assertEqual(r, (SCREENS["refused"]["title"], SCREENS["refused"]["body"]))
+        self.assertNotIn("put things back", r[1])
+
+    def test_exit_1_uses_the_installers_words_and_claims_no_rollback_itself(self):
+        self.assertNotIn("put things back", SCREENS["generic_failure"]["body"])
+        self.write_choice(mode="beside", linux_mb=1)
+        words = "The install stopped, so Pikko put the drive back the way it was."
+        r = job.run(self.fake_line("CopySystem", 1, {"result": "failed", "words": words}))
+        self.assertEqual(r, (SCREENS["generic_failure"]["title"], words))
+        r = job.run(self.fake_line("CopySystem", 137, None))
+        self.assertEqual(r, (SCREENS["generic_failure"]["title"], SCREENS["generic_failure"]["body"]))
+
+    def test_run_stage_reads_the_one_json_line(self):
+        d = pathlib.Path(self.tmp.name)
+        fake = d / "fake-install"
+        fake.write_text('#!/bin/sh\ncat >/dev/null\necho \'{"result": "refused", "words": "W"}\'\n'
+                        'echo "noise on stderr" >&2\nexit 3\n')
+        fake.chmod(0o755)
+        self.assertEqual(job.run_stage([str(fake), "stage", "Checks"], "{}"), (3, {"result": "refused", "words": "W"}))
+        fake.write_text('#!/bin/sh\ncat >/dev/null\necho not-json\nexit 1\n')
+        self.assertEqual(job.run_stage([str(fake), "stage", "Checks"], "{}"), (1, None))
+
     def test_exit_22_shows_needs_secrets(self):
         # pikko-install exits 22 when a stage needs the password and it was not given (R11).
         self.assertEqual(job.EXIT_SECRETS, 22)
@@ -349,8 +409,8 @@ class Job(unittest.TestCase):
         fake.write_text('#!/bin/sh\necho "$@" > "%s/argv"\ncat > "%s/stdin"\nexit 0\n' % (d, d))
         fake.chmod(0o755)
         env_before = dict(os.environ)
-        code = job.run_stage([str(fake), "stage", "Configure"], job.payload_for({"mode": "beside"}, {"login": "t"}, FIXTURE_PW))
-        self.assertEqual(code, 0)
+        code, line = job.run_stage([str(fake), "stage", "Configure"], job.payload_for({"mode": "beside"}, {"login": "t"}, FIXTURE_PW))
+        self.assertEqual((code, line), (0, None))
         self.assertEqual((d / "argv").read_text().strip(), "stage Configure")
         self.assertIn(FIXTURE_PW, (d / "stdin").read_text())
         self.assertEqual(env_before, dict(os.environ))

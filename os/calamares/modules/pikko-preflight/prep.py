@@ -28,10 +28,10 @@ SCREEN_OF = {
     "WindowsHibernated": "windows_hibernated", "WindowsMarkedForCheck": "windows_marked_for_check",
     "NeedPower": "on_battery", "NotEnoughSpace": "not_enough_space", "BiosBoot": "bios_boot",
     "NoUefiWindows": "no_uefi_windows", "DiskNameMismatch": "disk_name_mismatch",
-    "UnsupportedLayout": "unsupported_layout",
+    "UnsupportedLayout": "unsupported_layout", "UnfinishedInstall": "unfinished_install",
 }
 # These do not stop the install: the choices screen shows them and offers what still works.
-SOFT = ("not_enough_space", "no_uefi_windows", "disk_name_mismatch")
+SOFT = ("not_enough_space", "no_uefi_windows", "disk_name_mismatch", "unfinished_install")
 # Order the blocking screens are shown in.
 ORDER = ["bios_boot", "bitlocker", "intel_rst", "disk_errors", "windows_hibernated",
          "windows_marked_for_check", "on_battery", "unsupported_layout", "generic_failure"]
@@ -90,13 +90,14 @@ def build(check, screens, words):
     def screen(sid, vals):
         s = screens[sid]
         sub = {"percent": vals.get("percent", ""), "need": gb(vals.get("need_mb", MIN_LINUX_MB)),
-               "have": gb(vals.get("have_mb", disk.get("free_mb", 0)))}
+               "have": gb(vals.get("have_mb", disk.get("free_mb", 0))),
+               "leftover": gb(vals.get("leftover_mb", 0))}
         return {"id": sid, "title": s["title"], "body": fill(s["body"], **sub), "action": s["action"]}
 
     if disk and disk["free_mb"] < MIN_LINUX_MB and not any(s == "not_enough_space" for s, _ in soft):
         soft.append(("not_enough_space", {"need_mb": MIN_LINUX_MB, "have_mb": disk["free_mb"]}))
     beside_ok = bool(disk) and bool(disk.get("windows_node")) and not any(
-        s in ("not_enough_space", "no_uefi_windows") for s, _ in soft)
+        s in ("not_enough_space", "no_uefi_windows", "unfinished_install") for s, _ in soft)
     return {
         "blocking": [screen(s, v) for s, v in blocking],
         "soft": [screen(s, v) for s, v in soft],

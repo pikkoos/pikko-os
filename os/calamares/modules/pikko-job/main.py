@@ -12,7 +12,9 @@ argv, env or a file:
 The account password is read from the global storage the `users` VIEW filled and exists only in
 this process's memory and the child's stdin. Exit codes of `pikko-install stage` (plan Task 30A):
 0 done, 20 paused (charger: PlugIn), 21 paused (stick: PutStickBack), 22 needs secrets, each with
-its own screen; 2 bad request, 3 refused, 1 failed and anything else show generic_failure.
+its own screen; 3 refused (nothing changed): the CLI's own words under the refusal's screen title
+(`refused` when it has none); 1 failed and anything else: generic_failure with the CLI's words
+(which say whether the drive was put back). The CLI's stdout is one JSON line without secrets.
 There is deliberately no `users` job in `exec` (R11): the account is made by the Configure stage.
 `libcalamares` exists only inside a Calamares run, so it is imported inside `run()`; everything
 else here is plain Python and is tested on its own (tests/t_unit.py, and against the real
@@ -30,6 +32,7 @@ STAGES = ["Checks", "SavePtable", "CreatePartitions", "Format", "MountTarget",
 # Advanced uses Calamares's own partition and mount modules (R1): our disk stages are skipped.
 ADVANCED_SKIPS = ("SavePtable", "CreatePartitions", "Format")
 EXIT_PLUG_IN, EXIT_STICK, EXIT_SECRETS = 20, 21, 22
+EXIT_REFUSED = 3
 MODES = ("beside", "replace", "advanced")
 
 
@@ -96,16 +99,48 @@ def payload_for(choice, answers, password):
 
 
 def run_stage(argv, payload):
-    """Starts one fixed-argv stage; the payload goes on stdin. Returns the exit code."""
-    p = subprocess.run(argv, input=payload.encode(), stdout=subprocess.DEVNULL,
+    """Starts one fixed-argv stage; the payload goes on stdin. Returns (exit code, the CLI's one
+    JSON line or None). The line holds plain words and a refusal id, never a secret; stderr is
+    thrown away and nothing of either is logged."""
+    p = subprocess.run(argv, input=payload.encode(), stdout=subprocess.PIPE,
                        stderr=subprocess.DEVNULL, check=False)
-    return p.returncode
+    line = None
+    for text in p.stdout.decode("utf-8", errors="replace").splitlines():
+        if text.strip():
+            try:
+                line = json.loads(text)
+            except ValueError:
+                line = None
+            break
+    return p.returncode, (line if isinstance(line, dict) else None)
 
 
-def failure_for(code, words):
+def snake(name):
+    return "".join("_" + c.lower() if c.isupper() and i else c.lower() for i, c in enumerate(name))
+
+
+def refusal_screen(line, words):
+    """The screen id of the refusal in the CLI's line ("BitLocker" or {"NeedPower": {...}})."""
+    r = (line or {}).get("refusal")
+    name = r if isinstance(r, str) else (next(iter(r)) if isinstance(r, dict) and len(r) == 1 else None)
+    sid = snake(name) if isinstance(name, str) else None
+    return sid if sid in words and sid not in ("generic_failure",) else "refused"
+
+
+def failure_for(code, words, line=None):
+    """Title and body of the screen for a stage that did not exit 0. A refusal (3) changed
+    nothing: the planner's own words, under its own screen's title. A failure (1 and anything
+    else) shows what pikko-install itself says happened (rolled back or not); the generic body
+    makes no claim of its own."""
+    said = (line or {}).get("words") if isinstance((line or {}).get("words"), str) else None
+    if code == EXIT_REFUSED:
+        sid = refusal_screen(line, words)
+        return words[sid]["title"], said or words["refused"]["body"]
     key = {EXIT_PLUG_IN: "on_battery", EXIT_STICK: "stick_removed",
            EXIT_SECRETS: "needs_secrets"}.get(code, "generic_failure")
     s = words[key]
+    if key == "generic_failure":
+        return s["title"], said or s["body"]
     return s["title"], s["body"].replace("The battery is at {percent}%.", "The battery is low.")
 
 
@@ -159,10 +194,11 @@ def run(install=None):
     for i, stage in enumerate(stages):
         libcalamares.job.setprogress(i / len(stages))
         libcalamares.utils.debug("pikko-job: stage " + stage)
-        code = (install or run_stage)(argv_for(stage, mode, target), payload)
+        res = (install or run_stage)(argv_for(stage, mode, target), payload)
+        code, line = res if isinstance(res, tuple) else (res, None)
         if code != 0:
             libcalamares.utils.warning("pikko-job: stage %s exited %s" % (stage, code))
-            return failure_for(code, words)
+            return failure_for(code, words, line)
     libcalamares.job.setprogress(1.0)
     with open(DONE, "w", encoding="utf-8"):
         pass  # the launcher restarts the computer when this exists

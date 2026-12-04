@@ -47,3 +47,64 @@ Fixed argv only; anything else is exit 2 before any program starts, and argv is 
 
 ## Cleanup
 Scratch target dir deleted; Docker leftovers of this task removed (loop devices are detached by the tests; `os/target/install-tests` removed by run.sh). The small test system squashfs stays cached in the rig volume at `os/target/install-cache/cli-rootfs.squashfs` (like Task 27's cache).
+
+## Fix round 1
+Base 9b37d95. Commits: `0e10845 docs: task 30A refusal words in the job, safe set-aside and unfinished installs` (plan), then `os: pikko-install refusals in plain words, safe set-aside, no dead end after a refused resume` (head: see git log).
+
+RED first, captured: `task-30A-fix1-red.txt`. The Rust `cli` test did not compile (no `Finish`, no `old_attempt_leftovers`, no `Refusal::UnfinishedInstall`). In `t_unit.py`, 4 failed: exit 3 words, exit 1 honesty, `run_stage` reading the line, the prep screen for the unfinished install.
+
+### Blocking
+1. **Refusals in plain words.** `run_stage` now keeps the CLI's one JSON line, which holds words and a refusal id and never a secret. Stderr is still thrown away and nothing is logged. `failure_for(code, words, line)` works as follows:
+   - **Exit 3 (refused, nothing changed):** the refusal's own screen title (snake_case of the variant, else the new `refused` screen) over the CLI's own words. With no words, it uses the `refused` body ("Nothing was changed…").
+   - **Exit 1 and anything else:** `generic_failure`, using the CLI's words. Those words come from Task 29's `failure_report` and say whether the drive was put back. The generic body no longer claims a rollback: "The installer stopped before it finished…".
+   - Plan line amended.
+   - Tests: `t_unit` `test_exit_3_shows_the_planners_own_words` and `test_exit_1_uses_the_installers_words_and_claims_no_rollback_itself`. `t_contract` `test_a_refusal_shows_the_clis_own_words` uses the real binary and the job's code. `t_cli` `refusal_shows_the_planners_own_words` shows the hibernated title with the planner's body, through the job's `failure_for`. This is a contract check, not the Calamares UI rig.
+2. **A refused resume is no longer a dead end.** My choice is to set the old attempt aside automatically only when that is provably safe, and otherwise to say exactly what to do.
+   - **When it is safe:** `old_attempt_leftovers(j, now)` lists the partitions that attempt made which are still on the disk. For Beside, these are the partitions not in the table it saved before any change. For Replace after `CreatePartitions` started, every partition counts. Advanced made none.
+   - **Nothing left:** setting the attempt aside touches only our own journal files. Nothing of Windows or of the old attempt remains to resume or undo, so `check` adds a note and Install beside proceeds. `Checks` renames the old files to `*.abandoned`, never deleting them.
+   - **Leftovers:** `check` reports the new soft refusal `UnfinishedInstall { leftover_mb }`, with its own screen. prep turns Beside off and keeps Replace. The words name two ways out: delete the partitions with no drive letter (about N GB) in Windows' Disk Management, or choose Replace. Beside over leftovers is refused with the same words.
+   - **Why no automatic rollback:** the saved table no longer matches the disk, so putting it back could undo the person's own change to Windows.
+   - **Consistent with R13 and Task 25:** nothing is ever resumed against a refused verdict, the checks are not bent, and a rename is the only write.
+   - `resume` now reports `leftover_mb` and the same words.
+   - Tested on loop disks (`unfinished_install_is_never_a_silent_dead_end` and the lines around it). The setup is an unfinished Beside with its partitions made, then Windows' recovery entry deleted, then a restart. `check` reports `UnfinishedInstall` with no resume offered. prep shows soft, install on, Beside off. `resume` exits 3. Beside is refused with the words and the table and ESP stay identical.
+     - **Replace way out:** with the exact name, Checks succeeds and the old journal survives as `journal.json.replaced`.
+     - **Keep-Windows way out:** after the leftovers are deleted, `check` notes the set-aside and Beside Checks succeeds, leaving `journal.json.abandoned` beside a fresh journal.
+3. **A refused Replace changes nothing.**
+   - **Matching disk only:** `this_boot`, `on_disk_ro` and `find_journal` return a journal only when its disk is the request's (or the chosen) disk.
+   - **Set-aside after acceptance:** the old journal is now set aside inside `start()`, only after the checks and `plan()` accept the request, and only when the old journal's disk is the chosen disk.
+   - **Correct ESP:** `start()` also makes sure the ESP mounted at the fixed place is the planned one before writing.
+   - **Ordering:** `settle_home` now runs only after every refusal check.
+   - **Test:**
+     - After a restart: an unfinished Beside is on the ESP; a Replace with a wrong capital and a Replace for `loop999` are both refused. p1's sha256 and FAT's dirty byte are identical before and after, and the ESP stays mounted read-only.
+     - Same boot: the files under `EFI/pikko-install` are identical before and after.
+
+### Minors
+- **Read-only until accepted:** a found ESP is mounted read-only. It is remounted read-write (`writable()`) only after every check passed, for the engine, the set-aside or `start()`. The dirty-byte check (offset 0x41, FAT32) has a negative control: a read-write mount turns it from 0 to 1.
+- **Failure log:** I chose to keep it next to the journal and move it with the journal. `settle_home` now carries `install-log.txt` (and `ptable.dump`) onto the ESP once one exists. So for Replace before `Format`, and Advanced before `MountTarget`, the log is in `/run/pikko-install` and is lost on a restart. No stable place exists then: the drive's old ESP is about to be erased. `set_aside` keeps the log too. This is documented in run.rs and in the plan.
+- **Stderr captured:** every `t_cli` run that is given the password goes through `drive --capture`, which saves the binary's whole stdout and stderr. The password grep covers that file.
+- **Finish tested:** `finish_mirrors_the_finished_journal_into_the_target` runs Finish through the Engine. It checks that the finished journal and the table are copied, that neither file holds the password, and that a rerun changes nothing.
+- **Names aligned with the plan:**
+  - `cli.rs`: `payload_refuses_unknown_keys_and_argv_secrets`, `password_never_in_output_and_buffer_wiped`, `binary_usage_errors_exit_2`.
+  - `t_cli`: `check_json_reports_refusals_on_mkntfs_images`, `kill_then_resume_skips_done_stages`, `stage_without_password_exits_22_then_completes`.
+  - `t_contract`: `test_exit_22_shows_needs_secrets`.
+  - New test names were added to the plan.
+- **Test-only fix:** `t_cli`'s disk setup now makes fresh `/dev/loopNp*` nodes. Fix run 1 went red at the dead-end setup because nodes left by the Replace section under the same loop number pointed at old minors. This was a test fault; the product code did not change.
+
+### Results
+- Native:
+  - `cargo test -p pikko-install`: all pass (cli 15). Clippy and fmt are clean.
+  - `t_unit.py`: 40 OK. `t_contract.py`: 7 OK, with nothing written to the test root.
+  - lint-copy: 0 problems. Shellcheck is clean on my scripts (the existing warning in `t_hard.sh` is Task 29's).
+- Docker (slot, `run.sh t_cli`):
+  - Fix run 1: RED, the test fault above.
+  - Fix run 2: 82 checks ok, `INSTALL DISK TESTS OK` (`task-30A-fix1-green.txt`).
+  - Fix run 3 was queued behind another session's slot job and stopped by the coordinator during a usage-limit pause, so it has no result.
+  - Final, after the pause: one slot job ran `run.sh t_cli` twice. Both runs: unit tests (cli 15, disk 9, system 16), t_cli 82/82 ok, `INSTALL DISK TESTS OK`, exit 0 (`task-30A-fix1-green2x.txt`).
+  - Before that job, natively again: t_unit 40 OK, t_contract 7 OK, all 12 Rust suites ok.
+
+### Parked (Task 48)
+pikko-live `Depends` (squashfs-tools, grub-efi/shim, and the tools the CLI runs), and the pikko-snapup and pikko-usb install.list lines.
+
+### Concerns left
+- The Calamares UI rig still uses the stub. The refusal words are checked through the job's own functions and the real binary, not on screen.
+- Bootloader, Finish and verify-boot on real firmware are for Task 31.
