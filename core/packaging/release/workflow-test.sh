@@ -85,4 +85,43 @@ grep -q -- '--exclude-pre-releases' "$phase" || fail "phase.yml does not exclude
 grep -q -- '--exclude-drafts' "$phase" || fail "phase.yml does not exclude drafts"
 if grep -Eq 'cargo|docker|rustup|rust-toolchain|dpkg-buildpackage|make ' "$phase"; then fail "phase.yml builds code"; fi
 if grep -q 'push:' "$phase"; then fail "phase.yml runs on push"; fi
+# 8. The signed image (Task 18): publish-image needs build and publish, publish does not need
+#    publish-image (an image failure never blocks apt fixes), the image comes from this run's
+#    deb-amd64 artifact (never the Pages site), and the job is gated on vars.PIKKO_IMAGE_PUBLISH.
+job_block() { # job name -> the job's lines
+    awk -v job="  $1:" '$0 == job { f = 1; print; next } f && /^  [a-z]/ { exit } f { print }' "$wf"
+}
+needs_of() { # job name -> its needs list, one per line
+    job_block "$1" | sed -n 's/^    needs: *//p' | head -n 1 | tr -d '[],' | tr ' ' '\n' | awk 'NF'
+}
+img=$(job_block publish-image)
+[ -n "$img" ] || fail "release.yml has no publish-image job"
+needs_of publish-image | grep -qx build || fail "publish-image does not need build"
+needs_of publish-image | grep -qx publish || fail "publish-image does not need publish"
+needs_of publish-image | grep -qx version || fail "publish-image does not need version"
+if needs_of publish | grep -qx publish-image; then fail "publish needs publish-image: an image failure would block apt fixes"; fi
+for other in bump-tap build test-linux; do
+    if needs_of "$other" | grep -qx publish-image; then fail "$other needs publish-image"; fi
+done
+# shellcheck disable=SC2016 # literal workflow text
+echo "$img" | grep -q "^    if: .*vars\.PIKKO_IMAGE_PUBLISH == 'true'" || fail "publish-image is not gated on vars.PIKKO_IMAGE_PUBLISH == 'true'"
+echo "$img" | grep -q "needs.version.outputs.prerelease == 'false'" || fail "publish-image does not run for full releases only"
+echo "$img" | grep -q 'name: deb-amd64' || fail "publish-image does not download the deb-amd64 artifact"
+echo "$img" | grep -q -- '--local-debs' || fail "publish-image does not pass --local-debs"
+echo "$img" | grep -q 'build-iso.sh' || fail "publish-image does not run build-iso.sh"
+if echo "$img" | grep -v '^ *#' | grep -Eqi 'github\.io|pages|apt\.pikko|apt install|apt-get install[^|]* pikko'; then fail "publish-image fetches from the Pages site or the apt repository"; fi
+echo "$img" | grep -q 'sign\.sh' || fail "publish-image does not sign"
+echo "$img" | grep -q 'gh release upload' || fail "publish-image does not use gh release upload"
+# shellcheck disable=SC2016 # literal workflow text
+echo "$img" | grep -qF 'pikko-os-$VERSION-amd64.iso' || fail "publish-image does not attach the ISO"
+echo "$img" | grep -q ' SHA256SUMS ' || fail "publish-image does not attach SHA256SUMS"
+echo "$img" | grep -q 'SHA256SUMS\.minisig' || fail "publish-image does not attach SHA256SUMS.minisig"
+echo "$img" | grep -q 'secrets\.PIKKO_IMAGE_SIGNING_KEY' || fail "publish-image does not read the signing key from the secret"
+# the image workflow runs on pull requests touching os/image/** and uploads nothing
+imgwf="$root/.github/workflows/image.yml"
+[ -f "$imgwf" ] || fail "image.yml does not exist"
+grep -q "^  pull_request:" "$imgwf" || fail "image.yml does not run on pull requests"
+grep -q "'os/image/\*\*'" "$imgwf" || fail "image.yml is not limited to os/image/** changes"
+grep -q 't_boot.sh' "$imgwf" || fail "image.yml does not run t_boot.sh"
+if grep -Eq 'upload-artifact|gh release|sign\.sh|secrets\.' "$imgwf"; then fail "image.yml uploads or signs something"; fi
 echo "WORKFLOW TEST OK"

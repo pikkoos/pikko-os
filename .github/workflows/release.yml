@@ -41,7 +41,8 @@ jobs:
       - name: Release scripts
         working-directory: .
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg
+          sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg minisign
+          sh os/image/sign-test.sh
           sh core/packaging/brew/bump-formula-test.sh
           sh core/packaging/brew/verify-formula-test.sh
           sh core/packaging/release/check-tag-test.sh
@@ -234,6 +235,81 @@ jobs:
             --title "Pikko $GITHUB_REF_NAME" \
             "$kind" \
             --notes "$notes"
+
+  # The installable image (plan Task 18). Runs only for a full release and only once the
+  # founder has set the repository variable PIKKO_IMAGE_PUBLISH to true (after the name and
+  # logo identity check and the signing-key chores: os/keys/PIKKO-IMAGE-KEY-PLACEHOLDER.md).
+  # It uses THIS run's deb-amd64 artifact, never the Pages site, so there is no propagation lag
+  # and no stale or unsigned site. It needs publish only for the GitHub release that job
+  # created; publish does not need this job, so an image failure never blocks apt fixes.
+  publish-image:
+    needs: [version, build, publish]
+    if: needs.version.outputs.version != '' && needs.version.outputs.prerelease == 'false' && vars.PIKKO_IMAGE_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: The signing key and its public half must exist
+        env:
+          PIKKO_IMAGE_SIGNING_KEY: ${{ secrets.PIKKO_IMAGE_SIGNING_KEY }}
+        run: |
+          [ -n "$PIKKO_IMAGE_SIGNING_KEY" ] || { echo "::error::The secret PIKKO_IMAGE_SIGNING_KEY is not set. See os/keys/PIKKO-IMAGE-KEY-PLACEHOLDER.md."; exit 1; }
+          [ -s os/keys/pikko-image.pub ] || { echo "::error::os/keys/pikko-image.pub is not committed. See os/keys/PIKKO-IMAGE-KEY-PLACEHOLDER.md."; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb-amd64
+          path: os/target/work/debs
+      - name: Build the ISO with the smallest trim that fits under 2,000,000,000 bytes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -eu
+          out=os/target/work/iso
+          mkdir -p "$out"
+          limit=2000000000
+          # Step 1 is only squashfs tuning (nothing is removed); steps 2-4 are in
+          # os/image/trim-steps.list. Fails if the ISO is still too big after step 4.
+          for k in 1 2 3 4; do
+            rm -f "$out"/*
+            rc=0
+            os/docker/os-run.sh --privileged os/image/build-iso.sh --local-debs /work/debs --out "/work/iso" --version "$VERSION" --trim-upto "$k" || rc=$?
+            iso="$out/pikko-os-$VERSION-amd64.iso"
+            if [ "$rc" = 0 ]; then echo "trim-upto=$k" ; echo "$k" > "$RUNNER_TEMP/trim"; break; fi
+            if [ -s "$iso" ] && [ "$(stat -c %s "$iso")" -ge "$limit" ] && [ "$k" -lt 4 ]; then
+              echo "::notice::The ISO is over $limit bytes with trim steps 1..$k; trying one more."
+              continue
+            fi
+            echo "::error::The image build failed (trim steps 1..$k), or the ISO is still over $limit bytes. How to host it then is the founder's choice."
+            exit 1
+          done
+          [ -s "$RUNNER_TEMP/trim" ] || { echo "::error::no trim level produced an ISO"; exit 1; }
+          ls -l "$out"
+      - name: Boot the result to the greeter and take screenshots
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: os/docker/os-run.sh --role run bash os/image/boot-screenshot.sh "/work/iso/pikko-os-$VERSION-amd64.iso" /work/shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-screenshots
+          path: os/target/work/shots/*.png
+      - name: Sign the checksums and check the signature before anything is uploaded
+        env:
+          PIKKO_IMAGE_SIGNING_KEY: ${{ secrets.PIKKO_IMAGE_SIGNING_KEY }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          sh os/image/sign.sh os/target/work/iso
+          sh os/image/sign.sh --verify os/keys/pikko-image.pub os/target/work/iso
+      - name: Attach the image to the release that publish created
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -eu
+          cd os/target/work/iso
+          gh release upload "$GITHUB_REF_NAME" "pikko-os-$VERSION-amd64.iso" SHA256SUMS SHA256SUMS.minisig \
+            --repo "$GITHUB_REPOSITORY"
 
   # Points the Homebrew tap at this release, so Macs pick it up on their next
   # update check. Needs the HOMEBREW_TAP_DEPLOY_KEY secret (a deploy key with
