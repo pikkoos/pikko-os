@@ -259,11 +259,11 @@ pub fn owned_elsewhere(k: PrefKey) -> bool {
     KEYS_OWNED_ELSEWHERE.contains(&k)
 }
 
+type Watcher = Rc<dyn Fn(PrefKey)>;
+
 /// A store in memory, for unit tests. A change made through `set` calls the
 /// watchers at once, like a store that is changed from outside.
 #[derive(Default)]
-type Watcher = Rc<dyn Fn(PrefKey)>;
-
 pub struct MemStore {
     values: RefCell<HashMap<PrefKey, PrefValue>>,
     watchers: RefCell<Vec<Watcher>>,
