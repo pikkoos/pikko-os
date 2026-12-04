@@ -126,10 +126,18 @@ function Calculator({ boot }: { boot: Boot }) {
   const [history, setHistory] = useState<HistoryRow[]>(boot.state?.history ?? []);
   const [showHistory, setShowHistory] = useState(false);
   const [entry, setEntryState] = useState<Entry>(EMPTY);
-  const [conv, setConv] = useState<Conv>(() => {
+  const [conv, setConvState] = useState<Conv>(() => {
     const c = boot.state?.convert;
     return c ?? pairFor(boot.units, "length");
   });
+  // The newest converter, not the one the last render saw: the effect that
+  // works it out when the tab opens can run after a key was typed into the
+  // field, and must not undo it.
+  const latestConv = useRef(conv);
+  const setConv = (next: Conv | ((c: Conv) => Conv)) => {
+    latestConv.current = typeof next === "function" ? next(latestConv.current) : next;
+    setConvState(latestConv.current);
+  };
   const [toText, setToText] = useState("");
   const [convError, setConvError] = useState<string | null>(null);
 
@@ -315,7 +323,7 @@ function Calculator({ boot }: { boot: Boot }) {
     setConvError(null);
   };
   useEffect(() => {
-    if (tab === "convert") void forward(conv);
+    if (tab === "convert") void forward(latestConv.current);
     // The converter is worked out when it is shown; typing and the unit
     // choices work it out themselves.
   }, [tab]);
@@ -442,10 +450,22 @@ function Calculator({ boot }: { boot: Boot }) {
             <div class="worked" aria-hidden="true">
               {entry.worked}
             </div>
-            {/* A live group, not a labelled status: the screen reader (and the
-                rig's AT-SPI dump) gets the answer's own text, not its name. */}
-            <div class={`answer ${size}`} ref={scroller} role="group" aria-label="Result" aria-live="polite">
-              <span class="answer-text">{big}</span>
+            {/* A live group named "Result" plus its own text (aria-labelledby on a
+                hidden word and the answer): an aria-label alone would hide the
+                answer from the AT-SPI tree, which the rig reads. */}
+            <span id="answer-label" class="sr">
+              Result
+            </span>
+            <div
+              class={`answer ${size}`}
+              ref={scroller}
+              role="group"
+              aria-labelledby="answer-label answer-text"
+              aria-live="polite"
+            >
+              <span id="answer-text" class="answer-text">
+                {big}
+              </span>
             </div>
           </section>
           {showHistory ? (

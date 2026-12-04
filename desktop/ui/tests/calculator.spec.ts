@@ -81,7 +81,7 @@ test("scientific sin 30 in degrees is 0.5", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Angle: radians" })).toBeVisible();
   await page.keyboard.press("Escape");
   await key(page, "cos");
-  await key(page, "π");
+  await key(page, "pi");
   await key(page, "close bracket");
   await page.keyboard.press("Enter");
   await expect(result(page)).toHaveText("-1");

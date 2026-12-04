@@ -176,6 +176,14 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
   );
   await page.goto(`${base}/apps/${app}/index.html`);
   await page.waitForFunction(() => window.__mockApp!.calls.some((c) => c.call === "app_ready"));
+  if (app === "calculator") {
+    // The page draws only after the host has answered its two load calls, and
+    // registers its keyboard handler in an effect after that first draw.
+    await page.getByRole("radiogroup", { name: "Calculator mode" }).waitFor();
+    await page.evaluate(
+      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50)))),
+    );
+  }
 }
 
 /** The calls an app page made so far (bodies, in order). */

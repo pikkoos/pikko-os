@@ -86,6 +86,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--app", default="pikko-shell")
     ap.add_argument("--require", action="append", default=[])
+    ap.add_argument(
+        "--allow-webkit-input",
+        action="store_true",
+        help="leave out WebKitGTK's own text-input node (an unnamed, childless 'text' next to the page's "
+        "scroll pane in an app window, which collects typed keys for the input method; not page content)",
+    )
     args = ap.parse_args()
 
     desktop = Atspi.get_desktop(0)
@@ -113,6 +119,8 @@ def main():
             if not (states.contains(Atspi.StateType.FOCUSABLE) and states.contains(Atspi.StateType.VISIBLE)):
                 continue
             if role == R.SCROLL_PANE and toolkit(acc) == "WebKitGTK":
+                continue
+            if args.allow_webkit_input and role == R.TEXT and not name and acc.get_child_count() == 0 and path.count("/") == 3:
                 continue
             focusable += 1
             where = f"{role_key(role)} {name!r} at {path}"

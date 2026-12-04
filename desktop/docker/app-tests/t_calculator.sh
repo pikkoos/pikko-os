@@ -6,7 +6,7 @@
 #     history; what the page kept is in ~/.local/state/pikko/apps/calculator.json
 #     (private) and comes back after the process is killed and started again;
 #   - atspi_check: every focusable node has a name and a role a screen reader
-#     handles.
+#     handles (WebKitGTK's own text-input node, which has neither, is left out).
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -73,19 +73,19 @@ rig_assert_eq "$(app_json 's["refused_loads"]')" "[]" "nothing was loaded from o
 
 # The first key may be lost while the window takes the keyboard: type 6 until
 # it shows, then clear and type the real sum.
-rig_wait 'rig_type 6; sleep 0.5; shows ":6"' 30 || {
+rig_wait 'rig_type 6; sleep 0.5; shows "^panel:Result 6$"' 30 || {
   names >&2 || true
   rig_assert_eq "no 6" "6" "typing reaches the Calculator"
 }
 rig_key Escape
-rig_wait '! shows ":6"' 10 || rig_assert_eq "6 still shown" "cleared" "Esc clears the entry"
+rig_wait '! shows "^panel:Result 6$"' 10 || rig_assert_eq "6 still shown" "cleared" "Esc clears the entry"
 rig_type "6*7"
-rig_wait 'shows "6×7"' 10 || {
+rig_wait 'shows "^panel:Result 6×7$"' 10 || {
   names >&2 || true
   rig_assert_eq "no 6×7" "6×7" "the keys make the sum"
 }
 rig_key Return
-rig_wait 'shows "42"' 10 || {
+rig_wait 'shows "^panel:Result 42$"' 10 || {
   cat "$RIG_OUT/app-calculator.log"
   names >&2 || true
   rig_assert_eq "no 42" "42" "6*7 and Enter show 42"
@@ -124,7 +124,7 @@ rig_assert_eq "$(stat -c %a "$STATE_FILE")" 600 "the state file is private"
 rig_assert_eq "$(stat -c %a "$(dirname "$STATE_FILE")")" 700 "and so is its folder"
 
 # The accessibility tree: names and roles a screen reader handles.
-python3 desktop/docker/rig/atspi_check.py --app pikko-app \
+python3 desktop/docker/rig/atspi_check.py --app pikko-app --allow-webkit-input \
   --require "radio button:Standard" --require "radio button:Scientific" --require "radio button:Convert" \
   --require "push button:Equals" --require "push button:History"
 
