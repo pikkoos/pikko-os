@@ -55,7 +55,7 @@ Pikko's built-in apps: Calculator, Notes, Files, Viewer and Terminal. They \
 run as one small process each and release their web view when hidden."""
 section = "x11"
 priority = "optional"
-depends = "$auto, pikko-desktop, libwebkitgtk-6.0-4, libgtk4-layer-shell0, gvfs-backends, udisks2, fonts-inter, fonts-sora, fonts-ibm-plex, libvte-2.91-gtk4-0"
+depends = "$auto, pikko-desktop, libwebkitgtk-6.0-4, libgtk4-layer-shell0, gvfs-backends, gvfs-fuse, udisks2, fonts-inter, fonts-sora, fonts-ibm-plex, libvte-2.91-gtk4-0"
 assets = [
   ["target/release/pikko-app", "usr/bin/", "755"],
   ["target/release/pikko-terminal", "usr/bin/", "755"],
