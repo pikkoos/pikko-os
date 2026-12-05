@@ -89,7 +89,7 @@ function HwCheck() {
   const rows = run.kind === "done" ? run.rows : null;
 
   return (
-    <section class="hw-screen">
+    <section class="hw-screen" tabIndex={0}>
       <h1 ref={heading} tabIndex={-1} class="hw-h">
         Will Pikko work on this computer?
       </h1>

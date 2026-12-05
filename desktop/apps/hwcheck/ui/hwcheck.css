@@ -1,7 +1,15 @@
 /* The hardware check. Colours and type from lib/tokens.css. */
 .hw-screen {
-  flex: 1;
+  flex: 1 1 0;
+  min-height: 0;
+  /* The page's scroll area: the wheel, touchpad and keys (arrows, Page Up/Down,
+     Space, Home/End) all scroll it. It takes focus (tabindex 0), and a thin
+     scroll bar is drawn here although base.css hides them elsewhere. */
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(234, 240, 245, 0.4) transparent;
   padding: 32px 40px;
   display: flex;
   flex-direction: column;
@@ -10,6 +18,21 @@
   margin: 0 auto;
   width: 100%;
   line-height: 1.5;
+}
+.hw-screen::-webkit-scrollbar {
+  display: block;
+  width: 10px;
+}
+.hw-screen::-webkit-scrollbar-thumb {
+  background: rgba(234, 240, 245, 0.4);
+  border-radius: 5px;
+}
+.hw-screen:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -4px;
+}
+.hw-screen > * {
+  flex-shrink: 0;
 }
 .hw-screen p {
   margin: 0;
