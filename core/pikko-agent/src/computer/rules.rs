@@ -29,6 +29,24 @@ pub const PIKKO_OWN_WORDS: &str = "That belongs to Pikko, so I didn't touch it."
 /// Pikko's own surfaces: approval cards, banners and the computer-control bar.
 const PIKKO_SURFACE_OWNERS: &[&str] = &["org.pikkoos.shell", "org.pikkoos.shell.banner", "org.pikkoos.shell.bar"];
 
+/// Whole words in an app id that name a program which runs what is typed
+/// into it: Pikko Terminal (`org.pikkoos.Terminal`), gnome-terminal, console,
+/// ptyxis, kitty, foot, alacritty, konsole, xterm, wezterm, tilix, terminator.
+const COMMAND_APP_WORDS: &[&str] = &[
+    "terminal", "console", "ptyxis", "kitty", "foot", "footclient", "alacritty", "konsole", "xterm", "uxterm", "wezterm",
+    "tilix", "terminator", "rxvt", "urxvt", "st", "krunner", "rofi", "wofi", "dmenu", "ulauncher", "fuzzel",
+];
+/// Window titles of "Run a command" boxes.
+const RUN_DIALOG_TITLE: &str = r"run (?:a )?(?:command|program|application)|^run$|enter a command";
+
+/// True when `e` is in an app that executes what is typed into it, or in a Run dialog.
+fn runs_commands(e: &Element) -> bool {
+    let id = e.app_bundle.to_lowercase();
+    let id = id.strip_suffix(".desktop").unwrap_or(&id);
+    id.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| COMMAND_APP_WORDS.contains(&w))
+        || RULES.run_dialog.is_match(&e.window_title)
+}
+
 fn is_pikko_surface(e: &Element) -> bool {
     PIKKO_SURFACE_OWNERS.iter().any(|o| e.app_bundle.eq_ignore_ascii_case(o))
 }
@@ -46,6 +64,7 @@ struct RuleRegexes {
     risky: Regex,
     secret: Regex,
     sign_in: Regex,
+    run_dialog: Regex,
 }
 
 static RULES: LazyLock<RuleRegexes> = LazyLock::new(|| {
@@ -54,6 +73,7 @@ static RULES: LazyLock<RuleRegexes> = LazyLock::new(|| {
         risky: word_regex(RISKY_WORDS),
         secret: Regex::new(&format!("(?i){SECRET_NAMES}")).expect("fixed pattern"),
         sign_in: word_regex(SIGN_IN_TITLES),
+        run_dialog: Regex::new(&format!("(?i){RUN_DIALOG_TITLE}")).expect("fixed pattern"),
     }
 });
 
@@ -249,6 +269,21 @@ pub fn judge(
     if let Some(reason) = involved.iter().find_map(|e| hard_stop(e)) {
         return Verdict::HandOver { reason };
     }
+    // Typing or pressing a key into a terminal or Run box is running a
+    // command. Every such step waits for the person's yes.
+    if types
+        && let Some(e) = involved.iter().find(|e| runs_commands(e))
+    {
+        let what = match action {
+            ComputerAction::Type { .. } => "Type into".to_string(),
+            ComputerAction::Press { combo } => format!("Press {}", combo.trim().to_lowercase()),
+            _ => String::new(),
+        };
+        let place = if e.window_title.is_empty() { e.app_bundle.as_str() } else { e.window_title.as_str() };
+        return Verdict::AskFirst {
+            preview: format!("{what} a place that runs commands (\"{place}\"). Anything typed there can run."),
+        };
+    }
     if matches!(action, ComputerAction::Click { .. } | ComputerAction::Drag { .. })
         && let Some(e) = target
         && RULES.risky.is_match(&e.name)
@@ -260,7 +295,7 @@ pub fn judge(
         && let combo = combo.trim().to_lowercase()
         && (combo == "enter" || combo == "space")
         && let Some(f) = focused
-        && RULES.risky.is_match(&f.name)
+        && (RULES.risky.is_match(&f.name) || (combo == "enter" && RULES.risky.is_match(&f.window_title)))
     {
         return Verdict::AskFirst { preview: format!("Press {combo} on \"{}\"", f.name) };
     }
