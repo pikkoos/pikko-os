@@ -20,7 +20,8 @@ use std::process::Command;
 
 use pikko_session::env::{
     GREETER_RUN_DIR, IMPORTED_NAMES, LABWC_BIN, LABWC_CONFIG_DIR, SESSION_START, SESSION_TARGET,
-    ensure_private_dir, gnome_xkb_layout, greeter_marker, session_env, trusted_env_path, wl_dir,
+    ensure_private_dir, fcitx5_installed, gnome_xkb_layout, gnome_xkb_options_text, greeter_marker,
+    session_env_with, trusted_env_path, wl_dir,
 };
 use pikko_session::systemd::{AutostartDirs, session_manager};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -116,7 +117,13 @@ fn main() {
         fail(&format!("can't prepare {}: {e}", wl.display()));
     }
 
-    let mut env = session_env(gnome_xkb_layout().as_ref());
+    // A new sign-in starts in the first layout, whatever the picker left.
+    let _ = pikko_session::compose::set_layout_first(&runtime, 0);
+    let mut env = session_env_with(
+        gnome_xkb_layout().as_ref(),
+        gnome_xkb_options_text().as_deref(),
+        fcitx5_installed(),
+    );
     env.push(("PIKKO_WL_DIR".into(), wl.display().to_string()));
 
     // Registered before labwc starts, so no signal is lost in between.

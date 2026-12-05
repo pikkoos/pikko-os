@@ -32,6 +32,50 @@ pub fn composed_dir(runtime: &Path) -> PathBuf {
     pikko_dir(runtime).join("labwc")
 }
 
+/// The file that says which of the person's layouts the compositor starts in
+/// (its number in their list), while the menu bar's layout picker has moved
+/// it off the first. A runtime file: a new sign-in starts from the first.
+pub fn layout_first_path(runtime: &Path) -> PathBuf {
+    pikko_dir(runtime).join("layout-first")
+}
+
+/// The layout the compositor starts in, as the picker last set it (0 when
+/// there is no file or it holds anything but a small number).
+pub fn layout_first(runtime: &Path) -> usize {
+    std::fs::read_to_string(layout_first_path(runtime))
+        .ok()
+        .and_then(|t| t.trim().parse::<usize>().ok())
+        .filter(|n| *n < 64)
+        .unwrap_or(0)
+}
+
+/// Records the layout to start in (0 removes the file). The next
+/// [`compose_user_config`] puts it first in `XKB_DEFAULT_LAYOUT`.
+pub fn set_layout_first(runtime: &Path, first: usize) -> std::io::Result<()> {
+    let path = layout_first_path(runtime);
+    if first == 0 {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    ensure_private_dir(&pikko_dir(runtime))?;
+    std::fs::write(&path, format!("{first}\n"))
+}
+
+/// Runs `labwc --reconfigure` (blocking): the running compositor reads the
+/// composed folder again, layouts included.
+pub fn reconfigure_labwc() -> bool {
+    Command::new(crate::env::LABWC_BIN)
+        .arg("--reconfigure")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 /// `gsettings get SCHEMA KEY` (fixed argv, no shell), trimmed. `None` when
 /// the schema or key is missing, the command fails, or the budget is spent.
 fn gsettings_get(schema: &str, key: &str, deadline: Instant) -> Option<String> {
@@ -159,18 +203,20 @@ pub fn compose_user_config(
         (stored.cursor_size, &stored.cursor_theme),
         stored.sticky,
     )?;
-    add_keyboard_layout(&out);
+    add_keyboard_layout(&out, layout_first(runtime));
     Ok(out)
 }
 
-/// Adds the person's keyboard layouts (GNOME's input sources) to the composed
+/// Adds the person's keyboard layouts (GNOME's input sources) and the key that
+/// switches between them to the composed
 /// `environment`, so `labwc --reconfigure` applies a change at once and the
 /// next sign-in starts with the same layouts. Best effort: with no layout
 /// setting, or on any error, the file stays as composed (one log line).
-fn add_keyboard_layout(out: &Path) {
+fn add_keyboard_layout(out: &Path, first: usize) {
     let Some(xkb) = crate::env::gnome_xkb_layout() else {
         return;
     };
+    let xkb = crate::env::rotated(&xkb, first);
     let file = out.join("environment");
     let result = std::fs::read_to_string(&file).and_then(|mut text| {
         if !text.ends_with('\n') && !text.is_empty() {
@@ -180,6 +226,11 @@ fn add_keyboard_layout(out: &Path) {
             "XKB_DEFAULT_LAYOUT={}\nXKB_DEFAULT_VARIANT={}\n",
             xkb.layouts, xkb.variants
         ));
+        // Alt+Shift (or the person's own group key) switches between them.
+        let options = crate::env::gnome_xkb_options_text();
+        if let Some(options) = crate::env::xkb_options(&xkb, options.as_deref()) {
+            text.push_str(&format!("XKB_DEFAULT_OPTIONS={options}\n"));
+        }
         std::fs::write(&file, text)
     });
     if let Err(e) = result {

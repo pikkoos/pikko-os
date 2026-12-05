@@ -176,6 +176,11 @@
   font: 400 0.75rem var(--font-mono);
 }
 
+.layout {
+  font: 600 0.75rem var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
 .clock {
   font: 400 0.75rem var(--font-mono);
   white-space: pre;

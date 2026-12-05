@@ -3,7 +3,9 @@
   labwc configuration for the Pikko (preview) session (labwc-config(5)).
   pikko-session starts labwc with -C /usr/share/pikko/labwc. The keyboard
   layout comes from GNOME's setting through XKB_DEFAULT_* (pikko-session),
-  so it is not set here. Shell shortcuts are added by the shell's own tasks.
+  so it is not set here. With more than one layout, XKB_DEFAULT_OPTIONS adds
+  grp:alt_shift_toggle: Alt+Shift switches layout, in the compositor, as in
+  Windows (Super+Space is the command bar's). Shell shortcuts are added by the shell's own tasks.
 
   Keybinds are listed one by one, never labwc's <default /> set: those run
   programs (a terminal, a free-form launcher, amixer, brightnessctl) that

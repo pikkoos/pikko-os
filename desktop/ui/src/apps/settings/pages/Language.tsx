@@ -1,7 +1,7 @@
 // Language & region: the language (shown by each language's own name, so
 // தமிழ் and हिन्दी read as themselves), the region that decides how dates,
 // numbers and money are written (with a live preview), the keyboard layouts in
-// order, and typing by sound (fcitx5) for Tamil and Hindi.
+// order, and typing by sound (fcitx5): Chinese, Japanese, Korean, the Indic languages and Arabic.
 //
 // Every list comes from the host: a language, layout or input method is named
 // by its id from the last reply. Nothing is installed from here: without the
@@ -16,7 +16,7 @@ import "./language.css";
 
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export const NEEDS_ADD_ON = "Typing in Tamil or Hindi by sound needs the input-method add-on. Ask Pikko to add it.";
+export const NEEDS_ADD_ON = "Typing in another language by sound needs the input-method add-on. Ask Pikko to add it.";
 export const LANGUAGE_NOTE = "Takes effect when you sign in again.";
 
 /** The layouts with the one at `i` moved by `by` places (never off either end). */
@@ -153,6 +153,12 @@ export function Language() {
 
       <section aria-labelledby="lang-layouts-h">
         <h2 id="lang-layouts-h">Keyboard layouts</h2>
+        {layouts.length > 1 ? (
+          <p class="lang-note">
+            Press Alt+Shift to switch between your layouts, or use the layout name in the menu bar. A change here
+            applies at once; if the desktop can't take it live, it applies the next time you sign in.
+          </p>
+        ) : null}
         <ol class="lang-list">
           {layouts.map((s, i) => (
             <li key={s.id} class="lang-row">

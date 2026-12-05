@@ -2439,6 +2439,17 @@ impl Host {
         self.emit_to(Surface::MenuBar, &ev);
     }
 
+    /// The menu bar's keyboard layout indicator follows the person's layouts
+    /// and the one that types now.
+    pub fn start_keyboard_layout(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        crate::services::kblayout::start(move |view| {
+            if let Some(host) = host.upgrade() {
+                host.emit_to(Surface::MenuBar, &Event::KeyboardLayout(view));
+            }
+        });
+    }
+
     /// Sends `ev` to every open surface of kind `surface`.
     fn emit_to(&self, surface: Surface, ev: &Event) {
         for o in self.open.borrow().iter().filter(|o| o.surface == surface) {
@@ -2461,12 +2472,16 @@ impl Host {
             (s.can_present(), s.presenting().is_some())
         });
         let present = Event::Present { available, on };
+        let layouts = crate::services::kblayout::view().map(Event::KeyboardLayout);
         for o in self.open.borrow().iter().filter(|o| &o.window == window) {
             if let Some(v) = &o.view {
                 view::emit(v, &ev);
                 view::emit(v, &indicator);
                 view::emit(v, &glass);
                 view::emit(v, &present);
+                if let Some(layouts) = &layouts {
+                    view::emit(v, layouts);
+                }
             }
         }
     }
@@ -4575,6 +4590,11 @@ async fn handle(
         Call::PresentSet { on } => {
             let host = host.ok_or(NOT_OPEN)?;
             host.present_set(on, window.as_ref())
+        }
+        // The menu bar's layout picker: a layout of the person's list.
+        Call::KeyboardLayoutSet { index } => {
+            crate::services::kblayout::pick(index as usize).await?;
+            Ok(json!(true))
         }
         // The picker's choice: a bundled name, for a screen plugged in now
         // or for every screen.

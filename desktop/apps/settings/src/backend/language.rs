@@ -9,8 +9,10 @@
 //! - A layout is accepted only if xkeyboard-config's `evdev.xml` lists it. At
 //!   least one stays set, so a person is never left without a keyboard.
 //!   System-kept (`ibus`) sources already in the list are kept, never dropped.
-//! - Input methods are accepted only from the installed list (the m17n
-//!   Tamil and Hindi tables, and only when fcitx5 is installed). The profile
+//! - Input methods are accepted only from the installed list (fcitx5's
+//!   Chinese Pinyin, Japanese Mozc and Korean Hangul engines, and the m17n
+//!   tables for the Indic languages and Arabic, and only when fcitx5 is
+//!   installed). The profile
 //!   is written to `~/.config/fcitx5/profile`; the first time it replaces a
 //!   file, the old one is kept beside it as `profile.before-pikko`. The
 //!   `Fcitx5` pref is what starts and stops the unit (the shell follows it).
@@ -43,7 +45,7 @@ const NO_LAYOUTS: &str = "I can't list keyboard layouts on this computer.";
 const NEED_ONE: &str = "Keep at least one keyboard layout.";
 const NOT_AN_IM: &str = "That way of typing isn't installed on this computer.";
 const NO_FCITX: &str =
-    "Typing in Tamil or Hindi by sound needs the input-method add-on. Ask Pikko to add it.";
+    "Typing in another language needs the input-method add-on. Ask Pikko to add it.";
 const NOT_APPLIED: &str =
     "Saved, but the desktop hasn't picked it up yet. It will after you sign in again.";
 const NO_ACCOUNTS: &str = "I can't reach your account to change the language.";
@@ -54,6 +56,7 @@ const INPUT_SCHEMA: &str = "org.gnome.desktop.input-sources";
 const EVDEV_XML: &str = "/usr/share/X11/xkb/rules/evdev.xml";
 const FCITX_BIN: &str = "/usr/bin/fcitx5";
 const M17N_DIR: &str = "/usr/share/m17n";
+const FCITX_IM_DIR: &str = "/usr/share/fcitx5/inputmethod";
 const PACKAGE_DIR: &str = pikko_session::env::LABWC_CONFIG_DIR;
 /// The most of any one of these files that is read.
 const MAX_FILE: u64 = 4 * 1024 * 1024;
@@ -69,6 +72,7 @@ pub struct Language {
     evdev_xml: PathBuf,
     fcitx_bin: PathBuf,
     m17n_dir: PathBuf,
+    fcitx_im_dir: PathBuf,
     fcitx_profile: PathBuf,
     package_dir: PathBuf,
     user_dir: Option<PathBuf>,
@@ -182,8 +186,51 @@ fn ids_unique_ok(ids: &[String]) -> bool {
     ids.iter().enumerate().all(|(i, id)| !ids[..i].contains(id))
 }
 
-/// The installed input methods from the m17n tables for Tamil and Hindi:
-/// `ta-phonetic.mim` is `m17n_ta_phonetic`, shown "தமிழ் (phonetic)".
+/// fcitx5's own engines that can be offered: the id fcitx5 knows them by,
+/// and how each is shown (in its own language).
+const FCITX_ENGINES: [(&str, &str); 3] = [
+    ("pinyin", "中文 (Pinyin)"),
+    ("mozc", "日本語 (Mozc)"),
+    ("hangul", "한국어 (Hangul)"),
+];
+
+/// The engines among [`FCITX_ENGINES`] whose `<id>.conf` is in `dir`
+/// (`/usr/share/fcitx5/inputmethod`): the packages fcitx5-chinese-addons,
+/// fcitx5-mozc and fcitx5-hangul put them there.
+fn fcitx_engines(dir: &Path) -> Vec<(String, String)> {
+    FCITX_ENGINES
+        .iter()
+        .filter(|(id, _)| dir.join(format!("{id}.conf")).is_file())
+        .map(|(id, label)| (id.to_string(), label.to_string()))
+        .collect()
+}
+
+/// The language of an m17n table, by its two or three letter code, in its
+/// own name: the Indic languages and the Arabic-script ones.
+fn m17n_endonym(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "ta" => "தமிழ்",
+        "hi" => "हिन्दी",
+        "bn" => "বাংলা",
+        "gu" => "ગુજરાતી",
+        "kn" => "ಕನ್ನಡ",
+        "ml" => "മലയാളം",
+        "mr" => "मराठी",
+        "ne" => "नेपाली",
+        "or" => "ଓଡ଼ିଆ",
+        "pa" => "ਪੰਜਾਬੀ",
+        "te" => "తెలుగు",
+        "sa" => "संस्कृतम्",
+        "ar" => "العربية",
+        "ur" => "اردو",
+        "fa" => "فارسی",
+        _ => return None,
+    })
+}
+
+/// The installed input methods from the m17n tables for the Indic languages
+/// and Arabic: `ta-phonetic.mim` is `m17n_ta_phonetic`, shown
+/// "தமிழ் (phonetic)".
 fn m17n_methods(dir: &Path) -> Vec<(String, String)> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -201,10 +248,8 @@ fn m17n_methods(dir: &Path) -> Vec<(String, String)> {
         let Some((lang, name)) = stem.split_once('-') else {
             continue;
         };
-        let endonym = match lang {
-            "ta" => "தமிழ்",
-            "hi" => "हिन्दी",
-            _ => continue,
+        let Some(endonym) = m17n_endonym(lang) else {
+            continue;
         };
         let plain = |s: &str| {
             !s.is_empty()
@@ -269,6 +314,7 @@ impl Language {
             evdev_xml: PathBuf::from(EVDEV_XML),
             fcitx_bin: PathBuf::from(FCITX_BIN),
             m17n_dir: PathBuf::from(M17N_DIR),
+            fcitx_im_dir: PathBuf::from(FCITX_IM_DIR),
             fcitx_profile: gio::glib::user_config_dir().join("fcitx5").join("profile"),
             package_dir: PathBuf::from(PACKAGE_DIR),
             user_dir: pikko_session::compose::user_config_dir(),
@@ -310,7 +356,9 @@ impl Language {
     /// The input methods that can be chosen: none without fcitx5.
     fn im_choices(&self) -> Vec<(String, String)> {
         if self.fcitx5_installed() {
-            m17n_methods(&self.m17n_dir)
+            let mut all = fcitx_engines(&self.fcitx_im_dir);
+            all.extend(m17n_methods(&self.m17n_dir));
+            all
         } else {
             Vec::new()
         }
@@ -452,6 +500,12 @@ impl Language {
         let mut all: Vec<Source> = ids.iter().cloned().map(Source::Xkb).collect();
         all.extend(kept);
         let value = sources_to_gvariant(&all);
+        // A new list starts from its first layout: the menu bar's picker
+        // (which may have moved the start) is reset before the list changes,
+        // so the shell reads the reset when it sees the list.
+        if let Some(runtime) = &self.runtime_dir {
+            let _ = pikko_session::compose::set_layout_first(runtime, 0);
+        }
         let wrote = set_sources(&value);
         if !wrote {
             return Err(FAILED.to_owned());

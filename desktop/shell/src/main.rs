@@ -110,6 +110,7 @@ fn main() -> glib::ExitCode {
         // The Bin's 30-day rule: a purge pass now, then daily.
         shell.start_bin_purge();
         shell.start_menu_bar_state();
+        shell.start_keyboard_layout();
         shell.start_control_state();
         shell.arrange_screens(displays);
         shell.watch_outputs(wallpapers, menubars, docks);

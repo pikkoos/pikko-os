@@ -34,6 +34,17 @@ pub const SESSION_START: &str = "/usr/libexec/pikko/pikko-session-start";
 /// toolkit hints for Wayland, and the keyboard layout from GNOME's setting
 /// (when one was read).
 pub fn session_env(xkb: Option<&XkbLayout>) -> Vec<(String, String)> {
+    session_env_with(xkb, None, fcitx5_installed())
+}
+
+/// [`session_env`] with the person's GNOME `xkb-options` text (the output of
+/// `gsettings get org.gnome.desktop.input-sources xkb-options`) and whether
+/// fcitx5 is installed, both given.
+pub fn session_env_with(
+    xkb: Option<&XkbLayout>,
+    gnome_options: Option<&str>,
+    fcitx5: bool,
+) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = [
         ("XDG_CURRENT_DESKTOP", "Pikko:wlroots"),
         ("XDG_SESSION_DESKTOP", "pikko"),
@@ -42,6 +53,10 @@ pub fn session_env(xkb: Option<&XkbLayout>) -> Vec<(String, String)> {
         ("ELECTRON_OZONE_PLATFORM_HINT", "auto"),
         // Typing by sound (fcitx5, Settings, Language & region). Harmless
         // when fcitx5 is absent: toolkits fall back to plain keyboard input.
+        // fcitx5 runs on the apps' restricted socket (pikko-fcitx5.service),
+        // where the compositor's input-method protocol is not offered, so it
+        // reaches apps through its toolkit modules: Qt and XWayland apps
+        // here, GTK (and so WebKit) apps through GTK_IM_MODULE below.
         ("XMODIFIERS", "@im=fcitx"),
         ("QT_IM_MODULE", "fcitx"),
         // labwc on DRM otherwise pushes its own environment (the real
@@ -53,11 +68,99 @@ pub fn session_env(xkb: Option<&XkbLayout>) -> Vec<(String, String)> {
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
+    // GTK 4 on Wayland uses the compositor's text-input protocol by itself
+    // and must be left alone unless fcitx5's GTK module is there to take
+    // over: forcing a module that is not installed would only cost the
+    // plain input path.
+    if fcitx5 {
+        env.push(("GTK_IM_MODULE".into(), "fcitx".into()));
+    }
     if let Some(xkb) = xkb {
         env.push(("XKB_DEFAULT_LAYOUT".into(), xkb.layouts.clone()));
         env.push(("XKB_DEFAULT_VARIANT".into(), xkb.variants.clone()));
+        if let Some(options) = xkb_options(xkb, gnome_options) {
+            env.push(("XKB_DEFAULT_OPTIONS".into(), options));
+        }
     }
     env
+}
+
+/// `xkb` with layout number `first` moved to the front, the others after it
+/// in their order (`us,in,ara` with 1 is `in,ara,us`), variants alongside.
+/// Used to make the layout the person clicked in the menu bar the compositor's
+/// first (the one it starts in); `first` past the end leaves it as it is.
+pub fn rotated(xkb: &XkbLayout, first: usize) -> XkbLayout {
+    let rotate = |text: &str| {
+        let mut parts: Vec<&str> = text.split(',').collect();
+        if first > 0 && first < parts.len() {
+            parts.rotate_left(first);
+        }
+        parts.join(",")
+    };
+    let n = xkb.layouts.split(',').count();
+    if first == 0 || first >= n || xkb.variants.split(',').count() != n {
+        return xkb.clone();
+    }
+    XkbLayout {
+        layouts: rotate(&xkb.layouts),
+        variants: rotate(&xkb.variants),
+    }
+}
+
+/// The XKB option that switches layouts from the keyboard: Alt+Shift, as
+/// Windows does. Super+Space is the command bar's.
+pub const LAYOUT_SWITCH_OPTION: &str = "grp:alt_shift_toggle";
+
+const FCITX5_BIN: &str = "/usr/bin/fcitx5";
+
+/// Whether fcitx5 is installed (the input methods of Settings, Language &
+/// region need it).
+pub fn fcitx5_installed() -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(FCITX5_BIN)
+        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+/// `XKB_DEFAULT_OPTIONS` for `xkb`: the person's own GNOME `xkb-options`
+/// (names with anything but letters, digits and `_ : - ( )` are dropped),
+/// plus [`LAYOUT_SWITCH_OPTION`] when there is more than one layout and they
+/// chose no group-switch key of their own (`grp:`). `None` when that leaves
+/// nothing, so labwc keeps its default.
+pub fn xkb_options(xkb: &XkbLayout, gnome_options: Option<&str>) -> Option<String> {
+    let mut options: Vec<String> = Vec::new();
+    let mut quoted = gnome_options.unwrap_or("").split(['\'', '"']);
+    // Odd pieces of the split are the quoted ones.
+    quoted.next();
+    for piece in quoted.step_by(2) {
+        let ok = !piece.is_empty()
+            && piece
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-' | '(' | ')'));
+        if ok && !options.iter().any(|o| o == piece) {
+            options.push(piece.to_string());
+        }
+    }
+    let several = xkb.layouts.contains(',');
+    if several && !options.iter().any(|o| o.starts_with("grp:")) {
+        options.push(LAYOUT_SWITCH_OPTION.to_string());
+    }
+    (!options.is_empty()).then(|| options.join(","))
+}
+
+/// GNOME's keyboard options as `gsettings` prints them, or `None` when
+/// gsettings is missing or fails.
+pub fn gnome_xkb_options_text() -> Option<String> {
+    let out = Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.input-sources", "xkb-options"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
 }
 
 /// GNOME's input sources as `gsettings` prints them (fixed argv), or `None`
@@ -205,7 +308,7 @@ pub fn trusted_env_contents(wayland_display: &str) -> Option<String> {
 
 /// Every name `pikko-session-start` may import, in import order. The
 /// session's end (and pikko-session's backstop) unsets all of them.
-pub const IMPORTED_NAMES: [&str; 10] = [
+pub const IMPORTED_NAMES: [&str; 11] = [
     "WAYLAND_DISPLAY",
     "XDG_CURRENT_DESKTOP",
     "XDG_SESSION_ID",
@@ -217,6 +320,7 @@ pub const IMPORTED_NAMES: [&str; 10] = [
     // So apps started from the dock or the launcher can use fcitx5.
     "XMODIFIERS",
     "QT_IM_MODULE",
+    "GTK_IM_MODULE",
 ];
 
 /// What `pikko-session-start` imports into systemd and D-Bus activation:

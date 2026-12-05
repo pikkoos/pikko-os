@@ -228,6 +228,18 @@ pub struct WifiView {
     pub strength: u8,
 }
 
+/// The keyboard layouts for the menu bar's indicator. `names` are the short
+/// names ("EN", "TA", "AR") and `labels` the full ones ("English", "Tamil"),
+/// one for each layout, made by the host from the layout ids.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct KeyboardLayoutView {
+    pub names: Vec<String>,
+    pub labels: Vec<String>,
+    /// The layout that types now: an index into `names`.
+    pub current: u32,
+}
+
 /// One Wi-Fi network in range, for the control centre's list. `token` is
 /// the host's name for it, valid for this surface's latest list only;
 /// `ssid` is outside text, made plain and short by the host (shown as a
@@ -654,6 +666,10 @@ pub enum Event {
         available: bool,
         on: bool,
     },
+    /// The menu bar's keyboard layout indicator: the person's layouts in
+    /// the order Settings shows them, and which one types now. The bar shows
+    /// the indicator only when there is more than one.
+    KeyboardLayout(KeyboardLayoutView),
     /// The unplug toast's words ("3 windows moved to the laptop screen"),
     /// made by the host; a monitor's model in them is outside text, made
     /// plain and short. The toast has Dismiss only.

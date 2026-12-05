@@ -12,6 +12,7 @@ pub mod disk;
 pub mod firstrun_store;
 pub mod idle;
 pub mod ime;
+pub mod kblayout;
 pub mod lid;
 pub mod lock;
 pub mod lockinfo;

@@ -428,6 +428,13 @@ pub enum Call {
         on: bool,
     },
 
+    /// The menu bar's keyboard layout picker: switch to layout number
+    /// `index` of the person's list (the order Settings shows). The host
+    /// refuses a number past the end of the list.
+    KeyboardLayoutSet {
+        index: u32,
+    },
+
     /// The wallpaper picker's choice: `name` is one of the bundled
     /// wallpapers (the host refuses any other), for the screen `output`
     /// names (a connector plugged in now), or, with no screen named, the
@@ -727,6 +734,7 @@ impl Call {
             | Call::DisplaysMakeMain { .. }
             | Call::DisplaysSide { .. } => Namespace::Displays,
             Call::PresentSet { .. } => Namespace::Present,
+            Call::KeyboardLayoutSet { .. } => Namespace::Shell,
             Call::WallpaperSet { .. } => Namespace::Wallpaper,
             Call::SpacesList
             | Call::SpacesGo { .. }

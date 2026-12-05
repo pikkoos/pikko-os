@@ -5,7 +5,9 @@
 // windows and networks are outside text and go into the page as text nodes
 // only. While two screens extend the desktop the Pikko menu has "Present"
 // (this screen, or the other one from the main display's bar), which turns
-// into "Stop presenting".
+// into "Stop presenting". With more than one keyboard layout set, a short
+// name (EN, TA, AR) shows the one typing now and opens a list to pick from
+// (`keyboard_layout` events; Alt+Shift switches in the compositor).
 //
 // The surface is 32 px tall. While the menu or the About card is open it
 // asks the host for room below the bar and takes clicks only on the bar and
@@ -24,6 +26,7 @@ import "./menubar.css";
 import { call, on } from "../../lib/bridge";
 import type { Event } from "../../gen/Event";
 import type { IndicatorView } from "../../gen/IndicatorView";
+import type { KeyboardLayoutView } from "../../gen/KeyboardLayoutView";
 import type { Rect } from "../../gen/Rect";
 import type { ShellTarget } from "../../gen/ShellTarget";
 import { INDICATOR_OFF, Indicator } from "../../lib/components/Indicator";
@@ -35,6 +38,8 @@ type BarState = Extract<Event, { event: "menu_bar" }>["data"];
 type Popup =
   | { kind: "menu"; start: "first" | "last" }
   | { kind: "about"; name: string; version: string }
+  /** The keyboard layout picker. */
+  | { kind: "layouts" }
   /** The host's refusal, in its own plain words. */
   | { kind: "notice"; text: string };
 
@@ -45,6 +50,10 @@ const ALL_THE_ROOM = 4096;
 /** How long a refusal stays on screen. */
 const NOTICE_MS = 5000;
 const MENU_ID = "pikko-menu";
+const LAYOUT_MENU_ID = "pikko-layout-menu";
+
+/** No layouts known (or only one): the bar shows no indicator. */
+const NO_LAYOUTS: KeyboardLayoutView = { names: [], labels: [], current: 0 };
 
 const EMPTY: BarState = {
   front_app: null,
@@ -81,9 +90,11 @@ function MenuBar() {
   const [popup, setPopup] = useState<Popup | null>(null);
   const [glassVersion, setGlassVersion] = useState(0);
   const [present, setPresent] = useState({ available: false, on: false });
+  const [layouts, setLayouts] = useState<KeyboardLayoutView>(NO_LAYOUTS);
   /** The host's Switch user item (null: hidden, fewer than two people). */
   const [switchLabel, setSwitchLabel] = useState<string | null>(null);
   const markRef = useRef<HTMLButtonElement>(null);
+  const layoutRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const grown = useRef(false);
   /** The host gave the bar the keyboard; it must be given back. */
@@ -98,6 +109,7 @@ function MenuBar() {
       on("indicator", (d) => setIndicator(d.state)),
       on("glass", (d) => setGlassVersion(d.version)),
       on("present", setPresent),
+      on("keyboard_layout", setLayouts),
       on("keyboard_focus", () => {
         engagedRef.current = true;
         setEngaged(true);
@@ -165,7 +177,9 @@ function MenuBar() {
     if (!popup) return;
     const outside = (e: PointerEvent) => {
       const t = e.target as Node;
-      if (!popupRef.current?.contains(t) && !markRef.current?.contains(t)) setPopup(null);
+      if (!popupRef.current?.contains(t) && !markRef.current?.contains(t) && !layoutRef.current?.contains(t)) {
+        setPopup(null);
+      }
     };
     const blur = () => setPopup(null);
     // Escape closes it wherever focus is (a click on a button may leave
@@ -291,6 +305,15 @@ function MenuBar() {
     if ("err" in r) notice(r.err);
   };
 
+  // The picker closes first; the host switches and tells every bar which
+  // layout types now (`keyboard_layout`), so nothing is guessed here.
+  const pickLayout = async (index: number) => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "keyboard_layout_set", args: { index } }));
+    if ("err" in r) notice(r.err);
+  };
+
   const onMarkKey = (e: KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -315,6 +338,8 @@ function MenuBar() {
       live = false;
     };
   }, [menuOpen]);
+  const layoutsOpen = popup?.kind === "layouts";
+  const layoutNow = layouts.names[layouts.current] ?? "";
   const glass = glassUrl(glassVersion);
   const front = bar.front_app ?? "Desktop";
   const network = (() => {
@@ -391,6 +416,21 @@ function MenuBar() {
             <span class="looking" data-part="looking" role="img" aria-label="Pikko is looking at your screen" title="Pikko is looking at your screen" />
           )}
           <Indicator state={indicator} />
+          {layouts.names.length > 1 && (
+            <MenuButton
+              class="layout"
+              btnRef={layoutRef}
+              data-part="layout"
+              aria-label={`Keyboard layout: ${layouts.labels[layouts.current] ?? layoutNow}`}
+              title="Keyboard layout (Alt+Shift switches)"
+              aria-haspopup="menu"
+              aria-expanded={layoutsOpen ? "true" : "false"}
+              aria-controls={layoutsOpen ? LAYOUT_MENU_ID : undefined}
+              onClick={() => setPopup(layoutsOpen ? null : { kind: "layouts" })}
+            >
+              {layoutNow}
+            </MenuButton>
+          )}
           {network}
           {bar.battery && (
             <span
@@ -412,11 +452,26 @@ function MenuBar() {
         </div>
       </header>
       {popup && (
-        <div class={popup.kind === "notice" ? "popup end" : "popup"} ref={popupRef}>
+        <div class={popup.kind === "notice" || popup.kind === "layouts" ? "popup end" : "popup"} ref={popupRef}>
           {popup.kind === "notice" ? (
             <p class="notice" role="alert">
               {popup.text}
             </p>
+          ) : popup.kind === "layouts" ? (
+            <Menu
+              id={LAYOUT_MENU_ID}
+              label="Keyboard layout"
+              start="first"
+              onClose={(key) => {
+                setPopup(null);
+                if (engagedRef.current && key === "Escape") release();
+                else layoutRef.current?.focus();
+              }}
+              items={layouts.labels.map((label, i) => ({
+                label: i === layouts.current ? `\u2713 ${label}` : label,
+                onSelect: () => void pickLayout(i),
+              }))}
+            />
           ) : popup.kind === "menu" ? (
             <Menu
               id={MENU_ID}
