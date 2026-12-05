@@ -14,7 +14,8 @@
 //!
 //! A take that fails (logind not up yet, the bus busy) is retried after 1 s,
 //! 2 s, 4 s ... up to every 60 s, for as long as the inhibitor is wanted
-//! and not held.
+//! and not held. A resume also puts the screens back on and starts the idle
+//! state over ([`idle::resumed`]).
 
 use std::cell::RefCell;
 use std::os::fd::OwnedFd;
@@ -27,7 +28,7 @@ use pikko_signin_core::sleep::{SleepCmd, SleepGate, SleepInput};
 use zbus::message::Type as MessageType;
 use zbus::{Connection, MatchRule, MessageStream};
 
-use crate::services::lockmgr;
+use crate::services::{idle, lockmgr};
 
 const LOGIND: &str = "org.freedesktop.login1";
 /// How often the gate is ticked while it waits for the lock.
@@ -83,7 +84,13 @@ pub fn start() {
             futures_util::pin_mut!(all);
             while let Some(msg) = all.next().await {
                 let input = match msg {
-                    Msg::Prepare(b) => SleepInput::PrepareForSleep(b),
+                    Msg::Prepare(b) => {
+                        if !b {
+                            // Woke up: screens on, idle state from scratch.
+                            idle::resumed();
+                        }
+                        SleepInput::PrepareForSleep(b)
+                    }
                     Msg::Covered(c) => SleepInput::Covered(c),
                     Msg::Tick => SleepInput::Tick,
                 };

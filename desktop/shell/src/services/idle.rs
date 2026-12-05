@@ -176,6 +176,23 @@ pub fn on_wayland(idled: bool) {
     }
 }
 
+/// The machine woke from sleep (logind `PrepareForSleep(false)`): the
+/// screens are switched on whatever this code thought their state was, and
+/// the idle state starts over (the compositor's idle notification may have
+/// been lost across the sleep).
+pub fn resumed() {
+    with(|i| {
+        i.wl_idle = false;
+        i.off = false;
+        i.logind_block = false;
+        i.retry_gen += 1;
+        i.tick_gen += 1;
+        (i.send)(WlCommand::ScreenPower(true));
+        i.sync_inhibited();
+        i.feed(IdleInput::Resumed);
+    });
+}
+
 /// Presenting (`HoldReason::Presenting`) came on or went.
 pub fn set_presenting(on: bool) {
     with(|i| {

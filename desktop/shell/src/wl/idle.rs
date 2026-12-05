@@ -119,6 +119,16 @@ pub fn screen_power(state: &mut State, on: bool) {
             control.set_mode(zwlr_output_power_v1::Mode::On);
             control.destroy();
         }
+        // Outputs with no control of ours (their state was lost, or it is
+        // a wake from sleep) are switched on explicitly too: a screen the
+        // compositor still holds dark would otherwise stay dark.
+        if let (Some(manager), Some(qh)) = (state.idle.manager.as_ref(), state.idle.qh.as_ref()) {
+            for output in state.outputs.values() {
+                let control = manager.get_output_power(output, qh, output.id());
+                control.set_mode(zwlr_output_power_v1::Mode::On);
+                control.destroy();
+            }
+        }
         return;
     }
     let (Some(manager), Some(qh)) = (state.idle.manager.as_ref(), state.idle.qh.as_ref()) else {
