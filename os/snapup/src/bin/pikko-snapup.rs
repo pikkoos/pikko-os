@@ -5,6 +5,7 @@
 //!   pikko-snapup tonight [--can]        record "restart tonight" (polkit org.pikkoos.snapup.tonight); --can: exit 0 if offered
 //!   pikko-snapup firmware-apply         root only; refuses on battery
 //!   pikko-snapup drop-stale            shutdown hook: forget a prepared update the root has outgrown
+//!   pikko-snapup emergency             emergency.service/rescue.service drop-in: fail a pending try, restart
 //!   pikko-snapup guard                 timer: restart a pending root that never confirmed
 //!   pikko-snapup list [--json] | status [--json]
 //!   pikko-snapup mark-clean-shutdown   system unit ExecStop: write the clean-shutdown marker
@@ -39,6 +40,7 @@ fn main() -> ExitCode {
             | "rollback-pikko"
             | "guard"
             | "drop-stale"
+            | "emergency"
             | "__inner"
     ) {
         return snap_verb(&verb, &rest);
@@ -163,6 +165,22 @@ fn snap_verb(verb: &str, rest: &[&str]) -> ExitCode {
             Ok(false) => ExitCode::SUCCESS,
             Err(e) => fail(e),
         },
+        ("emergency", []) => {
+            // The boot area may be missing or read-only here; try to get it writable first.
+            let _ = Command::new("mount").arg("/boot").status();
+            let _ = Command::new("mount").args(["-o", "remount,rw", "/boot"]).status();
+            match backend::fail_pending_try(&ctx, &r) {
+                Ok(true) => {
+                    println!("This start of the update did not work; going back to the last good version.");
+                    Command::new("systemctl")
+                        .arg("reboot")
+                        .status()
+                        .map_or_else(fail, |_| ExitCode::SUCCESS)
+                }
+                Ok(false) => ExitCode::SUCCESS,
+                Err(e) => fail(e),
+            }
+        }
         ("drop-stale", []) => {
             // Only where full snapshots are on; elsewhere there is nothing prepared.
             if !ctx.var.join("snapup/enabled").exists() {

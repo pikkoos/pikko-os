@@ -37,3 +37,8 @@ snapup/data/pikko-roots-kernel-hook etc/kernel/postinst.d/zz-pikko-roots 755
 snapup/data/pikko-roots-kernel-hook etc/kernel/postrm.d/zz-pikko-roots 755
 # A real health signal before an update is confirmed (replaces "greetd is active after 20 s").
 snapup/data/pikko-boot-ok-wait usr/libexec/pikko/pikko-boot-ok-wait 755
+# Emergency and rescue mode: an unconfirmed try falls back instead of waiting at a shell.
+snapup/data/pikko-emergency-fallback.conf usr/lib/systemd/system/emergency.service.d/pikko-fallback.conf 644
+snapup/data/pikko-emergency-fallback.conf usr/lib/systemd/system/rescue.service.d/pikko-fallback.conf 644
+# A watchdog device for RuntimeWatchdogSec (pikko-watchdog.conf) on machines without a hardware one.
+snapup/data/pikko-softdog.conf usr/lib/modules-load.d/pikko-softdog.conf 644

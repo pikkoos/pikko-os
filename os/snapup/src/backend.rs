@@ -849,6 +849,18 @@ pub fn pending_unconfirmed(ctx: &Ctx, r: &dyn Runner) -> Result<bool> {
         && env.get("tries").is_some_and(|t| !t.is_empty()))
 }
 
+/// Emergency and rescue mode never reach the confirm or the boot guard timer. When this start is
+/// a pending root that has not confirmed, mark the try failed (both tries used) so the boot loader
+/// falls back to the last good root on the next start. Returns true when it did. No lock: the
+/// rest of the system is not running.
+pub fn fail_pending_try(ctx: &Ctx, r: &dyn Runner) -> Result<bool> {
+    if !pending_unconfirmed(ctx, r)? {
+        return Ok(false);
+    }
+    env_set(ctx, r, &[("tries", "2")])?;
+    Ok(true)
+}
+
 /// Drops the prepared root (it never started). The running root is never deleted. A rollback
 /// target is only unset: its saved files stay.
 pub fn discard(ctx: &Ctx, r: &dyn Runner) -> Result<Option<String>> {
