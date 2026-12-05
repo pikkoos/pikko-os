@@ -35,3 +35,5 @@ target/release/pikko-usb usr/bin/pikko-usb 755
 # Keep /boot/roots/<running root> current when apt installs or removes a kernel.
 snapup/data/pikko-roots-kernel-hook etc/kernel/postinst.d/zz-pikko-roots 755
 snapup/data/pikko-roots-kernel-hook etc/kernel/postrm.d/zz-pikko-roots 755
+# A real health signal before an update is confirmed (replaces "greetd is active after 20 s").
+snapup/data/pikko-boot-ok-wait usr/libexec/pikko/pikko-boot-ok-wait 755

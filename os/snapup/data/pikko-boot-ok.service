@@ -6,11 +6,12 @@ Requires=greetd.service
 
 [Service]
 Type=oneshot
-# The sign-in screen must have stayed up for 20 seconds; a screen that appears and dies does not count.
-ExecStartPre=/usr/bin/sleep 20
-ExecStartPre=/usr/bin/systemctl is-active --quiet greetd.service
+# Confirms only on a real health signal (a person signed in, or the sign-in screen's own
+# process stayed up 60 s with no restart); see pikko-boot-ok-wait. greetd being "active" is not
+# one: it stays active while its greeter crash-loops.
+ExecStartPre=/usr/libexec/pikko/pikko-boot-ok-wait
 ExecStart=/usr/bin/pikko-snapup confirm
-TimeoutStartSec=90
+TimeoutStartSec=270
 
 [Install]
 WantedBy=graphical.target
