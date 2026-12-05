@@ -62,6 +62,7 @@ pub struct SettingsBackend {
     ports: Ports,
     prefs: Prefs,
     net: Net,
+    bluetooth: backend::bluetooth::Bluetooth,
     displays: Displays,
     sound: Sound,
     power: Power,
@@ -86,6 +87,7 @@ impl SettingsBackend {
     pub fn new(ports: Ports) -> SettingsBackend {
         let prefs = Prefs::new(ports.prefs.clone());
         let net = Net::new(ports.nm.clone(), ports.proxy.clone());
+        let bluetooth = backend::bluetooth::Bluetooth::new();
         let displays = Displays::new(ports.shell.clone(), backend::displays::displays_file());
         let sound = Sound::new(ports.sound.clone());
         let power = Power::new(ports.power.clone());
@@ -108,6 +110,7 @@ impl SettingsBackend {
             ports,
             prefs,
             net,
+            bluetooth,
             displays,
             sound,
             power,
@@ -133,6 +136,7 @@ impl SettingsBackend {
     /// The host sets it before it passes a call on.
     pub fn set_sink(&self, sink: Rc<dyn EventSink>) {
         self.net.set_sink(sink.clone());
+        self.bluetooth.set_sink(sink.clone());
         self.displays.set_sink(sink.clone());
         self.sound.set_sink(sink.clone());
         self.prefs.set_sink(sink);
@@ -152,6 +156,8 @@ impl SettingsBackend {
     /// The Settings page is closing: the microphone test must not go on.
     pub fn stop_mic(&self) {
         self.sound.stop_mic();
+        // Discovery must not outlive the page either.
+        self.bluetooth.stop_scan();
     }
 
     pub fn appearance(&self) -> &Appearance {
@@ -272,6 +278,15 @@ impl SettingsBackend {
             AppCall::NetProxyGet => self.net.proxy_get(),
             AppCall::NetProxySet { mode } => self.net.proxy_set(&mode),
             AppCall::NetMeteredSet { token, on } => self.net.metered_set(&token, on).await,
+            AppCall::BtList => self.bluetooth.list().await,
+            AppCall::BtSetPowered { on } => self.bluetooth.set_powered(on).await,
+            AppCall::BtScan { on } => self.bluetooth.scan(on).await,
+            AppCall::BtPair { token } => self.bluetooth.pair(&token).await,
+            AppCall::BtTrust { token, on } => self.bluetooth.trust(&token, on).await,
+            AppCall::BtConnect { token } => self.bluetooth.connect(&token).await,
+            AppCall::BtDisconnect { token } => self.bluetooth.disconnect(&token).await,
+            AppCall::BtRemove { token } => self.bluetooth.remove(&token).await,
+            AppCall::BtAnswer { id, accept, code } => self.bluetooth.answer(id, accept, code),
             AppCall::DisplaysList => self.displays.list(),
             AppCall::DisplaysSetLayout { head, x, y } => self.displays.set_layout(&head, x, y),
             AppCall::DisplaysMakeMain { head } => self.displays.make_main(&head),

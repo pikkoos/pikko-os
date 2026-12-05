@@ -12,6 +12,7 @@ pub use pikko_syscore::prefs::PrefKey;
 use pikko_syscore::prefs::PrefValue as SysValue;
 
 use crate::apps::{DefaultKind, PermTable};
+use crate::bluetooth::BtPromptView;
 use crate::ai::{AiEvent, AiPrefChoice, AiTierChoice};
 use crate::displays::DisplayHeadView;
 use crate::language::LangSource;
@@ -814,6 +815,41 @@ pub enum AppCall {
         token: String,
         on: bool,
     },
+    /// Settings, Bluetooth: the adapter and the devices (a [`BtListReply`]).
+    BtList,
+    BtSetPowered {
+        on: bool,
+    },
+    /// Look for devices (on, for 30 seconds at most) or stop.
+    BtScan {
+        on: bool,
+    },
+    /// Pair with a device of the latest list. The prompts that follow come
+    /// as `bt_prompt` events.
+    BtPair {
+        token: String,
+    },
+    BtTrust {
+        token: String,
+        on: bool,
+    },
+    BtConnect {
+        token: String,
+    },
+    BtDisconnect {
+        token: String,
+    },
+    /// Forget a paired device.
+    BtRemove {
+        token: String,
+    },
+    /// The answer to a pairing prompt: `accept`, and `code` for the prompts
+    /// that ask for a PIN or code typed here.
+    BtAnswer {
+        id: u32,
+        accept: bool,
+        code: Option<String>,
+    },
     /// Settings, Displays: the screens plugged in and how they are laid out
     /// (a [`DisplaysReply`]).
     DisplaysList,
@@ -1327,6 +1363,12 @@ pub enum SettingsEvent {
     Wired,
     Vpn,
     Proxy,
+    /// Bluetooth devices or the adapter changed: list again.
+    Bt,
+    /// A device wants to pair: show the prompt.
+    BtPrompt(BtPromptView),
+    /// That prompt is over (answered elsewhere, or timed out): close it.
+    BtPromptEnd { id: u32 },
     /// The screens or their layout changed: the new list.
     Displays {
         heads: Vec<DisplayHeadView>,
@@ -1789,6 +1831,15 @@ impl AppCall {
             | AppCall::NetProxyGet
             | AppCall::NetProxySet { .. }
             | AppCall::NetMeteredSet { .. } => AppNs::Net,
+            AppCall::BtList
+            | AppCall::BtSetPowered { .. }
+            | AppCall::BtScan { .. }
+            | AppCall::BtPair { .. }
+            | AppCall::BtTrust { .. }
+            | AppCall::BtConnect { .. }
+            | AppCall::BtDisconnect { .. }
+            | AppCall::BtRemove { .. }
+            | AppCall::BtAnswer { .. } => AppNs::Bt,
             AppCall::DisplaysList
             | AppCall::DisplaysSetLayout { .. }
             | AppCall::DisplaysMakeMain { .. }

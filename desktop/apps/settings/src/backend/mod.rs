@@ -6,6 +6,7 @@ pub mod accounts;
 pub mod access;
 pub mod ai;
 pub mod apps;
+pub mod bluetooth;
 pub mod appearance;
 pub mod developers;
 pub mod displays;

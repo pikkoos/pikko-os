@@ -16,6 +16,7 @@
 mod access;
 mod accounts;
 mod apps;
+mod bluetooth;
 mod language;
 mod ai;
 mod call;
@@ -76,6 +77,7 @@ pub use print::{
     FoundPrinterView, InkView, PrintDiscoverReply, PrintListReply, PrinterStateView, PrinterView,
     ScanDoneReply, ScanListReply, ScannerView,
 };
+pub use bluetooth::{BtDeviceView, BtKind, BtListReply, BtPromptKind, BtPromptView};
 pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};
 pub use decode::{
     AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_MADE_MESSAGE_BYTES, MAX_STATE_BYTES, MAX_TITLE_CHARS,

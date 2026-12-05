@@ -8,6 +8,7 @@ import { About } from "./pages/About";
 import { Accessibility } from "./pages/Accessibility";
 import { Apps } from "./pages/Apps";
 import { Appearance } from "./pages/Appearance";
+import { Bluetooth } from "./pages/Bluetooth";
 import { Developers } from "./pages/Developers";
 import { Displays } from "./pages/Displays";
 import { Input } from "./pages/Input";
@@ -26,6 +27,7 @@ startApp(() => (
   <div class="settings-page">
     <h1>Settings</h1>
     <Wifi />
+    <Bluetooth />
     <Displays />
     <Sound />
     <Power />

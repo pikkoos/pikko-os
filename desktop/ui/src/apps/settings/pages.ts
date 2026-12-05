@@ -36,7 +36,7 @@ export const LOCK_OPTIONS = false;
 
 export const PAGES: PageInfo[] = [
   { id: "wifi", label: "Wi-Fi & network", icon: "wifi", ready: true },
-  { id: "bluetooth", label: "Bluetooth", icon: "bluetooth", ready: false },
+  { id: "bluetooth", label: "Bluetooth", icon: "bluetooth", ready: true },
   { id: "displays", label: "Displays", icon: "display", ready: true },
   { id: "sound", label: "Sound", icon: "sound", ready: true },
   { id: "power", label: "Power & battery", icon: "battery", ready: true },
