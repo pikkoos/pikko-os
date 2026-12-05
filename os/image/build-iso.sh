@@ -319,13 +319,18 @@ stage_finish() {
   assert_unmounted "$r"
 }
 
+# The kernel stays in the squashfs (the installer copies the squashfs, never /casper, so the
+# installed system needs /boot/vmlinuz-VER and the /boot/vmlinuz symlink from here). Only the
+# versioned initrd images are left out: they are the live one, and the installer builds the
+# installed system's own (update-initramfs -c); the /boot/initrd.img symlink stays and points at
+# it once it exists.
 stage_squash() { # ROOT SQUASHFS
   local r="$1" sq="$2" opts=("${SQUASH_DEFAULT[@]}")
   if [ "$TRIM_UPTO" -ge 1 ]; then opts=("${SQUASH_TUNED[@]}"); fi
   assert_unmounted "$r"
   log "squashfs ${opts[*]:-(defaults)}"
   rm -f "$sq"
-  mksquashfs "$r" "$sq" -noappend -quiet -no-progress ${opts[@]+"${opts[@]}"} -e boot/vmlinuz\* boot/initrd\* >&2
+  mksquashfs "$r" "$sq" -noappend -quiet -no-progress ${opts[@]+"${opts[@]}"} -e 'boot/initrd.img-*' >&2
 }
 
 stage_iso() { # ROOT SQUASHFS ISO
