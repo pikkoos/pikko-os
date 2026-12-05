@@ -62,6 +62,16 @@ impl PasswordField {
         });
     }
 
+    /// Like [`PasswordField::connect_submit`], but an empty field is submitted
+    /// too: the lock screen lets PAM decide (a user with no password unlocks).
+    pub fn connect_submit_even_empty(&self, f: impl Fn(SecretString) + 'static) {
+        self.entry.connect_activate(move |entry| {
+            let secret = SecretString::from(entry.text().to_string());
+            entry.set_text("");
+            f(secret);
+        });
+    }
+
     /// Insensitive while PAM (or the key check) runs.
     pub fn set_busy(&self, on: bool) {
         self.entry.set_sensitive(!on);

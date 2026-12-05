@@ -116,7 +116,7 @@ impl PamAuth {
             Ok(c) => c,
             Err(e) => return map_pam(code_of(e.code())),
         };
-        if let Err(e) = ctx.authenticate(Flag::DISALLOW_NULL_AUTHTOK) {
+        if let Err(e) = ctx.authenticate(Flag::NONE) {
             return map_pam(code_of(e.code()));
         }
         if let Err(e) = ctx.acct_mgmt(Flag::NONE) {
@@ -135,7 +135,9 @@ impl PamAuth {
 impl Authenticator for PamAuth {
     fn authenticate(&self, user: &str, secret: SecretString) -> AuthOutcome {
         let bytes = secret.expose_secret().len();
-        if bytes == 0 || bytes > MAX_SECRET_BYTES || user.is_empty() || user.contains('\0') {
+        // An empty secret is sent to PAM like any other: the stack's `nullok` decides
+        // (the live user has no password; an account with a password refuses it).
+        if bytes > MAX_SECRET_BYTES || user.is_empty() || user.contains('\0') {
             return AuthOutcome::Wrong; // no PAM call, no truncation
         }
         if !self.service_exists() {

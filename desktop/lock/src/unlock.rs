@@ -1,5 +1,5 @@
 //! The password attempt: what a submit does, and what PAM's answer shows.
-//! One attempt at a time; empty is never submitted; an over-long secret is
+//! One attempt at a time; an empty secret goes to PAM like any other; an over-long secret is
 //! Wrong and never sent to PAM.
 
 use pikko_auth::{AuthOutcome, MAX_SECRET_BYTES};
@@ -8,7 +8,7 @@ use pikko_bridge::LockAuthState;
 /// What to do with a submit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Submit {
-    /// Drop it (an attempt is running, or the text is empty).
+    /// Drop it (an attempt is running).
     Ignore,
     /// Shown as Wrong; PAM is not called.
     Wrong,
@@ -17,7 +17,7 @@ pub enum Submit {
 }
 
 pub fn decide(busy: bool, bytes: usize) -> Submit {
-    if busy || bytes == 0 {
+    if busy {
         Submit::Ignore
     } else if bytes > MAX_SECRET_BYTES {
         Submit::Wrong
@@ -69,7 +69,7 @@ mod tests {
 
     #[test]
     fn decide_rules() {
-        assert_eq!(decide(false, 0), Submit::Ignore);
+        assert_eq!(decide(false, 0), Submit::Run);
         assert_eq!(decide(true, 5), Submit::Ignore);
         assert_eq!(decide(false, 1), Submit::Run);
         assert_eq!(decide(false, MAX_SECRET_BYTES), Submit::Run);

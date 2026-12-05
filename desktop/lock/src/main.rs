@@ -276,7 +276,7 @@ impl Lock {
         );
 
         let lock = Rc::downgrade(self);
-        field.connect_submit(move |secret| {
+        field.connect_submit_even_empty(move |secret| {
             if let Some(lock) = lock.upgrade() {
                 lock.submit(secret);
             }
