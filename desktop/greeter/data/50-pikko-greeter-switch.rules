@@ -5,7 +5,17 @@
 //   - the user pikko-greeter: its greeter stops it after activating the
 //     chosen session.
 // Nothing else is decided here; every other request gets no decision from
-// this file. The uid bounds match UID_MIN and UID_MAX in /etc/login.defs.
+// this file.
+//
+// Accepted, as in GNOME's switch-user: any active local user may start a
+// greeter on a new VT without a password. It is not a way in: the greeter asks
+// for a password for every account, and the first session stays locked behind
+// it. Not narrowed to the shell's own process, on purpose: polkit rules are
+// stateless (no rate limit is possible here), and a check of /proc/<pid>/exe
+// would block switching after the shell binary is updated while it runs
+// ("(deleted)") and add a process spawn per request, for no real gain, since
+// any process running as the user can already do the same through the shell.
+// The uid bounds match UID_MIN and UID_MAX in /etc/login.defs.
 polkit.addRule(function (action, subject) {
   if (action.id !== "org.freedesktop.systemd1.manage-units") return polkit.Result.NOT_HANDLED;
   if (action.lookup("unit") !== "pikko-greeter-switch.service") return polkit.Result.NOT_HANDLED;
