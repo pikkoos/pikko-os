@@ -16,6 +16,34 @@ pub const FIRST_RUN_MARKER: &str = "etc/pikko/first-run";
 /// Task 39's `Safety`: full snapshots are on only when this exists.
 pub const SNAPUP_MARKER: &str = "var/lib/pikko/snapup/enabled";
 
+/// Pikko's `grub.cfg` is written by the installer and holds the Windows entry, the try-once
+/// logic and recovery. Ubuntu's own tools would replace it with a generated menu: the kernel
+/// hook `zz-update-grub`, grub-common's triggers and `pikko-boot-theme` all end in `update-grub`,
+/// and grub-efi's postinst runs `grub-install`. The target therefore gets these four paths
+/// diverted (`dpkg-divert --rename`, so a later upgrade of the grub packages keeps the diversion)
+/// and a small script put in their place. The menu needs no regeneration: kernels are named by
+/// the `vmlinuz` / `initrd.img` links in `/boot/roots/<name>`, which the kernel hook keeps.
+const GRUB_NOOP_WORDS: &str = "Pikko OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.";
+
+const UPDATE_GRUB_STUB: &str = "#!/bin/sh\n# Pikko OS: replaces update-grub (the original is /usr/sbin/<name>.distrib).\necho \"$(basename \"$0\"): Pikko OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.\" >&2\nexit 0\n";
+
+/// Writing a menu (`-o`) is refused; printing one to the screen is left alone.
+const GRUB_MKCONFIG_STUB: &str = "#!/bin/sh\n# Pikko OS: grub-mkconfig must not replace Pikko's own menu. The original is /usr/sbin/grub-mkconfig.distrib.\nprev=\nfor a in \"$@\"; do\n  case \"$prev$a\" in\n    -o*|--output*|-o|--output) echo \"grub-mkconfig: Pikko OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was written.\" >&2; exit 0 ;;\n  esac\n  prev=\n  case \"$a\" in -o|--output) prev=$a ;; esac\ndone\nexec /usr/sbin/grub-mkconfig.distrib \"$@\"\n";
+
+/// Package maintainer scripts (grub-efi's postinst on an upgrade) must not lay a new GRUB over
+/// Pikko's ESP layout; a person running it by hand still can.
+const GRUB_INSTALL_STUB: &str = "#!/bin/sh\n# Pikko OS: grub-install run by a package script is a no-op. The original is /usr/sbin/grub-install.distrib.\nif [ -n \"${DPKG_MAINTSCRIPT_NAME:-}\" ]; then\n  echo \"grub-install: Pikko OS manages its own boot loader, so the package script's run was skipped.\" >&2\n  exit 0\nfi\nexec /usr/sbin/grub-install.distrib \"$@\"\n";
+
+const GRUB_DIVERTS: [(&str, &str); 4] = [
+    ("usr/sbin/update-grub", UPDATE_GRUB_STUB),
+    ("usr/sbin/update-grub2", UPDATE_GRUB_STUB),
+    ("usr/sbin/grub-mkconfig", GRUB_MKCONFIG_STUB),
+    ("usr/sbin/grub-install", GRUB_INSTALL_STUB),
+];
+
+/// Answers for grub-efi's postinst: no firmware entry, no extra removable-media copy.
+const GRUB_DEBCONF: &str = "grub-efi-amd64 grub2/update_nvram boolean false\ngrub-efi-amd64 grub2/force_efi_extra_removable boolean false\ngrub-efi-amd64 grub-efi/install_devices string \n";
+
 const NEEDS: &[SecretKind] = &[SecretKind::AccountPassword];
 
 pub struct Configure {
@@ -337,6 +365,91 @@ impl Configure {
         Ok(())
     }
 
+    /// Builds the initramfs for every kernel in the target's `/boot`. The image ships the kernel
+    /// but may ship no initramfs, and `update-initramfs -u` has nothing to update then, so a
+    /// kernel without one gets `-c`, and one with one gets `-u`. With no kernel found the old
+    /// "all" form runs, and the Bootloader stage reports the missing kernel in plain words.
+    fn initramfs(&self, ctx: &mut Ctx) -> Result<(), StageError> {
+        let t = self.target.to_string_lossy().into_owned();
+        let boot = self.t("boot");
+        let mut versions: Vec<String> = std::fs::read_dir(&boot)
+            .map(|rd| {
+                rd.flatten()
+                    .filter_map(|e| {
+                        e.file_name()
+                            .to_string_lossy()
+                            .strip_prefix("vmlinuz-")
+                            .filter(|v| safe_word(v))
+                            .map(str::to_string)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        versions.sort();
+        if versions.is_empty() {
+            run_ok(
+                ctx.runner,
+                &["chroot", &t, "update-initramfs", "-u", "-k", "all"],
+                None,
+            )?;
+            return Ok(());
+        }
+        for v in &versions {
+            let mode = if boot.join(format!("initrd.img-{v}")).exists() {
+                "-u"
+            } else {
+                "-c"
+            };
+            run_ok(
+                ctx.runner,
+                &["chroot", &t, "update-initramfs", mode, "-k", v],
+                None,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Diverts the tools that would overwrite Pikko's menu or boot loader (see `GRUB_DIVERTS`).
+    /// Idempotent: adding an identical diversion again is a no-op, and the stubs are rewritten.
+    fn guard_boot_tools(&self, ctx: &mut Ctx) -> Result<(), StageError> {
+        let t = self.target.to_string_lossy().into_owned();
+        for (path, stub) in GRUB_DIVERTS {
+            let abs = format!("/{path}");
+            run_ok(
+                ctx.runner,
+                &[
+                    "chroot",
+                    &t,
+                    "dpkg-divert",
+                    "--local",
+                    "--rename",
+                    "--divert",
+                    &format!("{abs}.distrib"),
+                    "--add",
+                    &abs,
+                ],
+                None,
+            )?;
+            let dst = self.t(path);
+            // the diverted original may have been a symlink (update-grub2): never write through it
+            let _ = std::fs::remove_file(&dst);
+            put(&dst, stub)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))
+                    .map_err(|e| fail(format!("cannot make {} runnable: {e}", dst.display())))?;
+            }
+        }
+        // Best effort: a missing debconf only means the stubs are the one line of defence.
+        let _ = ctx.runner.run_with_stdin(
+            &["chroot", &t, "debconf-set-selections"],
+            GRUB_DEBCONF.as_bytes(),
+        );
+        ctx.log(GRUB_NOOP_WORDS);
+        Ok(())
+    }
+
     fn snapper(&self, ctx: &mut Ctx, btrfs_root: bool) -> Result<(), StageError> {
         if !btrfs_root || self.t("etc/snapper/configs/root").exists() {
             return Ok(());
@@ -391,6 +504,33 @@ impl Configure {
         Ok(())
     }
 
+    /// Decision: on a full-snapshot (R3 btrfs) install every package update goes through
+    /// `pikko-snapup`, which prepares it in a snapshot, tries it once and falls back. Ubuntu's
+    /// `apt-daily-upgrade` (unattended-upgrades run in place on the live root) would bypass the
+    /// snapshot and the rollback, so its timer and service are masked and
+    /// `APT::Periodic::Unattended-Upgrade` is set to "0". `apt-daily` (the list refresh) stays.
+    /// `pikko-snapup` runs `unattended-upgrade` itself inside the snapshot, which does not read
+    /// that setting, and still uses the `52pikko-auto-updates` origin rules. Installs that are
+    /// not R3 btrfs keep Ubuntu's unattended-upgrades (package safety only, as logged).
+    fn route_updates_through_snapup(&self, ctx: &mut Ctx) -> Result<(), StageError> {
+        let units = self.t("etc/systemd/system");
+        std::fs::create_dir_all(&units)
+            .map_err(|e| fail(format!("cannot make /etc/systemd/system: {e}")))?;
+        for u in ["apt-daily-upgrade.timer", "apt-daily-upgrade.service"] {
+            let l = units.join(u);
+            let _ = std::fs::remove_file(&l);
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("/dev/null", &l)
+                .map_err(|e| fail(format!("cannot mask {u}: {e}")))?;
+        }
+        put(
+            &self.t("etc/apt/apt.conf.d/53pikko-updates-via-snapup"),
+            "// Written by the Pikko installer: updates are prepared by pikko-snapup in a snapshot,\n// not installed in place on the running system.\nAPT::Periodic::Unattended-Upgrade \"0\";\n",
+        )?;
+        ctx.log("updates: apt-daily-upgrade masked; pikko-snapup installs updates");
+        Ok(())
+    }
+
     fn markers(&self, ctx: &mut Ctx, ms: &[Mount]) -> Result<(), StageError> {
         put(&self.t(FIRST_RUN_MARKER), "pending\n")?;
         let root_btrfs = ms.iter().any(|m| m.at == "/" && m.fstype == "btrfs");
@@ -401,6 +541,7 @@ impl Configure {
             });
         if r3 {
             put(&self.t(SNAPUP_MARKER), "full-snapshots\n")?;
+            self.route_updates_through_snapup(ctx)?;
         } else {
             ctx.log("not the R3 btrfs layout: updates are package safety only");
         }
@@ -444,14 +585,8 @@ impl Stage for Configure {
         let mounts = ChrootMounts::new(ctx.runner, &t)?;
         let res = (|| -> Result<(), StageError> {
             step!(self.snapper(ctx, btrfs_root));
-            step!(
-                run_ok(
-                    ctx.runner,
-                    &["chroot", &t, "update-initramfs", "-u", "-k", "all"],
-                    None
-                )
-                .map(|_| ())
-            );
+            step!(self.initramfs(ctx));
+            step!(self.guard_boot_tools(ctx));
             Ok(())
         })();
         mounts.release(ctx.runner);

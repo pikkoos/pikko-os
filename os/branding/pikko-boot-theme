@@ -2,8 +2,10 @@
 # pikko-boot-theme: switch the boot screens to Pikko's theme, and back.
 #   pikko-boot-theme [--dry-run] enable|disable|status
 # Run as root. Idempotent. Ubuntu's own theme stays installed; "disable"
-# puts the previous choice back. PIKKO_BOOT_THEME_NO_REGEN=1 skips the two
-# regenerate commands (update-initramfs, update-grub).
+# puts the previous choice back. PIKKO_BOOT_THEME_NO_REGEN=1 skips the
+# regenerate command (update-initramfs). It never runs update-grub: on an installed Pikko
+# system the GRUB menu is Pikko's own hand-written /boot/grub/grub.cfg (Windows entry, try-once,
+# recovery), and update-grub would replace it.
 set -eu
 
 PLY_LINK=/usr/share/plymouth/themes/default.plymouth
@@ -31,11 +33,10 @@ run() {
 
 regenerate() {
   if [ "${PIKKO_BOOT_THEME_NO_REGEN:-0}" = 1 ]; then
-    say "Skipping the boot image and GRUB menu rebuild (PIKKO_BOOT_THEME_NO_REGEN=1)."
+    say "Skipping the boot image rebuild (PIKKO_BOOT_THEME_NO_REGEN=1)."
     return 0
   fi
   run "Rebuilding the boot image (update-initramfs -u)." update-initramfs -u
-  run "Rebuilding the GRUB menu (update-grub)." update-grub
 }
 
 alt_registered() {
