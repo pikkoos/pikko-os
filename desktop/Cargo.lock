@@ -2394,6 +2394,7 @@ dependencies = [
 name = "pikko-settings"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "async-trait",
  "chrono",
  "gdk-pixbuf",
@@ -2426,6 +2427,7 @@ dependencies = [
  "pikko-bridge",
  "pikko-ipc",
  "pikko-login",
+ "pikko-session",
  "pikko-shell-core",
  "pikko-signin-core",
  "pikko-syscore",
