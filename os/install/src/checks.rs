@@ -372,6 +372,21 @@ pub fn checks(d: &DiskFacts, r: &dyn Runner, ctx: &CheckContext) -> CheckReport 
             },
         );
     }
+    // The installer's arithmetic (MiB gaps, sfdisk sectors) assumes 512-byte sectors; say so
+    // now instead of failing in the middle of the install.
+    if let Ok(o) = r.run(&["lsblk", "-d", "-n", "-o", "LOG-SEC", &dev(&d.id)])
+        && let Ok(n) = String::from_utf8_lossy(&o.stdout).trim().parse::<u64>()
+        && n != 512
+    {
+        push(
+            &mut rep.refusals,
+            Refusal::UnsupportedLayout(format!(
+                "this drive uses {n}-byte sectors; only drives with 512-byte sectors can be \
+                 installed on"
+            )),
+        );
+        return rep;
+    }
     if smart_failing(&r, d, &mut rep.notes) {
         push(&mut rep.refusals, Refusal::DiskErrors);
         return rep;
