@@ -373,6 +373,31 @@ impl Configure {
         create_account(ctx.runner, &self.target, &a.login, &a.full_name, pw)
     }
 
+    /// The live session's passwordless sudo, its installer polkit rule and its
+    /// dconf default belong to the live boot only. The installed system must
+    /// never have them, so they are removed from the target and the live unit is
+    /// masked there (the unit also needs the casper medium to run at all).
+    fn retire_live(&self, ctx: &mut Ctx) -> Result<(), StageError> {
+        for f in [
+            "etc/sudoers.d/99-pikko-live",
+            "etc/polkit-1/rules.d/49-pikko-live-installer.rules",
+            "etc/dconf/db/pikko.d/00-live",
+            "etc/systemd/system/multi-user.target.wants/pikko-live-config.service",
+        ] {
+            let _ = std::fs::remove_file(self.t(f));
+        }
+        let units = self.t("etc/systemd/system");
+        std::fs::create_dir_all(&units)
+            .map_err(|e| fail(format!("cannot make /etc/systemd/system: {e}")))?;
+        let l = units.join("pikko-live-config.service");
+        let _ = std::fs::remove_file(&l);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/dev/null", &l)
+            .map_err(|e| fail(format!("cannot mask pikko-live-config.service: {e}")))?;
+        ctx.log("live session: passwordless sudo and live-only rules removed; pikko-live-config masked");
+        Ok(())
+    }
+
     fn icon(&self, ctx: &mut Ctx) -> Result<(), StageError> {
         let a = ctx.journal.answers.clone();
         let Some(pic) = a.picture.filter(|p| !p.is_empty()) else {
@@ -766,6 +791,9 @@ impl Stage for Configure {
         step!(self.names_and_locale(ctx));
         // Always: a password typed again after a resume is the one that is set.
         self.account(ctx)?;
+        // Always, and not a counted step: it only removes files, so it is safe
+        // to repeat and does not move the resume points of a saved install.
+        self.retire_live(ctx)?;
         unit += 1;
         ctx.report(unit.max(resume_from))?;
         step!(self.icon(ctx));

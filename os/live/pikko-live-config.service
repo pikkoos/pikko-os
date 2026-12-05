@@ -15,6 +15,10 @@
 [Unit]
 Description=Pikko live session: sign in the live user and set the live defaults
 ConditionKernelCommandLine=boot=casper
+# The command line alone can be typed at any boot menu. casper mounts the live medium at
+# /cdrom and the squashfs it boots from is there (the installer copies from the same path);
+# an installed disk has no /cdrom/casper, so the live sudoers never apply to it.
+ConditionPathExists=/cdrom/casper/filesystem.squashfs
 DefaultDependencies=no
 After=local-fs.target
 Before=greetd.service

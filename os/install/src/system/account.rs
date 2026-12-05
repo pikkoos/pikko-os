@@ -10,7 +10,14 @@ use std::path::Path;
 /// Groups a first user gets, when the image has them.
 const GROUPS: [&str; 5] = ["sudo", "adm", "cdrom", "plugdev", "lpadmin"];
 
+/// `pikko` is the live session's user, which has passwordless sudo while the
+/// live system runs. An installed account never takes that name.
+const LIVE_LOGIN: &str = "pikko";
+
 pub fn valid_login(login: &str) -> bool {
+    if login == LIVE_LOGIN {
+        return false;
+    }
     let mut cs = login.chars();
     let first_ok = cs
         .next()
@@ -58,7 +65,7 @@ pub fn create_account(
 ) -> Result<(), StageError> {
     if !valid_login(login) {
         return Err(fail(
-            "the account name must be lower-case letters, digits, - and _",
+            "the account name must be lower-case letters, digits, - and _, and cannot be \"pikko\" (the live session's name)",
         ));
     }
     if password.is_empty() || password.contains(['\n', '\r', '\0']) {
