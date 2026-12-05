@@ -367,8 +367,8 @@ impl Configure {
 
     /// Builds the initramfs for every kernel in the target's `/boot`. The image ships the kernel
     /// but may ship no initramfs, and `update-initramfs -u` has nothing to update then, so a
-    /// kernel without one gets `-c`, and one with one gets `-u`. With no kernel found the old
-    /// "all" form runs, and the Bootloader stage reports the missing kernel in plain words.
+    /// kernel without one gets `-c` (the image ships none), and one with one gets `-u`. With no kernel
+    /// found `-c -k all` runs, and the Bootloader stage reports the missing kernel in plain words.
     fn initramfs(&self, ctx: &mut Ctx) -> Result<(), StageError> {
         let t = self.target.to_string_lossy().into_owned();
         let boot = self.t("boot");
@@ -389,7 +389,7 @@ impl Configure {
         if versions.is_empty() {
             run_ok(
                 ctx.runner,
-                &["chroot", &t, "update-initramfs", "-u", "-k", "all"],
+                &["chroot", &t, "update-initramfs", "-c", "-k", "all"],
                 None,
             )?;
             return Ok(());
@@ -403,6 +403,19 @@ impl Configure {
             run_ok(
                 ctx.runner,
                 &["chroot", &t, "update-initramfs", mode, "-k", v],
+                None,
+            )?;
+            // the /boot/vmlinuz and /boot/initrd.img links must point at files that exist now
+            run_ok(
+                ctx.runner,
+                &[
+                    "chroot",
+                    &t,
+                    "linux-update-symlinks",
+                    "install",
+                    v,
+                    &format!("/boot/vmlinuz-{v}"),
+                ],
                 None,
             )?;
         }
