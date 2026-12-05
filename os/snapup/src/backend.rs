@@ -327,6 +327,99 @@ fn write_entries(ctx: &Ctx, r: &dyn Runner, snaps: &[Snap]) -> Result<()> {
     )
 }
 
+// ---- staleness ------------------------------------------------------------------------------
+
+/// Files under `/etc` that change on their own all day and say nothing about a person's changes.
+const ETC_NOISE: [&str; 6] = [
+    "adjtime",
+    "mtab",
+    "resolv.conf",
+    ".pwd.lock",
+    "ld.so.cache",
+    "alternatives", // only packages change it, and the dpkg status check covers packages
+];
+
+/// True when a regular file under `dir` (not following links) changed after `since`.
+fn changed_since(dir: &Path, since: u64, top: bool) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for e in rd.flatten() {
+        if top && ETC_NOISE.contains(&e.file_name().to_string_lossy().as_ref()) {
+            continue;
+        }
+        let Ok(md) = e.metadata() else { continue };
+        if md.file_type().is_symlink() {
+            continue;
+        }
+        if md.is_dir() {
+            if changed_since(&e.path(), since, false) {
+                return true;
+            }
+            continue;
+        }
+        let m = md
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        if m > since {
+            return true;
+        }
+    }
+    false
+}
+
+/// A prepared root is stale when the running root changed after the snapshot was taken: the
+/// installed packages differ (dpkg status) or something under `/etc` was written (new Wi-Fi
+/// passwords, accounts, settings). Booting it would silently lose those changes.
+pub fn is_stale_now(ctx: &Ctx, snap: &Snap, current_sha: &str) -> bool {
+    retention::is_stale(snap, current_sha) || changed_since(&ctx.root.join("etc"), snap.created_unix, true)
+}
+
+/// What `drop_if_stale` found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Waiting {
+    /// No prepared update is waiting (or it is one the person chose with `rollback`).
+    Nothing,
+    /// A prepared update is waiting and the root has not changed since.
+    Fresh,
+    /// A prepared update was out of date; it is dropped (`next_root` unset, snapshot deleted).
+    Dropped(String),
+}
+
+/// Drops a prepared update that the running root has outgrown, so a restart cannot boot it.
+/// Only an update that has not started (no tries) and is the kind `prepare` makes is touched;
+/// a rollback target is never dropped. The caller re-prepares when it wants a new one.
+pub fn drop_if_stale(ctx: &Ctx, r: &dyn Runner) -> Result<Waiting> {
+    let _lock = lock(ctx)?;
+    let env = env_list(ctx, r)?;
+    let Some(next) = env.get("next_root").filter(|n| !n.is_empty()).cloned() else {
+        return Ok(Waiting::Nothing);
+    };
+    if env.get("tries").is_some_and(|t| !t.is_empty()) {
+        return Ok(Waiting::Fresh); // it is already being tried
+    }
+    let mut snaps = load_snaps(ctx);
+    if !is_prepared_update(ctx, &snaps, &next) {
+        return Ok(Waiting::Nothing);
+    }
+    let sha = sha256_file(&ctx.dpkg_status(&ctx.root))?;
+    let Some(snap) = snaps.iter().find(|s| s.id == next) else {
+        return Ok(Waiting::Nothing);
+    };
+    if !is_stale_now(ctx, snap, &sha) {
+        return Ok(Waiting::Fresh);
+    }
+    env_unset(ctx, r, &["next_root", "tries"])?;
+    delete_snapshot_files(ctx, r, &next)?;
+    snaps.retain(|s| s.id != next);
+    save_snaps(ctx, &snaps)?;
+    write_entries(ctx, r, &snaps)?;
+    save_status(ctx, None, last_outcome(ctx))?;
+    Ok(Waiting::Dropped(next))
+}
+
 // ---- cleanup --------------------------------------------------------------------------------
 
 /// Removes everything a run that never finished left behind. Returns how many were found.
@@ -397,7 +490,7 @@ pub fn prepare(ctx: &Ctx, r: &dyn Runner) -> Result<Prepared> {
         let fresh = snaps
             .iter()
             .find(|s| &s.id == next)
-            .is_some_and(|s| !retention::is_stale(s, &current_sha));
+            .is_some_and(|s| !is_stale_now(ctx, s, &current_sha));
         if fresh || !is_prepared_update(ctx, &snaps, next) {
             // A root the user chose with `rollback` is theirs to keep: leave it alone.
             return Ok(Prepared::AlreadyPrepared(next.clone()));

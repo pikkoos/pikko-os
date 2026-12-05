@@ -4,6 +4,7 @@
 //!   pikko-snapup run | restart-tonight  timer units: prepare in the window; restart tonight when idle and on power
 //!   pikko-snapup tonight [--can]        record "restart tonight" (polkit org.pikkoos.snapup.tonight); --can: exit 0 if offered
 //!   pikko-snapup firmware-apply         root only; refuses on battery
+//!   pikko-snapup drop-stale            shutdown hook: forget a prepared update the root has outgrown
 //!   pikko-snapup guard                 timer: restart a pending root that never confirmed
 //!   pikko-snapup list [--json] | status [--json]
 //!   pikko-snapup mark-clean-shutdown   system unit ExecStop: write the clean-shutdown marker
@@ -31,7 +32,14 @@ fn main() -> ExitCode {
     let rest: Vec<&str> = args.iter().skip(2).map(String::as_str).collect();
     if matches!(
         verb.as_str(),
-        "prepare" | "confirm" | "discard" | "rollback" | "rollback-pikko" | "guard" | "__inner"
+        "prepare"
+            | "confirm"
+            | "discard"
+            | "rollback"
+            | "rollback-pikko"
+            | "guard"
+            | "drop-stale"
+            | "__inner"
     ) {
         return snap_verb(&verb, &rest);
     }
@@ -155,6 +163,20 @@ fn snap_verb(verb: &str, rest: &[&str]) -> ExitCode {
             Ok(false) => ExitCode::SUCCESS,
             Err(e) => fail(e),
         },
+        ("drop-stale", []) => {
+            // Only where full snapshots are on; elsewhere there is nothing prepared.
+            if !ctx.var.join("snapup/enabled").exists() {
+                return ExitCode::SUCCESS;
+            }
+            match backend::drop_if_stale(&ctx, &r) {
+                Ok(backend::Waiting::Dropped(id)) => {
+                    println!("The prepared update {id} was out of date and is dropped.");
+                    ExitCode::SUCCESS
+                }
+                Ok(_) => ExitCode::SUCCESS,
+                Err(e) => fail(e),
+            }
+        }
         ("confirm", []) => backend::confirm(&ctx, &r).map_or_else(fail, |_| ExitCode::SUCCESS),
         ("discard", []) => match backend::discard(&ctx, &r) {
             Ok(Some(id)) => {
@@ -372,11 +394,38 @@ fn sched_verb(verb: &str, rest: &[&str]) -> ExitCode {
                 );
                 return ExitCode::SUCCESS;
             }
-            modes::clear_tonight(&var);
-            Command::new("systemctl")
-                .arg("reboot")
-                .status()
-                .map_or_else(fail, |_| ExitCode::SUCCESS)
+            // The restart must not boot an update the root has outgrown: drop it and prepare
+            // again, and restart only into a root that is current.
+            if var.join("snapup/enabled").exists() {
+                let ctx = Ctx::from_env();
+                let r = SystemRunner;
+                match backend::drop_if_stale(&ctx, &r) {
+                    Ok(backend::Waiting::Dropped(id)) => {
+                        println!("The prepared update {id} was out of date; preparing it again.");
+                        match backend::prepare(&ctx, &r) {
+                            Ok(Prepared::Ready(_) | Prepared::AlreadyPrepared(_)) => {}
+                            Ok(Prepared::NothingToDo) => {
+                                // nothing to install any more: no restart is needed
+                                modes::clear_tonight(&var);
+                                return ExitCode::SUCCESS;
+                            }
+                            Err(e) => return fail(e), // keep the request; the next night tries again
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => return fail(e),
+                }
+            }
+            // The request is cleared only once the restart has been accepted: a failed
+            // `systemctl reboot` leaves it for the next night.
+            match Command::new("systemctl").arg("reboot").status() {
+                Ok(s) if s.success() => {
+                    modes::clear_tonight(&var);
+                    ExitCode::SUCCESS
+                }
+                Ok(s) => fail(format!("systemctl reboot failed ({s}); I'll try the next night")),
+                Err(e) => fail(e),
+            }
         }
         ("firmware-apply", []) => {
             if !is_root() {

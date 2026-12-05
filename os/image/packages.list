@@ -23,6 +23,21 @@ btrfs-progs
 squashfs-tools # the copy stage reads the image with unsquashfs (Task 31 first run: it was missing)
 ntfs-3g
 cryptsetup
+cryptsetup-initramfs # without it an encrypted install's initrd cannot open the root (--no-install-recommends skips it)
+# The installer's own commands (a scan of os/install/src and os/calamares; one name each, so a
+# trimmed base can never drop them): sfdisk, blkid, lsblk, findmnt, mount, blockdev, partx
+# (util-linux); mkfs.ext4 (e2fsprogs); update-initramfs (initramfs-tools); locale-gen (locales);
+# grub-install and grub-editenv (grub-efi-amd64-bin, grub-common); the launcher and the
+# Calamares job (python3). Already here: mkfs.vfat (dosfstools), mkfs.btrfs and btrfs
+# (btrfs-progs), cryptsetup, efibootmgr, unsquashfs (squashfs-tools), snapper, smartctl,
+# lspci, ntfs-3g.probe and ntfsresize (ntfs-3g).
+util-linux
+e2fsprogs
+initramfs-tools
+locales
+grub-common
+grub-efi-amd64-bin
+python3
 efibootmgr
 mokutil
 smartmontools
