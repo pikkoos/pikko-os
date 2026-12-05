@@ -89,6 +89,7 @@ fn answers() -> Answers {
         full_name: "Asha Rao".into(),
         picture: None,
         encrypt: false,
+        drivers: false,
     }
 }
 

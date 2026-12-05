@@ -436,6 +436,7 @@ fn journal(mode: Mode) -> InstallJournal {
             full_name: "Asha".into(),
             picture: None,
             encrypt: false,
+            drivers: false,
         },
         0,
     )

@@ -48,7 +48,7 @@ Item {
     readonly property bool nameOk: nameField.text === disk.name && disk.name !== ""
 
     Settings { id: choice; location: "file:///run/pikko-installer/choice.ini"; category: "pikko"
-        property string mode: "none"; property int linux_mb: 0; property string typed_name: ""; property string disk_id: "" }
+        property string mode: "none"; property int linux_mb: 0; property string typed_name: ""; property string disk_id: ""; property bool drivers: false }
 
     function save() {
         var m = root.selected
@@ -58,6 +58,7 @@ Item {
         choice.linux_mb = Math.round(slider.value) * 1024
         choice.typed_name = m === "replace" ? nameField.text : ""
         choice.disk_id = disk.id
+        choice.drivers = driversBox.checked
         choice.sync()
     }
     onSelectedChanged: save()
@@ -120,6 +121,21 @@ Item {
                             contentItem: Text { text: dr.text; leftPadding: dr.indicator.width + 10; wrapMode: Text.WordWrap; color: P.mist; font: dr.font; verticalAlignment: Text.AlignVCenter }
                         }
                     }
+                ]
+            }
+            Card {
+                visible: root.selected !== "try"
+                contentColumn: [
+                    CheckBox {
+                        id: driversBox
+                        text: root.w.drivers_label
+                        checked: Prep.data.drivers_default === true
+                        onToggled: root.save()
+                        font { family: P.font_body; pixelSize: 16; weight: Font.DemiBold }
+                        Accessible.name: text
+                        contentItem: Text { text: driversBox.text; leftPadding: driversBox.indicator.width + 10; wrapMode: Text.WordWrap; color: P.mist; font: driversBox.font; verticalAlignment: Text.AlignVCenter }
+                    },
+                    Words { text: root.w.drivers_body }
                 ]
             }
             Card {

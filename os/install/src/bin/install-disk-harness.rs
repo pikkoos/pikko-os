@@ -104,6 +104,7 @@ fn answers(encrypt: bool) -> Answers {
         full_name: "Tester".into(),
         picture: None,
         encrypt,
+        drivers: false,
     }
 }
 

@@ -44,6 +44,61 @@ const GRUB_DIVERTS: [(&str, &str); 4] = [
 /// Answers for grub-efi's postinst: no firmware entry, no extra removable-media copy.
 const GRUB_DEBCONF: &str = "grub-efi-amd64 grub2/update_nvram boolean false\ngrub-efi-amd64 grub2/force_efi_extra_removable boolean false\ngrub-efi-amd64 grub-efi/install_devices string \n";
 
+/// Run in the new system by `drivers`, and once at first start by `pikko-drivers.service`
+/// when the computer was offline. `ubuntu-drivers install` takes Canonical's prebuilt, signed
+/// `linux-modules-nvidia-*` packages, which load under Secure Boot with no key to enrol. With
+/// Secure Boot on, a DKMS build (nvidia-dkms-*, broadcom-sta-dkms) would be unsigned and would
+/// not load, so it is removed again and the run counts as failed.
+const DRIVERS_SCRIPT: &str = r#"#!/bin/sh
+# Pikko OS: installs the graphics and Wi-Fi drivers this computer needs.
+marker=/var/lib/pikko/install-drivers
+result=/var/lib/pikko/drivers-result
+mode=${1:-install}
+export DEBIAN_FRONTEND=noninteractive
+secure_boot() {
+  f=$(ls /sys/firmware/efi/efivars/SecureBoot-* 2>/dev/null | head -n 1)
+  [ -n "$f" ] && [ "$(od -An -t u1 -j4 -N1 "$f" | tr -d ' ')" = 1 ]
+}
+notify() {
+  for d in /run/user/*; do
+    [ -S "$d/bus" ] || continue
+    u=$(id -nu "$(basename "$d")" 2>/dev/null) || continue
+    runuser -u "$u" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=$d/bus" notify-send "Pikko OS" "$1" || true
+  done
+}
+if [ "$mode" = firstboot ]; then
+  # Wait for a connection; with none the marker stays and the next start tries again.
+  nm-online -q -t 60 || exit 0
+fi
+ok=1
+apt-get update -q || true
+ubuntu-drivers install || ok=0
+if secure_boot; then
+  bad=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'nvidia-dkms-*' broadcom-sta-dkms 2>/dev/null | awk '$1=="ii"{print $2}')
+  if [ -n "$bad" ]; then
+    echo "pikko-drivers: Secure Boot is on, so unsigned driver builds were removed: $bad" >&2
+    apt-get purge -y $bad || true
+    ok=0
+  fi
+fi
+mkdir -p /var/lib/pikko
+if [ "$ok" = 1 ]; then echo ok > "$result"; else echo failed > "$result"; fi
+if [ "$mode" = firstboot ]; then
+  rm -f "$marker"
+  if [ "$ok" = 1 ]; then
+    notify "The graphics and Wi-Fi drivers for this computer are installed. Restart to start using them."
+  else
+    notify "The graphics and Wi-Fi drivers could not be installed. Everything still works with the standard drivers."
+  fi
+fi
+[ "$ok" = 1 ]
+"#;
+
+const DRIVERS_UNIT: &str = "[Unit]\nDescription=Install the graphics and Wi-Fi drivers once the computer is online\nConditionPathExists=/var/lib/pikko/install-drivers\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=oneshot\nExecStart=/usr/lib/pikko/install-drivers firstboot\nTimeoutStartSec=30min\n\n[Install]\nWantedBy=multi-user.target\n";
+
+/// The installer's note for the last page (Settings ini read by pikko-finish.qml).
+pub const RESULT_FILE: &str = "/run/pikko-installer/result.ini";
+
 const NEEDS: &[SecretKind] = &[SecretKind::AccountPassword];
 
 pub struct Configure {
@@ -52,6 +107,8 @@ pub struct Configure {
     pub nm_source: PathBuf,
     /// Where picture names are looked up (a name has no slash).
     pub picture_dir: PathBuf,
+    /// Where the post-install driver note is left for the last page.
+    pub result_path: PathBuf,
 }
 
 impl Configure {
@@ -60,6 +117,7 @@ impl Configure {
             target,
             nm_source: PathBuf::from("/etc/NetworkManager/system-connections"),
             picture_dir: PathBuf::from("/usr/share/pixmaps/faces"),
+            result_path: PathBuf::from(RESULT_FILE),
         }
     }
 }
@@ -552,6 +610,89 @@ impl Configure {
         Ok(())
     }
 
+    /// Proprietary graphics and Wi-Fi drivers, only when the person ticked the box. Online:
+    /// `ubuntu-drivers install` runs now in the new system (see `DRIVERS_SCRIPT`). Offline: a
+    /// marker and a oneshot unit do it once at the first start that has a connection. Either way
+    /// a failure never fails the install: it is logged and left as a note for the last page.
+    fn drivers(&self, ctx: &mut Ctx) -> Result<(), StageError> {
+        if !ctx.journal.answers.drivers {
+            return Ok(());
+        }
+        let outcome = match self.drivers_setup(ctx) {
+            Ok(o) => o,
+            Err(e) => {
+                ctx.log(format!("drivers: could not be set up ({e:?}); not fatal"));
+                "failed"
+            }
+        };
+        ctx.log(format!("drivers: {outcome}"));
+        let _ = self.note("drivers", outcome);
+        Ok(())
+    }
+
+    fn drivers_setup(&self, ctx: &mut Ctx) -> Result<&'static str, StageError> {
+        let t = self.target.to_string_lossy().into_owned();
+        let script = self.t("usr/lib/pikko/install-drivers");
+        let marker = self.t("var/lib/pikko/install-drivers");
+        for d in [script.parent(), marker.parent()].into_iter().flatten() {
+            std::fs::create_dir_all(d).map_err(|e| fail(format!("cannot make {}: {e}", d.display())))?;
+        }
+        put(&script, DRIVERS_SCRIPT)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| fail(format!("cannot make the driver script runnable: {e}")))?;
+        }
+        put(&self.t("etc/systemd/system/pikko-drivers.service"), DRIVERS_UNIT)?;
+        let wants = self.t("etc/systemd/system/multi-user.target.wants");
+        std::fs::create_dir_all(&wants).map_err(|e| fail(format!("cannot make the wants folder: {e}")))?;
+        let link = wants.join("pikko-drivers.service");
+        let _ = std::fs::remove_file(&link);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/etc/systemd/system/pikko-drivers.service", &link)
+            .map_err(|e| fail(format!("cannot enable pikko-drivers.service: {e}")))?;
+
+        let online = matches!(ctx.runner.run(&["nm-online", "-q", "-t", "5"]), Ok(o) if o.status.success());
+        if !online {
+            put(&marker, "pending\n")?;
+            ctx.log("drivers: no network now; they install once at the first start that is online");
+            return Ok("later");
+        }
+        // The new system's resolv.conf points into /run/systemd/resolve; lend it the live one.
+        let live = Path::new("/run/systemd/resolve");
+        let dst = self.t("run/systemd/resolve");
+        let lent = live.is_dir()
+            && std::fs::create_dir_all(&dst).is_ok()
+            && run_ok(
+                ctx.runner,
+                &["mount", "--bind", "/run/systemd/resolve", &dst.to_string_lossy()],
+                None,
+            )
+            .is_ok();
+        let res = run_ok(ctx.runner, &["chroot", &t, "/usr/lib/pikko/install-drivers", "install"], None);
+        if lent {
+            let _ = ctx.runner.run(&["umount", &dst.to_string_lossy()]);
+        }
+        match res {
+            Ok(_) => Ok("ok"),
+            Err(e) => {
+                // Try once more at the first start; the note tells the person.
+                ctx.log(format!("drivers: install failed in the new system: {e:?}"));
+                put(&marker, "pending\n")?;
+                Ok("failed")
+            }
+        }
+    }
+
+    /// One line the last page shows. Best effort: nothing depends on it.
+    fn note(&self, key: &str, value: &str) -> std::io::Result<()> {
+        if let Some(d) = self.result_path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(&self.result_path, format!("[pikko]\n{key}={value}\n"))
+    }
+
     /// Dual boot clock. Windows keeps the hardware clock (RTC) in local time; Linux keeps it in
     /// UTC. With both on one computer, whichever starts second shows the wrong time until it
     /// re-syncs. The usual remedy (Ubuntu's old installer, ubiquity, did exactly this when it
@@ -635,6 +776,7 @@ impl Stage for Configure {
             step!(self.snapper(ctx, btrfs_root));
             step!(self.initramfs(ctx));
             step!(self.guard_boot_tools(ctx));
+            step!(self.drivers(ctx));
             Ok(())
         })();
         mounts.release(ctx.runner);

@@ -27,6 +27,9 @@ pub struct Answers {
     pub full_name: String,
     pub picture: Option<String>,
     pub encrypt: bool,
+    /// Install the graphics and Wi-Fi drivers this computer needs (`ubuntu-drivers install`).
+    #[serde(default)]
+    pub drivers: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

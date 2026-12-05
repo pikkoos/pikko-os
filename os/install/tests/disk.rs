@@ -287,6 +287,7 @@ fn answers(encrypt: bool) -> Answers {
         full_name: "U".into(),
         picture: None,
         encrypt,
+        drivers: false,
     }
 }
 

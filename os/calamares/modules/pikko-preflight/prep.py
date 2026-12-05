@@ -189,6 +189,25 @@ def next_run(choice_path="/run/pikko-installer/choice.ini"):
     return "done"
 
 
+def wants_drivers(lspci_text):
+    """True when the hardware list shows NVIDIA graphics (vendor 10de, as os/hwcheck probes.rs
+    does) or a Broadcom network card (14e4), the two Ubuntu's driver tool handles."""
+    for line in (lspci_text or "").lower().splitlines():
+        if "[10de:" in line and any(c in line for c in ("[0300]", "[0302]", "[0380]")):
+            return True
+        if "[14e4:" in line and any(c in line for c in ("[0280]", "[0200]")):
+            return True
+    return False
+
+
+def lspci_text():
+    try:
+        out = subprocess.run(["lspci", "-nn"], capture_output=True, timeout=8, check=False)
+        return out.stdout.decode("utf-8", errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
 def run_check(exe=INSTALL, disk=None):
     argv = [exe, "check", "--json"] + (["--disk", disk] if disk else [])
     try:
@@ -219,6 +238,7 @@ def main(argv):
         check = run_check()
     data = build_all(check, screens, words, None if len(argv) >= 4 and argv[2] == "--check-json"
                      else (lambda i: run_check(disk=i)))
+    data["drivers_default"] = wants_drivers(lspci_text())
     out.mkdir(parents=True, exist_ok=True)
     (out / "users-presets.conf").unlink(missing_ok=True)
     (out / "prep.json").write_text(json.dumps(data, indent=1), encoding="utf-8")

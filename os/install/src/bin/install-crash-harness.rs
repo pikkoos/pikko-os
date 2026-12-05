@@ -49,6 +49,7 @@ fn main() {
                 full_name: "U".into(),
                 picture: None,
                 encrypt: false,
+                drivers: false,
             },
             0,
         ),

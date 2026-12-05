@@ -322,6 +322,7 @@ fn journal(mode: Mode, disk_id: &str) -> InstallJournal {
             full_name: "Ana".into(),
             picture: None,
             encrypt: false,
+            drivers: false,
         },
         0,
     )

@@ -72,6 +72,7 @@ fn journal() -> InstallJournal {
             full_name: "Tester".into(),
             picture: None,
             encrypt: false,
+            drivers: false,
         },
         0,
     )

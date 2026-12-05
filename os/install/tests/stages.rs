@@ -103,6 +103,7 @@ fn answers() -> Answers {
         full_name: "Asha Rao".into(),
         picture: None,
         encrypt: false,
+        drivers: false,
     }
 }
 
@@ -468,6 +469,7 @@ fn answers_round_trip_without_secrets() {
     let a = Answers {
         picture: Some("face.png".into()),
         encrypt: true,
+        drivers: false,
         ..answers()
     };
     let s = serde_json::to_string(&a).unwrap();

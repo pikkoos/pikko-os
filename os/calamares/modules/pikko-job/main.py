@@ -7,7 +7,7 @@ is the rootMountPoint Calamares's own mount module made and must be a mount poin
 its own partition and mount modules, ruling P32). Everything else goes on STDIN as one JSON document, never
 argv, env or a file:
   {"mode": "beside"|"replace"|"advanced", "linux_mb": N, "disk_id": "...", "typed_name": "...",
-   "answers": {locale, keyboard, timezone, hostname, login, full_name, picture, encrypt},
+   "answers": {locale, keyboard, timezone, hostname, login, full_name, picture, encrypt, drivers},
    "secrets": {"account_password": "..."}}
 The account password is read from the global storage the `users` VIEW filled and exists only in
 this process's memory and the child's stdin. Exit codes of `pikko-install stage` (plan Task 30A):
@@ -198,7 +198,9 @@ def run(install=None):
     password = None
     if gs.contains("password"):
         password = libcalamares.utils.obscure(gs.value("password"))
-    payload = payload_for(choice, answers_from(gs), password)
+    answers = answers_from(gs)
+    answers["drivers"] = choice.get("drivers") == "true"
+    payload = payload_for(choice, answers, password)
     stages = stages_for(mode)
     for i, stage in enumerate(stages):
         libcalamares.job.setprogress(i / len(stages))
