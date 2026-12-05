@@ -5,7 +5,7 @@
 use super::account::create_account;
 use super::{check_target, fail, run_ok};
 use crate::journal::InstallJournal;
-use crate::plan::SUBVOLS;
+use crate::plan::{Mode, SUBVOLS};
 use crate::secrets::SecretKind;
 use crate::stages::{Ctx, PauseReason, Stage, StageError, StageId};
 use pikko_os_core::Runner;
@@ -160,6 +160,14 @@ impl ChrootMounts {
             let _ = r.run(&["umount", "-R", d]);
         }
     }
+}
+
+/// `sfdisk -d` names a partition's GPT type GUID: Microsoft basic data or Microsoft reserved
+/// means Windows was on the drive (a Linux install never makes either).
+fn has_windows_partitions(dump: &str) -> bool {
+    let d = dump.to_ascii_lowercase();
+    d.contains("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7")
+        || d.contains("e3c9e316-0b5c-4db8-817d-f92df00215ae")
 }
 
 fn valid_hostname(h: &str) -> bool {
@@ -544,6 +552,33 @@ impl Configure {
         Ok(())
     }
 
+    /// Dual boot clock. Windows keeps the hardware clock (RTC) in local time; Linux keeps it in
+    /// UTC. With both on one computer, whichever starts second shows the wrong time until it
+    /// re-syncs. The usual remedy (Ubuntu's old installer, ubiquity, did exactly this when it
+    /// found Windows) is to put Linux on local time too, which is what `timedatectl
+    /// set-local-rtc 1` writes: the word LOCAL on the third line of /etc/adjtime. Done here
+    /// offline, since the target is not running. Replace mode wipes Windows, so it keeps the
+    /// default (UTC, no file). Beside always has Windows; Advanced only when the drive's
+    /// original partition table held Microsoft partition types.
+    fn rtc_clock(&self, ctx: &mut Ctx) -> Result<(), StageError> {
+        let j = &ctx.journal;
+        let windows = match &j.mode {
+            Mode::Beside { .. } => true,
+            Mode::Replace { .. } => false,
+            Mode::Advanced => has_windows_partitions(&j.original.ptable_dump),
+        };
+        if !windows {
+            ctx.log("clock: no Windows kept, the hardware clock stays in UTC");
+            return Ok(());
+        }
+        put(
+            &self.t("etc/adjtime"),
+            "0.000000 0 0\n0\nLOCAL\n",
+        )?;
+        ctx.log("clock: Windows is on this drive, so the hardware clock is kept in local time");
+        Ok(())
+    }
+
     fn markers(&self, ctx: &mut Ctx, ms: &[Mount]) -> Result<(), StageError> {
         put(&self.t(FIRST_RUN_MARKER), "pending\n")?;
         let root_btrfs = ms.iter().any(|m| m.at == "/" && m.fstype == "btrfs");
@@ -604,6 +639,7 @@ impl Stage for Configure {
         })();
         mounts.release(ctx.runner);
         res?;
+        step!(self.rtc_clock(ctx));
         step!(self.markers(ctx, &ms));
         Ok(())
     }
