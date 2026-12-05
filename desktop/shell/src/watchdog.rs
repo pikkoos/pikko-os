@@ -6,6 +6,7 @@
 //! kills and restarts the shell (the `OnFailure=` chain still applies).
 //! Outside systemd (no `NOTIFY_SOCKET`) nothing is sent.
 
+use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::time::Duration;
 
@@ -17,17 +18,17 @@ fn notify(state: &str) {
         return;
     };
     let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
-    let addr = match bytes.first() {
-        // An abstract socket: "@name" stands for "\0name".
-        Some(b'@') => SocketAddr::from_abstract_name(&bytes[1..]),
-        Some(_) => SocketAddr::from_pathname(&path),
-        None => return,
-    };
-    let Ok(addr) = addr else { return };
     let Ok(sock) = UnixDatagram::unbound() else {
         return;
     };
-    if let Err(e) = sock.send_to_addr(state.as_bytes(), &addr) {
+    let sent = match bytes.first() {
+        // An abstract socket: "@name" stands for "\0name".
+        Some(b'@') => SocketAddr::from_abstract_name(&bytes[1..])
+            .and_then(|addr| sock.send_to_addr(state.as_bytes(), &addr)),
+        Some(_) => sock.send_to(state.as_bytes(), &path),
+        None => return,
+    };
+    if let Err(e) = sent {
         eprintln!("pikko-shell: sd_notify {state:?} failed: {e}");
     }
 }
