@@ -6,7 +6,13 @@ Contract with the `pikko-install` CLI (fixed argv, no input):
   pikko-install check --json   ->  one JSON object on stdout, exit 0:
     { "refusals": [ "BitLocker" | {"NeedPower": {"percent": 40}} | {"NotEnoughSpace": {...}} ... ],
       "disk":     DiskFacts (os/install/src/plan.rs) of the disk the install would use,
-      "resume":   null | { "done": ["Checks", ...], "answers": Answers }   (from resume_detect) }
+      "resume":   null | { "done": ["Checks", ...], "answers": Answers }   (from resume_detect),
+      "disks":    [ {id, name, model, serial, size_mb, windows, chosen} ... ]  (every drive to pick from) }
+  pikko-install check --json --disk ID  ->  the same, for the drive the person picked.
+A QML view cannot spawn programs and prep.js is loaded once, so when there is more than one drive
+the check is run here for EACH drive and the results go in `views` (drive id -> the same data as the
+top level). The choices view switches views when the person picks another drive; nothing re-runs
+later. The top level is the default drive (see pick_default).
 Refusal values use serde's default external tagging, exactly as os/install/src/refusal.rs.
 
 Writes OUT/prep.json and OUT/prep.js (`.pragma library` data for the QML views; QML cannot run
@@ -88,6 +94,8 @@ def build(check, screens, words):
             "windows_node": windows[0]["node"] if windows else "",
         }
         resume = check.get("resume")
+        row = next((x for x in check.get("disks", []) if x.get("id") == disk["id"]), {})
+        disk["model"], disk["serial"] = row.get("model", ""), row.get("serial", "")
     blocking.sort(key=lambda b: ORDER.index(b[0]) if b[0] in ORDER else len(ORDER))
 
     def screen(sid, vals):
@@ -109,9 +117,46 @@ def build(check, screens, words):
         "beside_enabled": not blocking and beside_ok,
         "disk": disk,
         "resume": resume,
+        "disks": [] if check is None else [
+            {"id": x.get("id", ""), "name": x.get("name", ""), "model": x.get("model", ""),
+             "serial": x.get("serial", ""), "size_mb": x.get("size_mb", 0),
+             "windows": bool(x.get("windows")), "size_gb": gb(x.get("size_mb", 0))}
+            for x in check.get("disks", [])],
+        "views": {},
         "words": words,
         "stages": [k for k in words["stages"]],
     }
+
+
+def pick_default(views, first):
+    """The drive the installer opens on: one with an interrupted install to resume, else the
+    CLI's own choice (`first`), but never a blocked drive while another one can be installed on."""
+    order = [first] + [i for i in views if i != first]
+    for ok in (lambda v: v["install_enabled"] and v["resume"], lambda v: v["install_enabled"]):
+        for i in order:
+            if ok(views[i]):
+                return i
+    return first
+
+
+def build_all(check, screens, words, check_for=None):
+    """build() for the CLI's drive, plus one view per other drive (check_for(id) -> that drive's
+    check result or None). With one drive (or none) it is plain build()."""
+    data = build(check, screens, words)
+    ids = [d["id"] for d in data["disks"]]
+    if check is None or len(ids) < 2 or check_for is None:
+        return data
+    first = data["disk"]["id"]
+    views = {first: data}
+    for i in ids:
+        if i not in views:
+            views[i] = build(check_for(i), screens, words)
+    default = pick_default(views, first)
+    top = dict(views[default])
+    top["disks"] = data["disks"]
+    top["views"] = {i: {k: v for k, v in views[i].items() if k not in ("views", "words", "stages", "disks")}
+                    for i in views}
+    return top
 
 
 def users_presets(resume):
@@ -144,9 +189,10 @@ def next_run(choice_path="/run/pikko-installer/choice.ini"):
     return "done"
 
 
-def run_check(exe=INSTALL):
+def run_check(exe=INSTALL, disk=None):
+    argv = [exe, "check", "--json"] + (["--disk", disk] if disk else [])
     try:
-        out = subprocess.run([exe, "check", "--json"], capture_output=True, timeout=120, check=False)
+        out = subprocess.run(argv, capture_output=True, timeout=120, check=False)
         if out.returncode != 0:
             return None
         return json.loads(out.stdout)
@@ -171,7 +217,8 @@ def main(argv):
         check = json.loads(pathlib.Path(argv[3]).read_text(encoding="utf-8"))
     else:
         check = run_check()
-    data = build(check, screens, words)
+    data = build_all(check, screens, words, None if len(argv) >= 4 and argv[2] == "--check-json"
+                     else (lambda i: run_check(disk=i)))
     out.mkdir(parents=True, exist_ok=True)
     (out / "users-presets.conf").unlink(missing_ok=True)
     (out / "prep.json").write_text(json.dumps(data, indent=1), encoding="utf-8")

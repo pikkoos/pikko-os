@@ -4,6 +4,12 @@
 //! running system.
 use crate::backend::{Ctx, SnapError, run_ok};
 use pikko_os_core::Runner;
+use std::path::Path;
+
+/// A `policy-rc.d` that forbids every service action, bound over an (empty) file in the snapshot
+/// for the duration of the update only; `update` creates that file and removes it afterwards.
+pub const POLICY_RC_D_REL: &str = "usr/sbin/policy-rc.d";
+const POLICY_RC_D: &str = "#!/bin/sh\n# pikko-snapup: no service is started or stopped from inside a snapshot update\nexit 101\n";
 
 /// Files inside a root that write the shared `/boot/grub` or the ESP. They are replaced by a
 /// logging no-op for the whole update; the second lock is the empty staging `/boot` (Ubuntu's kernel
@@ -23,7 +29,13 @@ const BLOCKED_SCRIPT: &str = "#!/bin/sh\n# pikko-snapup: never touch the shared 
 /// binary (`__inner <id>`); it inherits the `PIKKO_*` overrides through the environment.
 pub fn update(ctx: &Ctx, r: &dyn Runner, id: &str) -> Result<(), SnapError> {
     let exe = ctx.self_exe.to_string_lossy().into_owned();
-    run_ok(
+    // The mount point for policy-rc.d; an existing real file is bound over and left alone.
+    let policy = ctx.snapshot(id).join(POLICY_RC_D_REL);
+    let made_policy = !policy.exists() && policy.parent().is_some_and(Path::is_dir);
+    if made_policy {
+        std::fs::write(&policy, b"")?;
+    }
+    let res = run_ok(
         r,
         &[
             "unshare",
@@ -37,7 +49,11 @@ pub fn update(ctx: &Ctx, r: &dyn Runner, id: &str) -> Result<(), SnapError> {
             id,
         ],
     )
-    .map(|_| ())
+    .map(|_| ());
+    if made_policy {
+        let _ = std::fs::remove_file(&policy);
+    }
+    res
 }
 
 /// Inside the namespace: bind `/dev /proc /sys /run`, a staging `/boot`, the blocked no-ops, then
@@ -70,9 +86,47 @@ pub fn inner(ctx: &Ctx, r: &dyn Runner, id: &str) -> Result<(), SnapError> {
         r,
         &["mount", "-t", "sysfs", "sysfs", &format!("{snap_s}/sys")],
     )?;
-    // resolv.conf is a link into /run/systemd/resolve, so this is also the DNS bind
-    run_ok(r, &["mount", "--rbind", "/run", &format!("{snap_s}/run")])?;
+    // A fresh /run, not the live one: /run/systemd holds the sockets a package script could use to
+    // restart or stop services of the running system. Only two things are let through: the
+    // resolver's folder (resolv.conf is a link into /run/systemd/resolve, so DNS works) read-only,
+    // and the blocked-tools log, which the tests read from the live /run.
+    run_ok(
+        r,
+        &["mount", "-t", "tmpfs", "-o", "mode=755", "tmpfs", &format!("{snap_s}/run")],
+    )?;
+    std::fs::create_dir_all(snap.join("run/lock"))?;
+    std::fs::create_dir_all(snap.join("run/systemd/resolve"))?;
+    if Path::new("/run/systemd/resolve").is_dir() {
+        let res = format!("{snap_s}/run/systemd/resolve");
+        run_ok(r, &["mount", "--bind", "/run/systemd/resolve", &res])?;
+        run_ok(r, &["mount", "-o", "remount,bind,ro", &res])?;
+    }
+    if !Path::new(BLOCKED_LOG).exists() {
+        std::fs::write(BLOCKED_LOG, b"")?;
+    }
+    let log_in = snap.join(BLOCKED_LOG.trim_start_matches('/'));
+    std::fs::write(&log_in, b"")?;
+    run_ok(
+        r,
+        &["mount", "--bind", BLOCKED_LOG, &log_in.to_string_lossy()],
+    )?;
     run_ok(r, &["mount", "--bind", &stage_s, &format!("{snap_s}/boot")])?;
+    // No package script may start, stop or restart a service while the update runs: the root is
+    // not the one running. policy-rc.d answering 101 tells invoke-rc.d "not allowed".
+    let policy = ctx.var.join("snapup").join("policy-rc.d");
+    std::fs::write(&policy, POLICY_RC_D)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&policy, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let policy_dst = snap.join(POLICY_RC_D_REL);
+    if policy_dst.exists() {
+        run_ok(
+            r,
+            &["mount", "--bind", &policy.to_string_lossy(), &policy_dst.to_string_lossy()],
+        )?;
+    }
     for rel in BLOCKED {
         if snap.join(rel).exists() {
             run_ok(
