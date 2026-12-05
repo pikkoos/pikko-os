@@ -101,7 +101,14 @@ impl Ctx {
     pub fn status_file(&self) -> PathBuf {
         self.snapup_dir().join("status.json")
     }
+    /// The history of saved versions. It lives on the shared `/boot`, not under `/var/lib` of a
+    /// root: a snapshot is taken before the history is written, so a copy inside a root would
+    /// miss the snapshot that root itself is (and every other root would hold its own version).
     pub fn snaps_file(&self) -> PathBuf {
+        self.boot().join("pikko-snapup/snaps.json")
+    }
+    /// Where the history used to be (per root); read once when the shared file does not exist.
+    fn legacy_snaps_file(&self) -> PathBuf {
         self.snapup_dir().join("snaps.json")
     }
     pub fn dpkg_status(&self, root: &Path) -> PathBuf {
@@ -168,6 +175,7 @@ fn env_unset(ctx: &Ctx, r: &dyn Runner, keys: &[&str]) -> Result<()> {
 
 fn load_snaps(ctx: &Ctx) -> Vec<Snap> {
     std::fs::read(ctx.snaps_file())
+        .or_else(|_| std::fs::read(ctx.legacy_snaps_file()))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
