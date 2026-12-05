@@ -91,7 +91,7 @@ impl Stage for CreatePartitions {
             return Ok(());
         }
         let disk = setup.disk.as_str();
-        let before = read_table(ctx.runner, disk)?;
+        let before = read_table_for(ctx.runner, disk, setup.replace())?;
         let wants = wants(setup);
         let missing: Vec<&Want> = wants.iter().filter(|w| !present(&before, w)).collect();
         if missing.is_empty() {

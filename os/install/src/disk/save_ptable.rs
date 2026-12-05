@@ -22,17 +22,24 @@ impl Stage for SavePtable {
         // The table as it was when the plan was made wins; a fresh dump only
         // when the journal has none. Never overwrite what is already saved.
         let body = if ctx.journal.original.ptable_dump.trim().is_empty() {
-            let o = run_ok(ctx.runner, &["sfdisk", "-d", &setup.disk], None)?;
-            String::from_utf8_lossy(&o.stdout).into_owned()
+            match run_ok(ctx.runner, &["sfdisk", "-d", &setup.disk], None) {
+                Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned(),
+                // Replace on a blank drive: there is no table to save (and nothing to put back).
+                Err(_) if setup.replace() => {
+                    ctx.log("the drive has no partition table to save");
+                    String::new()
+                }
+                Err(e) => return Err(e),
+            }
         } else {
             ctx.journal.original.ptable_dump.clone()
         };
         let path = ctx.journal_path.with_file_name(PTABLE_DUMP);
-        if !path.exists() {
+        if !path.exists() && !body.trim().is_empty() {
             write_atomic(&path, &body)
                 .map_err(|e| fail(format!("could not save the table: {e}")))?;
         }
-        if let Some(extra) = &setup.copy_to {
+        if let Some(extra) = setup.copy_to.as_ref().filter(|_| !body.trim().is_empty()) {
             write_atomic(&extra.join(PTABLE_DUMP), &body)
                 .map_err(|e| fail(format!("could not copy the saved table: {e}")))?;
         }

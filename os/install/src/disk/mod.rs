@@ -188,6 +188,32 @@ pub(crate) fn run_ok(
     Err(fail(format!("{} failed ({}): {err}", argv[0], o.status)))
 }
 
+/// The table now on the drive; for Replace (`replace` true) a blank drive or one with a
+/// non-GPT (MBR) table is an empty before-state, because the whole table is written new.
+pub(crate) fn read_table_for(
+    r: &dyn Runner,
+    disk: &str,
+    replace: bool,
+) -> Result<TableView, StageError> {
+    if !replace {
+        return read_table(r, disk);
+    }
+    let gpt = matches!(
+        r.run(&["sfdisk", "-J", disk]),
+        Ok(o) if o.status.success()
+            && serde_json::from_slice::<serde_json::Value>(&o.stdout)
+                .is_ok_and(|v| v["partitiontable"]["label"].as_str() == Some("gpt"))
+    );
+    if gpt {
+        return read_table(r, disk);
+    }
+    Ok(TableView {
+        entries: vec![],
+        first_lba: 2048,
+        last_lba: 0,
+    })
+}
+
 pub(crate) fn read_table(r: &dyn Runner, disk: &str) -> Result<TableView, StageError> {
     let o = run_ok(r, &["sfdisk", "-J", disk], None)?;
     let v: serde_json::Value = serde_json::from_slice(&o.stdout)
