@@ -97,7 +97,7 @@ impl Stage for CreatePartitions {
         if missing.is_empty() {
             ctx.log("the planned partitions are already on the drive");
             // A stopped run may have written the table without telling the kernel.
-            setup.settle(ctx.runner);
+            setup.settle(ctx.runner)?;
             return Ok(());
         }
         if setup.replace() {
@@ -152,7 +152,7 @@ impl Stage for CreatePartitions {
             )?;
         }
         ctx.report(1)?;
-        setup.settle(ctx.runner);
+        setup.settle(ctx.runner)?;
         // Check what we did: ours are there; for Beside nothing else moved.
         let after = read_table(ctx.runner, disk)?;
         if !wants.iter().all(|w| present(&after, w)) {

@@ -47,7 +47,7 @@ const MIB: u64 = 1024 * 1024;
 /// name the loop devices it may use.
 pub struct Env {
     pub root: PathBuf,
-    /// Commands run after a partition table changes (default: partprobe, udevadm settle).
+    /// Commands run after a partition table changes (default: blockdev --rereadpt, udevadm settle).
     pub settle: Option<Vec<Vec<String>>>,
     /// Test builds only: the loop devices (`loopN`) that stand in for disks.
     pub test_disks: Option<Vec<String>>,

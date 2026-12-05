@@ -61,7 +61,8 @@ impl DiskSetup {
             target: target.to_path_buf(),
             copy_to: None,
             settle: vec![
-                vec!["partprobe".into(), disk.into()],
+                // util-linux (the image has no parted, so no partprobe).
+                vec!["blockdev".into(), "--rereadpt".into(), disk.into()],
                 vec!["udevadm".into(), "settle".into()],
             ],
             luks_name: NAME_ROOT.into(),
@@ -95,13 +96,45 @@ impl DiskSetup {
         format!("/dev/mapper/{}", self.luks_name)
     }
 
-    pub(crate) fn settle(&self, r: &dyn Runner) {
+    /// Tell the kernel about the new table, then wait for udev. Every step must work: a
+    /// kernel that never learned the new partitions would make the next step format the
+    /// wrong thing or nothing.
+    pub(crate) fn settle(&self, r: &dyn Runner) -> Result<(), StageError> {
         for argv in &self.settle {
             let a: Vec<&str> = argv.iter().map(String::as_str).collect();
-            // Best effort: a missing udev must not stop an install whose table
-            // is already written; the next step finds the node or fails by name.
-            let _ = r.run(&a);
+            match run_ok(r, &a, None) {
+                Ok(_) => {}
+                // --rereadpt is refused while any partition of the drive is in use; then
+                // `partx` adds the new nodes and updates the changed ones.
+                Err(e) if a.first() == Some(&"blockdev") && a.get(1) == Some(&"--rereadpt") => {
+                    let disk = a.last().copied().unwrap_or_default();
+                    let _ = r.run(&["partx", "-a", disk]);
+                    run_ok(r, &["partx", "-u", disk], None).map_err(|_| e)?;
+                }
+                Err(e) => return Err(e),
+            }
         }
+        Ok(())
+    }
+
+    /// The nodes of these partitions exist now (udev may take a moment after `settle`).
+    pub(crate) fn require_nodes(&self, nodes: &[String]) -> Result<(), StageError> {
+        for n in nodes {
+            let mut found = false;
+            for _ in 0..50 {
+                if Path::new(n).exists() {
+                    found = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            if !found {
+                return Err(fail(format!(
+                    "the new partition {n} did not appear after the table was written"
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -457,7 +490,7 @@ pub(crate) fn rollback_detailed(
         Some(saved.as_bytes()),
     )
     .map_err(after)?;
-    setup.settle(r);
+    setup.settle(r).map_err(after)?;
     let now = run_ok(r, &["sfdisk", "-d", disk], None).map_err(after)?;
     if normalise_dump(&String::from_utf8_lossy(&now.stdout), disk) != normalise_dump(&saved, disk) {
         return Err(after(fail(

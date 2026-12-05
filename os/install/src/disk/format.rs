@@ -68,6 +68,12 @@ impl Stage for Format {
                 _ => None,
             })
             .collect();
+        // The kernel must know the new partitions before anything is formatted.
+        let nodes = roles
+            .iter()
+            .map(|r| role_dev(setup, &table, *r))
+            .collect::<Result<Vec<_>, _>>()?;
+        setup.require_nodes(&nodes)?;
         for (i, role) in roles.iter().enumerate() {
             let unit = i as u64 + 1;
             if unit <= resume_from {
