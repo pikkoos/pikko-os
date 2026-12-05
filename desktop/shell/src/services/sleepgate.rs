@@ -11,6 +11,10 @@
 //! - `PrepareForSleep(false)` (resume): the inhibitor is taken again.
 //!
 //! Releasing is dropping the inhibitor's file descriptor.
+//!
+//! A take that fails (logind not up yet, the bus busy) is retried after 1 s,
+//! 2 s, 4 s ... up to every 60 s, for as long as the inhibitor is wanted
+//! and not held.
 
 use std::cell::RefCell;
 use std::os::fd::OwnedFd;
@@ -28,6 +32,9 @@ use crate::services::lockmgr;
 const LOGIND: &str = "org.freedesktop.login1";
 /// How often the gate is ticked while it waits for the lock.
 const TICK: Duration = Duration::from_millis(250);
+/// The wait before the first retry of a failed take, doubled up to the cap.
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+const RETRY_MAX: Duration = Duration::from_secs(60);
 
 enum Msg {
     Prepare(bool),
@@ -40,6 +47,9 @@ struct Gate {
     conn: Option<Connection>,
     inhibitor: Option<OwnedFd>,
     tick: Option<glib::SourceId>,
+    /// A failed take is retried until it works (or is no longer wanted).
+    retry: Option<glib::SourceId>,
+    retry_wait: Duration,
 }
 
 /// Starts the gate. Call once, at start.
@@ -56,6 +66,8 @@ pub fn start() {
         conn: None,
         inhibitor: None,
         tick: None,
+        retry: None,
+        retry_wait: RETRY_FIRST,
     }));
     let ticks = tx.clone();
     glib::MainContext::default().spawn_local({
@@ -87,6 +99,10 @@ pub fn start() {
                         SleepCmd::RequestLock | SleepCmd::ReleaseInhibitor => {
                             stop_ticks(&state);
                             let mut g = state.borrow_mut();
+                            // Released on purpose: no retries until taken again.
+                            if let Some(id) = g.retry.take() {
+                                id.remove();
+                            }
                             g.inhibitor = None;
                             g.conn = None;
                         }
@@ -127,16 +143,44 @@ fn stop_ticks(state: &Rc<RefCell<Gate>>) {
     }
 }
 
-/// Takes the delay inhibitor, when it isn't held.
+/// Takes the delay inhibitor, when it isn't held. A failure is retried
+/// with a growing wait ([`schedule_retry`]).
 async fn take(state: &Rc<RefCell<Gate>>) {
     if state.borrow().inhibitor.is_some() {
         return;
     }
+    // A take now replaces any retry that was waiting.
+    if let Some(id) = state.borrow_mut().retry.take() {
+        id.remove();
+    }
+    if !try_take(state).await {
+        schedule_retry(state);
+    }
+}
+
+/// Retries [`take`] after the current wait, which doubles up to a minute.
+fn schedule_retry(state: &Rc<RefCell<Gate>>) {
+    let mut g = state.borrow_mut();
+    if g.retry.is_some() || g.inhibitor.is_some() {
+        return;
+    }
+    let wait = g.retry_wait;
+    g.retry_wait = (wait * 2).min(RETRY_MAX);
+    let state = state.clone();
+    g.retry = Some(glib::timeout_add_local_once(wait, move || {
+        // This source is spent; drop its id before taking again.
+        state.borrow_mut().retry = None;
+        glib::MainContext::default().spawn_local(async move { take(&state).await });
+    }));
+}
+
+/// One try at taking the inhibitor; whether it is held now.
+async fn try_take(state: &Rc<RefCell<Gate>>) -> bool {
     let conn = match Connection::system().await {
         Ok(c) => c,
         Err(e) => {
             eprintln!("pikko-shell: no system bus for the sleep inhibitor: {e}");
-            return;
+            return false;
         }
     };
     let reply = conn
@@ -155,9 +199,17 @@ async fn take(state: &Rc<RefCell<Gate>>) {
             // (logind drops it when the connection goes away).
             g.conn = Some(conn);
             g.inhibitor = Some(fd.into());
+            g.retry_wait = RETRY_FIRST;
+            true
         }
-        Ok(Err(e)) => eprintln!("pikko-shell: the sleep inhibitor wasn't a descriptor: {e}"),
-        Err(e) => eprintln!("pikko-shell: the sleep inhibitor wasn't taken: {e}"),
+        Ok(Err(e)) => {
+            eprintln!("pikko-shell: the sleep inhibitor wasn't a descriptor: {e}");
+            false
+        }
+        Err(e) => {
+            eprintln!("pikko-shell: the sleep inhibitor wasn't taken: {e}");
+            false
+        }
     }
 }
 
