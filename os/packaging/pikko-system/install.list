@@ -32,3 +32,6 @@ snapup/data/pikko-boot-note.service usr/lib/systemd/user/pikko-boot-note.service
 # First-boot import (the shell runs it from /usr/libexec/pikko/pikko-import) and the USB maker.
 target/release/pikko-import usr/libexec/pikko/pikko-import 755
 target/release/pikko-usb usr/bin/pikko-usb 755
+# Keep /boot/roots/<running root> current when apt installs or removes a kernel.
+snapup/data/pikko-roots-kernel-hook etc/kernel/postinst.d/zz-pikko-roots 755
+snapup/data/pikko-roots-kernel-hook etc/kernel/postrm.d/zz-pikko-roots 755

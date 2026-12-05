@@ -16,9 +16,6 @@ pub struct MenuParams {
     pub boot_separate: bool,
     /// btrfs root: the kernel gets `rootflags=subvol=` (root `@`, or `@roots/<name>`).
     pub btrfs_root: bool,
-    /// The kernel and initramfs file names in the target's `/boot`.
-    pub kernel: String,
-    pub initrd: String,
     /// Test builds and the live-medium check add console settings here.
     pub extra_cmdline: String,
     /// The ESP's UUID when Windows' loader was found on it.
@@ -43,9 +40,6 @@ fn clean(s: &str) -> String {
 /// The menu: Pikko OS, Windows (when found), Pikko recovery, and the
 /// previous-version fallback (only when an update left one).
 pub fn grub_cfg(p: &MenuParams) -> String {
-    let prefix = if p.boot_separate { "" } else { "/boot" };
-    let kernel = format!("{prefix}/{}", clean(&p.kernel));
-    let initrd = format!("{prefix}/{}", clean(&p.initrd));
     let rootdir = if p.boot_separate {
         "/roots".to_string()
     } else {
@@ -92,13 +86,11 @@ if [ -n \"$next_root\" ]; then\n\
   fi\n\
 fi\n\
 function pikko_paths {{\n\
+  set pk_kernel={rootdir}/$1/vmlinuz\n\
+  set pk_initrd={rootdir}/$1/initrd.img\n\
   if [ \"$1\" = \"@\" ]; then\n\
-    set pk_kernel={kernel}\n\
-    set pk_initrd={initrd}\n\
     set pk_flags=\"{base_flags}\"\n\
   else\n\
-    set pk_kernel={rootdir}/$1/vmlinuz\n\
-    set pk_initrd={rootdir}/$1/initrd.img\n\
     set pk_flags=\"{snap_flags}\"\n\
   fi\n\
 }}\n",
@@ -157,4 +149,41 @@ pub fn find_kernel(boot_dir: &Path) -> Option<(String, String)> {
     }
     found.sort();
     found.pop().map(|(_, k, i)| (k, i))
+}
+
+/// Where a root's kernel files live in `boot_dir` (the shared `/boot`): `roots/<name>`.
+pub fn root_kernel_dir(boot_dir: &Path, name: &str) -> std::path::PathBuf {
+    boot_dir.join("roots").join(name)
+}
+
+/// Makes `roots/@` in `boot_dir` the way `pikko-snapup` expects a root's kernel folder: the
+/// kernel and initramfs (and `config` / `System.map` when present) copied in, and the
+/// `vmlinuz` and `initrd.img` links pointing at them. Each file is copied under a temporary
+/// name and renamed, so a resumed run never leaves a half-written kernel behind.
+pub fn install_root_kernel(boot_dir: &Path, kernel: &str, initrd: &str) -> std::io::Result<()> {
+    let dir = root_kernel_dir(boot_dir, "@");
+    std::fs::create_dir_all(&dir)?;
+    let ver = kernel.strip_prefix("vmlinuz-").unwrap_or(kernel);
+    let mut files = vec![kernel.to_string(), initrd.to_string()];
+    for extra in ["config", "System.map"] {
+        let f = format!("{extra}-{ver}");
+        if boot_dir.join(&f).is_file() {
+            files.push(f);
+        }
+    }
+    for f in &files {
+        let tmp = dir.join(format!(".{f}.tmp"));
+        std::fs::copy(boot_dir.join(f), &tmp)?;
+        std::fs::File::open(&tmp)?.sync_all()?;
+        std::fs::rename(&tmp, dir.join(f))?;
+    }
+    for (link, target) in [("vmlinuz", kernel), ("initrd.img", initrd)] {
+        let l = dir.join(link);
+        let tmp = dir.join(format!(".{link}.tmp"));
+        let _ = std::fs::remove_file(&tmp);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, &tmp)?;
+        std::fs::rename(&tmp, &l)?;
+    }
+    std::fs::File::open(&dir)?.sync_all()
 }

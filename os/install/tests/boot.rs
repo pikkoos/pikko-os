@@ -323,8 +323,6 @@ fn params() -> MenuParams {
         root_uuid: "2222-root".into(),
         boot_separate: true,
         btrfs_root: true,
-        kernel: "vmlinuz-7.0.0-44-generic".into(),
-        initrd: "initrd.img-7.0.0-44-generic".into(),
         extra_cmdline: String::new(),
         windows_esp_uuid: Some("AAAA-BBBB".into()),
     }
@@ -355,7 +353,8 @@ fn menu_lists_pikko_windows_recovery() {
         c.contains("set pk_flags=\"rootflags=subvol=@\""),
         "root @ flags: {c}"
     );
-    assert!(c.contains("set pk_kernel=/vmlinuz-7.0.0-44-generic"));
+    assert!(c.contains("set pk_kernel=/roots/$1/vmlinuz"));
+    assert!(c.contains("set pk_initrd=/roots/$1/initrd.img"));
 }
 
 #[test]
@@ -374,7 +373,7 @@ fn menu_without_a_separate_boot_or_btrfs_uses_the_boot_folder_and_no_subvol() {
     p.boot_separate = false;
     p.btrfs_root = false;
     let c = grub::grub_cfg(&p);
-    assert!(c.contains("set pk_kernel=/boot/vmlinuz-7.0.0-44-generic"));
+    assert!(c.contains("set pk_kernel=/boot/roots/$1/vmlinuz"));
     assert!(!c.contains("rootflags="));
 }
 
@@ -747,4 +746,24 @@ fn good_root_is_set_only_when_the_environment_has_none() {
             .any(|c| c.contains(&"set".to_string())),
         "an existing good_root is kept"
     );
+}
+
+#[test]
+fn root_kernel_folder_has_the_files_and_links_snapup_expects() {
+    let d = tmp("rootkernel");
+    for f in [
+        "vmlinuz-7.0.0-44-generic",
+        "initrd.img-7.0.0-44-generic",
+        "config-7.0.0-44-generic",
+    ] {
+        std::fs::write(d.join(f), "x").unwrap();
+    }
+    let (k, i) = ("vmlinuz-7.0.0-44-generic", "initrd.img-7.0.0-44-generic");
+    grub::install_root_kernel(&d, k, i).unwrap();
+    grub::install_root_kernel(&d, k, i).unwrap(); // a resumed run is fine
+    let r = d.join("roots/@");
+    assert!(r.join(k).is_file() && r.join(i).is_file());
+    assert!(r.join("config-7.0.0-44-generic").is_file());
+    assert_eq!(std::fs::read_link(r.join("vmlinuz")).unwrap().to_str(), Some(k));
+    assert_eq!(std::fs::read_link(r.join("initrd.img")).unwrap().to_str(), Some(i));
 }

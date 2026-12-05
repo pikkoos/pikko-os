@@ -125,6 +125,10 @@ impl Bootloader {
         let boot_dir = self.t("boot");
         let (kernel, initrd) = grub::find_kernel(&boot_dir)
             .ok_or_else(|| fail("the new system has no kernel with an initramfs in /boot"))?;
+        // The menu boots `@` from /boot/roots/@ (the folder pikko-snapup copies and checks);
+        // the flat /boot/vmlinuz-<ver> stays where apt keeps it.
+        grub::install_root_kernel(&boot_dir, &kernel, &initrd)
+            .map_err(|e| fail(format!("cannot set up the kernel folder in /boot: {e}")))?;
         let esp_dir = self.t("boot/efi");
         let windows = find_ci(&esp_dir, efi::WINDOWS_LOADER).is_some();
         let params = grub::MenuParams {
@@ -132,8 +136,6 @@ impl Bootloader {
             root_uuid: Self::uuid(r, &root.dev)?,
             boot_separate: boot.is_some(),
             btrfs_root: root.fstype == "btrfs",
-            kernel,
-            initrd,
             extra_cmdline: self.extra_cmdline.clone(),
             windows_esp_uuid: if windows {
                 Some(Self::uuid(r, &esp_m.dev)?)
