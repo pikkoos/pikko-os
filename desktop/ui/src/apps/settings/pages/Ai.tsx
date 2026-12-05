@@ -8,6 +8,7 @@
 // saved. Rows the assistant cannot do yet are not shown; the on-device model
 // says so in words while it is not there.
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import type { AiNotesCloud } from "../../../gen/apps/AiNotesCloud";
 import type { AiNeverShowReply } from "../../../gen/apps/AiNeverShowReply";
 import type { AiOverviewReply } from "../../../gen/apps/AiOverviewReply";
 import type { AiPrefChoice } from "../../../gen/apps/AiPrefChoice";
@@ -293,6 +294,21 @@ export function Ai() {
             checked={prefs.show_me_how}
             onChange={(e) => setPref({ show_me_how: (e.target as HTMLInputElement).checked })}
           />
+        </div>
+        <div class="ai-row">
+          <label class="ai-name" for="ai-notes-cloud">
+            Notes in the cloud
+            <span class="ai-note-inline">Whether Summarise may send a note to the cloud</span>
+          </label>
+          <select
+            id="ai-notes-cloud"
+            value={prefs.notes_cloud}
+            onChange={(e) => setPref({ notes_cloud: (e.target as HTMLSelectElement).value as AiNotesCloud })}
+          >
+            <option value="ask">Ask me first</option>
+            <option value="allow">Allowed</option>
+            <option value="never">Never send</option>
+          </select>
         </div>
         <div class="ai-row">
           <label class="ai-name" for="ai-window-sort">

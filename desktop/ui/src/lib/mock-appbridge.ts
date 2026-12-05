@@ -288,6 +288,8 @@ function answer(body: AppCall): unknown {
     case "notes_summarise":
       noteOf(body.args.id);
       return mock.summary ?? { kind: "done", message: "Milk, eggs and bread.", place: "device" };
+    case "notes_cloud_choice":
+      return null;
     default:
       return null;
   }

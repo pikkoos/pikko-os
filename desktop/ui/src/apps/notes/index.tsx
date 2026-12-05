@@ -93,6 +93,8 @@ function Notes({ boot, app }: { boot: Boot; app: AppApi }) {
   const [search, setSearch] = useState("");
   const [summary, setSummary] = useState<NotesSummary | null>(null);
   const [summarising, setSummarising] = useState(false);
+  // True while the one-time "send this note to the cloud?" notice is open.
+  const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ id: string } | null>(null);
 
@@ -308,12 +310,29 @@ function Notes({ boot, app }: { boot: Boot; app: AppApi }) {
     setSummary(null);
     try {
       const s = (await appCall({ call: "notes_summarise", args: { id } })) as NotesSummary;
-      if (cur.current.id === id) setSummary(s);
+      if (s.kind === "needs_consent") {
+        // Nothing was sent. Ask first; the answer is saved in Settings > AI.
+        if (cur.current.id === id) setConsent(true);
+      } else if (cur.current.id === id) {
+        setSummary(s);
+      }
     } catch (e) {
       if (cur.current.id === id) setSummary({ kind: "down", message: words(e) });
     } finally {
       setSummarising(false);
     }
+  };
+
+  const answerConsent = async (choice: "allow" | "never") => {
+    setConsent(false);
+    try {
+      await appCall({ call: "notes_cloud_choice", args: { choice } });
+    } catch (e) {
+      setSummary({ kind: "down", message: words(e) });
+      return;
+    }
+    // "Never" still summarises, on this device; "Allow" sends the note.
+    void summarise();
   };
 
   const onType = (value: string, el: HTMLTextAreaElement) => {
@@ -493,6 +512,29 @@ function Notes({ boot, app }: { boot: Boot; app: AppApi }) {
                 Delete note
               </button>
             </div>
+            {consent ? (
+              <section class="summary consent" role="alertdialog" aria-labelledby="consent-title" aria-describedby="consent-text">
+                <p id="consent-title">
+                  <strong>Send this note to the cloud?</strong>
+                </p>
+                <p id="consent-text">
+                  To summarise a note in the cloud, the text of the note is sent over the internet to OpenRouter, which passes it
+                  to the AI company that runs the model (set in Settings > AI), chosen so that it does not keep or train on it.
+                  Nothing is sent until you choose. You can change this any time in Settings > AI.
+                </p>
+                <div class="bar">
+                  <button type="button" class="quiet" onClick={() => void answerConsent("allow")}>
+                    Allow
+                  </button>
+                  <button type="button" class="quiet" onClick={() => void answerConsent("never")}>
+                    Never send notes
+                  </button>
+                  <button type="button" class="quiet" onClick={() => setConsent(false)}>
+                    Not now
+                  </button>
+                </div>
+              </section>
+            ) : null}
             <textarea
               ref={field}
               class="body"
@@ -520,7 +562,7 @@ function Notes({ boot, app }: { boot: Boot; app: AppApi }) {
                 ))}
               </ul>
             ) : null}
-            {summary !== null ? (
+            {summary !== null && summary.kind !== "needs_consent" ? (
               // Named by its own words (aria-labelledby), so a screen reader and
               // the rig's AT-SPI tree read the summary, not only "Summary".
               <section class="summary" aria-labelledby="sum-label sum-tag sum-text" aria-live="polite">
@@ -529,7 +571,7 @@ function Notes({ boot, app }: { boot: Boot; app: AppApi }) {
                 </span>
                 {summary.kind === "done" && summary.place ? (
                   <span id="sum-tag" class={`where ${summary.place}`}>
-                    {WHERE_TAG[summary.place]}
+                    {summary.place === "cloud" ? "Sent to the cloud" : WHERE_TAG[summary.place]}
                   </span>
                 ) : null}
                 <p id="sum-text" dir="auto">
