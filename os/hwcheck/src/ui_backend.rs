@@ -56,6 +56,11 @@ impl UiBackend {
         }
     }
 
+    /// Keeps a check the host ran part by part, and answers with its rows.
+    pub fn finish(&self, r: Vec<PartResult>) -> Value {
+        self.keep(r)
+    }
+
     fn keep(&self, r: Vec<PartResult>) -> Value {
         let v = view(&r);
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
@@ -94,17 +99,17 @@ fn verdict_key(v: Verdict) -> &'static str {
 /// `{"rows":[{"part","label","verdict","verdict_label","words"}]}`: one row
 /// per part, in the order the probes gave.
 fn view(r: &[PartResult]) -> Value {
-    let rows: Vec<Value> = r
-        .iter()
-        .map(|x| {
-            json!({
-                "part": part_key(x.part),
-                "label": x.part.label(),
-                "verdict": verdict_key(x.verdict),
-                "verdict_label": verdict_label(x.verdict),
-                "words": x.words,
-            })
-        })
-        .collect();
+    let rows: Vec<Value> = r.iter().map(row).collect();
     json!({ "rows": rows })
+}
+
+/// One row, as the page shows it.
+pub fn row(x: &PartResult) -> Value {
+    json!({
+        "part": part_key(x.part),
+        "label": x.part.label(),
+        "verdict": verdict_key(x.verdict),
+        "verdict_label": verdict_label(x.verdict),
+        "words": x.words,
+    })
 }

@@ -8,6 +8,7 @@
 // because the computer goes to sleep for a few seconds.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { startApp } from "../../../ui/src/apps/_shell";
+import { onHostEvent } from "../../../ui/src/lib/appbridge";
 import { Button } from "../../../ui/src/lib/components/Button";
 import { hwCall } from "./src/bridge";
 import type { RunReply, Row, SaveReply, VerdictKey } from "./src/replies";
@@ -19,7 +20,7 @@ const words = (e: unknown): string => (e instanceof Error ? e.message : String(e
 const MARK: Record<VerdictKey, string> = { works: "✓", works_after_fix: "!", wont_work_yet: "✕" };
 const STYLE: Record<VerdictKey, string> = { works: "hw-works", works_after_fix: "hw-fix", wont_work_yet: "hw-wont" };
 
-type Run = { kind: "running"; sleep: boolean } | { kind: "failed"; words: string } | { kind: "done"; rows: Row[] };
+type Run = { kind: "running"; sleep: boolean; rows: Row[] } | { kind: "failed"; words: string } | { kind: "done"; rows: Row[] };
 
 function Rows({ rows }: { rows: Row[] }) {
   return (
@@ -41,7 +42,7 @@ function Rows({ rows }: { rows: Row[] }) {
 }
 
 function HwCheck() {
-  const [run, setRun] = useState<Run>({ kind: "running", sleep: false });
+  const [run, setRun] = useState<Run>({ kind: "running", sleep: false, rows: [] });
   const [asking, setAsking] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +53,7 @@ function HwCheck() {
 
   const start = (sleep: boolean) => {
     const mine = ++latest.current;
-    setRun({ kind: "running", sleep });
+    setRun({ kind: "running", sleep, rows: [] });
     setAsking(false);
     setSaved(null);
     setError(null);
@@ -68,7 +69,15 @@ function HwCheck() {
 
   useEffect(() => {
     heading.current?.focus();
+    // Each part shows as soon as the host has looked at it.
+    const stop = onHostEvent((e) => {
+      const ev = e as { event?: string; data?: Row };
+      if (ev.event !== "hw_row" || !ev.data) return;
+      const row = ev.data;
+      setRun((r) => (r.kind === "running" ? { ...r, rows: [...r.rows.filter((x) => x.part !== row.part), row] } : r));
+    });
     start(false);
+    return stop;
   }, []);
 
   // Asking first: focus lands on the safe answer.
@@ -86,7 +95,7 @@ function HwCheck() {
   };
 
   const running = run.kind === "running";
-  const rows = run.kind === "done" ? run.rows : null;
+  const rows = run.kind === "done" ? run.rows : run.kind === "running" && run.rows.length > 0 ? run.rows : null;
 
   return (
     <section class="hw-screen" tabIndex={0}>
@@ -127,7 +136,7 @@ function HwCheck() {
         <Button onClick={() => setAsking(true)} busy={running || asking}>
           Test sleep and wake
         </Button>
-        <Button primary onClick={save} busy={rows === null}>
+        <Button primary onClick={save} busy={run.kind !== "done"}>
           Save results
         </Button>
       </div>

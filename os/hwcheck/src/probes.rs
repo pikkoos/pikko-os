@@ -16,12 +16,39 @@ const FPRINT_IDS: &str = "/usr/lib/udev/hwdb.d/60-autosuspend-libfprint-2.hwdb";
 /// runs only when asked.
 pub fn check(s: &dyn Sys) -> Vec<PartResult> {
     let mut v = base(s);
-    v.insert(10, PartResult::new(
+    v.insert(10, sleep_not_asked());
+    v
+}
+
+/// What sleep and wake says when the person has not asked for the test.
+pub fn sleep_not_asked() -> PartResult {
+    PartResult::new(
         Part::SleepWake,
         Verdict::WontWorkYet,
         "Couldn't check yet. Sleep and wake is tested only when you ask, because the computer goes to sleep for a few seconds.",
-    ));
-    v
+    )
+}
+
+/// Looks at one part. Sleep and wake really sleeps, so call it for that part
+/// only when the person asked, and not while other probes run.
+pub fn probe(s: &dyn Sys, part: Part) -> PartResult {
+    match part {
+        Part::Cpu => cpu(s),
+        Part::Memory => memory(s),
+        Part::Storage => storage(s),
+        Part::Wifi => wifi(s),
+        Part::Bluetooth => bluetooth(s),
+        Part::Sound => sound(s),
+        Part::Camera => camera(s),
+        Part::Touchpad => touchpad(s),
+        Part::Displays => displays(s),
+        Part::Graphics => graphics(s),
+        Part::SleepWake => sleep_wake(s),
+        Part::Fingerprint => fingerprint(s),
+        Part::NetworkPrinters => printers(s),
+        Part::SecureBoot => secure_boot(s),
+        Part::FirmwareUpdates => firmware(s),
+    }
 }
 
 /// As `check`, and also puts the computer to sleep for ten seconds.

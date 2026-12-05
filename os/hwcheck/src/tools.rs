@@ -44,6 +44,14 @@ pub fn fix_argv(f: Fix) -> &'static [&'static str] {
     }
 }
 
+/// No probe program may run longer than this; it is killed and the part says
+/// "Couldn't check".
+pub const PROBE_LIMIT_SECS: u64 = 8;
+
+/// How long to wait for a program's output once it has exited or been killed.
+/// A helper it left behind may still hold the pipe open.
+const DRAIN_SECS: u64 = 1;
+
 /// The real machine.
 pub struct RealSys;
 
@@ -77,13 +85,14 @@ impl Sys for RealSys {
             .and_then(|n| n.to_str())
             .unwrap_or("");
         let is_rtcwake = name == "rtcwake";
-        let limit = if is_rtcwake { 60 } else { 20 };
+        let limit = if is_rtcwake { 60 } else { PROBE_LIMIT_SECS };
         let start = Instant::now();
         let mut out = child.stdout.take()?;
-        let reader = std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             let mut s = String::new();
             let _ = out.read_to_string(&mut s);
-            s
+            let _ = tx.send(s);
         });
         // A program that had to be killed gave no answer. A nonzero exit is a
         // failure only for rtcwake (the sleep test); other tools such as
@@ -101,7 +110,7 @@ impl Sys for RealSys {
                 Err(_) => return None,
             }
         };
-        let out = reader.join().ok()?;
+        let out = rx.recv_timeout(Duration::from_secs(DRAIN_SECS)).ok()?;
         ok.then_some(out)
     }
 }

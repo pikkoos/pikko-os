@@ -7,5 +7,5 @@ pub mod tools;
 pub mod ui_backend;
 pub mod verdict;
 
-pub use probes::{check, check_with_sleep, results_text};
+pub use probes::{check, check_with_sleep, probe, results_text, sleep_not_asked};
 pub use verdict::{Fix, Part, PartResult, Sys, Verdict};

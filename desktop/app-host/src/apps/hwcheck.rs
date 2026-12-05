@@ -22,7 +22,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use pikko_app_bridge::{AppCall, AppId, HwCall as WireCall};
 use pikko_hwcheck::tools::RealSys;
-use pikko_hwcheck::ui_backend::{HwCall, HwReply, SAVE_NAME, UiBackend};
+use pikko_hwcheck::ui_backend::{HwCall, HwReply, SAVE_NAME, UiBackend, row};
+use pikko_hwcheck::{Part, PartResult, probe, sleep_not_asked};
+use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::backend::{AppBackend, AppCtx};
@@ -34,6 +36,48 @@ use gtk4::prelude::*;
 const NOT_A_HWCHECK_CALL: &str = "This app can't do that.";
 const NO_ANSWER: &str = "Pikko could not answer just now. Please try again.";
 const NOT_SAVED: &str = "The results could not be saved there. Please pick another place.";
+
+/// A part that has not answered by now is reported as "Couldn't check", so
+/// one stuck probe never holds up the page.
+const PART_DEADLINE: Duration = Duration::from_secs(12);
+/// The sleep test really sleeps for about ten seconds, then wakes.
+const SLEEP_DEADLINE: Duration = Duration::from_secs(75);
+
+/// Runs `parts` at once, one thread each, and calls `got` with each result
+/// the moment it arrives. A part still silent at `deadline` is given up on
+/// (its thread is left to finish alone) and reported as not checked.
+async fn run_parts(parts: Vec<Part>, deadline: Duration, mut got: impl FnMut(&PartResult)) -> Vec<PartResult> {
+    let (tx, rx) = std::sync::mpsc::channel::<PartResult>();
+    for p in &parts {
+        let (tx, p) = (tx.clone(), *p);
+        std::thread::spawn(move || {
+            let _ = tx.send(probe(&RealSys, p));
+        });
+    }
+    drop(tx);
+    let end = Instant::now() + deadline;
+    let mut done: Vec<PartResult> = Vec::new();
+    while done.len() < parts.len() && Instant::now() < end {
+        match rx.try_recv() {
+            Ok(r) => {
+                got(&r);
+                done.push(r);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                gtk4::glib::timeout_future(Duration::from_millis(100)).await;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+        }
+    }
+    for p in parts {
+        if !done.iter().any(|r| r.part == p) {
+            let r = PartResult::unknown(p);
+            got(&r);
+            done.push(r);
+        }
+    }
+    done
+}
 
 pub struct HwCheck {
     backend: Arc<UiBackend>,
@@ -101,6 +145,25 @@ impl AppBackend for HwCheck {
             return Err(NOT_A_HWCHECK_CALL.into());
         };
         let call = call_of(call);
+        if matches!(call, HwCall::Run | HwCall::RunSleepTest) {
+            let sleep = call == HwCall::RunSleepTest;
+            let emit = |r: &PartResult| {
+                ctx.window
+                    .emit(&json!({ "event": "hw_row", "data": row(r) }).to_string());
+            };
+            let others: Vec<Part> = Part::ALL.into_iter().filter(|p| *p != Part::SleepWake).collect();
+            let mut all = run_parts(others, PART_DEADLINE, emit).await;
+            // Sleep goes last and alone: the whole computer is asleep for it.
+            if sleep {
+                all.extend(run_parts(vec![Part::SleepWake], SLEEP_DEADLINE, emit).await);
+            } else {
+                let r = sleep_not_asked();
+                emit(&r);
+                all.push(r);
+            }
+            all.sort_by_key(|r| Part::ALL.iter().position(|p| *p == r.part));
+            return Ok(self.backend.finish(all));
+        }
         let backend = Arc::clone(&self.backend);
         let reply = gio::spawn_blocking(move || backend.handle(call, &RealSys))
             .await
