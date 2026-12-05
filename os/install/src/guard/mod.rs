@@ -18,8 +18,8 @@ pub use failure::{
 };
 pub use inhibit::{INHIBIT_WHAT, Inhibit, inhibit_argv};
 pub use medium::{
-    MediumWatch, StickPolicy, copy_squashfs_to_ram, disk_of, medium_node, medium_node_in,
-    mem_available_mb, stick_policy,
+    MediumWatch, StickPolicy, copy_squashfs_to_ram, disk_of, medium_disks_in, medium_node,
+    medium_node_in, mem_available_mb, stick_policy,
 };
 pub use power::PowerWatch;
 

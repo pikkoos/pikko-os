@@ -269,10 +269,31 @@ pub fn probe_disks(r: &dyn Runner) -> io::Result<Vec<DiskFacts>> {
             continue;
         };
         let size = as_u64(&b["size"]).unwrap_or(0);
-        let name = b["model"].as_str().unwrap_or(id).trim().to_string();
+        // The name the person types to confirm a Replace: model and size, so two drives of the
+        // same model but another size are told apart (the picker also shows the serial).
+        let model = b["model"].as_str().unwrap_or(id).trim();
+        let name = format!("{model} {} GB", size / (1024 * MIB));
         out.push(probe_disk(&r, id, &name, size / MIB, as_bool(&b["rm"])));
     }
     Ok(out)
+}
+
+/// Model and serial of every whole disk by name (`lsblk -d`), for the drive picker. Read-only;
+/// empty when lsblk cannot answer.
+pub fn disk_labels(r: &dyn Runner) -> std::collections::HashMap<String, (String, String)> {
+    let r = ReadOnly::new(r);
+    let mut out = std::collections::HashMap::new();
+    let Ok(o) = r.run(&["lsblk", "-J", "-d", "-o", "NAME,TYPE,MODEL,SERIAL"]) else {
+        return out;
+    };
+    let Some(v) = json_of(&o) else { return out };
+    for b in v["blockdevices"].as_array().into_iter().flatten() {
+        if let Some(n) = b["name"].as_str() {
+            let g = |k: &str| b[k].as_str().unwrap_or("").trim().to_string();
+            out.insert(n.to_string(), (g("model"), g("serial")));
+        }
+    }
+    out
 }
 
 // --------------------------------------------------------------------- checks

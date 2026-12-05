@@ -394,7 +394,7 @@ fn free_extents_are_read_from_sfdisk_f() {
         .on("blkid", 0, "TYPE=ntfs\n", "");
     let disks = probe_disks(&r).unwrap();
     let d = disks.iter().find(|d| d.id == "nvme0n1").expect("nvme disk");
-    assert_eq!(d.name, "Samsung SSD 980");
+    assert_eq!(d.name, "Samsung SSD 980 500 GB");
     assert_eq!(d.size_mb, 512_000);
     assert_eq!(d.table, Table::Gpt);
     // 626688 sectors * 512 = 306 MiB start; 209088512 sectors = 102094 MiB.

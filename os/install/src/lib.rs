@@ -17,7 +17,7 @@ pub mod system;
 
 pub use boot::Bootloader;
 pub use checks::{
-    CheckContext, CheckReport, ReadOnly, checks, is_read_only, probe_disk, probe_disks,
+    CheckContext, CheckReport, ReadOnly, checks, disk_labels, is_read_only, probe_disk, probe_disks,
 };
 pub use disk::{DiskSetup, rollback_to_windows};
 pub use guard::{

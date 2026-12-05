@@ -15,11 +15,12 @@ use super::payload::{
     old_attempt_leftovers, parse_payload, payload_matches_on, planner_refusals, rename_node,
 };
 use crate::boot::{Bootloader, verify_boot};
-use crate::checks::{CheckContext, ReadOnly, checks, probe_disk, probe_disks};
+use crate::checks::{CheckContext, ReadOnly, checks, disk_labels, probe_disk, probe_disks};
 use crate::disk::{CreatePartitions, DiskSetup, Format, MountTarget, PTABLE_DUMP, SavePtable};
 use crate::guard::{
     Guard, Inhibit, LOG_FILE, MediumWatch, PowerWatch, RollbackOutcome, StickPolicy,
-    copy_squashfs_to_ram, failure_report_at, medium_node_in, mem_available_mb, stick_policy,
+    copy_squashfs_to_ram, failure_report_at, medium_disks_in, medium_node_in, mem_available_mb,
+    stick_policy,
 };
 use crate::journal::{ESP_JOURNAL, InstallJournal, OriginalFacts};
 use crate::plan::{DiskFacts, Mode, PartKind, plan};
@@ -248,6 +249,10 @@ fn candidate_disks(env: &Env, r: &dyn Runner) -> io::Result<Vec<DiskFacts>> {
             v
         }
     };
+    // Never the drive the live system runs from, however it is reached (partition, loop,
+    // device-mapper).
+    let on_medium = medium_disks_in(&env.root, &read(&env.p("/proc/mounts")));
+    out.retain(|d| !on_medium.contains(&d.id));
     for d in &mut out {
         d.uefi_boot = uefi;
     }
@@ -964,8 +969,9 @@ fn cmd_stage(
                     None,
                 );
             }
-            let chosen = choose_disk(&disks, med.as_deref());
-            let Some(facts) = chosen.filter(|d| d.id == req.disk_id) else {
+            // The drive the person picked in the installer (any internal drive that is not the
+            // live medium), not only the one `check` would have chosen by itself.
+            let Some(facts) = named else {
                 return refused(
                     sid,
                     "That is not the drive the installer checked. Nothing was changed.",
@@ -1100,7 +1106,7 @@ fn cmd_stage(
 
 // ------------------------------------------------------------------- check
 
-fn cmd_check(env: &Env, r: &dyn Runner) -> Outcome {
+fn cmd_check(env: &Env, r: &dyn Runner, want: Option<&str>) -> Outcome {
     let disks = match candidate_disks(env, r) {
         Ok(d) => d,
         Err(e) => {
@@ -1111,7 +1117,13 @@ fn cmd_check(env: &Env, r: &dyn Runner) -> Outcome {
             };
         }
     };
-    let chosen = choose_disk(&disks, medium(env).as_deref());
+    let med = medium(env);
+    let chosen = match want {
+        Some(w) => disks
+            .iter()
+            .find(|d| d.id == w && !d.removable && Some(d.id.as_str()) != med.as_deref()),
+        None => choose_disk(&disks, med.as_deref()),
+    };
     let ctx = CheckContext {
         power: power_facts_from(&env.root),
     };
@@ -1168,9 +1180,28 @@ fn cmd_check(env: &Env, r: &dyn Runner) -> Outcome {
             }
         }
     }
+    let mut line = check_json(chosen, &refusals, &notes, resume.as_ref());
+    // Every drive the person may pick, with model, size and serial (the picker's rows).
+    let labels = if env.test_disks.is_none() {
+        disk_labels(r)
+    } else {
+        Default::default()
+    };
+    let rows: Vec<Value> = disks
+        .iter()
+        .filter(|d| !d.removable && Some(d.id.as_str()) != med.as_deref())
+        .map(|d| {
+            let (model, serial) = labels.get(&d.id).cloned().unwrap_or_default();
+            json!({"id": d.id, "name": d.name, "model": model, "serial": serial,
+                   "size_mb": d.size_mb,
+                   "windows": d.partitions.iter().any(|p| matches!(p.kind, PartKind::WindowsNtfs { .. })),
+                   "chosen": chosen.is_some_and(|c| c.id == d.id)})
+        })
+        .collect();
+    line["disks"] = Value::Array(rows);
     Outcome {
         code: exit::DONE,
-        line: check_json(chosen, &refusals, &notes, resume.as_ref()),
+        line,
     }
 }
 
@@ -1288,7 +1319,8 @@ pub fn main() -> i32 {
     let env = Env::from_process();
     let r = SystemRunner;
     let out = match cmd {
-        Command::Check => cmd_check(&env, &r),
+        Command::Check => cmd_check(&env, &r, None),
+        Command::CheckDisk(id) => cmd_check(&env, &r, Some(&id)),
         Command::VerifyBoot => cmd_verify_boot(&env, &r),
         Command::Resume => cmd_resume(&env, &r),
         Command::Stage { id, target } => {

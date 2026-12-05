@@ -125,6 +125,94 @@ pub fn medium_node_in(root: &Path, mounts: &str) -> Option<String> {
     Some(disk_of(&name))
 }
 
+/// Every whole disk the live medium sits on, for the installer's "never this one" rule: the
+/// source of `/cdrom` or `/run/live/medium`, followed through device-mapper devices (their
+/// `slaves`), loop devices (the mount holding their backing file) and partitions (their
+/// parent disk). `root` is `/` outside tests.
+pub fn medium_disks_in(root: &Path, mounts: &str) -> Vec<String> {
+    let mut out: Vec<String> = medium_node_in(root, mounts).into_iter().collect();
+    let table: Vec<(&str, &str)> = mounts
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            Some((f.next()?, f.next()?))
+        })
+        .collect();
+    for (src, mnt) in &table {
+        if (*mnt == MEDIUM_MOUNT || *mnt == "/run/live/medium")
+            && let Some(n) = source_name(root, src)
+        {
+            trace_disks(root, &table, &n, 0, &mut out);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The kernel name (`sdb1`, `dm-0`) a mount source stands for.
+fn source_name(root: &Path, src: &str) -> Option<String> {
+    let rest = src.strip_prefix("/dev/")?;
+    let real = std::fs::canonicalize(root.join("dev").join(rest)).ok();
+    let name = match &real {
+        Some(r) => r.file_name()?.to_str()?.to_string(),
+        None => rest.rsplit('/').next()?.to_string(),
+    };
+    Some(name)
+}
+
+fn trace_disks(
+    root: &Path,
+    mounts: &[(&str, &str)],
+    name: &str,
+    depth: u32,
+    out: &mut Vec<String>,
+) {
+    if depth > 8 {
+        return;
+    }
+    let sys = root.join("sys/class/block").join(name);
+    // device-mapper and md: the disks underneath.
+    let slaves: Vec<String> = std::fs::read_dir(sys.join("slaves"))
+        .map(|d| {
+            d.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    if !slaves.is_empty() {
+        for s in slaves {
+            trace_disks(root, mounts, &s, depth + 1, out);
+        }
+        return;
+    }
+    // loop: the file it reads lives on some other mounted device.
+    if name.starts_with("loop")
+        && let Ok(f) =
+            std::fs::read_to_string(root.join("sys/block").join(name).join("loop/backing_file"))
+    {
+        let file = Path::new(f.trim());
+        let holder = mounts
+            .iter()
+            .filter(|(src, mnt)| src.starts_with("/dev/") && file.starts_with(mnt))
+            .max_by_key(|(_, mnt)| mnt.len());
+        if let Some((src, _)) = holder
+            && let Some(n) = source_name(root, src)
+            && n != name
+        {
+            trace_disks(root, mounts, &n, depth + 1, out);
+        }
+        return;
+    }
+    // A partition: its parent disk from the kernel's own tree, else from the name.
+    let parent = sys
+        .join("partition")
+        .exists()
+        .then(|| std::fs::canonicalize(&sys).ok())
+        .flatten()
+        .and_then(|p| p.parent()?.file_name()?.to_str().map(str::to_string));
+    out.push(parent.unwrap_or_else(|| disk_of(name)));
+}
+
 /// Pauses with `PutStickBack` once the live medium's block device is gone.
 pub struct MediumWatch {
     root: PathBuf,

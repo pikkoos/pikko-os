@@ -18,6 +18,8 @@ pub mod exit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Check,
+    /// `check --json --disk ID`: the same, for the drive the person picked.
+    CheckDisk(String),
     Stage {
         id: StageId,
         /// Only `MountTarget` in Advanced: Calamares's `rootMountPoint`.
@@ -38,7 +40,7 @@ impl std::fmt::Display for UsageError {
     }
 }
 
-const USAGE: &str = "pikko-install takes only: check --json | stage <step> [--target DIR] | \
+const USAGE: &str = "pikko-install takes only: check --json [--disk ID] | stage <step> [--target DIR] | \
     verify-boot | resume. Everything else, secrets included, goes on stdin.";
 
 /// An absolute folder below `/`, written plainly (no `..`, no `.`).
@@ -53,6 +55,15 @@ pub fn parse_args(a: &[String]) -> Result<Command, UsageError> {
     let a: Vec<&str> = a.iter().map(String::as_str).collect();
     match a.as_slice() {
         ["check", "--json"] => Ok(Command::Check),
+        ["check", "--json", "--disk", id]
+            if !id.is_empty()
+                && id.len() <= 32
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') =>
+        {
+            Ok(Command::CheckDisk((*id).to_string()))
+        }
         ["verify-boot"] => Ok(Command::VerifyBoot),
         ["resume"] => Ok(Command::Resume),
         ["stage", id] => Ok(Command::Stage {
