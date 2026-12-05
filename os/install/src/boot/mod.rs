@@ -4,7 +4,9 @@
 //!
 //! Hard rules, pinned by tests:
 //! - no existing firmware entry is ever deleted, renamed or edited, and nothing
-//!   under `/EFI/Microsoft/` or `/EFI/BOOT/` on the ESP is written;
+//!   under `/EFI/Microsoft/` is written; `/EFI/BOOT/` (the fallback path some firmware
+//!   boots when its entries are lost) is written only in Replace mode, where the ESP is
+//!   new, and never beside Windows, which owns it there;
 //! - the menu is ours: no `os-prober`, no `update-grub`; Windows is an explicit
 //!   entry that chain-loads the loader found on the ESP;
 //! - the stage is repeatable: a resumed run finds our entry and adds nothing.
@@ -73,7 +75,8 @@ impl Bootloader {
     }
 
     /// Unit 1: signed shim and GRUB onto the ESP. Never `--removable` (that
-    /// would write `/EFI/BOOT/`) and never touches the firmware (`--no-nvram`).
+    /// would write `/EFI/BOOT/` even beside Windows; Replace mode copies the files itself,
+    /// see `install_fallback`) and never touches the firmware (`--no-nvram`).
     pub fn install_files(&self, r: &dyn Runner) -> Result<(), StageError> {
         check_target(&self.target)?;
         let boot = self.t("boot");
@@ -169,6 +172,50 @@ impl Bootloader {
         Ok(())
     }
 
+    /// Replace mode only (the ESP is new): the same signed shim, GRUB and menu stub at
+    /// `/EFI/BOOT/BOOTX64.EFI`, so a machine whose firmware lost its entries (or ignores
+    /// them) still starts Pikko. shim loads `grubx64.efi` and GRUB reads `grub.cfg` from its
+    /// own folder, so those travel with it. Never called beside Windows.
+    pub fn install_fallback(&self, r: &dyn Runner) -> Result<(), StageError> {
+        check_target(&self.target)?;
+        let ms = self.mounts(r)?;
+        let root = ms
+            .iter()
+            .find(|m| m.at == "/")
+            .ok_or_else(|| fail("the target is not mounted, so the fallback boot file cannot be written"))?;
+        let boot_dev = ms
+            .iter()
+            .find(|m| m.at == "/boot")
+            .map_or(root.dev.as_str(), |b| b.dev.as_str());
+        let boot_uuid = Self::uuid(r, boot_dev)?;
+        let esp = self.t("boot/efi");
+        let from = find_ci(&esp, "EFI/pikko")
+            .ok_or_else(|| fail("there is no /EFI/pikko on the EFI system partition"))?;
+        let efi_dir = find_ci(&esp, "EFI")
+            .ok_or_else(|| fail("there is no /EFI on the EFI system partition"))?;
+        let to = efi_dir.join("BOOT");
+        std::fs::create_dir_all(&to)
+            .map_err(|e| fail(format!("cannot make /EFI/BOOT: {e}")))?;
+        let copy = |src: &str, dst: &str, must: bool| -> Result<(), StageError> {
+            let Some(s) = find_ci(&from, src) else {
+                return if must {
+                    Err(fail(format!("{src} is missing from /EFI/pikko")))
+                } else {
+                    Ok(())
+                };
+            };
+            let tmp = to.join(format!(".{dst}.tmp"));
+            std::fs::copy(&s, &tmp)
+                .and_then(|_| std::fs::rename(&tmp, to.join(dst)))
+                .map_err(|e| fail(format!("cannot write /EFI/BOOT/{dst}: {e}")))
+        };
+        copy("shimx64.efi", "BOOTX64.EFI", true)?;
+        copy("grubx64.efi", "grubx64.efi", true)?;
+        copy("mmx64.efi", "mmx64.efi", false)?;
+        crate::disk::write_atomic(&to.join("grub.cfg"), &grub::esp_stub(&boot_uuid))
+            .map_err(|e| fail(format!("cannot write the fallback menu stub: {e}")))
+    }
+
     /// Unit 3: our firmware entry, first in the boot order, and the proof that
     /// everything that was there is still there.
     pub fn register_firmware(&self, beside: bool, r: &dyn Runner) -> Result<(), StageError> {
@@ -243,6 +290,9 @@ impl Stage for Bootloader {
         }
         if resume_from < 2 {
             self.write_menu(ctx.runner)?;
+            if !beside {
+                self.install_fallback(ctx.runner)?;
+            }
             ctx.report(2)?;
         }
         if resume_from < 3 {
