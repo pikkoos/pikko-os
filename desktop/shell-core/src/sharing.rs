@@ -31,8 +31,6 @@ pub const MAX_MONITORS: usize = 16;
 pub const MAX_INPUT: usize = 64 * 1024;
 /// The menu bar dot's reason while another program is sharing the screen.
 pub const DOT_REASON: &str = "Shared";
-/// How often the shell looks while it watches for shares.
-pub const POLL_EVERY: Duration = Duration::from_secs(5);
 
 /// One screen the portal offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
