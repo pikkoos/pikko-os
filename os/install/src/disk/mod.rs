@@ -304,10 +304,16 @@ pub(crate) fn role_dev(
     {
         return Ok(dev_path(n));
     }
+    // Ours is the entry with the role's name at the start the plan gave it (Replace has no
+    // planned start: it made the whole table, so every pikko-* entry is ours).
+    let start = create::wants(setup)
+        .into_iter()
+        .find(|w| w.role == role)
+        .and_then(|w| w.start);
     table
         .entries
         .iter()
-        .find(|e| e.name == role_name(role))
+        .find(|e| e.name == role_name(role) && start.is_none_or(|s| e.start == s))
         .map(|e| part_node(&setup.disk, e.number))
         .ok_or_else(|| {
             fail(format!(

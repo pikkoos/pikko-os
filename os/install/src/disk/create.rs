@@ -11,10 +11,10 @@ use crate::stages::{Ctx, Stage, StageError, StageId};
 
 pub struct CreatePartitions(pub DiskSetup);
 
-struct Want {
-    role: Role,
-    start: Option<u64>,
-    size: Option<u64>,
+pub(super) struct Want {
+    pub(super) role: Role,
+    pub(super) start: Option<u64>,
+    pub(super) size: Option<u64>,
 }
 
 fn typ(role: Role) -> &'static str {
@@ -25,7 +25,7 @@ fn typ(role: Role) -> &'static str {
     }
 }
 
-fn wants(setup: &DiskSetup) -> Vec<Want> {
+pub(super) fn wants(setup: &DiskSetup) -> Vec<Want> {
     let mut cursor = setup.plan.layout.region.map(|r| r.start_mb * MIB_SECTORS);
     let mut out = vec![];
     for op in &setup.plan.ops {
@@ -93,6 +93,25 @@ impl Stage for CreatePartitions {
         let disk = setup.disk.as_str();
         let before = read_table_for(ctx.runner, disk, setup.replace())?;
         let wants = wants(setup);
+        if !setup.replace() {
+            // Beside: a pikko-* partition that is not one of ours from this plan belongs to
+            // another Pikko install on the drive; it must never be formatted or reused.
+            if let Some(e) = before.entries.iter().find(|e| {
+                e.name.starts_with("pikko-")
+                    && !wants.iter().any(|w| {
+                        e.name == role_name(w.role) && w.start.is_none_or(|s| e.start == s)
+                    })
+            }) {
+                return Err(fail(
+                    Refusal::UnsupportedLayout(format!(
+                        "another Pikko OS install is already on this drive (partition {}), so \
+                         Install beside would not be safe",
+                        e.number
+                    ))
+                    .words(),
+                ));
+            }
+        }
         let missing: Vec<&Want> = wants.iter().filter(|w| !present(&before, w)).collect();
         if missing.is_empty() {
             ctx.log("the planned partitions are already on the drive");
