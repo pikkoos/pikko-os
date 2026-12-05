@@ -66,5 +66,6 @@ assets = [
   ["data/sysusers.conf", "usr/lib/sysusers.d/pikko-greeter.conf", "644"],
   ["data/tmpfiles.conf", "usr/lib/tmpfiles.d/pikko-greeter.conf", "644"],
   ["../lock/data/pikko-lock.service", "usr/lib/systemd/user/", "644"],
+  ["../lock/data/pikko-lock-fallback.service", "usr/lib/systemd/user/", "644"],
   ["../lock/data/pam.d/pikko-lock", "etc/pam.d/", "644"],
 ]

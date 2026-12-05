@@ -23,9 +23,10 @@ INK="#0B1520"
 # --- the shipped unit and PAM file (checked as written, the binary swapped for one that exists)
 UNIT_DIR="$(mktemp -d)"
 sed 's|^ExecStart=.*|ExecStart=/bin/true|' desktop/lock/data/pikko-lock.service >"$UNIT_DIR/pikko-lock.service"
+cp desktop/lock/data/pikko-lock-fallback.service "$UNIT_DIR/"
 grep -qx 'ExecStart=/usr/libexec/pikko/pikko-lock' desktop/lock/data/pikko-lock.service ||
   rig_assert_eq "other" "ExecStart=/usr/libexec/pikko/pikko-lock" "the unit starts the locker"
-for line in Type=simple EnvironmentFile=%t/pikko/trusted.env Restart=on-failure RestartSec=0.2 StartLimitIntervalSec=0; do
+for line in Type=simple EnvironmentFile=%t/pikko/trusted.env Restart=on-failure RestartSec=0.2 RestartSteps=5 RestartMaxDelaySec=5 StartLimitIntervalSec=120 StartLimitBurst=6 OnFailure=pikko-lock-fallback.service; do
   grep -qxF "$line" desktop/lock/data/pikko-lock.service || rig_assert_eq "missing" "$line" "the unit has $line"
 done
 if grep -q '^\[Install\]' desktop/lock/data/pikko-lock.service; then

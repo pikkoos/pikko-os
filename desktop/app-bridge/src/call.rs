@@ -225,6 +225,12 @@ pub enum AppCall {
     NotesSummarise {
         id: Uuid,
     },
+    /// Notes: the person's answer to "may this note go to the cloud?",
+    /// asked the first time they press Summarise. Saved in the assistant's
+    /// settings, where Settings > AI shows it and can change it.
+    NotesCloudChoice {
+        choice: NotesCloudChoice,
+    },
     /// Notes: flip the check box on this line of the note (a [`NoteView`]).
     NotesToggleItem {
         id: Uuid,
@@ -1376,6 +1382,17 @@ pub struct NoteView {
     pub backup: Option<String>,
 }
 
+/// What the person chose about sending notes to the cloud.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum NotesCloudChoice {
+    /// Allow notes to be sent when Summarise is pressed.
+    Allow,
+    /// Never send a note; Summarise stays on this device.
+    Never,
+}
+
 /// The reply to `NotesSummarise`. The words are the host's.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1387,6 +1404,9 @@ pub enum NotesSummary {
         #[ts(as = "Option<WhereTs>")]
         place: Option<Where>,
     },
+    /// The person has not yet said whether notes may go to the cloud.
+    /// Nothing was sent. The page asks them, then presses Summarise again.
+    NeedsConsent,
     /// The assistant wanted to do something instead; nothing was changed.
     Stopped { message: String },
     /// The assistant isn't running.
@@ -1628,6 +1648,7 @@ impl AppCall {
             | AppCall::NotesDelete { .. }
             | AppCall::NotesRestore { .. }
             | AppCall::NotesSummarise { .. }
+            | AppCall::NotesCloudChoice { .. }
             | AppCall::NotesToggleItem { .. } => AppNs::Notes,
             AppCall::FilesPlaces
             | AppCall::FilesList { .. }

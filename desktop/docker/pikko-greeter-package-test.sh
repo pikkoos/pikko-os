@@ -77,7 +77,7 @@ for f in \
   /usr/share/pikko/greeter/labwc/rc.xml /usr/share/pikko/greeter/labwc/menu.xml /usr/share/pikko/greeter/labwc/environment \
   /usr/lib/systemd/system/greetd.service.d/pikko.conf \
   /usr/lib/sysusers.d/pikko-greeter.conf /usr/lib/tmpfiles.d/pikko-greeter.conf \
-  /usr/lib/systemd/user/pikko-lock.service /etc/pam.d/pikko-lock; do
+  /usr/lib/systemd/user/pikko-lock.service /usr/lib/systemd/user/pikko-lock-fallback.service /etc/pam.d/pikko-lock; do
   [ -f "$f" ] || fail "$f is missing"
 done
 

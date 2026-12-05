@@ -23,11 +23,11 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use pikko_app_bridge::{
-    AiAppChoice, AiCloudLogItem, AiFormality, AiKeyReply, AiNeverShowReply, AiOverviewReply,
+    AiAppChoice, AiCloudLogItem, AiFormality, AiNotesCloud, AiKeyReply, AiNeverShowReply, AiOverviewReply,
     AiPrefChoice, AiPrefsView, AiPrivacyReply, AiSpendView, AiStatusView, AiTier, AiTierChoice,
     AiTierView, AiTone,
 };
-use pikko_ipc::{AiPref, Formality, PrefsView, Request, Response, SecretString, Tier, Tone};
+use pikko_ipc::{AiPref, Formality, NotesCloud, PrefsView, Request, Response, SecretString, Tier, Tone};
 use pikko_syscore::text::clean_label;
 use serde_json::Value;
 
@@ -183,6 +183,11 @@ fn prefs_view(p: PrefsView) -> AiPrefsView {
         assistant_name: clean_label(&p.assistant_name, ASSISTANT_NAME_MAX),
         window_sort: p.window_sort,
         show_me_how: p.show_me_how,
+        notes_cloud: match p.notes_cloud {
+            NotesCloud::Ask => AiNotesCloud::Ask,
+            NotesCloud::Allow => AiNotesCloud::Allow,
+            NotesCloud::Never => AiNotesCloud::Never,
+        },
         cloud_folders: p.cloud_folders,
     }
 }
@@ -367,6 +372,13 @@ impl Ai {
             },
             AiPrefChoice::ShowMeHow(on) => Request::SetPref {
                 pref: AiPref::ShowMeHow(on),
+            },
+            AiPrefChoice::NotesCloud(c) => Request::SetPref {
+                pref: AiPref::NotesCloud(match c {
+                    AiNotesCloud::Ask => NotesCloud::Ask,
+                    AiNotesCloud::Allow => NotesCloud::Allow,
+                    AiNotesCloud::Never => NotesCloud::Never,
+                }),
             },
         };
         done(agent, req).await?;

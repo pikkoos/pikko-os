@@ -4,4 +4,4 @@ import type { Where } from "../Where";
 /**
  * The reply to `NotesSummarise`. The words are the host's.
  */
-export type NotesSummary = { "kind": "done", message: string, place: Where | null, } | { "kind": "stopped", message: string, } | { "kind": "down", message: string, };
+export type NotesSummary = { "kind": "done", message: string, place: Where | null, } | { "kind": "needs_consent" } | { "kind": "stopped", message: string, } | { "kind": "down", message: string, };

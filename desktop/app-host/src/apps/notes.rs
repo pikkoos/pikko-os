@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use pikko_app_bridge::{
-    AppCall, AppId, NoteRow, NoteView, NotesEvent, NotesListReply, NotesSummary, Recovered,
+    AppCall, AppId, NoteRow, NoteView, NotesCloudChoice, NotesEvent, NotesListReply, NotesSummary, Recovered,
 };
 use pikko_apps_core::drafts::{DraftStore, current_pid_start, pid_alive, scan_orphans};
 use pikko_apps_core::notes::{
@@ -341,6 +341,9 @@ pub async fn summarise_via(rt: &Runtime, agent: &AgentClient, body: &str) -> Not
                 message: STOPPED.to_owned(),
             }
         }
+        Ok(Response::Refused { message, .. }) if message == pikko_ipc::NOTES_CLOUD_CONSENT_NEEDED => {
+            NotesSummary::NeedsConsent
+        }
         Ok(Response::Refused { .. }) => NotesSummary::Stopped {
             message: STOPPED.to_owned(),
         },
@@ -381,11 +384,25 @@ impl Notes {
         })
     }
 
-    async fn summarise(&self, id: Uuid, ctx: &AppCtx) -> Result<Value, String> {
-        let body = self.core.current_body(id)?;
-        if body.trim().is_empty() {
-            return Err(EMPTY_SUMMARY.to_owned());
+    /// Saves the person's answer about sending notes to the cloud in agentd.
+    async fn cloud_choice(&self, choice: NotesCloudChoice, ctx: &AppCtx) -> Result<Value, String> {
+        let pref = match choice {
+            NotesCloudChoice::Allow => pikko_ipc::AiPref::NotesCloud(pikko_ipc::NotesCloud::Allow),
+            NotesCloudChoice::Never => pikko_ipc::AiPref::NotesCloud(pikko_ipc::NotesCloud::Never),
+        };
+        let rt = self.agent_runtime()?;
+        let client = ctx.agent.clone();
+        let asked = rt
+            .spawn(async move { client.call(Request::SetPref { pref }).await })
+            .await;
+        match asked {
+            Ok(Ok(Response::Done { .. } | Response::Prefs(_))) => Ok(Value::Null),
+            _ => Err(SUMMARY_FAILED.to_owned()),
         }
+    }
+
+    /// The runtime agentd's client runs on, made at first use.
+    fn agent_runtime(&self) -> Result<&Runtime, String> {
         if self.runtime.get().is_none() {
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(1)
@@ -395,10 +412,15 @@ impl Notes {
                 .map_err(|_| SUMMARY_FAILED.to_owned())?;
             let _ = self.runtime.set(rt);
         }
-        let rt = self
-            .runtime
-            .get()
-            .ok_or_else(|| SUMMARY_FAILED.to_owned())?;
+        self.runtime.get().ok_or_else(|| SUMMARY_FAILED.to_owned())
+    }
+
+    async fn summarise(&self, id: Uuid, ctx: &AppCtx) -> Result<Value, String> {
+        let body = self.core.current_body(id)?;
+        if body.trim().is_empty() {
+            return Err(EMPTY_SUMMARY.to_owned());
+        }
+        let rt = self.agent_runtime()?;
         to_value(&summarise_via(rt, &ctx.agent, &body).await)
     }
 }
@@ -436,6 +458,7 @@ impl AppBackend for Notes {
             AppCall::NotesDelete { id } => core.delete(id).map(|()| Value::Null),
             AppCall::NotesRestore { id } => core.restore(id).map(|()| Value::Null),
             AppCall::NotesSummarise { id } => self.summarise(id, ctx).await,
+            AppCall::NotesCloudChoice { choice } => self.cloud_choice(choice, ctx).await,
             AppCall::NotesToggleItem { id, line } => to_value(&core.toggle(id, line)?),
             _ => Err("That isn't something Notes does.".into()),
         }

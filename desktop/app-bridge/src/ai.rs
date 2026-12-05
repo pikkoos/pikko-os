@@ -45,6 +45,17 @@ pub enum AiFormality {
     Formal,
 }
 
+/// Whether a note may be sent to the cloud when Summarise is pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AiNotesCloud {
+    /// Not chosen yet: Summarise asks first and sends nothing until answered.
+    Ask,
+    Allow,
+    Never,
+}
+
 /// One saved choice to change. The spending limit is in whole dollars; the
 /// cloud folders have their own calls (a folder is only ever picked in the
 /// host's own chooser).
@@ -59,6 +70,7 @@ pub enum AiPrefChoice {
     AssistantName(String),
     WindowSort(bool),
     ShowMeHow(bool),
+    NotesCloud(AiNotesCloud),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -83,6 +95,8 @@ pub struct AiPrefsView {
     pub assistant_name: String,
     pub window_sort: bool,
     pub show_me_how: bool,
+    /// May a note be sent to the cloud for a summary?
+    pub notes_cloud: AiNotesCloud,
     /// The folders the assistant may send to the cloud, as saved.
     pub cloud_folders: Vec<String>,
 }
