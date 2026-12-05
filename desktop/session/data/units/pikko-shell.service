@@ -13,7 +13,13 @@ StartLimitBurst=3
 OnFailure=pikko-safe.service
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
+# The shell pings from its GLib main loop every 10 s; a blocked loop misses
+# the 20 s window and systemd kills it (SIGABRT), then Restart= applies.
+WatchdogSec=20
+WatchdogSignal=SIGABRT
+TimeoutStartSec=30
 EnvironmentFile=%t/pikko/trusted.env
 UnsetEnvironment=WEBKIT_INSPECTOR_SERVER WEBKIT_INSPECTOR_HTTP_SERVER
 ExecStart=/usr/bin/pikko-shell

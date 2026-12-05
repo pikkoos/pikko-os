@@ -14,6 +14,7 @@ mod services;
 mod surfaces;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
+mod watchdog;
 mod wl;
 
 mod assets {
@@ -133,6 +134,8 @@ fn main() -> glib::ExitCode {
         services::screensaver::start();
         services::sleepgate::start();
         shell.start_lid_watch();
+        // READY=1 for Type=notify, and the WatchdogSec= pings from this loop.
+        watchdog::start();
         // The shell runs with no window open until something is opened.
         std::mem::forget(app.hold());
         let _ = h.set(shell);
