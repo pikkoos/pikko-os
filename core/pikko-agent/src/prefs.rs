@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pikko_ipc::{AiPref, Formality, PrefsView, Tone};
+use pikko_ipc::{AiPref, Formality, NotesCloud, PrefsView, Tone};
 use serde::{Deserialize, Serialize};
 
 use crate::text::{clean_plain, has_stripped, write_atomic};
@@ -17,19 +17,21 @@ pub struct Prefs {
     pub assistant_name: String,
     pub window_sort: bool,
     pub show_me_how: bool,
+    pub notes_cloud: NotesCloud,
     pub cloud_folders: Vec<String>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
-            cloud_model: "openrouter/auto".into(),
+            cloud_model: crate::model::DEFAULT_CLOUD_MODEL.into(),
             spend_cap_usd: 5.0,
             tone: Tone::Brief,
             formality: Formality::Friendly,
             assistant_name: "Pikko".into(),
             window_sort: true,
             show_me_how: false,
+            notes_cloud: NotesCloud::Ask,
             cloud_folders: Vec::new(),
         }
     }
@@ -48,7 +50,7 @@ pub enum PrefError {
 }
 
 fn model_ok(id: &str) -> bool {
-    (1..=80).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
+    !crate::model::is_router_alias(id) && (1..=80).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
 }
 
 fn name_ok(name: &str) -> bool {
@@ -62,7 +64,13 @@ impl Prefs {
     pub fn load(path: &Path) -> (Prefs, Option<String>) {
         match std::fs::read_to_string(path) {
             Ok(text) => match toml::from_str::<Prefs>(&text) {
-                Ok(p) => (p, None),
+                Ok(mut p) => {
+                    // An older file may still name a router alias.
+                    if crate::model::is_router_alias(&p.cloud_model) {
+                        p.cloud_model = crate::model::DEFAULT_CLOUD_MODEL.into();
+                    }
+                    (p, None)
+                }
                 Err(_) => (Prefs::default(), Some(CORRUPT_NOTE.into())),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Prefs::default(), None),
@@ -84,6 +92,7 @@ impl Prefs {
             assistant_name: self.assistant_name.clone(),
             window_sort: self.window_sort,
             show_me_how: self.show_me_how,
+            notes_cloud: self.notes_cloud,
             cloud_folders: self.cloud_folders.clone(),
         }
     }
@@ -122,6 +131,7 @@ pub fn apply(p: &mut Prefs, pref: AiPref) -> Result<(), PrefError> {
         }
         AiPref::WindowSort(b) => p.window_sort = b,
         AiPref::ShowMeHow(b) => p.show_me_how = b,
+        AiPref::NotesCloud(c) => p.notes_cloud = c,
         AiPref::CloudFolderAdd(f) => {
             let path = Path::new(&f);
             if !path.is_absolute() || !path.is_dir() {

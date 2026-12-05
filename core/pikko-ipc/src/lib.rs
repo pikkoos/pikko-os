@@ -194,6 +194,23 @@ pub enum Formality {
     Formal,
 }
 
+/// Whether a note may be sent to the cloud when the person presses
+/// Summarise. `Ask` (the default) means they have not chosen yet, so nothing
+/// is sent until they do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotesCloud {
+    #[default]
+    Ask,
+    Allow,
+    Never,
+}
+
+/// The exact `Refused` message agentd gives to a Notes Summarise request when
+/// the person has not yet chosen whether notes may go to the cloud. The Notes
+/// app answers it by asking them; nothing was sent.
+pub const NOTES_CLOUD_CONSENT_NEEDED: &str = "pikko:notes-cloud-consent-needed";
+
 /// One assistant choice to change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -205,6 +222,7 @@ pub enum AiPref {
     AssistantName(String),
     WindowSort(bool),
     ShowMeHow(bool),
+    NotesCloud(NotesCloud),
     CloudFolderAdd(String),
     CloudFolderRemove(String),
 }
@@ -218,6 +236,8 @@ pub struct PrefsView {
     pub assistant_name: String,
     pub window_sort: bool,
     pub show_me_how: bool,
+    #[serde(default)]
+    pub notes_cloud: NotesCloud,
     pub cloud_folders: Vec<String>,
 }
 

@@ -296,6 +296,7 @@ fn new_prefs_requests_round_trip() {
             assistant_name: "Pikko".into(),
             window_sort: true,
             show_me_how: false,
+            notes_cloud: Default::default(),
             cloud_folders: vec!["/a".into()],
         }),
         Response::Spend(SpendView {

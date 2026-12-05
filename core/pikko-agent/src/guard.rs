@@ -19,6 +19,12 @@ impl Turn {
     }
 }
 
+/// Whether a request carries content the person did not type: a fenced
+/// `<data-...>` block (see `wrap_untrusted`) or the Notes Summarise marker.
+pub fn has_untrusted_content(text: &str) -> bool {
+    text.starts_with(crate::router::SUMMARISE_NOTE_MARKER) || text.contains("<data-")
+}
+
 /// Fences untrusted text with a random marker the text can't predict.
 pub fn wrap_untrusted(source: &str, text: &str) -> String {
     let nonce = Uuid::new_v4().simple().to_string();
