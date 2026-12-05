@@ -6,6 +6,8 @@
 # --platform (default: the host's) builds another architecture under emulation; on an
 # arm64 host with linux/amd64 the image gets a tar shim (os/docker/emulation/tar-shim),
 # because GNU tar fails under Rosetta. Volumes are named pikko-release-all-<arch>-*.
+# PIKKO_APT_KEYRING_FILE (repo-relative path of the public apt keyring) makes pikko-os-image
+# ship an enabled apt source, as in a CI release.
 # Wrap it in the slot: tools/local-slot.sh "<what>" -- os/docker/release-resumable.sh ...
 set -euo pipefail
 [ "$#" -ge 2 ] || { echo "usage: release-resumable.sh VERSION OUTDIR [--platform linux/amd64]" >&2; exit 2; }
@@ -32,4 +34,5 @@ docker run --rm ${plat[@]+"${plat[@]}"} \
   -v "$P-os-target:/src/os/target" -v "$P-livenote-target:/src/os/live/pikko-live-note/target" \
   -v "$P-cargo-registry:/root/.cargo/registry" -v "$P-cargo-git:/root/.cargo/git" \
   -v "$P-npm-cache:/root/.npm" -v "$OUT:/out" \
+  ${PIKKO_APT_KEYRING_FILE:+-e "PIKKO_APT_KEYRING=/src/$PIKKO_APT_KEYRING_FILE"} \
   "$IMAGE" bash os/docker/release-build.sh "$VERSION" /out
