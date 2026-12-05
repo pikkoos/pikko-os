@@ -115,3 +115,14 @@ exfatprogs # exFAT USB sticks and SD cards
 hdparm
 inputattach # serial mice and tablets
 spice-vdagent # clipboard and resolution in QEMU/UTM/GNOME Boxes guests
+
+# Input methods (fcitx5 for GTK and WebKit apps; m17n tables for Indic and Arabic-script languages, Hangul).
+# Pinyin (libime language model) and Mozc add ~30 MB to the ISO; they install on demand instead.
+fcitx5
+fcitx5-frontend-gtk3
+fcitx5-frontend-gtk4
+fcitx5-m17n
+m17n-db
+fcitx5-hangul
+# notify-send, used by the first-boot driver install to tell the person the result.
+libnotify-bin
