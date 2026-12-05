@@ -10,6 +10,8 @@ chmod 700 "$RUN"
 rm -rf "$RUN/choice.ini" "$RUN/done" "$RUN/cfg" "$RUN/users-presets.conf"
 python3 "$SRC/modules/pikko-preflight/prep.py" --out "$RUN"
 cp -R "$SRC/config" "$RUN/cfg"
+# Calamares's own QML (the assembled tree carries it only when the build machine had Calamares).
+if [ ! -d "$RUN/cfg/qml" ] && [ -d /usr/share/calamares/qml ]; then cp -R /usr/share/calamares/qml "$RUN/cfg/qml"; fi
 # The copy moved, so point the module search at it.
 sed -i "s#^modules-search: .*#modules-search: [ local, $RUN/cfg/mods, /usr/lib/x86_64-linux-gnu/calamares/modules ]#" "$RUN/cfg/settings.conf" "$RUN/cfg/settings-stop.conf" "$RUN/cfg/settings-advanced.conf"
 # On Resume, pre-fill the users view (names only, never the password) from the journal's answers.
@@ -17,6 +19,11 @@ if [ -f "$RUN/users-presets.conf" ]; then cat "$RUN/users-presets.conf" >> "$RUN
 # A computer that cannot be installed on gets the short sequence (welcome, why, Try only).
 if ! python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["install_enabled"] else 1)' "$RUN/prep.json"; then
   cp "$RUN/cfg/settings-stop.conf" "$RUN/cfg/settings.conf"
+fi
+# pkexec clears the environment: point the window at the person's session that started it.
+if [ -n "${PKEXEC_UID:-}" ] && [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+  export XDG_RUNTIME_DIR="/run/user/$PKEXEC_UID"
+  export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
 fi
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland}" QT_ACCESSIBILITY=1
 sh "$SRC/run-calamares" watch "$RUN" "$RUN/cfg"

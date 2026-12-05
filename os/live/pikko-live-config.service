@@ -8,6 +8,8 @@
 #     this step fail when that package or file is not there).
 #  2. passwordless sudo for the live user "pikko" (/etc/sudoers.d/99-pikko-live, mode 0440): the
 #     live user has no password. Live boot only, like everything in this unit.
+#     The same goes for the installer's polkit action (the dock's Install entry): a live-only
+#     rule lets the live user start org.pikkoos.installer without a password.
 #  3. the live-only dconf default (the installer in the dock) is put in place and compiled; it
 #     lives in the live system's writable layer only.
 [Unit]
@@ -24,6 +26,7 @@ RemainAfterExit=yes
 ExecStart=/usr/bin/mount --bind /usr/share/pikko-live/greetd-live.toml /etc/greetd/config.toml
 ExecStart=-/usr/bin/mount --bind /usr/share/pikko-live/greetd-live.toml /usr/share/pikko/greeter/greetd.toml
 ExecStart=/usr/bin/install -D -o root -g root -m 440 /usr/share/pikko-live/sudoers-live /etc/sudoers.d/99-pikko-live
+ExecStart=/usr/bin/install -D -o root -g root -m 644 /usr/share/pikko-live/49-pikko-live-installer.rules /etc/polkit-1/rules.d/49-pikko-live-installer.rules
 ExecStart=/usr/bin/install -D -m 644 /usr/share/pikko-live/dconf/profile-user /etc/dconf/profile/user
 ExecStart=/usr/bin/install -D -m 644 /usr/share/pikko-live/dconf/pikko.d/00-live /etc/dconf/db/pikko.d/00-live
 ExecStart=/usr/bin/dconf update

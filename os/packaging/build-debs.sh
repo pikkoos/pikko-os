@@ -12,7 +12,8 @@
 # with "Enabled: no" (a development build); the image tests fail on that when
 # IMAGE_REQUIRE_SITE_KEY=1.
 # install.list lines: <built path, relative to os/> <installed path> <mode>; mode
-# "link" makes a symlink to the first column; @NAME@ in the first column is the value
+# "link" makes a symlink to the first column; "tree" copies the directory named in the first
+# column (its files keep their modes); @NAME@ in the first column is the value
 # of $NAME (the line is left out when it is empty). Files under etc/ are conffiles.
 set -euo pipefail
 
@@ -121,6 +122,12 @@ build_listed() { # PKG ARCH(all|amd64|arm64)
       ln -sfn "$src" "$s/$dst"
       continue
     fi
+    if [ "$mode" = tree ]; then
+      [ -d "$src" ] || { echo "build-debs: $pkg: $src is not a directory (build it first)" >&2; exit 1; }
+      mkdir -p "$s/$dst"
+      cp -R "$src/." "$s/$dst/"
+      continue
+    fi
     [ -e "$src" ] || { echo "build-debs: $pkg: $src does not exist (build it first)" >&2; exit 1; }
     if grep -Iq '@VERSION' "$src" 2>/dev/null; then
       sed -e "s/@VERSION@/$VERSION/g" -e "s/@VERSION_ID@/$VERSION_ID/g" "$src" >"$s/$dst"
@@ -162,6 +169,8 @@ fi
 (cd "$OS" && cargo deb -p pikko-convert --no-build --deb-version "$VERSION" -o "$OUT/pikko-convert_${VERSION}_${ARCH}.deb") >/dev/null
 echo "built $OUT/pikko-convert_${VERSION}_${ARCH}.deb"
 build_listed pikko-system "$ARCH"
+# The installer's Calamares configuration, assembled from os/calamares (shipped as a tree).
+bash "$OS/calamares/assemble.sh" "$OS/target/calamares-config"
 build_listed pikko-live "$ARCH"
 bash "$OS/packaging/pikko-os/build.sh" "$VERSION" "$OUT"
 build_listed pikko-os-image all
