@@ -1245,13 +1245,23 @@ fn cmd_resume(env: &Env, r: &dyn Runner) -> Outcome {
             };
         }
     };
-    let Some(d) = choose_disk(&disks, medium(env).as_deref()) else {
-        return Outcome {
-            code: exit::FAILED,
-            line: Value::Null,
-        };
+    // The unfinished journal names its own drive (`original.disk_id`): look at every drive the
+    // person could have picked, the default one first, and carry on with the one that holds it.
+    let med = medium(env);
+    let first = choose_disk(&disks, med.as_deref());
+    let is_medium = |d: &DiskFacts| {
+        med.as_deref()
+            .is_some_and(|m| d.id == m || d.id.rsplit('/').next() == Some(m))
     };
-    let Some((j, side, own)) = find_journal_ro(env, r, d).filter(|f| !f.0.is_complete()) else {
+    let found = first
+        .into_iter()
+        .chain(disks.iter().filter(|d| !d.removable && !is_medium(d)))
+        .find_map(|d| {
+            find_journal_ro(env, r, d)
+                .filter(|f| !f.0.is_complete())
+                .map(|f| (d, f))
+        });
+    let Some((d, (j, side, own))) = found else {
         return Outcome {
             code: exit::FAILED,
             line: Value::Null,

@@ -428,6 +428,106 @@ pub fn drop_if_stale(ctx: &Ctx, r: &dyn Runner) -> Result<Waiting> {
     Ok(Waiting::Dropped(next))
 }
 
+// ---- room ----------------------------------------------------------------------------------
+
+/// Room an update needs on the btrfs pool (downloads, unpacked files, the copy-on-write snapshot).
+const POOL_NEEDED: u64 = 2 << 30;
+/// Room on /boot beyond the staging copy of the running root's kernel folder (new kernel and initramfs).
+const BOOT_SPARE: u64 = 150 << 20;
+/// Kernel versions kept in a root's folder on /boot (/boot is 1 GiB and shared by every root).
+const KERNELS_KEPT: usize = 2;
+
+/// Free bytes where `path` is, from `df`; `None` when it cannot be read (the gate then lets go).
+fn free_bytes(path: &Path) -> Option<u64> {
+    let out = std::process::Command::new("df")
+        .args(["-Pk"])
+        .arg(path)
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let kb: u64 = text.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
+    Some(kb * 1024)
+}
+
+fn dir_size(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).map_or(0, |rd| {
+        rd.flatten()
+            .filter_map(|e| e.metadata().ok())
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+            .sum()
+    })
+}
+
+/// Frees /boot before a prepare: folders under `roots/` that no saved version, running, last-good
+/// or pending root owns, then kernel versions beyond the newest `KERNELS_KEPT` in each folder
+/// (the versions the folder's `vmlinuz` and `initrd.img` links name are always kept).
+fn prune_boot(ctx: &Ctx, env: &BTreeMap<String, String>, snaps: &[Snap], running: &str) {
+    let mut owned: BTreeSet<String> = snaps.iter().map(|s| s.id.clone()).collect();
+    owned.insert(BASE_ROOT.to_string());
+    owned.insert(running.to_string());
+    for k in ["good_root", "prev_good_root", "next_root"] {
+        if let Some(v) = env.get(k) {
+            owned.insert(v.clone());
+        }
+    }
+    let Ok(rd) = std::fs::read_dir(ctx.boot().join("roots")) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !e.path().is_dir() {
+            continue; // staging folders are cleanup_incomplete's
+        }
+        if !owned.contains(&name) {
+            let _ = std::fs::remove_dir_all(e.path());
+            continue;
+        }
+        let dir = e.path();
+        let linked: BTreeSet<String> = ["vmlinuz", "initrd.img"]
+            .iter()
+            .filter_map(|l| std::fs::read_link(dir.join(l)).ok())
+            .map(|t| t.to_string_lossy().into_owned())
+            .collect();
+        if let Ok(versions) = entries::kernel_versions(&dir) {
+            for v in versions.iter().skip(KERNELS_KEPT) {
+                if linked.contains(&format!("vmlinuz-{v}")) || linked.contains(&format!("initrd.img-{v}")) {
+                    continue;
+                }
+                for f in ["vmlinuz", "initrd.img", "config", "System.map"] {
+                    let _ = std::fs::remove_file(dir.join(format!("{f}-{v}")));
+                }
+            }
+        }
+    }
+}
+
+/// Refuses, in plain words, when /boot or the btrfs pool is too full for an update. Old kernel
+/// folders are pruned first.
+fn check_room(ctx: &Ctx, env: &BTreeMap<String, String>, snaps: &[Snap], running: &str) -> Result<()> {
+    prune_boot(ctx, env, snaps, running);
+    let need_boot = dir_size(&ctx.kernel_dir(running)) + BOOT_SPARE;
+    if let Some(free) = free_bytes(&ctx.boot())
+        && free < need_boot
+    {
+        return Err(SnapError(format!(
+            "There is not enough room in the start-up area to prepare an update ({} MB free, {} MB needed).",
+            free >> 20,
+            need_boot >> 20
+        )));
+    }
+    if let Some(free) = free_bytes(&ctx.root)
+        && free < POOL_NEEDED
+    {
+        return Err(SnapError(format!(
+            "There is not enough free space on the disk to prepare an update ({} MB free, {} MB needed).",
+            free >> 20,
+            POOL_NEEDED >> 20
+        )));
+    }
+    Ok(())
+}
+
 // ---- cleanup --------------------------------------------------------------------------------
 
 /// Removes everything a run that never finished left behind. Returns how many were found.
@@ -516,6 +616,7 @@ pub fn prepare(ctx: &Ctx, r: &dyn Runner) -> Result<Prepared> {
             "This system has no kernel folder for the running root.".into(),
         ));
     }
+    check_room(ctx, &env, &snaps, &running)?;
     let id = format!("u{}", ctx.now);
     if ctx.snapshot(&id).exists() {
         return Err(SnapError(format!("{id} already exists")));

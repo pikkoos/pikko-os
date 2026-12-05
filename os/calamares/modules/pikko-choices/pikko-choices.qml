@@ -17,17 +17,32 @@ import "palette.js" as P
 Item {
     id: root
     readonly property var w: Prep.data.words.choices
-    readonly property var disk: Prep.data.disk
-    readonly property bool installOk: Prep.data.install_enabled
-    readonly property bool besideOk: Prep.data.beside_enabled
+    // Every drive was checked by prep.py before Calamares started (a view cannot run programs):
+    // picking another drive switches to that drive's own result, so the options and refusals follow it.
+    property string pickedId: Prep.data.disk.id
+    readonly property var drives: Prep.data.disks
+    readonly property var view: Prep.data.views[pickedId] !== undefined ? Prep.data.views[pickedId] : Prep.data
+    readonly property var disk: view.disk
+    readonly property bool installOk: view.install_enabled
+    readonly property bool besideOk: view.beside_enabled
     readonly property var shortage: {
-        var s = Prep.data.soft
+        var s = view.soft
         for (var i = 0; i < s.length; i++) if (s[i].id === "not_enough_space" || s[i].id === "no_uefi_windows") return s[i]
         return null
     }
     readonly property int minGb: Math.ceil(disk.need_mb / 1024)
     readonly property int maxGb: Math.floor(disk.free_mb / 1024)
     property string selected: besideOk ? "beside" : "try"
+    function pickDrive(id) {
+        if (id === pickedId) return
+        pickedId = id
+        nameField.text = ""
+        replaceArmed = false
+        advancedArmed = false
+        slider.value = Math.min(Math.max(minGb, 100), Math.max(minGb, maxGb))
+        selected = besideOk ? "beside" : "try"
+        save()
+    }
     property bool replaceArmed: false
     property bool advancedArmed: false
     readonly property bool nameOk: nameField.text === disk.name && disk.name !== ""
@@ -84,6 +99,30 @@ Item {
             Text { text: root.w.title; color: P.mist; font { family: P.font_heading; pixelSize: 26; weight: Font.DemiBold }
                 Accessible.role: Accessible.StaticText; Accessible.name: text }
             Card {
+                visible: root.drives.length > 1
+                contentColumn: [
+                    Text { text: root.w.drive_title; color: P.mist; Layout.fillWidth: true
+                        font { family: P.font_body; pixelSize: 18; weight: Font.DemiBold }
+                        Accessible.role: Accessible.StaticText; Accessible.name: text },
+                    Words { text: root.w.drive_body },
+                    Repeater {
+                        model: root.drives
+                        delegate: RadioButton {
+                            id: dr
+                            required property var modelData
+                            Layout.fillWidth: true
+                            checked: root.pickedId === modelData.id
+                            onClicked: root.pickDrive(modelData.id)
+                            text: modelData.model + ", " + modelData.size_gb + ", " + root.w.drive_serial.replace("{serial}", modelData.serial)
+                                  + (modelData.windows ? ", " + root.w.drive_windows : "")
+                            font { family: P.font_body; pixelSize: 16 }
+                            Accessible.name: text
+                            contentItem: Text { text: dr.text; leftPadding: dr.indicator.width + 10; wrapMode: Text.WordWrap; color: P.mist; font: dr.font; verticalAlignment: Text.AlignVCenter }
+                        }
+                    }
+                ]
+            }
+            Card {
                 contentColumn: [
                     Pick { text: root.w.try_title; key: "try"; current: root.selected; onPicked: (k) => root.selected = k },
                     Words { text: root.w.try_body }
@@ -117,6 +156,7 @@ Item {
                     Pick { text: root.w.replace_title; key: "replace"; enabled: root.installOk; current: root.selected; onPicked: (k) => root.selected = k },
                     Words { text: root.w.replace_body },
                     Words { visible: root.installOk; color: P.mist; text: root.w.replace_name_label + ": " + root.disk.name },
+                    Words { visible: root.installOk && root.disk.serial !== ""; color: P.mist; text: root.w.drive_serial.replace("{serial}", root.disk.serial) },
                     TextField {
                         id: nameField
                         visible: root.installOk
@@ -138,7 +178,7 @@ Item {
                         contentItem: Text { text: replaceBtn.text; color: replaceBtn.enabled ? P.on_coral : P.muted; font { family: P.font_body; pixelSize: 16; weight: Font.DemiBold } horizontalAlignment: Text.AlignHCenter }
                         background: Rectangle { color: replaceBtn.enabled ? P.coral : P.surface; radius: 8; border.color: P.line }
                     },
-                    Words { visible: root.replaceArmed; color: P.warn; text: root.w.replace_chosen.replace("{name}", root.disk.name) }
+                    Words { visible: root.replaceArmed; color: P.warn; text: root.w.replace_chosen.replace("{name}", root.disk.name + (root.disk.serial !== "" ? " (" + root.w.drive_serial.replace("{serial}", root.disk.serial) + ")" : "")) }
                 ]
             }
             Card {
