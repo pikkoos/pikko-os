@@ -78,11 +78,13 @@ pub fn start() {
                 let cmds = state.borrow_mut().gate.step(input, Instant::now());
                 for cmd in cmds {
                     match cmd {
-                        SleepCmd::RequestLock => {
+                        SleepCmd::RequestLock if lock_before_sleep() => {
                             lockmgr::request_lock();
                             start_ticks(&state, &ticks);
                         }
-                        SleepCmd::ReleaseInhibitor => {
+                        // Lock before sleep is off (the live session): no lock, and
+                        // sleeping is not held up.
+                        SleepCmd::RequestLock | SleepCmd::ReleaseInhibitor => {
                             stop_ticks(&state);
                             let mut g = state.borrow_mut();
                             g.inhibitor = None;
@@ -94,6 +96,16 @@ pub fn start() {
             }
         }
     });
+}
+
+/// The `lock-before-sleep` setting (true when the key is missing).
+fn lock_before_sleep() -> bool {
+    use gtk4::gio::{self, prelude::*};
+    gio::SettingsSchemaSource::default()
+        .and_then(|src| src.lookup("org.pikkoos.shell", true))
+        .filter(|schema| schema.has_key("lock-before-sleep"))
+        .map(|_| gio::Settings::new("org.pikkoos.shell").boolean("lock-before-sleep"))
+        .unwrap_or(true)
 }
 
 /// Ticks the gate while it waits for the lock.

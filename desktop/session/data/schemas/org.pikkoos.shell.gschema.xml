@@ -58,6 +58,11 @@
       <summary>Lock after the screens turn off</summary>
       <description>Seconds after the screens turn off before the computer locks. 0 means never.</description>
     </key>
+    <key name="lock-before-sleep" type="b">
+      <default>true</default>
+      <summary>Lock before sleep</summary>
+      <description>Whether the computer locks before it goes to sleep. The live session turns it off (it has no password).</description>
+    </key>
     <key name="location-for-weather" type="s">
       <choices>
         <choice value="unset"/>
