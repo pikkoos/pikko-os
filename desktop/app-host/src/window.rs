@@ -171,6 +171,7 @@ impl AppEnv {
             window,
             view: Rc::new(RefCell::new(None)),
             state: RefCell::new(None),
+            last_death: Cell::new(None),
             tokens: Rc::new(RefCell::new(tokens)),
             launch,
             events: self.events.clone(),
@@ -271,7 +272,13 @@ pub struct AppWindow {
     pub launch: Launch,
     events: Rc<EventLog>,
     shown: Cell<bool>,
+    /// When the page's web process last died (a second death within
+    /// [`CRASH_LOOP_WINDOW`] shows the error page instead of reloading).
+    last_death: Cell<Option<std::time::Instant>>,
 }
+
+/// Two web-process deaths within this show the error page, not another reload.
+const CRASH_LOOP_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl AppWindow {
     pub fn handle(&self) -> WindowHandle {
@@ -331,10 +338,63 @@ impl AppWindow {
                 v.grab_focus();
             }
         });
+        // The web process died: a new view loads the page again, and its
+        // `app_ready` gets the kept state back. A second death within 30 s
+        // shows an error card with Reload instead of looping.
+        let weak = Rc::downgrade(self);
+        let weak_env = Rc::downgrade(env);
+        web.connect_web_process_terminated(move |_, reason| {
+            let (Some(win), Some(env)) = (weak.upgrade(), weak_env.upgrade()) else {
+                return;
+            };
+            let now = std::time::Instant::now();
+            let looping = win
+                .last_death
+                .replace(Some(now))
+                .is_some_and(|t| now.saturating_duration_since(t) < CRASH_LOOP_WINDOW);
+            eprintln!("pikko-app: the web process died ({reason:?}); looping: {looping}");
+            // Not inside the dying view's own signal.
+            glib::idle_add_local_once(move || {
+                win.release_view(false);
+                env.views.borrow_mut().process_died();
+                if looping {
+                    win.show_crash_card(&env);
+                } else {
+                    win.attach_view(&env);
+                }
+            });
+        });
         let page = env.backend.start_page().unwrap_or_else(|| "index.html".to_owned());
         web.load_uri(&format!("{prefix}{page}"));
         self.window.set_child(Some(&web));
         *self.view.borrow_mut() = Some(web);
+    }
+
+    /// The card shown after repeated web-process deaths: what happened and a
+    /// Reload button, which clears the count and makes the view again.
+    fn show_crash_card(self: &Rc<Self>, env: &Rc<AppEnv>) {
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        card.set_valign(gtk4::Align::Center);
+        card.set_halign(gtk4::Align::Center);
+        let title = gtk4::Label::new(Some("This app stopped working"));
+        title.add_css_class("title-2");
+        let body = gtk4::Label::new(Some("Its page crashed twice in a row. Your work is kept."));
+        let reload = gtk4::Button::with_label("Reload");
+        reload.set_halign(gtk4::Align::Center);
+        card.append(&title);
+        card.append(&body);
+        card.append(&reload);
+        let weak = Rc::downgrade(self);
+        let weak_env = Rc::downgrade(env);
+        reload.connect_clicked(move |_| {
+            if let (Some(win), Some(env)) = (weak.upgrade(), weak_env.upgrade()) {
+                win.last_death.set(None);
+                win.window.set_child(None::<&gtk4::Widget>);
+                win.attach_view(&env);
+            }
+        });
+        self.window.set_child(Some(&card));
+        self.window.present();
     }
 
     /// Destroys the view; the window stays. `terminate`: every view of the
