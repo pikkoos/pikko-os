@@ -18,6 +18,15 @@ use crate::secrets::SecretStore;
 use crate::tool::ToolCall;
 
 pub const DEFAULT_CLOUD_URL: &str = "https://openrouter.ai/api/v1";
+/// The one named model cloud requests use unless the person picks another.
+/// Never an OpenRouter router alias (`openrouter/auto`): a router chooses the
+/// model, and so the company, per request, which the person was not told of.
+pub const DEFAULT_CLOUD_MODEL: &str = "anthropic/claude-haiku-4.5";
+
+/// Router aliases pick a model (and provider) per request, so they are never used.
+pub fn is_router_alias(name: &str) -> bool {
+    name.trim().to_ascii_lowercase().starts_with("openrouter/")
+}
 pub const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:11434/v1";
 /// Assumed price when a reply doesn't say what it cost: deliberately on the high side.
 pub const DEFAULT_FALLBACK_USD_PER_TOKEN: f64 = 0.00001;
@@ -386,6 +395,10 @@ impl OpenAiCompatClient {
         if self.mask {
             // OpenRouter: include the cost of the request in the reply.
             body["usage"] = json!({ "include": true });
+            // Only providers that do not keep or train on prompts may serve
+            // the request; if none is left, the request fails rather than
+            // going to one that does.
+            body["provider"] = json!({ "data_collection": "deny" });
         }
         // Screenshots count as bytes/750 tokens, not as their base64 text.
         let image_bytes: usize = messages.iter().filter_map(|m| m.image.as_ref()).map(Vec::len).sum();
@@ -510,7 +523,8 @@ fn job_key(job: Job) -> Option<&'static str> {
 
 /// `^[A-Za-z0-9._:/-]{1,80}$`
 pub fn valid_model_name(name: &str) -> bool {
-    (1..=80).contains(&name.len())
+    !is_router_alias(name)
+        && (1..=80).contains(&name.len())
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
 }
 
@@ -827,7 +841,8 @@ impl ModelChooser {
 
     /// The cloud model new requests use.
     pub fn cloud_model(&self) -> String {
-        self.cloud_model.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        let m = self.cloud_model.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if is_router_alias(&m) { DEFAULT_CLOUD_MODEL.to_string() } else { m }
     }
 
     /// Changes the cloud model for the next request.

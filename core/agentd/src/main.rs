@@ -186,7 +186,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         &env_or("PIKKO_LOCAL_MODEL", "llama3.2:3b"),
     ));
     let cloud_url = debug_env_or("PIKKO_CLOUD_URL", DEFAULT_CLOUD_URL);
-    let cloud_model = env_or("PIKKO_CLOUD_MODEL", "openrouter/auto");
+    let cloud_model = env_or("PIKKO_CLOUD_MODEL", pikko_agent::model::DEFAULT_CLOUD_MODEL);
     let fallback_price: f64 = env_or("PIKKO_FALLBACK_USD_PER_TOKEN", "0.00001")
         .parse()
         .unwrap_or(pikko_agent::model::DEFAULT_FALLBACK_USD_PER_TOKEN);
