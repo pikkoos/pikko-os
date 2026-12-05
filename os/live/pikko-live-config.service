@@ -6,7 +6,9 @@
 #     package starts greetd with its own file (/usr/share/pikko/greeter/greetd.toml, set by a
 #     greetd.service drop-in), so the same file is bind-mounted over that one too (the "-" lets
 #     this step fail when that package or file is not there).
-#  2. the live-only dconf default (the installer in the dock) is put in place and compiled; it
+#  2. passwordless sudo for the live user "pikko" (/etc/sudoers.d/99-pikko-live, mode 0440): the
+#     live user has no password. Live boot only, like everything in this unit.
+#  3. the live-only dconf default (the installer in the dock) is put in place and compiled; it
 #     lives in the live system's writable layer only.
 [Unit]
 Description=Pikko live session: sign in the live user and set the live defaults
@@ -21,6 +23,7 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/bin/mount --bind /usr/share/pikko-live/greetd-live.toml /etc/greetd/config.toml
 ExecStart=-/usr/bin/mount --bind /usr/share/pikko-live/greetd-live.toml /usr/share/pikko/greeter/greetd.toml
+ExecStart=/usr/bin/install -D -o root -g root -m 440 /usr/share/pikko-live/sudoers-live /etc/sudoers.d/99-pikko-live
 ExecStart=/usr/bin/install -D -m 644 /usr/share/pikko-live/dconf/profile-user /etc/dconf/profile/user
 ExecStart=/usr/bin/install -D -m 644 /usr/share/pikko-live/dconf/pikko.d/00-live /etc/dconf/db/pikko.d/00-live
 ExecStart=/usr/bin/dconf update

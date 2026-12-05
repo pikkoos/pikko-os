@@ -15,6 +15,7 @@ live/pikko-live-note/target/release/pikko-live-note usr/libexec/pikko/pikko-live
 live/greetd-live.toml usr/share/pikko-live/greetd-live.toml 644
 live/pikko-live-config.service usr/lib/systemd/system/pikko-live-config.service 644
 /usr/lib/systemd/system/pikko-live-config.service usr/lib/systemd/system/multi-user.target.wants/pikko-live-config.service link
+live/sudoers-live usr/share/pikko-live/sudoers-live 440
 live/dconf/profile-user usr/share/pikko-live/dconf/profile-user 644
 live/dconf/pikko.d/00-live usr/share/pikko-live/dconf/pikko.d/00-live 644
 live/pikko-install.desktop usr/share/applications/pikko-install.desktop 644
