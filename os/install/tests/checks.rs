@@ -303,7 +303,8 @@ fn smart_failing_stops_before_anything() {
     assert_eq!(rep.refusals, vec![Refusal::DiskErrors]);
     assert_eq!(
         r.progs(),
-        vec!["smartctl".to_string()],
+        // the read-only sector-size query comes first, then SMART; nothing else
+        vec!["lsblk".to_string(), "smartctl".to_string()],
         "nothing else may run"
     );
 }
@@ -422,4 +423,32 @@ fn free_extents_are_read_from_sfdisk_f() {
         let v: Vec<&str> = c.iter().map(String::as_str).collect();
         assert!(is_read_only(&v), "{c:?}");
     }
+}
+
+#[test]
+fn a_4kn_drive_is_refused_at_the_checks_stage() {
+    let r = healthy().on("LOG-SEC", 0, "4096\n", "");
+    let rep = checks(&disk(), &r, &power_ok_ctx());
+    assert_eq!(rep.refusals.len(), 1, "{:?}", rep.refusals);
+    match &rep.refusals[0] {
+        Refusal::UnsupportedLayout(w) => assert!(w.contains("4096-byte sectors"), "{w}"),
+        other => panic!("wrong refusal: {other:?}"),
+    }
+    assert!(
+        !r.progs().contains(&"ntfs-3g.probe".to_string()),
+        "nothing else may run after the sector refusal"
+    );
+}
+
+#[test]
+fn a_512_byte_drive_passes_the_sector_check() {
+    let r = healthy().on("LOG-SEC", 0, "512\n", "");
+    let rep = checks(&disk(), &r, &power_ok_ctx());
+    assert!(
+        !rep.refusals
+            .iter()
+            .any(|f| matches!(f, Refusal::UnsupportedLayout(_))),
+        "{:?}",
+        rep.refusals
+    );
 }

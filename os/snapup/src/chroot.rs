@@ -92,7 +92,15 @@ pub fn inner(ctx: &Ctx, r: &dyn Runner, id: &str) -> Result<(), SnapError> {
     // and the blocked-tools log, which the tests read from the live /run.
     run_ok(
         r,
-        &["mount", "-t", "tmpfs", "-o", "mode=755", "tmpfs", &format!("{snap_s}/run")],
+        &[
+            "mount",
+            "-t",
+            "tmpfs",
+            "-o",
+            "mode=755",
+            "tmpfs",
+            &format!("{snap_s}/run"),
+        ],
     )?;
     std::fs::create_dir_all(snap.join("run/lock"))?;
     std::fs::create_dir_all(snap.join("run/systemd/resolve"))?;
@@ -101,14 +109,22 @@ pub fn inner(ctx: &Ctx, r: &dyn Runner, id: &str) -> Result<(), SnapError> {
         run_ok(r, &["mount", "--bind", "/run/systemd/resolve", &res])?;
         run_ok(r, &["mount", "-o", "remount,bind,ro", &res])?;
     }
-    if !Path::new(BLOCKED_LOG).exists() {
-        std::fs::write(BLOCKED_LOG, b"")?;
+    // The live side of the log is `<ctx.run>/…`; inside the snapshot it is always /run/….
+    let log_rel = BLOCKED_LOG.trim_start_matches("/run/");
+    let log_live = ctx.run.join(log_rel);
+    if !log_live.exists() {
+        std::fs::write(&log_live, b"")?;
     }
     let log_in = snap.join(BLOCKED_LOG.trim_start_matches('/'));
     std::fs::write(&log_in, b"")?;
     run_ok(
         r,
-        &["mount", "--bind", BLOCKED_LOG, &log_in.to_string_lossy()],
+        &[
+            "mount",
+            "--bind",
+            &log_live.to_string_lossy(),
+            &log_in.to_string_lossy(),
+        ],
     )?;
     run_ok(r, &["mount", "--bind", &stage_s, &format!("{snap_s}/boot")])?;
     // No package script may start, stop or restart a service while the update runs: the root is
@@ -124,7 +140,12 @@ pub fn inner(ctx: &Ctx, r: &dyn Runner, id: &str) -> Result<(), SnapError> {
     if policy_dst.exists() {
         run_ok(
             r,
-            &["mount", "--bind", &policy.to_string_lossy(), &policy_dst.to_string_lossy()],
+            &[
+                "mount",
+                "--bind",
+                &policy.to_string_lossy(),
+                &policy_dst.to_string_lossy(),
+            ],
         )?;
     }
     for rel in BLOCKED {

@@ -233,6 +233,7 @@ fn world() -> World {
     .unwrap();
     write(&root.join("boot/grub/grubenv"), "good_root=@\n");
     std::fs::create_dir_all(root.join(".pikko-roots")).unwrap();
+    std::fs::create_dir_all(d.path().join("run")).unwrap();
     write(
         &d.path().join("cmdline"),
         "BOOT_IMAGE=/roots/@/vmlinuz root=UUID=x rootflags=subvol=@ rw\n",
@@ -241,6 +242,7 @@ fn world() -> World {
         root,
         var,
         cmdline: d.path().join("cmdline"),
+        run: d.path().join("run"),
         self_exe: "/usr/bin/pikko-snapup".into(),
         now: 1_000_000,
     };
@@ -485,7 +487,17 @@ fn unattended_upgrade_runs_inside_snapshot_with_pikko_origin() {
         "sysfs",
         &format!("{snap_dir}/sys")
     ]));
+    // A fresh /run, never the live one: /run/systemd holds the running system's service sockets.
     assert!(has(&[
+        "mount",
+        "-t",
+        "tmpfs",
+        "-o",
+        "mode=755",
+        "tmpfs",
+        &format!("{snap_dir}/run")
+    ]));
+    assert!(!has(&[
         "mount",
         "--rbind",
         "/run",
@@ -560,6 +572,7 @@ fn nothing_to_update_keeps_nothing() {
 #[test]
 fn a_second_prepare_keeps_the_first_unless_stale() {
     let w = world();
+    age_etc(&w);
     let first = prepared(&w);
     let mut c2 = w.ctx.clone();
     c2.now += 60;
@@ -668,4 +681,161 @@ fn refuses_when_the_boot_settings_file_is_missing() {
     std::fs::remove_file(w.ctx.grubenv()).unwrap();
     assert!(backend::prepare(&w.ctx, &w.fake).is_err());
     assert!(!w.fake.calls.lock().unwrap().iter().any(|c| c[0] == "btrfs"));
+}
+
+// ---- stale detection, drop_if_stale and the free-space gate ----------------------------------
+
+/// Every file under `dir` gets modification time `secs` after the epoch (the fake clock is
+/// 1_000_000, long before the real time the world's files were written at).
+fn set_mtime_tree(dir: &Path, secs: u64) {
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        let ft = e.file_type().unwrap();
+        if ft.is_dir() {
+            set_mtime_tree(&p, secs);
+        } else if ft.is_file() {
+            std::fs::File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        }
+    }
+}
+
+fn age_etc(w: &World) {
+    set_mtime_tree(&w.ctx.root.join("etc"), 10);
+}
+
+fn touch_etc(w: &World, rel: &str, secs: u64) {
+    let p = w.ctx.root.join("etc").join(rel);
+    write(&p, "changed\n");
+    std::fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+        .unwrap();
+}
+
+fn add_package(w: &World) {
+    let st = w.ctx.dpkg_status(&w.ctx.root);
+    let mut t = std::fs::read_to_string(&st).unwrap();
+    t.push_str("Package: curl\nVersion: 7\n\n");
+    std::fs::write(&st, t).unwrap();
+}
+
+#[test]
+fn is_stale_now_sees_packages_and_etc_changes_but_not_noise() {
+    let w = world();
+    age_etc(&w);
+    let snap = prepared(&w);
+    let sha = snap.dpkg_status_sha.clone();
+    assert!(
+        !backend::is_stale_now(&w.ctx, &snap, &sha),
+        "nothing changed"
+    );
+    assert!(
+        backend::is_stale_now(&w.ctx, &snap, "another-sha"),
+        "packages differ"
+    );
+    // a file that changes on its own all day says nothing
+    touch_etc(&w, "adjtime", snap.created_unix + 500);
+    assert!(!backend::is_stale_now(&w.ctx, &snap, &sha));
+    // a file written before the snapshot says nothing either
+    touch_etc(&w, "hostname", snap.created_unix - 1);
+    assert!(!backend::is_stale_now(&w.ctx, &snap, &sha));
+    // a setting written after the snapshot would be lost by booting it
+    touch_etc(
+        &w,
+        "NetworkManager/system-connections/home",
+        snap.created_unix + 1,
+    );
+    assert!(
+        backend::is_stale_now(&w.ctx, &snap, &sha),
+        "an /etc write after the snapshot"
+    );
+}
+
+#[test]
+fn drop_if_stale_leaves_a_fresh_update_and_drops_an_outdated_one() {
+    use backend::Waiting;
+    let w = world();
+    age_etc(&w);
+    assert_eq!(
+        backend::drop_if_stale(&w.ctx, &w.fake).unwrap(),
+        Waiting::Nothing
+    );
+    let snap = prepared(&w);
+    assert_eq!(
+        backend::drop_if_stale(&w.ctx, &w.fake).unwrap(),
+        Waiting::Fresh
+    );
+    assert_eq!(grubenv(&w)["next_root"], snap.id);
+    assert!(w.ctx.snapshot(&snap.id).exists());
+
+    add_package(&w);
+    assert_eq!(
+        backend::drop_if_stale(&w.ctx, &w.fake).unwrap(),
+        Waiting::Dropped(snap.id.clone())
+    );
+    assert!(!grubenv(&w).contains_key("next_root"));
+    assert!(
+        !w.ctx.snapshot(&snap.id).exists(),
+        "the snapshot is deleted"
+    );
+    let menu = std::fs::read_to_string(w.ctx.entries_file()).unwrap();
+    assert!(
+        !menu.contains(&snap.id),
+        "the menu no longer offers it: {menu}"
+    );
+    assert_eq!(
+        backend::drop_if_stale(&w.ctx, &w.fake).unwrap(),
+        Waiting::Nothing
+    );
+}
+
+#[test]
+fn drop_if_stale_never_touches_an_update_that_is_already_being_tried() {
+    use backend::Waiting;
+    let w = world();
+    age_etc(&w);
+    let snap = prepared(&w);
+    let mut env = grubenv(&w);
+    env.insert("tries".into(), "1".into());
+    env_write(&w.ctx.grubenv().to_string_lossy(), &env);
+    add_package(&w);
+    assert_eq!(
+        backend::drop_if_stale(&w.ctx, &w.fake).unwrap(),
+        Waiting::Fresh
+    );
+    assert_eq!(grubenv(&w)["next_root"], snap.id);
+    assert!(w.ctx.snapshot(&snap.id).exists());
+}
+
+#[test]
+fn prepare_refuses_in_plain_words_when_the_start_up_area_is_too_full() {
+    let w = world();
+    // The room needed on /boot is the running kernel folder's size (sparse here) plus a spare.
+    let big = w.ctx.kernel_dir("@").join("vmlinuz-6.8.0-1-generic");
+    std::fs::File::options()
+        .write(true)
+        .open(&big)
+        .unwrap()
+        .set_len(1 << 42)
+        .unwrap();
+    let e = backend::prepare(&w.ctx, &w.fake).unwrap_err();
+    assert!(
+        e.0.contains("not enough room in the start-up area"),
+        "{}",
+        e.0
+    );
+    assert!(!grubenv(&w).contains_key("next_root"));
+    assert!(!w.ctx.roots_dir().join("u1000000").exists());
+    assert!(
+        !w.ctx.marker("u1000000").exists(),
+        "nothing half-made is left"
+    );
 }

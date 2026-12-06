@@ -310,6 +310,7 @@ fn journal(c: &Shared, encrypt: bool, free_mb: u64) -> InstallJournal {
 fn setup_in(dir: &std::path::Path, plan: PartitionPlan) -> DiskSetup {
     let mut s = DiskSetup::new(DISK, plan, &dir.join("target"));
     s.top_dir = dir.join("top");
+    s.wait_for_nodes = false;
     s
 }
 

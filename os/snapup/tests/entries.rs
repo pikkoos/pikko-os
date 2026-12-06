@@ -28,3 +28,29 @@ fn words_that_could_break_a_menu_are_refused() {
     }
     assert!(safe_word("u1000") && safe_word("@") && safe_word("6.8.0-45-generic"));
 }
+
+#[test]
+fn the_installed_roots_menu_boots_its_own_versioned_kernel_from_roots_at() {
+    let menu = render(
+        &[RootEntry {
+            name: "@".into(),
+            versions: vec!["6.8.0-2-generic".into(), "6.8.0-1-generic".into()],
+        }],
+        "abc-1",
+    );
+    assert!(
+        menu.contains(
+            "linux /roots/@/vmlinuz-6.8.0-2-generic root=UUID=abc-1 rootflags=subvol=@ rw"
+        ),
+        "{menu}"
+    );
+    assert!(
+        menu.contains("initrd /roots/@/initrd.img-6.8.0-2-generic\n"),
+        "{menu}"
+    );
+    assert!(menu.contains("--id pikko-@-6.8.0-1-generic"), "{menu}");
+    assert!(
+        !menu.contains("/boot/vmlinuz") && !menu.contains("/roots/@/vmlinuz "),
+        "{menu}"
+    );
+}

@@ -3,7 +3,7 @@
 //! `os/docker/install-tests/t_configure.sh`.
 
 use pikko_install::system::{
-    FIRST_RUN_MARKER, SNAPUP_MARKER, create_account, parse_listing, plan_chunks,
+    FIRST_RUN_MARKER, SNAPUP_MARKER, create_account, parse_listing, plan_chunks, valid_login,
 };
 use pikko_install::*;
 use std::cell::RefCell;
@@ -460,8 +460,22 @@ fn password_reaches_chpasswd_only_on_stdin() {
     assert_eq!(pws.len(), 1);
     assert_eq!(pws[0].1, format!("asha:{PW}\n").into_bytes());
     assert_eq!(&pws[0].0[..2], ["chroot", dir.join("t").to_str().unwrap()]);
-    // Nothing else got any stdin, and no file under the folder has it.
-    assert_eq!(st.len(), 1);
+    // The only other stdin is the GRUB debconf answers, and it never holds the password; no
+    // file under the folder has it either.
+    for (argv, input) in st
+        .iter()
+        .filter(|(a, _)| !a.iter().any(|x| x == "chpasswd"))
+    {
+        assert!(
+            argv.iter().any(|x| x == "debconf-set-selections"),
+            "{argv:?}"
+        );
+        assert!(
+            !String::from_utf8_lossy(input).contains(PW),
+            "password leaked into {argv:?}"
+        );
+    }
+    assert_eq!(st.len(), 2);
     fn walk(p: &Path, f: &mut dyn FnMut(&Path)) {
         for e in std::fs::read_dir(p).unwrap() {
             let p = e.unwrap().path();
@@ -523,8 +537,12 @@ fn configure_after_resume_with_new_password_succeeds() {
     j.current = Some((StageId::Configure, 2));
     run_configure(&h, &dir, &mut j, Some("a-new-password-Yt4$")).unwrap();
     let st = h.0.stdins.borrow();
-    assert_eq!(st.len(), 1);
-    assert_eq!(st[0].1, b"asha:a-new-password-Yt4$\n".to_vec());
+    let pws: Vec<_> = st
+        .iter()
+        .filter(|(a, _)| a.iter().any(|x| x == "chpasswd"))
+        .collect();
+    assert_eq!(pws.len(), 1);
+    assert_eq!(pws[0].1, b"asha:a-new-password-Yt4$\n".to_vec());
     assert!(h.called("useradd").len() == 1);
     // Steps 1 and 2 were not run again.
     assert!(!dir.join("t/etc/fstab").exists());
@@ -566,4 +584,71 @@ fn bad_account_input_is_refused_before_anything_starts() {
     assert!(create_account(&h, &d, "asha", "n", "a\nb").is_err());
     assert!(create_account(&h, &d, "asha", "n", "").is_err());
     assert!(h.calls().is_empty());
+}
+
+#[test]
+fn valid_login_rejects_the_live_session_name() {
+    assert!(!valid_login("pikko"));
+    assert!(valid_login("pikko2"));
+    assert!(valid_login("asha"));
+    assert!(valid_login("_svc-1"));
+    assert!(!valid_login(""));
+    assert!(!valid_login("Asha"));
+    assert!(!valid_login("1asha"));
+    assert!(!valid_login(&"a".repeat(33)));
+}
+
+#[test]
+fn create_account_refuses_pikko_before_running_anything() {
+    let dir = tmp("pikko-login");
+    let h = script(|_| (0, String::new()));
+    assert!(create_account(&h, &dir, "pikko", "Pikko", PW).is_err());
+    assert!(h.calls().is_empty(), "{:?}", h.calls());
+}
+
+fn adjtime_after(name: &str, mode: Mode, ptable_dump: &str) -> Option<String> {
+    let (dir, h) = rig(name, R3_MOUNTS);
+    let mut j = journal();
+    j.mode = mode;
+    j.original.ptable_dump = ptable_dump.into();
+    run_configure(&h, &dir, &mut j, Some(PW)).unwrap();
+    std::fs::read_to_string(dir.join("t/etc/adjtime")).ok()
+}
+
+const MS_BASIC_DATA: &str = "type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7";
+
+#[test]
+fn rtc_is_local_time_beside_windows_and_utc_when_replacing() {
+    let beside = adjtime_after(
+        "rtc-beside",
+        Mode::Beside {
+            windows_node: "/dev/loop0p2".into(),
+            linux_mb: 1,
+        },
+        "",
+    )
+    .expect("Beside always has Windows");
+    assert_eq!(beside.lines().nth(2), Some("LOCAL"), "{beside}");
+    let replace = adjtime_after(
+        "rtc-replace",
+        Mode::Replace {
+            disk_id: "d".into(),
+            typed_name: "x".into(),
+        },
+        MS_BASIC_DATA,
+    );
+    assert_eq!(replace, None, "Replace wipes Windows: the clock stays UTC");
+}
+
+#[test]
+fn rtc_in_advanced_mode_follows_the_original_partition_types() {
+    let with = adjtime_after("rtc-adv-win", Mode::Advanced, MS_BASIC_DATA)
+        .expect("Microsoft partitions were on the drive");
+    assert_eq!(with.lines().nth(2), Some("LOCAL"));
+    let without = adjtime_after(
+        "rtc-adv-linux",
+        Mode::Advanced,
+        "type=0FC63DAF-8483-4772-8E79-3D69D8478F99",
+    );
+    assert_eq!(without, None);
 }

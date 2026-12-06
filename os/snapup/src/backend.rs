@@ -44,6 +44,8 @@ pub struct Ctx {
     pub root: PathBuf,
     pub var: PathBuf,
     pub cmdline: PathBuf,
+    /// The live `/run`; the tests point it at a temporary folder through `PIKKO_RUN`.
+    pub run: PathBuf,
     pub self_exe: PathBuf,
     pub now: u64,
 }
@@ -59,6 +61,9 @@ impl Ctx {
         let cmdline = std::env::var_os("PIKKO_CMDLINE")
             .map(PathBuf::from)
             .unwrap_or_else(|| "/proc/cmdline".into());
+        let run = std::env::var_os("PIKKO_RUN")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "/run".into());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -67,6 +72,7 @@ impl Ctx {
             root,
             var,
             cmdline,
+            run,
             self_exe: std::env::current_exe().unwrap_or_else(|_| "pikko-snapup".into()),
             now,
         }
@@ -382,7 +388,8 @@ fn changed_since(dir: &Path, since: u64, top: bool) -> bool {
 /// installed packages differ (dpkg status) or something under `/etc` was written (new Wi-Fi
 /// passwords, accounts, settings). Booting it would silently lose those changes.
 pub fn is_stale_now(ctx: &Ctx, snap: &Snap, current_sha: &str) -> bool {
-    retention::is_stale(snap, current_sha) || changed_since(&ctx.root.join("etc"), snap.created_unix, true)
+    retention::is_stale(snap, current_sha)
+        || changed_since(&ctx.root.join("etc"), snap.created_unix, true)
 }
 
 /// What `drop_if_stale` found.
@@ -445,7 +452,13 @@ fn free_bytes(path: &Path) -> Option<u64> {
         .output()
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let kb: u64 = text.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
+    let kb: u64 = text
+        .lines()
+        .nth(1)?
+        .split_whitespace()
+        .nth(3)?
+        .parse()
+        .ok()?;
     Some(kb * 1024)
 }
 
@@ -491,7 +504,9 @@ fn prune_boot(ctx: &Ctx, env: &BTreeMap<String, String>, snaps: &[Snap], running
             .collect();
         if let Ok(versions) = entries::kernel_versions(&dir) {
             for v in versions.iter().skip(KERNELS_KEPT) {
-                if linked.contains(&format!("vmlinuz-{v}")) || linked.contains(&format!("initrd.img-{v}")) {
+                if linked.contains(&format!("vmlinuz-{v}"))
+                    || linked.contains(&format!("initrd.img-{v}"))
+                {
                     continue;
                 }
                 for f in ["vmlinuz", "initrd.img", "config", "System.map"] {
@@ -504,7 +519,12 @@ fn prune_boot(ctx: &Ctx, env: &BTreeMap<String, String>, snaps: &[Snap], running
 
 /// Refuses, in plain words, when /boot or the btrfs pool is too full for an update. Old kernel
 /// folders are pruned first.
-fn check_room(ctx: &Ctx, env: &BTreeMap<String, String>, snaps: &[Snap], running: &str) -> Result<()> {
+fn check_room(
+    ctx: &Ctx,
+    env: &BTreeMap<String, String>,
+    snaps: &[Snap],
+    running: &str,
+) -> Result<()> {
     prune_boot(ctx, env, snaps, running);
     let need_boot = dir_size(&ctx.kernel_dir(running)) + BOOT_SPARE;
     if let Some(free) = free_bytes(&ctx.boot())

@@ -51,6 +51,9 @@ pub struct DiskSetup {
     pub luks_name: String,
     /// Scratch mount point for the btrfs top level while the subvolumes are made.
     pub top_dir: PathBuf,
+    /// Wait for each new partition's device node before formatting it. Off only in the tests,
+    /// whose drive is a fake with no nodes.
+    pub wait_for_nodes: bool,
 }
 
 impl DiskSetup {
@@ -67,6 +70,7 @@ impl DiskSetup {
             ],
             luks_name: NAME_ROOT.into(),
             top_dir: PathBuf::from("/run/pikko-install/top"),
+            wait_for_nodes: true,
         }
     }
 
@@ -119,6 +123,9 @@ impl DiskSetup {
 
     /// The nodes of these partitions exist now (udev may take a moment after `settle`).
     pub(crate) fn require_nodes(&self, nodes: &[String]) -> Result<(), StageError> {
+        if !self.wait_for_nodes {
+            return Ok(());
+        }
         for n in nodes {
             let mut found = false;
             for _ in 0..50 {
@@ -515,4 +522,153 @@ fn dump_starts(dump: &str) -> Vec<u64> {
                 .and_then(|v| v.trim().parse().ok())
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::{FreeExtent, Layout, SUBVOLS};
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    /// Answers `sfdisk -J` with a fixed exit code and text; counts the calls.
+    struct Sfdisk(i32, &'static str, std::cell::Cell<u32>);
+    impl Runner for Sfdisk {
+        fn run(&self, argv: &[&str]) -> std::io::Result<Output> {
+            assert_eq!(&argv[..2], ["sfdisk", "-J"], "{argv:?}");
+            self.2.set(self.2.get() + 1);
+            Ok(Output {
+                status: ExitStatus::from_raw(self.0 << 8),
+                stdout: self.1.as_bytes().to_vec(),
+                stderr: vec![],
+            })
+        }
+    }
+
+    const GPT: &str = r#"{"partitiontable":{"label":"gpt","device":"/dev/loop9","unit":"sectors",
+        "firstlba":34,"lastlba":999999,"partitions":[
+        {"node":"/dev/loop9p1","start":2048,"size":204800,"type":"C12A7328-F81F-11D2-BA4B-00A0C93EC93B","name":"EFI"}]}}"#;
+    const MBR: &str = r#"{"partitiontable":{"label":"dos","device":"/dev/loop9","unit":"sectors",
+        "partitions":[{"node":"/dev/loop9p1","start":2048,"size":204800,"type":"7"}]}}"#;
+
+    #[test]
+    fn replace_treats_a_blank_drive_as_an_empty_table() {
+        // sfdisk -J on a drive with no table exits 0 and prints nothing useful.
+        for (code, text) in [(0, ""), (1, ""), (0, "{}")] {
+            let r = Sfdisk(code, text, Default::default());
+            let t = read_table_for(&r, "/dev/loop9", true).unwrap();
+            assert!(t.entries.is_empty(), "{code} {text:?}");
+            assert_eq!(t.first_lba, 2048);
+        }
+    }
+
+    #[test]
+    fn replace_treats_an_mbr_drive_as_an_empty_table() {
+        let t = read_table_for(&Sfdisk(0, MBR, Default::default()), "/dev/loop9", true).unwrap();
+        assert!(t.entries.is_empty());
+    }
+
+    #[test]
+    fn replace_still_reads_a_gpt_table() {
+        let t = read_table_for(&Sfdisk(0, GPT, Default::default()), "/dev/loop9", true).unwrap();
+        assert_eq!(t.entries.len(), 1);
+        assert_eq!(t.last_lba, 999_999);
+    }
+
+    #[test]
+    fn beside_and_advanced_never_accept_a_blank_or_mbr_drive() {
+        for text in ["", MBR] {
+            let r = Sfdisk(0, text, Default::default());
+            assert!(read_table_for(&r, "/dev/loop9", false).is_err(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_4kn_table_is_refused_when_read() {
+        let text: &'static str = Box::leak(
+            GPT.replace("\"unit\"", "\"sectorsize\":4096,\"unit\"")
+                .into_boxed_str(),
+        );
+        let e = read_table(&Sfdisk(0, text, Default::default()), "/dev/loop9");
+        assert!(e.is_err());
+        assert!(format!("{e:?}").contains("512-byte"), "{e:?}");
+    }
+
+    fn entry(number: u32, start: u64, name: &str) -> Entry {
+        Entry {
+            number,
+            start,
+            size: 2048,
+            typ: LINUX_TYPE.into(),
+            name: name.into(),
+        }
+    }
+
+    fn beside_setup() -> DiskSetup {
+        let plan = PartitionPlan {
+            ops: vec![
+                DiskOp::Create {
+                    role: Role::Boot,
+                    size_mb: Some(1024),
+                },
+                DiskOp::Create {
+                    role: Role::Root,
+                    size_mb: None,
+                },
+            ],
+            layout: Layout {
+                subvols: SUBVOLS,
+                boot_mb: 1024,
+                region: Some(FreeExtent {
+                    start_mb: 301,
+                    size_mb: 50_000,
+                }),
+                reuse_esp: Some("loop9p1".into()),
+            },
+        };
+        DiskSetup::new("/dev/loop9", plan, Path::new("/target"))
+    }
+
+    #[test]
+    fn role_dev_matches_ours_by_planned_start_not_by_name_alone() {
+        let setup = beside_setup();
+        let boot_start = 301 * MIB_SECTORS;
+        let root_start = boot_start + 1024 * MIB_SECTORS;
+        // An older Pikko's partitions carry the same names, earlier on the drive.
+        let table = TableView {
+            entries: vec![
+                entry(5, 100 * MIB_SECTORS, NAME_BOOT),
+                entry(6, 200 * MIB_SECTORS, NAME_ROOT),
+                entry(7, boot_start, NAME_BOOT),
+                entry(8, root_start, NAME_ROOT),
+            ],
+            first_lba: 2048,
+            last_lba: 999_999_999,
+        };
+        assert_eq!(
+            role_dev(&setup, &table, Role::Boot).unwrap(),
+            part_node("/dev/loop9", 7)
+        );
+        assert_eq!(
+            role_dev(&setup, &table, Role::Root).unwrap(),
+            part_node("/dev/loop9", 8)
+        );
+        // The reused Windows ESP is taken by its node, whatever the table holds.
+        assert!(
+            role_dev(&setup, &table, Role::Esp)
+                .unwrap()
+                .ends_with("loop9p1")
+        );
+    }
+
+    #[test]
+    fn role_dev_fails_when_ours_is_not_at_the_planned_start() {
+        let setup = beside_setup();
+        let table = TableView {
+            entries: vec![entry(6, 200 * MIB_SECTORS, NAME_ROOT)],
+            first_lba: 2048,
+            last_lba: 999_999_999,
+        };
+        assert!(role_dev(&setup, &table, Role::Root).is_err());
+    }
 }
