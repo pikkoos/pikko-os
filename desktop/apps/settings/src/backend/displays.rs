@@ -16,7 +16,9 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use pikko_app_bridge::{DisplayHeadView, DisplayModeView, DisplaysReply, SettingsEvent};
+use pikko_app_bridge::{
+    DisplayHeadView, DisplayModeView, DisplaysReply, PlugChoice, SettingsEvent,
+};
 use pikko_shell_core::outputs::{
     CANT_ARRANGE, DISPLAYS_FILE, Head, Layout, MAX_POSITION, Mode, NOT_CONNECTED, Placed, Plan,
     Profiles, suggest_scale,
@@ -41,6 +43,8 @@ const SAVE_FAILED: &str = "I couldn't save the screen layout.";
 const BAD_SCALE: &str = "A screen's size can be 50% to 300%, in steps of 25%.";
 const BAD_MODE: &str = "That resolution isn't one this screen can use.";
 const FAILED: &str = "I couldn't read the screens.";
+const MIRROR_OF_ITSELF: &str =
+    "This is the main display, so it can't show a copy of itself. Choose Mirror on the other screen.";
 
 /// A mode's id on the wire: `<width>x<height>@<refresh in mHz>`.
 pub fn mode_id(m: &Mode) -> String {
@@ -411,6 +415,26 @@ impl Displays {
                 .find(|p| p.name == head)
                 .ok_or_else(|| NOT_CONNECTED.to_string())?;
             p.config.scale = f64::from(milli) / 1000.0;
+            refit(l, head);
+            Ok(())
+        })
+    }
+}
+
+impl Displays {
+    /// `DisplaysSetUse`: Extend, Mirror (a copy of the main display, shown by the shell's
+    /// wl-mirror) or Use only this screen, at any time: the same change as the first-plug
+    /// card's answer, remembered for this set of screens.
+    pub fn set_use(&self, head: &str, choice: PlugChoice) -> Result<Value, String> {
+        self.edit(head, |l, _| {
+            if choice == PlugChoice::Mirror && l.main() == Some(head) {
+                return Err(MIRROR_OF_ITSELF.to_string());
+            }
+            *l = l
+                .choose(head, choice)
+                .ok_or_else(|| CANT_ARRANGE.to_string())?;
+            // A screen that stops mirroring still has the main display's corner: it moves
+            // beside the others.
             refit(l, head);
             Ok(())
         })

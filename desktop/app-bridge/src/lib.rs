@@ -47,6 +47,7 @@ pub use files::{
     OpenReply, OpenWithApp, Place, PlaceKind, Preview, SmartFolder,
 };
 pub use displays::{DisplayHeadView, DisplayModeView, DisplaysReply};
+pub use pikko_bridge::PlugChoice;
 pub use sound::{AlertSound, SoundAppView, SoundDeviceView, SoundReply};
 pub use access::AccessReply;
 pub use accounts::{AccountView, AccountsListReply, PasswordChangeReply};

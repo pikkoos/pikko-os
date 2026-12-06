@@ -873,6 +873,13 @@ pub enum AppCall {
         head: String,
         scale_milli: u32,
     },
+    /// How a screen is used, at any time (not only on the first-plug card):
+    /// its own part of the desktop, a copy of the main display, or the only
+    /// screen on. Remembered for this set of screens like the card's answer.
+    DisplaysSetUse {
+        head: String,
+        choice: pikko_bridge::PlugChoice,
+    },
     /// Settings, Sound: the outputs, inputs and apps playing sound (a
     /// [`SoundReply`]).
     SoundList,
@@ -1844,7 +1851,8 @@ impl AppCall {
             | AppCall::DisplaysSetLayout { .. }
             | AppCall::DisplaysMakeMain { .. }
             | AppCall::DisplaysSetMode { .. }
-            | AppCall::DisplaysSetScale { .. } => AppNs::Display,
+            | AppCall::DisplaysSetScale { .. }
+            | AppCall::DisplaysSetUse { .. } => AppNs::Display,
             AppCall::SoundList
             | AppCall::SoundSetVolume { .. }
             | AppCall::SoundSetOutput { .. }

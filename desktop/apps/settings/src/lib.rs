@@ -294,6 +294,7 @@ impl SettingsBackend {
             AppCall::DisplaysSetScale { head, scale_milli } => {
                 self.displays.set_scale(&head, scale_milli)
             }
+            AppCall::DisplaysSetUse { head, choice } => self.displays.set_use(&head, choice),
             AppCall::SoundList => self.sound.list().await,
             AppCall::SoundSetVolume { percent } => self.sound.set_volume(percent).await,
             AppCall::SoundSetOutput { node } => self.sound.set_output(node).await,

@@ -5,13 +5,16 @@
 // come from the monitor itself and are drawn as text only.
 //
 // The arrangement and the main display rows show only with two or more
-// screens on. A tile can be dragged, or moved from the keyboard: arrows move
+// screens on. With two or more screens plugged in, each has a "Use as" list:
+// extend the desktop, mirror the main display, or use only that screen (the
+// same choices as the card shown when a monitor is first plugged in). A tile can be dragged, or moved from the keyboard: arrows move
 // the selected tile 10 units, Home and End send it to the far left or right.
 // The host snaps every position so the screens touch and never overlap.
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { DisplayHeadView } from "../../../gen/apps/DisplayHeadView";
 import type { DisplaysReply } from "../../../gen/apps/DisplaysReply";
 import type { PrefKey } from "../../../gen/apps/PrefKey";
+import type { PlugChoice } from "../../../gen/PlugChoice";
 import type { PrefValue } from "../../../gen/apps/PrefValue";
 import type { SettingsEvent } from "../../../gen/apps/SettingsEvent";
 import { appCall, onHostEvent } from "../../../lib/appbridge";
@@ -27,6 +30,13 @@ const REFRESH_MS = 5000;
 const FALLBACK_SIZE = { w: 560, h: 224 };
 
 type Schedule = "manual" | "sunset" | "custom";
+
+/** How a screen is used now, as the "Use as" list names it; "" while it is off. */
+export function useOf(h: DisplayHeadView, heads: DisplayHeadView[]): PlugChoice | "" {
+  if (!h.enabled) return "";
+  if (h.mirroring) return "mirror";
+  return heads.every((o) => o.name === h.name || !o.enabled) ? "only_monitor" : "extend";
+}
 
 interface Night {
   on: boolean;
@@ -270,7 +280,37 @@ export function Displays() {
       {heads.map((h) => (
         <section key={h.name} aria-label={h.label}>
           <h3 title={h.label}>{h.label}</h3>
-          {h.mirroring ? <p class="displays-note">This screen shows another screen.</p> : null}
+          {h.mirroring ? <p class="displays-note">This screen shows a copy of the main display.</p> : null}
+          {heads.length >= 2 ? (
+            <div class="displays-row">
+              <label class="displays-name" for={`use-${h.name}`}>
+                Use as
+              </label>
+              <select
+                id={`use-${h.name}`}
+                value={useOf(h, heads)}
+                onChange={(e) =>
+                  change(
+                    appCall({
+                      call: "displays_set_use",
+                      args: { head: h.name, choice: (e.target as HTMLSelectElement).value as PlugChoice },
+                    }),
+                  )
+                }
+              >
+                {h.enabled ? null : (
+                  <option value="" disabled>
+                    Off
+                  </option>
+                )}
+                <option value="extend">Extend the desktop</option>
+                <option value="mirror" disabled={h.main && h.enabled}>
+                  {h.main && h.enabled ? "Mirror (choose this on the other screen)" : "Mirror the main display"}
+                </option>
+                <option value="only_monitor">Use only this screen</option>
+              </select>
+            </div>
+          ) : null}
           <div class="displays-row">
             <label class="displays-name" for={`mode-${h.name}`}>
               Resolution

@@ -29,7 +29,6 @@ use std::rc::Rc;
 
 use async_channel::{Receiver, Sender};
 use gio::glib;
-use gio::prelude::*;
 use pikko_app_bridge::token::TokenTable;
 use pikko_app_bridge::{
     BtDeviceView, BtKind, BtListReply, BtPromptKind, BtPromptView, SettingsEvent,
