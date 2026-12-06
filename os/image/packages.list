@@ -65,6 +65,9 @@ firefox # from Mozilla's apt repository (apt/mozilla.sources, pinned by apt/pikk
 # libpam-fprintd, cups-browsed, sane/colord, the Broadcom STA dkms, nvidia (ubuntu-drivers installs it).
 # Wi-Fi, mobile broadband, Ethernet sharing
 wpasupplicant # network-manager only Recommends it: without it no Wi-Fi network can be joined
+systemd-resolved # systemd only Recommends it, and build-iso.sh links /etc/resolv.conf to its stub: without it no name resolves (connected, but no internet)
+libnss-resolve # names through resolved for programs that skip /etc/resolv.conf
+network-manager-config-connectivity-ubuntu # the connectivity check: tells "no internet" and café/hotel sign-in pages apart from "online"
 iw
 rfkill
 modemmanager # 3G/4G/5G modems (libmm-glib0, libqmi and libmbim were already here)

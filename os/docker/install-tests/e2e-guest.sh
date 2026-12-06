@@ -35,6 +35,14 @@ say() { echo "PIKKO E2E $*"; }
 say "START scen=$SCEN cut=${CUT:-none} resume=${RESUME:-0} efi=$([ -d /sys/firmware/efi ] && echo present || echo absent)"
 say "MEDIUM $(grep ' /cdrom ' /proc/mounts | cut -d' ' -f1,3) blocks=$(ls /sys/class/block | tr '\n' ' ')"
 
+# The live session's wired network, as a person would get it: NetworkManager brings the
+# Ethernet up by itself (QEMU's default NIC, DHCP from its user network) and names resolve.
+# "_gateway" is answered by systemd-resolved itself, so the check needs no internet.
+net_state() { nmcli -t -f TYPE,STATE device 2>/dev/null | grep '^ethernet:' | head -n 1; }
+i=0
+while [ "$(net_state)" != "ethernet:connected" ] && [ "$i" -lt 90 ]; do sleep 1; i=$((i + 1)); done
+say "NET eth=$(net_state || true) ip4=$(ip -4 -o addr show scope global | awk '{print $4}' | head -n 1) resolved=$(systemctl is-active systemd-resolved 2>/dev/null) resolvconf=$([ -e /etc/resolv.conf ] && echo ok || echo dangling) gateway=$(getent hosts _gateway | awk '{print $1}' | head -n 1) external=$(timeout 10 getent hosts ubuntu.com >/dev/null && echo yes || echo no)"
+
 finish() { # poweroff after unmounting what we mounted
   findmnt -rn -o TARGET | grep -E '^/(target|run/pikko-install)' | sort -r | while read -r m; do umount "$m" 2>/dev/null; done
   sync
