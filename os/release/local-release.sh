@@ -113,8 +113,12 @@ if [ "$PRERELEASE" = false ]; then
   [ -n "$APT_FPR" ] || die "no secret key named '$KEY_NAME' in the local GPG keyring (gpg --list-secret-keys). Nothing was built."
   [ "$(printf '%s\n' "$APT_FPR" | wc -l | tr -d ' ')" = 1 ] || die "more than one key matches '$KEY_NAME'; set PIKKO_APT_GPG_KEY_ID to a fingerprint"
   if [ -n "$KEYRING" ]; then
-    gpg --show-keys --with-colons "$REPO/$KEYRING" | grep -q '^sec' && die "$KEYRING contains a SECRET key. Remove it from the repo now."
-    gpg --show-keys --with-colons "$REPO/$KEYRING" | awk -F: '$1=="fpr"{print $10}' | grep -qx "$APT_FPR" ||
+    # Read once into a variable: with pipefail, `gpg | grep -q` can fail on SIGPIPE after a match
+    # and silently skip the secret-key refusal.
+    shown="$(gpg --show-keys --with-colons "$REPO/$KEYRING")" || die "gpg cannot read $KEYRING"
+    case "$shown" in sec:* | *"
+sec:"*) die "$KEYRING contains a SECRET key. Remove it from the repo now." ;; esac
+    printf '%s\n' "$shown" | awk -F: '$1=="fpr"{print $10}' | grep -x "$APT_FPR" >/dev/null ||
       die "the committed keyring does not contain the signing key '$KEY_NAME': installed systems would reject the site"
   fi
 fi
