@@ -1,6 +1,6 @@
 mod common;
 use common::{Fake, part};
-use pikko_hwcheck::{Part, Verdict, check, check_with_sleep, tools};
+use pikko_hwcheck::{Fix, Part, Verdict, check, check_with_sleep, tools};
 
 #[test]
 fn sleep_runs_only_on_request() {
@@ -151,5 +151,65 @@ fn real_run_keeps_output_of_nonzero_exit_for_other_tools() {
     assert_eq!(
         RealSys.run(&[&t]).as_deref(),
         Some("{\"smart_status\":{\"passed\":false}}\n")
+    );
+}
+
+#[test]
+fn bluetooth_with_no_driver_loaded_is_none_not_unknown() {
+    // A computer without Bluetooth has no /sys/class/bluetooth at all.
+    let s = Fake::laptop()
+        .file("/sys/class/bluetooth", "")
+        .file("/sys/bus/usb/devices", "usb1");
+    let no_dir = Fake::none().file("/sys/bus/usb/devices", "usb1");
+    for f in [s, no_dir] {
+        let r = check(&f);
+        assert_eq!(part(&r, Part::Bluetooth).verdict, Verdict::WontWorkYet);
+        assert_eq!(part(&r, Part::Bluetooth).words, "No Bluetooth found.");
+    }
+}
+
+#[test]
+fn bluetooth_switched_off_is_found_and_says_how_to_turn_it_on() {
+    let base = Fake::laptop()
+        .file("/sys/class/rfkill", "rfkill0\nrfkill1")
+        .file("/sys/class/rfkill/rfkill0/type", "wlan\n")
+        .file("/sys/class/rfkill/rfkill0/soft", "0\n")
+        .file("/sys/class/rfkill/rfkill0/hard", "0\n")
+        .file("/sys/class/rfkill/rfkill1/type", "bluetooth\n");
+    let soft = base
+        .clone()
+        .file("/sys/class/rfkill/rfkill1/soft", "1\n")
+        .file("/sys/class/rfkill/rfkill1/hard", "0\n");
+    let rs = check(&soft);
+    let r = part(&rs, Part::Bluetooth);
+    assert_eq!(r.verdict, Verdict::Works);
+    assert!(r.words.contains("Settings"), "{}", r.words);
+    let hard = base
+        .clone()
+        .file("/sys/class/rfkill/rfkill1/soft", "0\n")
+        .file("/sys/class/rfkill/rfkill1/hard", "1\n");
+    let rh = check(&hard);
+    let r = part(&rh, Part::Bluetooth);
+    assert_eq!(r.verdict, Verdict::Works);
+    assert!(r.words.contains("airplane"), "{}", r.words);
+    let on = base
+        .file("/sys/class/rfkill/rfkill1/soft", "0\n")
+        .file("/sys/class/rfkill/rfkill1/hard", "0\n");
+    assert_eq!(part(&check(&on), Part::Bluetooth).words, "Bluetooth found.");
+}
+
+#[test]
+fn a_bluetooth_chip_that_does_not_start_needs_a_fix_not_a_pass() {
+    // An Intel AX201's Bluetooth half (8087:0026) with no hci0: firmware or driver missing.
+    let s = Fake::laptop()
+        .file("/sys/class/bluetooth", "")
+        .file("/sys/bus/usb/devices", "1-14\n1-14:1.0\nusb1")
+        .file("/sys/bus/usb/devices/1-14:1.0/bInterfaceClass", "e0\n")
+        .file("/sys/bus/usb/devices/1-14:1.0/bInterfaceSubClass", "01\n")
+        .file("/sys/bus/usb/devices/1-14:1.0/bInterfaceProtocol", "01\n");
+    let rc = check(&s);
+    assert_eq!(
+        part(&rc, Part::Bluetooth).verdict,
+        Verdict::WorksAfterFix(Fix::NewerKernel)
     );
 }

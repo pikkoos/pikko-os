@@ -219,12 +219,76 @@ fn wifi(s: &dyn Sys) -> PartResult {
     }
 }
 
+/// The rfkill switches of one kind ("bluetooth", "wlan"): (soft-blocked, hard-blocked) for each.
+fn rfkill(s: &dyn Sys, kind: &str) -> Vec<(bool, bool)> {
+    let on = |p: String| s.read(&p).is_some_and(|t| t.trim() == "1");
+    dir_entries(s, "/sys/class/rfkill")
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| {
+            s.read(&format!("/sys/class/rfkill/{r}/type"))
+                .is_some_and(|t| t.trim() == kind)
+        })
+        .map(|r| {
+            (
+                on(format!("/sys/class/rfkill/{r}/soft")),
+                on(format!("/sys/class/rfkill/{r}/hard")),
+            )
+        })
+        .collect()
+}
+
+/// A USB Bluetooth controller (interface class e0, subclass 01, protocol 01): how Intel,
+/// Realtek, MediaTek and Qualcomm laptop cards show their Bluetooth half.
+fn usb_bluetooth_chip(s: &dyn Sys) -> bool {
+    let f = |d: &str, k: &str| {
+        s.read(&format!("/sys/bus/usb/devices/{d}/{k}"))
+            .map(|t| t.trim().to_ascii_lowercase())
+    };
+    dir_entries(s, "/sys/bus/usb/devices")
+        .unwrap_or_default()
+        .iter()
+        .filter(|d| d.contains(':'))
+        .any(|d| {
+            f(d, "bInterfaceClass").as_deref() == Some("e0")
+                && f(d, "bInterfaceSubClass").as_deref() == Some("01")
+                && f(d, "bInterfaceProtocol").as_deref() == Some("01")
+        })
+}
+
 fn bluetooth(s: &dyn Sys) -> PartResult {
-    match dir_entries(s, "/sys/class/bluetooth") {
-        None => PartResult::unknown(Part::Bluetooth),
-        Some(v) if v.is_empty() => no(Part::Bluetooth, "No Bluetooth found."),
-        Some(_) => ok(Part::Bluetooth, "Bluetooth found."),
+    // /sys/class/bluetooth only exists once the Bluetooth driver is loaded, and the kernel loads
+    // it only for Bluetooth hardware: a missing folder is "none", not "couldn't check".
+    let adapters = dir_entries(s, "/sys/class/bluetooth");
+    if adapters.is_none() && dir_entries(s, "/sys/bus/usb/devices").is_none() {
+        // Nothing of the device tree can be read: that is "couldn't check".
+        return PartResult::unknown(Part::Bluetooth);
     }
+    let adapters = adapters.unwrap_or_default();
+    let switches = rfkill(s, "bluetooth");
+    if !adapters.is_empty() {
+        if switches.iter().any(|&(_, hard)| hard) {
+            return ok(
+                Part::Bluetooth,
+                "Bluetooth found. It's switched off by a key or switch on the computer (often the airplane key).",
+            );
+        }
+        if !switches.is_empty() && switches.iter().all(|&(soft, _)| soft) {
+            return ok(
+                Part::Bluetooth,
+                "Bluetooth found. It's turned off now; you can turn it on in Settings.",
+            );
+        }
+        return ok(Part::Bluetooth, "Bluetooth found.");
+    }
+    if usb_bluetooth_chip(s) || !switches.is_empty() {
+        return PartResult::new(
+            Part::Bluetooth,
+            Verdict::WorksAfterFix(Fix::NewerKernel),
+            "There is a Bluetooth chip, but it isn't starting. It may need newer system software, which Pikko OS can fetch while installing.",
+        );
+    }
+    no(Part::Bluetooth, "No Bluetooth found.")
 }
 
 fn sound(s: &dyn Sys) -> PartResult {
