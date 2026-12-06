@@ -172,12 +172,12 @@ scenario_bios() {
   g bios | grep '^PIKKO E2E LINE ' | grep -q "older way" && ok bios_live_boot_refuses_install_in_plain_words || bad bios_live_boot_refuses_install_in_plain_words "words"
   g bios | grep -q 'JOURNAL-IN-RUN no' && ok no_install_mode_runs || bad no_install_mode_runs "a journal was made"
   # The live session's wired network (the VM's default NIC): up by itself, with working names.
-  local net; net="$(g bios | grep '^PIKKO E2E NET ' | head -n 1)"
+  local net; net="$(grep -ao 'PIKKO E2E NET .*' "$W/logs/bios.txt" | head -n 1)"
   case "$net" in *"eth=ethernet:connected "*) ok live_ethernet_connects_by_itself ;; *) bad live_ethernet_connects_by_itself "$net" ;; esac
   case "$net" in *" ip4=10.0.2."*) ok live_ethernet_gets_an_address ;; *) bad live_ethernet_gets_an_address "$net" ;; esac
   case "$net" in *" resolved=active "*" resolvconf=ok "*) ok live_name_resolver_runs ;; *) bad live_name_resolver_runs "$net" ;; esac
   case "$net" in *" gateway=10.0.2.2 "*) ok live_names_resolve ;; *) bad live_names_resolve "$net" ;; esac
-  local bt; bt="$(g bios | grep '^PIKKO E2E BT ' | head -n 1)"
+  local bt; bt="$(grep -ao 'PIKKO E2E BT .*' "$W/logs/bios.txt" | head -n 1)"
   case "$bt" in *"service=enabled bluez=yes"*) ok live_bluetooth_service_is_ready ;; *) bad live_bluetooth_service_is_ready "$bt" ;; esac
   case "$net" in *" external=yes"*) log "live: an internet name resolved too" ;; *) log "live: no internet name resolved (the rig may have no internet; not a failure)" ;; esac
   eq bios_disk_byte_identical "$before" "$(sha256sum "$W/d.img" | cut -d' ' -f1)"

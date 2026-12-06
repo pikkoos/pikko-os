@@ -313,6 +313,12 @@ stage_finish() {
   rm -rf "$r"/var/lib/apt/lists/* "$r"/var/cache/apt/*.bin "$r"/var/log/apt/* "$r"/var/log/dpkg.log
   rm -f "$r/etc/resolv.conf"
   ln -s ../run/systemd/resolve/stub-resolv.conf "$r/etc/resolv.conf"
+  # Ubuntu's network-manager manages only Wi-Fi and modems by default
+  # (/usr/lib/NetworkManager/conf.d/10-globally-managed-devices.conf); Ubuntu Desktop hands every
+  # device to it through netplan, as here. Without this a cable does nothing ("unmanaged").
+  install -d -m 0755 "$r/etc/netplan"
+  printf 'network:\n  version: 2\n  renderer: NetworkManager\n' >"$r/etc/netplan/01-network-manager-all.yaml"
+  chmod 0600 "$r/etc/netplan/01-network-manager-all.yaml"
   : >"$r/etc/machine-id"
   : >"$r/etc/fstab"
   rm -f "$r/var/lib/dbus/machine-id"

@@ -89,10 +89,22 @@ pub struct Ctx<'a> {
     interruptible: bool,
 }
 
+/// Puts everything written so far on the disks. The journal says "done" only for work that
+/// would survive a power cut: without this, files a stage wrote can still be in memory when
+/// the journal (fsynced itself) already counts them, and a resume after a cut skips them.
+fn flush_all_disks() {
+    unsafe extern "C" {
+        fn sync();
+    }
+    // SAFETY: sync(2) takes nothing, returns nothing and cannot fail.
+    unsafe { sync() }
+}
+
 impl Ctx<'_> {
     /// Say how many units this stage has finished. It is saved to the journal
     /// first, so a stopped install resumes from here.
     pub fn report(&mut self, units: u64) -> Result<(), StageError> {
+        flush_all_disks();
         self.journal.current = Some((self.stage, units));
         self.journal
             .save(self.journal_path)
@@ -243,6 +255,7 @@ impl Engine {
             let units = ctx.journal.current.map_or(resume_from, |c| c.1);
             match result {
                 Ok(()) => {
+                    flush_all_disks();
                     if !journal.done.contains(&id) {
                         journal.done.push(id);
                     }
