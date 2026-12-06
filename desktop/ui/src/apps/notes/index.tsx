@@ -519,8 +519,8 @@ function Notes({ boot, app }: { boot: Boot; app: AppApi }) {
                 </p>
                 <p id="consent-text">
                   To summarise a note in the cloud, the text of the note is sent over the internet to OpenRouter, which passes it
-                  to the AI company that runs the model (set in Settings > AI), chosen so that it does not keep or train on it.
-                  Nothing is sent until you choose. You can change this any time in Settings > AI.
+                  to the AI company that runs the model (set in Settings {"›"} AI), chosen so that it does not keep or train on it.
+                  Nothing is sent until you choose. You can change this any time in Settings {"›"} AI.
                 </p>
                 <div class="bar">
                   <button type="button" class="quiet" onClick={() => void answerConsent("allow")}>
