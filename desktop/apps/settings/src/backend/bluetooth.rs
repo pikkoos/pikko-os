@@ -39,7 +39,7 @@ use serde_json::Value;
 use zbus::message::Header;
 use zbus::names::BusName;
 use zbus::proxy::CacheProperties;
-use zbus::{Connection, DBusError, OwnedObjectPath, OwnedValue, Proxy};
+use zbus::{Connection, DBusError, OwnedObjectPath, OwnedVariant, Proxy};
 
 use super::EventSink;
 
@@ -60,7 +60,7 @@ const FAILED: &str = "That didn't work. Try again.";
 const GONE: &str = "That device isn't in the list any more. Look again.";
 const BAD_CODE: &str = "That code isn't right. Check it on the device.";
 
-type Props = HashMap<String, OwnedValue>;
+type Props = HashMap<String, OwnedVariant>;
 type Managed = HashMap<OwnedObjectPath, HashMap<String, Props>>;
 
 fn blame(what: &str, e: impl std::fmt::Display) -> String {
@@ -74,7 +74,7 @@ fn no_bluez(e: impl std::fmt::Display) -> String {
 }
 
 /// A property of an interface, as `T`.
-fn prop<T: TryFrom<OwnedValue>>(props: &Props, key: &str) -> Option<T> {
+fn prop<T: TryFrom<OwnedVariant>>(props: &Props, key: &str) -> Option<T> {
     props
         .get(key)?
         .try_clone()
@@ -673,7 +673,7 @@ impl Bluetooth {
             glib::MainContext::default().spawn_local(serve_prompts(rx, prompts, sink, conn));
         }
         let manager = Self::proxy(conn, "/org/bluez", I_AGENT_MANAGER).await?;
-        let path = zbus::zvariant::ObjectPath::try_from(AGENT_PATH).map_err(|e| blame("path", e))?;
+        let path = zbus::ObjectPath::try_from(AGENT_PATH).map_err(|e| blame("path", e))?;
         let registered: zbus::Result<()> = manager
             .call("RegisterAgent", &(&path, "KeyboardDisplay"))
             .await;
@@ -746,7 +746,7 @@ impl Bluetooth {
         let conn = self.conn().await?;
         let adapter = self.adapter_path(&conn).await?;
         let a = Self::proxy(&conn, &adapter, I_ADAPTER).await?;
-        let device = zbus::zvariant::ObjectPath::try_from(path.as_str())
+        let device = zbus::ObjectPath::try_from(path.as_str())
             .map_err(|e| blame("path", e))?;
         let r: zbus::Result<()> = a.call("RemoveDevice", &(&device,)).await;
         r.map_err(|e| words(&e))?;
@@ -831,13 +831,10 @@ async fn serve_prompts(rx: Receiver<ToUi>, prompts: Rc<Prompts>, sink: Sink, con
 
 async fn device_name(conn: &Connection, path: &str) -> String {
     let name = async {
-        let p = Proxy::builder(conn)
+        let p: Proxy<'_> = zbus::proxy::Builder::new(conn)
             .destination(BLUEZ)
-            .ok()?
             .path(path.to_owned())
-            .ok()?
             .interface(I_DEVICE)
-            .ok()?
             .cache_properties(CacheProperties::No)
             .build()
             .await
