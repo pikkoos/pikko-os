@@ -102,7 +102,11 @@ impl PartResult {
             Verdict::WontWorkYet,
             format!(
                 "Couldn't check the {} on this computer.",
-                part.label().to_lowercase()
+                match part.label() {
+                    // names, not words: "the Bluetooth", "the Wi-Fi"
+                    l @ ("Bluetooth" | "Wi-Fi") => l.to_owned(),
+                    l => l.to_lowercase(),
+                }
             ),
         )
     }
