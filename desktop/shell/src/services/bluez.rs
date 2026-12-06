@@ -9,6 +9,8 @@ use zbus::{Connection, OwnedObjectPath, OwnedVariant};
 
 pub const NOT_SWITCHED: &str = "Pikko couldn't switch Bluetooth. Try again.";
 pub const NO_ADAPTER: &str = "This computer has no Bluetooth.";
+pub const HARD_BLOCKED: &str =
+    "Bluetooth is switched off by a key or switch on this computer (often the airplane key).";
 
 const ADAPTER: &str = "org.bluez.Adapter1";
 
@@ -62,10 +64,18 @@ pub async fn powered() -> Option<bool> {
 
 /// Turns Bluetooth on or off.
 pub async fn set_powered(on: bool) -> Result<(), &'static str> {
+    if on {
+        // BlueZ won't power a soft-blocked radio (airplane mode, or a block kept across boots).
+        let _ = gio::spawn_blocking(pikko_syscore::rfkill::unblock_bluetooth).await;
+    }
     let conn = Connection::system().await.map_err(|_| NOT_SWITCHED)?;
     let adapter = adapter(&conn).await.ok_or(NO_ADAPTER)?;
     adapter.set_powered(on).await.map_err(|e| {
         eprintln!("pikko-shell: switching Bluetooth failed: {e}");
-        NOT_SWITCHED
+        if on && pikko_syscore::rfkill::bluetooth_hard_blocked() {
+            HARD_BLOCKED
+        } else {
+            NOT_SWITCHED
+        }
     })
 }

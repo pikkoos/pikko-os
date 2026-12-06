@@ -9,6 +9,7 @@ pub mod locales;
 pub mod notify_rules;
 pub mod lowres;
 pub mod prefs;
+pub mod rfkill;
 pub mod printers;
 pub mod scanpdf;
 pub mod schedule;

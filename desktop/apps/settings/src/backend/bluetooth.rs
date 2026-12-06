@@ -418,14 +418,9 @@ impl Bluetooth {
     }
 
     async fn managed(conn: &Connection) -> Result<Managed, String> {
-        let p = Proxy::new(
-            conn,
-            BLUEZ,
-            "/",
-            "org.freedesktop.DBus.ObjectManager",
-        )
-        .await
-        .map_err(no_bluez)?;
+        let p = Proxy::new(conn, BLUEZ, "/", "org.freedesktop.DBus.ObjectManager")
+            .await
+            .map_err(no_bluez)?;
         p.call("GetManagedObjects", &()).await.map_err(no_bluez)
     }
 
@@ -466,8 +461,15 @@ impl Bluetooth {
                             matches!(
                                 changed.child_value(i).child_value(0).str(),
                                 Some(
-                                    "Paired" | "Connected" | "Trusted" | "Name" | "Alias"
-                                        | "Icon" | "Class" | "Powered" | "Discovering"
+                                    "Paired"
+                                        | "Connected"
+                                        | "Trusted"
+                                        | "Name"
+                                        | "Alias"
+                                        | "Icon"
+                                        | "Class"
+                                        | "Powered"
+                                        | "Discovering"
                                         | "Percentage"
                                 )
                             )
@@ -599,12 +601,20 @@ impl Bluetooth {
     }
 
     pub async fn set_powered(&self, on: bool) -> Result<Value, String> {
+        if on {
+            // BlueZ won't power a soft-blocked radio (airplane mode, or a block kept across boots).
+            let _ = gio::spawn_blocking(pikko_syscore::rfkill::unblock_bluetooth).await;
+        }
         let conn = self.conn().await?;
         let path = self.adapter_path(&conn).await?;
         let a = Self::proxy(&conn, &path, I_ADAPTER).await?;
         a.set_property("Powered", on).await.map_err(|e| {
             glib::g_debug!("pikko-settings", "BlueZ Powered: {e}");
-            "I couldn't switch Bluetooth. It may be blocked by a switch on this computer.".to_owned()
+            if on && pikko_syscore::rfkill::bluetooth_hard_blocked() {
+                "Bluetooth is switched off by a key or switch on this computer (often the airplane key).".to_owned()
+            } else {
+                "I couldn't switch Bluetooth. Try again.".to_owned()
+            }
         })?;
         Ok(Value::Null)
     }
@@ -746,8 +756,7 @@ impl Bluetooth {
         let conn = self.conn().await?;
         let adapter = self.adapter_path(&conn).await?;
         let a = Self::proxy(&conn, &adapter, I_ADAPTER).await?;
-        let device = zbus::ObjectPath::try_from(path.as_str())
-            .map_err(|e| blame("path", e))?;
+        let device = zbus::ObjectPath::try_from(path.as_str()).map_err(|e| blame("path", e))?;
         let r: zbus::Result<()> = a.call("RemoveDevice", &(&device,)).await;
         r.map_err(|e| words(&e))?;
         self.tokens.borrow_mut().forget(token);
@@ -793,7 +802,12 @@ fn check_code(raw: &str) -> Option<String> {
 /// Closes every prompt on screen; the ones waiting get no answer, which
 /// BlueZ reads as cancelled.
 fn end_all(prompts: &Prompts, sink: &Sink) {
-    let ids: Vec<u32> = prompts.open.borrow_mut().drain().map(|(id, _)| id).collect();
+    let ids: Vec<u32> = prompts
+        .open
+        .borrow_mut()
+        .drain()
+        .map(|(id, _)| id)
+        .collect();
     for id in ids {
         emit(sink, "bt", &SettingsEvent::BtPromptEnd { id });
     }
