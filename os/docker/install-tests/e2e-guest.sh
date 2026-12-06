@@ -44,7 +44,7 @@ while [ "$(net_state)" != "ethernet:connected" ] && [ "$i" -lt 90 ]; do sleep 1;
 say "BT service=$(systemctl is-enabled bluetooth.service 2>/dev/null) bluez=$(command -v bluetoothctl >/dev/null && echo yes || echo no) hwcheck=$(pikko-hwcheck --json 2>/dev/null | python3 -c 'import json,sys
 for p in json.load(sys.stdin):
     if str(p.get("part", "")).lower() == "bluetooth": print(p.get("words", "").replace(" ", "_"))' 2>/dev/null)"
-say "NET eth=$(net_state || true) ip4=$(ip -4 -o addr show scope global | awk '{print $4}' | head -n 1) resolved=$(systemctl is-active systemd-resolved 2>/dev/null) resolvconf=$([ -e /etc/resolv.conf ] && echo ok || echo dangling) gateway=$(getent hosts _gateway | awk '{print $1}' | head -n 1) external=$(timeout 10 getent hosts ubuntu.com >/dev/null && echo yes || echo no)"
+say "NET eth=$(net_state || true) ip4=$(ip -4 -o addr show scope global | awk '{print $4}' | head -n 1) resolved=$(systemctl is-active systemd-resolved 2>/dev/null) resolvconf=$([ -e /etc/resolv.conf ] && echo ok || echo dangling) gateway=$(getent ahostsv4 _gateway | awk '{print $1}' | head -n 1) external=$(timeout 10 getent hosts ubuntu.com >/dev/null && echo yes || echo no)"
 
 finish() { # poweroff after unmounting what we mounted
   findmnt -rn -o TARGET | grep -E '^/(target|run/pikko-install)' | sort -r | while read -r m; do umount "$m" 2>/dev/null; done
@@ -91,8 +91,21 @@ stage_run() { # STAGE MODE WITH_PASSWORD
   RC=$?
   say "STAGE $1 rc=$RC"
   say "LINE $LINE"
+  # Which journal the next stage will read, and what it lists as done (no answers or secrets).
+  say "JOURNAL after $1: $(python3 - 2>&1 <<'J'
+import json, os
+for p in ("/run/pikko-install/esp/EFI/pikko-install/journal.json", "/run/pikko-install/journal.json"):
+    try:
+        j = json.load(open(p))
+        print(p, "done=" + ",".join(j.get("done") or ["none"]), "current=" + str(j.get("current")), end="; ")
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print(p, "unreadable", type(e).__name__, end="; ")
+J
+) esp=$(findmnt -n -o SOURCE,OPTIONS /run/pikko-install/esp 2>/dev/null | tr '\n' '|')"
   if [ "$RC" != 0 ] && [ "$RC" != 22 ]; then
-    { head -c 1500 "$E/err-$1"; grep -E 'pikko-install|/dev/sda' /proc/mounts; dmesg | tail -n 8; } 2>&1 | sed 's/^/PIKKO E2E DIAGFAIL /'
+    { head -c 1500 "$E/err-$1"; grep -E 'pikko-install|/dev/sda' /proc/mounts; dmesg | grep -iE 'fat|vfat|sda|i/o error' | tail -n 8; } 2>&1 | sed 's/^/PIKKO E2E DIAGFAIL /'
   fi
 }
 

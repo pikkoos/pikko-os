@@ -1050,6 +1050,12 @@ fn cmd_stage(
     guards.push(Box::new(PowerWatch::with_root(&env.root)));
     let mut engine =
         Engine::new(vec![stage], Box::new(SystemRunner), home.path.clone()).with_guards(guards);
+    // A journal on the drive's ESP is written only while that ESP is still mounted there, never
+    // to the empty folder left if it was unmounted. Test builds use fake mounts in a folder, so
+    // only the package build checks.
+    if home.on_own_esp && env.test_disks.is_none() {
+        engine = engine.with_journal_mount(env.esp_dir());
+    }
     *engine.secrets_mut() = secrets;
     // Sleep, idle and the lid are blocked while a stage runs (Task 29).
     let _awake = (env.test_disks.is_none() && !was_done)

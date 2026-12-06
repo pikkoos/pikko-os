@@ -653,3 +653,25 @@ fn a_done_mount_stage_runs_again_because_mounts_do_not_survive_a_restart() {
         "done must not list it twice"
     );
 }
+
+#[test]
+fn a_journal_mount_that_went_away_stops_before_any_write() {
+    // The ESP folder is a plain folder here, as after something else unmounted the ESP.
+    let rig = Rig::new("gone-mount");
+    let mut j = journal();
+    let mut e = rig.engine(None).with_journal_mount(rig.dir.clone());
+    let err = e.run(&mut j, &|_| {}).unwrap_err();
+    assert!(matches!(err, StageError::Journal(_)), "{err:?}");
+    assert!(rig.runs.borrow().is_empty(), "no stage ran");
+    assert!(!rig.path().exists(), "nothing written to the plain folder");
+}
+
+#[test]
+fn a_journal_mount_that_is_still_there_is_written() {
+    // "/" is always its own mount point, so the check passes and the run is unchanged.
+    let rig = Rig::new("kept-mount");
+    let mut j = journal();
+    let mut e = rig.engine(None).with_journal_mount(PathBuf::from("/"));
+    e.run(&mut j, &|_| {}).unwrap();
+    assert_eq!(j.done, ALL.to_vec());
+}

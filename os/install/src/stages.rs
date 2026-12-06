@@ -85,8 +85,31 @@ pub struct Ctx<'a> {
     log: &'a mut Vec<String>,
     progress: &'a dyn Fn(Progress),
     guards: &'a [Box<dyn Guard>],
+    journal_mount: Option<&'a Path>,
     /// The stage says it may be stopped between reports.
     interruptible: bool,
+}
+
+/// `Ok` when there is no mount to check, or `dir` is still a mount point (another device than
+/// its parent folder). Otherwise the partition went away under the install: its journal must
+/// not be written to the empty folder left behind (a later step would read the drive's older
+/// journal and refuse, or a restart would lose the progress).
+fn journal_still_mounted(dir: Option<&Path>) -> Result<(), StageError> {
+    use std::os::unix::fs::MetadataExt;
+    let Some(dir) = dir else { return Ok(()) };
+    let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+    let Some(parent) = dir.parent() else {
+        return Ok(()); // "/" is always a mount point
+    };
+    match (dev(dir), dev(parent)) {
+        (Some(here), Some(parent)) if here != parent => Ok(()),
+        _ => Err(StageError::Journal(
+            "The drive's start-up partition was closed by something else while installing, so \
+             the install stopped before writing its progress anywhere else. Start the installer \
+             again: it carries on from the last step that finished."
+                .into(),
+        )),
+    }
 }
 
 /// Puts everything written so far on the disks. The journal says "done" only for work that
@@ -105,6 +128,7 @@ impl Ctx<'_> {
     /// first, so a stopped install resumes from here.
     pub fn report(&mut self, units: u64) -> Result<(), StageError> {
         flush_all_disks();
+        journal_still_mounted(self.journal_mount)?;
         self.journal.current = Some((self.stage, units));
         self.journal
             .save(self.journal_path)
@@ -152,6 +176,7 @@ pub struct Engine {
     secrets: Secrets,
     log: Vec<String>,
     guards: Vec<Box<dyn Guard>>,
+    journal_mount: Option<PathBuf>,
 }
 
 impl Engine {
@@ -167,7 +192,16 @@ impl Engine {
             secrets: Secrets::default(),
             log: Vec::new(),
             guards: Vec::new(),
+            journal_mount: None,
         }
+    }
+
+    /// The journal lives on a partition mounted at `dir` (the drive's ESP). Before every write
+    /// the engine checks that `dir` is still a mount point, so the journal never goes to the
+    /// plain folder left behind when something else unmounts the partition.
+    pub fn with_journal_mount(mut self, dir: PathBuf) -> Engine {
+        self.journal_mount = Some(dir);
+        self
     }
 
     /// Guards asked at every safe point (see `guard`).
@@ -201,8 +235,11 @@ impl Engine {
             secrets,
             log,
             guards,
+            journal_mount,
         } = self;
+        let journal_mount = journal_mount.as_deref();
         let save = |j: &InstallJournal| {
+            journal_still_mounted(journal_mount)?;
             j.save(journal_path)
                 .map_err(|e| StageError::Journal(e.to_string()))
         };
@@ -249,6 +286,7 @@ impl Engine {
                 log,
                 progress: p,
                 guards,
+                journal_mount,
                 interruptible: st.safe_point(),
             };
             let result = st.run(&mut ctx, resume_from);
