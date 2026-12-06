@@ -37,7 +37,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use gtk4::glib;
+use gtk4::{gio, glib};
 use pikko_login::session;
 use pikko_signin_core::lockview::{LockCmd, LockView, on_request, reconcile};
 use zbus::message::Type as MessageType;
@@ -113,7 +113,42 @@ fn run(mode: Mode) {
     });
 }
 
+/// Whether this session may be locked at all. A lock screen only makes sense when there is a
+/// password to type: never in the live session ("Try Pikko", `boot=casper`, whose user has an
+/// empty password), never for an account with no password (`passwd -S` says `NP`). When either
+/// can't be read, it locks: the safe side.
+pub fn lock_allowed(cmdline: &str, passwd_status: Option<&str>) -> bool {
+    if cmdline.split_whitespace().any(|w| w == "boot=casper") {
+        return false;
+    }
+    !matches!(
+        passwd_status.and_then(|s| s.split_whitespace().nth(1)),
+        Some("NP")
+    )
+}
+
+async fn may_lock() -> bool {
+    gio::spawn_blocking(|| {
+        let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+        // `passwd -S` with no name reports the caller's own account (passwd is setuid).
+        let status = std::process::Command::new("passwd")
+            .arg("-S")
+            .env("LC_ALL", "C")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        lock_allowed(&cmdline, status.as_deref())
+    })
+    .await
+    .unwrap_or(true)
+}
+
 async fn apply(mode: Mode) {
+    if !may_lock().await {
+        eprintln!("pikko-shell: not locking: this session has no password (live session or none set)");
+        return;
+    }
     // The hint and the session, when logind answers. Without them the
     // screen is still covered: the unit starts anyway.
     let logind = match Connection::system().await {
@@ -287,4 +322,31 @@ async fn follow_covered_once() -> Option<()> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lock_allowed;
+
+    #[test]
+    fn the_live_session_never_locks() {
+        let live = "BOOT_IMAGE=/casper/vmlinuz boot=casper quiet splash ---";
+        assert!(!lock_allowed(live, Some("pikko P 12/06/2026 0 99999 7 -1")));
+        assert!(!lock_allowed(live, None));
+    }
+
+    #[test]
+    fn an_account_without_a_password_never_locks() {
+        let installed = "BOOT_IMAGE=/roots/@/vmlinuz root=UUID=x rootflags=subvol=@ rw";
+        assert!(!lock_allowed(installed, Some("asha NP 12/06/2026 0 99999 7 -1")));
+    }
+
+    #[test]
+    fn an_account_with_a_password_locks_and_unknown_locks() {
+        let installed = "BOOT_IMAGE=/roots/@/vmlinuz root=UUID=x rootflags=subvol=@ rw";
+        assert!(lock_allowed(installed, Some("asha P 12/06/2026 0 99999 7 -1")));
+        assert!(lock_allowed(installed, Some("asha L 12/06/2026 0 99999 7 -1")));
+        assert!(lock_allowed(installed, None), "can't tell: lock");
+        assert!(lock_allowed("root=/dev/sda2 noboot=casperx", Some("")), "only the exact word counts");
+    }
 }
