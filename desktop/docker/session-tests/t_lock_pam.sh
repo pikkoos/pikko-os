@@ -60,11 +60,15 @@ rig_assert_eq "$(lock_json 's["web_process_count"]')" 1 "one shared web process 
 end_lock
 rig_assert_eq "$?" 0 "the right passphrase unlocks after a wrong one"
 
-# --- empty_password_is_not_submitted
+# --- empty_password_goes_to_pam_and_a_password_account_refuses_it
+# An empty submit is one PAM attempt like any other (the live user has no password and
+# the stack's nullok lets it in); this account has a passphrase, so it stays locked.
 fresh_lock
 rig_key Return
-sleep 1
-rig_assert_eq "$(pam_attempts)" 0 "empty_password_is_not_submitted"
+wait_auth '"kind":"wrong","attempts":1'
+rig_assert_eq "$(pam_attempts)" 1 "empty_password_goes_to_pam"
+rig_assert_eq "$(lock_json 's["covered"]')" True "an empty password never unlocks an account that has one"
+rig_assert_eq "$(hint_calls | grep -c ' false')" 0 "no SetLockedHint(false) after an empty password"
 end_lock
 
 # --- oversized_paste_is_wrong_without_pam (600 bytes)
