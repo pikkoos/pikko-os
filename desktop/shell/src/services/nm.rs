@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use pikko_shell_core::wifi::{AccessPoint, ApTarget};
+use pikko_shell_core::wifi::{AccessPoint, ApTarget, ENTERPRISE, is_enterprise};
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
@@ -49,6 +49,9 @@ trait NetworkManager {
     fn wireless_enabled(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn set_wireless_enabled(&self, on: bool) -> zbus::Result<()>;
+    /// False when a key or switch on the computer has the radio off.
+    #[zbus(property)]
+    fn wireless_hardware_enabled(&self) -> zbus::Result<bool>;
 }
 
 #[zbus::proxy(
@@ -70,6 +73,9 @@ trait Device {
 )]
 trait Wireless {
     fn get_all_access_points(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
+    /// Asks for a fresh scan. NetworkManager answers at once and limits
+    /// how often it scans, with an error that is of no use here.
+    fn request_scan(&self, options: HashMap<&str, Variant<'_>>) -> zbus::Result<()>;
 }
 
 #[zbus::proxy(
@@ -126,29 +132,57 @@ macro_rules! at {
     };
 }
 
+/// What the control centre shows of Wi-Fi.
+pub struct WifiNow {
+    /// Wi-Fi is on in software.
+    pub enabled: bool,
+    /// This computer has a Wi-Fi adapter.
+    pub available: bool,
+    /// A key or switch on the computer has Wi-Fi off.
+    pub switched_off: bool,
+    /// Every access point every Wi-Fi device sees.
+    pub aps: Vec<AccessPoint>,
+}
+
 /// Whether Wi-Fi is on, and every access point every Wi-Fi device sees.
-pub async fn list() -> Result<(bool, Vec<AccessPoint>), &'static str> {
+pub async fn list() -> Result<WifiNow, &'static str> {
     let conn = Connection::system().await.map_err(|_| NO_NM)?;
     let nm = nm(&conn).await.map_err(|_| NO_NM)?;
     let enabled = nm.wireless_enabled().await.map_err(|_| NO_NM)?;
+    // Older NetworkManagers don't say; then the switch is assumed on.
+    let switched_off = !nm.wireless_hardware_enabled().await.unwrap_or(true);
     let devices = nm.get_devices().await.map_err(|_| NO_NM)?;
     let mut aps = Vec::new();
+    let mut available = false;
     for dev in devices {
         // A device that can't be read is left out, not the whole list.
-        if let Ok(mut found) = device_aps(&conn, dev).await {
+        if let Ok(Some(mut found)) = device_aps(&conn, dev).await {
+            available = true;
             aps.append(&mut found);
         }
     }
-    Ok((enabled, aps))
+    Ok(WifiNow {
+        enabled,
+        available,
+        switched_off,
+        aps,
+    })
 }
 
-async fn device_aps(conn: &Connection, dev: OwnedObjectPath) -> zbus::Result<Vec<AccessPoint>> {
+/// The access points `dev` sees, or `None` when it isn't a Wi-Fi device.
+async fn device_aps(
+    conn: &Connection,
+    dev: OwnedObjectPath,
+) -> zbus::Result<Option<Vec<AccessPoint>>> {
     let device = at!(DeviceProxy, conn, dev.clone())?;
     if device.device_type().await? != DEVICE_TYPE_WIFI {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let active = active_ap(conn, &device).await;
     let wireless = at!(WirelessProxy, conn, dev.clone())?;
+    // The list is NetworkManager's cache; ask for a newer one. Not waited
+    // for, and refused when asked too often: the cache is shown then.
+    let _ = wireless.request_scan(HashMap::new()).await;
     let mut out = Vec::new();
     for path in wireless.get_all_access_points().await? {
         let ap = at!(AccessPointInfoProxy, conn, path.clone())?;
@@ -167,7 +201,7 @@ async fn device_aps(conn: &Connection, dev: OwnedObjectPath) -> zbus::Result<Vec
             active: active.as_ref() == Some(&path),
         });
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 /// The access point a device is connected through: its active
@@ -206,9 +240,13 @@ pub async fn connect(target: &ApTarget) -> Result<(), &'static str> {
     let nm = nm(&conn).await.map_err(|_| NO_NM)?;
     let device = ObjectPath::try_from(target.device.as_str()).map_err(|_| GONE)?;
     let ap_path = ObjectPath::try_from(target.path.as_str()).map_err(|_| GONE)?;
-    let ssid = async {
+    let (ssid, wpa_flags, rsn_flags) = async {
         let ap = at!(AccessPointInfoProxy, &conn, ap_path.clone())?;
-        ap.ssid().await
+        Ok::<_, zbus::Error>((
+            ap.ssid().await?,
+            ap.wpa_flags().await.unwrap_or(0),
+            ap.rsn_flags().await.unwrap_or(0),
+        ))
     }
     .await
     .map_err(|_| GONE)?;
@@ -217,6 +255,9 @@ pub async fn connect(target: &ApTarget) -> Result<(), &'static str> {
             .activate_connection(&saved, &device, &ap_path)
             .await
             .map(drop),
+        // A work or school network can't be joined from an empty
+        // connection (a saved one, set up elsewhere, still can).
+        None if is_enterprise(wpa_flags, rsn_flags) => return Err(ENTERPRISE),
         None => nm
             .add_and_activate_connection(HashMap::new(), &device, &ap_path)
             .await

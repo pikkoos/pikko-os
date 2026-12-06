@@ -3,6 +3,7 @@ use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::menubar::{
     ABOUT_NAME, ClockFormat, FrontTracker, LocalTime, MAX_APP_NAME, MAX_DETAIL, MAX_SSID,
     ask_placeholder, battery_view, clock_text, front_app, network_kind, plain_text, wifi_view,
+    with_connectivity,
 };
 use pikko_shell_core::toplevel::Toplevel;
 use unicode_segmentation::UnicodeSegmentation;
@@ -325,4 +326,18 @@ fn battery_view_only_for_a_present_battery() {
 #[test]
 fn about_names_the_preview() {
     assert_eq!(ABOUT_NAME, "Pikko OS preview on Ubuntu 26.04 LTS");
+}
+
+#[test]
+fn connectivity_marks_a_sign_in_or_no_internet() {
+    // NMConnectivityState: 0 unknown, 1 none, 2 portal, 3 limited, 4 full.
+    assert_eq!(with_connectivity(NetworkKind::Wifi, 2), NetworkKind::Portal);
+    assert_eq!(with_connectivity(NetworkKind::Cable, 2), NetworkKind::Portal);
+    assert_eq!(with_connectivity(NetworkKind::Wifi, 3), NetworkKind::Limited);
+    for other in [0, 1, 4, 99] {
+        assert_eq!(with_connectivity(NetworkKind::Wifi, other), NetworkKind::Wifi, "{other}");
+    }
+    // No connection stays offline whatever NetworkManager says.
+    assert_eq!(with_connectivity(NetworkKind::Offline, 2), NetworkKind::Offline);
+    assert_eq!(with_connectivity(NetworkKind::Offline, 3), NetworkKind::Offline);
 }

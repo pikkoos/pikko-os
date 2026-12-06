@@ -85,6 +85,8 @@ pub trait NmPort {
     /// This computer has a Wi-Fi adapter.
     async fn wifi_present(&self) -> Result<bool, String>;
     async fn wifi_enabled(&self) -> Result<bool, String>;
+    /// A key or switch on the computer has Wi-Fi off.
+    async fn wifi_switched_off(&self) -> Result<bool, String>;
     async fn set_wifi_enabled(&self, on: bool) -> Result<(), String>;
     async fn access_points(&self) -> Result<Vec<ApRow>, String>;
     /// Joins `target`: through `saved` when there is one, else a new
@@ -268,11 +270,13 @@ impl Net {
             return Self::value(&WifiListReply {
                 has_wifi: false,
                 enabled: false,
+                switched_off: false,
                 networks: Vec::new(),
                 hotspot_on,
             });
         }
         let enabled = self.nm.wifi_enabled().await?;
+        let switched_off = self.nm.wifi_switched_off().await.unwrap_or(false);
         if !enabled {
             self.tokens
                 .borrow_mut()
@@ -280,6 +284,7 @@ impl Net {
             return Self::value(&WifiListReply {
                 has_wifi: true,
                 enabled: false,
+                switched_off,
                 networks: Vec::new(),
                 hotspot_on,
             });
@@ -315,6 +320,7 @@ impl Net {
         Self::value(&WifiListReply {
             has_wifi: true,
             enabled: true,
+            switched_off,
             networks: views,
             hotspot_on,
         })

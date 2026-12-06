@@ -455,6 +455,8 @@ fn only_the_control_centre_joins_wifi() {
 #[test]
 fn wifi_event_has_the_documented_shape() {
     let ev = Event::Wifi {
+        available: true,
+        switched_off: false,
         enabled: true,
         networks: vec![
             WifiNet {
@@ -475,17 +477,19 @@ fn wifi_event_has_the_documented_shape() {
     };
     assert_eq!(
         serde_json::to_value(&ev).unwrap(),
-        serde_json::json!({"event":"wifi","data":{"enabled":true,"networks":[
+        serde_json::json!({"event":"wifi","data":{"enabled":true,"available":true,"switched_off":false,"networks":[
             {"token":"w3-0","ssid":"Home-5G","strength":74,"secure":true,"active":false},
             {"token":"w3-1","ssid":"Library","strength":40,"secure":false,"active":true}]}})
     );
     assert_eq!(
         serde_json::to_value(Event::Wifi {
             enabled: false,
-            networks: vec![]
+            networks: vec![],
+            available: true,
+            switched_off: true,
         })
         .unwrap(),
-        serde_json::json!({"event":"wifi","data":{"enabled":false,"networks":[]}})
+        serde_json::json!({"event":"wifi","data":{"enabled":false,"networks":[],"available":true,"switched_off":true}})
     );
 }
 
@@ -1156,20 +1160,23 @@ fn shell_targets_and_power_actions_are_closed_sets() {
         wire(ShellTarget::inline(&Config::new())),
         [
             "about",
+            "apps_grid",
             "ask_bar",
+            "bin_window",
             "command_bar",
             "control_centre",
             "notifications",
+            "overview",
             "wallpaper_picker"
         ]
     );
     assert_eq!(
         wire(NetworkKind::inline(&Config::new())),
-        ["cable", "offline", "other", "wifi"]
+        ["cable", "limited", "offline", "other", "portal", "wifi"]
     );
     assert_eq!(
         wire(PowerAction::inline(&Config::new())),
-        ["lock", "log_out", "restart", "shut_down", "sleep"]
+        ["lock", "log_out", "restart", "shut_down", "sleep", "switch_user"]
     );
     // The restart toast: Now or Remind me. "Tonight" waits for scheduling
     // (sub-project 6).
@@ -2139,7 +2146,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 87, "{call_inline}");
+    assert_eq!(variants, 89, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {

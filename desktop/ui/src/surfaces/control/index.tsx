@@ -184,11 +184,18 @@ function ControlCentre() {
 
   const join = (n: WifiNet) => {
     setNotice("");
-    call({ call: "net_wifi_connect", args: { ap_token: n.token } }).catch((e: unknown) => {
-      say(e);
-      // A list that went out of date is fetched again.
-      void fetchWifi();
-    });
+    call({ call: "net_wifi_connect", args: { ap_token: n.token } }).then(
+      () => {
+        // Joining returns once it has started: the list is fetched again
+        // while the connection comes up.
+        for (const ms of [2000, 6000]) window.setTimeout(() => void fetchWifi(), ms);
+      },
+      (e: unknown) => {
+        say(e);
+        // A list that went out of date is fetched again.
+        void fetchWifi();
+      },
+    );
   };
 
   const setBrightness = useLatest((percent) => call({ call: "display_set_brightness", args: { percent } }), say);
@@ -218,7 +225,21 @@ function ControlCentre() {
   const close = () => void call({ call: "surface_close" }).catch(() => undefined);
 
   const active = wifi?.networks.find((n) => n.active);
-  const wifiDetail = !wifi ? (wifiFailed ? "Not available" : "…") : !wifi.enabled ? "Off" : active ? active.ssid || "Hidden network" : "On";
+  const noAdapter = wifi?.available === false;
+  const switchedOff = wifi?.switched_off === true;
+  const wifiDetail = !wifi
+    ? wifiFailed
+      ? "Not available"
+      : "…"
+    : noAdapter
+      ? "No Wi-Fi on this computer"
+      : switchedOff
+        ? "Switched off"
+        : !wifi.enabled
+          ? "Off"
+          : active
+            ? active.ssid || "Hidden network"
+            : "On";
   const where = state.device_only === null ? null : state.device_only ? "device" : "cloud";
   const defaultOutput = state.outputs.find((o) => o.default)?.node ?? null;
 
@@ -237,7 +258,7 @@ function ControlCentre() {
             name="Wi-Fi"
             detail={wifiDetail}
             on={wifi?.enabled ?? false}
-            unavailable={!wifi && wifiFailed}
+            unavailable={(!wifi && wifiFailed) || noAdapter || switchedOff}
             onToggle={wifiToggle}
             btnRef={firstTile}
           >
@@ -250,7 +271,12 @@ function ControlCentre() {
               onClick={() => {
                 const open = !networksOpen;
                 setNetworksOpen(open);
-                if (open) void fetchWifi();
+                if (open) {
+                  void fetchWifi();
+                  // The first list may be NetworkManager's cache; a scan
+                  // was asked for, so look again shortly.
+                  window.setTimeout(() => void fetchWifi(), 3000);
+                }
               }}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -301,7 +327,15 @@ function ControlCentre() {
                 ))}
               </ul>
             ) : (
-              <p class="muted">{wifi && !wifi.enabled ? "Wi-Fi is off." : "No networks found."}</p>
+              <p class="muted">
+                {noAdapter
+                  ? "No Wi-Fi on this computer."
+                  : switchedOff
+                    ? "Wi-Fi is switched off by a key or switch on this computer."
+                    : wifi && !wifi.enabled
+                      ? "Wi-Fi is off."
+                      : "No networks found."}
+              </p>
             )}
           </div>
         )}

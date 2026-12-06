@@ -15,7 +15,7 @@ use futures_util::{FutureExt, StreamExt};
 use gtk4::glib;
 use pikko_bridge::{BatteryView, NetworkKind, WifiView};
 use pikko_shell_core::agent::Backoff;
-use pikko_shell_core::menubar::{battery_view, network_kind, wifi_view};
+use pikko_shell_core::menubar::{battery_view, network_kind, wifi_view, with_connectivity};
 use zbus::message::Type as MessageType;
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath};
@@ -50,6 +50,9 @@ trait Device {
 trait NetworkManager {
     #[zbus(property)]
     fn primary_connection(&self) -> zbus::Result<OwnedObjectPath>;
+    /// `NMConnectivityState`: 1 none, 2 portal, 3 limited, 4 full.
+    #[zbus(property)]
+    fn connectivity(&self) -> zbus::Result<u32>;
 }
 
 #[zbus::proxy(
@@ -166,6 +169,11 @@ pub async fn network(conn: &Connection) -> Status {
     } else {
         None
     };
+    // A connectivity that can't be read changes nothing.
+    let kind = match connectivity(conn).await {
+        Some(c) => with_connectivity(kind, c),
+        None => kind,
+    };
     Status::Network { kind, wifi }
 }
 
@@ -184,6 +192,18 @@ async fn wifi(conn: &Connection, active: &ActiveConnectionProxy<'_>) -> Option<W
     let ssid = ap.ssid().await.ok()?;
     let strength = ap.strength().await.ok()?;
     Some(wifi_view(&ssid, strength))
+}
+
+/// NetworkManager's own check of whether the internet is reachable.
+async fn connectivity(conn: &Connection) -> Option<u32> {
+    NetworkManagerProxy::builder(conn)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+        .ok()?
+        .connectivity()
+        .await
+        .ok()
 }
 
 /// NetworkManager's primary connection, if there is one.

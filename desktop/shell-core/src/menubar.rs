@@ -248,3 +248,31 @@ pub fn network_kind(conn_type: Option<&str>) -> NetworkKind {
         Some(_) => NetworkKind::Other,
     }
 }
+
+/// NetworkManager's `Connectivity` for a network that wants a sign-in, and
+/// for one with no way out to the internet.
+const CONNECTIVITY_PORTAL: u32 = 2;
+const CONNECTIVITY_LIMITED: u32 = 3;
+
+/// What the menu bar calls a connection in use once NetworkManager's
+/// `Connectivity` is known: a sign-in page, or no internet. Without a
+/// connection, or with any other state (unknown, none, full), `kind` stays.
+pub fn with_connectivity(kind: NetworkKind, connectivity: u32) -> NetworkKind {
+    if kind == NetworkKind::Offline {
+        return kind;
+    }
+    match connectivity {
+        CONNECTIVITY_PORTAL => NetworkKind::Portal,
+        CONNECTIVITY_LIMITED => NetworkKind::Limited,
+        _ => kind,
+    }
+}
+
+/// The page that signs in to a network with a captive portal: the one
+/// NetworkManager checks, which such networks send to their sign-in.
+pub const PORTAL_URL: &str = "http://nmcheck.gnome.org/";
+/// The notification for a network that wants a sign-in.
+pub const PORTAL_TITLE: &str = "This network wants you to sign in";
+pub const PORTAL_BODY: &str = "Sign in to get online.";
+pub const PORTAL_ACTION: &str = "sign-in";
+pub const PORTAL_LABEL: &str = "Sign in";

@@ -362,6 +362,18 @@ function MenuBar() {
             <WifiIcon signal="unknown" />
           </MenuButton>
         );
+      case "portal":
+        return (
+          <MenuButton class="wifi" aria-label="Sign in to this network" title="Sign in to this network" onClick={panel}>
+            <WifiIcon signal={bar.wifi?.strength ?? "unknown"} />
+          </MenuButton>
+        );
+      case "limited":
+        return (
+          <MenuButton class="wifi" aria-label="Connected, no internet" title="Connected, no internet" onClick={panel}>
+            <WifiIcon signal={bar.wifi?.strength ?? "unknown"} />
+          </MenuButton>
+        );
       case "other":
         return (
           <MenuButton class="linked" aria-label="Connected" onClick={panel}>

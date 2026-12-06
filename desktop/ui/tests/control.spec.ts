@@ -29,6 +29,8 @@ function control(over: Partial<ControlData> = {}): Event {
 
 const WIFI = {
   enabled: true,
+  available: true,
+  switched_off: false,
   networks: [
     { token: "w1-0", ssid: "Home-5G", strength: 74, secure: true, active: true },
     { token: "w1-1", ssid: "Library", strength: 40, secure: false, active: false },
@@ -235,6 +237,22 @@ test("no network service: the Wi-Fi tile says so and does nothing", async ({ pag
   expect(await made(page, "net_wifi_set_enabled")).toEqual([]);
 });
 
+test("no Wi-Fi adapter, or a hardware switch: the tile says so", async ({ page }) => {
+  const reply = (extra: object) => ({ enabled: false, networks: [], available: true, switched_off: false, ...extra });
+  await mount(page, "control", [control()], {
+    replies: { net_wifi_list: { ok: reply({ available: false }) }, agent_tiers: { ok: TIERS } },
+  });
+  const wifi = page.getByRole("button", { name: /^Wi-Fi/ });
+  await expect(wifi).toContainText("No Wi-Fi on this computer");
+  await expect(wifi).toHaveAttribute("aria-disabled", "true");
+  await mount(page, "control", [control()], {
+    replies: { net_wifi_list: { ok: reply({ switched_off: true }) }, agent_tiers: { ok: TIERS } },
+  });
+  await expect(page.getByRole("button", { name: /^Wi-Fi/ })).toContainText("Switched off");
+  await page.getByRole("button", { name: "Choose a Wi-Fi network" }).click();
+  await expect(page.getByText("Wi-Fi is switched off by a key or switch on this computer.")).toBeVisible();
+});
+
 test("sound output choice sends the listed node", async ({ page }) => {
   await open(page);
   const outputs = page.getByRole("radiogroup", { name: "Sound output" });
@@ -250,6 +268,8 @@ test("sound output choice sends the listed node", async ({ page }) => {
 test("networks join by token; names stay text", async ({ page }) => {
   const hostile = {
     enabled: true,
+    available: true,
+    switched_off: false,
     networks: [
       { token: "w2-0", ssid: '<img src="http://x/y.png">Cafe', strength: 60, secure: true, active: false },
       ...WIFI.networks,

@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use gio::prelude::*;
 use pikko_app_bridge::{HiddenSecurity, ProxyMode};
-use pikko_shell_core::wifi::{AccessPoint, ApTarget};
+use pikko_shell_core::wifi::{AccessPoint, ApTarget, ENTERPRISE, is_enterprise};
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Proxy, Variant};
 
@@ -244,6 +244,14 @@ impl NmPort for ZbusNm {
             .map_err(no_nm)
     }
 
+    async fn wifi_switched_off(&self) -> Result<bool, String> {
+        let (_, nm) = self.nm().await?;
+        nm.get_property::<bool>("WirelessHardwareEnabled")
+            .await
+            .map(|on| !on)
+            .map_err(no_nm)
+    }
+
     async fn set_wifi_enabled(&self, on: bool) -> Result<(), String> {
         let (_, nm) = self.nm().await?;
         nm.set_property("WirelessEnabled", on)
@@ -278,6 +286,11 @@ impl NmPort for ZbusNm {
                 .into_iter()
                 .map(|p| p.to_string())
                 .collect();
+            // The list is NetworkManager's cache; ask for a newer one. Not
+            // waited for, and refused when asked too often: ignored.
+            let _ = wireless
+                .call::<_, _, ()>("RequestScan", &(HashMap::<&str, Variant<'_>>::new(),))
+                .await;
             let Ok(aps) = wireless
                 .call::<_, _, Vec<OwnedObjectPath>>("GetAllAccessPoints", &())
                 .await
@@ -320,7 +333,7 @@ impl NmPort for ZbusNm {
     }
 
     async fn connect(&self, target: &ApTarget, saved: Option<&str>) -> Result<(), String> {
-        let (_, nm) = self.nm().await?;
+        let (conn, nm) = self.nm().await?;
         let device = op(&target.device)?;
         let ap = op(&target.path)?;
         match saved {
@@ -328,8 +341,17 @@ impl NmPort for ZbusNm {
                 .call::<_, _, OwnedObjectPath>("ActivateConnection", &(op(s)?, device, ap))
                 .await
                 .map(drop),
-            None => nm
-                .call::<_, _, (OwnedObjectPath, OwnedObjectPath)>(
+            None => {
+                // A work or school network can't be joined from an empty
+                // connection (a saved one, set up elsewhere, still can).
+                if let Ok(ap_proxy) = at(&conn, &target.path, I_AP).await {
+                    let wpa = ap_proxy.get_property::<u32>("WpaFlags").await.unwrap_or(0);
+                    let rsn = ap_proxy.get_property::<u32>("RsnFlags").await.unwrap_or(0);
+                    if is_enterprise(wpa, rsn) {
+                        return Err(ENTERPRISE.to_owned());
+                    }
+                }
+                nm.call::<_, _, (OwnedObjectPath, OwnedObjectPath)>(
                     "AddAndActivateConnection",
                     &(
                         HashMap::<&str, HashMap<&str, Variant<'_>>>::new(),
@@ -338,7 +360,8 @@ impl NmPort for ZbusNm {
                     ),
                 )
                 .await
-                .map(drop),
+                .map(drop)
+            }
         }
         .map_err(|e| blame("connect", e))
     }
@@ -364,10 +387,15 @@ impl NmPort for ZbusNm {
         let mut settings: HashMap<&str, HashMap<&str, Variant<'_>>> = HashMap::new();
         settings.insert("connection", connection);
         settings.insert("802-11-wireless", wireless);
-        if security == HiddenSecurity::Wpa {
+        let key_mgmt = match security {
+            HiddenSecurity::None => None,
+            HiddenSecurity::Wpa => Some("wpa-psk"),
+            HiddenSecurity::Wpa3 => Some("sae"),
+        };
+        if let Some(key_mgmt) = key_mgmt {
             // No password here: NetworkManager asks the secret agent.
             let mut sec: HashMap<&str, Variant<'_>> = HashMap::new();
-            sec.insert("key-mgmt", Variant::from("wpa-psk"));
+            sec.insert("key-mgmt", Variant::from(key_mgmt));
             settings.insert("802-11-wireless-security", sec);
         }
         nm.call::<_, _, (OwnedObjectPath, OwnedObjectPath)>(

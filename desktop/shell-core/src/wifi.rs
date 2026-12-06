@@ -20,6 +20,33 @@ pub const REQUEST_NEW: u32 = 0x2;
 /// An access point that needs some secret (`NM80211ApFlags.PRIVACY`).
 const AP_PRIVACY: u32 = 0x1;
 
+/// `NM80211ApSecurityFlags.KEY_MGMT_802_1X`: sign in with a work or school
+/// account (RADIUS), not a shared password.
+const AP_KEY_MGMT_802_1X: u32 = 0x200;
+/// `KEY_MGMT_PSK` and `KEY_MGMT_SAE`: a shared password.
+const AP_KEY_MGMT_PSK: u32 = 0x100;
+const AP_KEY_MGMT_SAE: u32 = 0x400;
+
+/// What joining says for a network that needs a work or school sign-in.
+pub const ENTERPRISE: &str = "This network needs a work or school sign-in. Pikko can't join those yet.";
+
+/// Whether an access point can only be joined with a work or school
+/// sign-in (802.1X): it offers that and no shared password.
+pub fn is_enterprise(wpa_flags: u32, rsn_flags: u32) -> bool {
+    let all = wpa_flags | rsn_flags;
+    all & AP_KEY_MGMT_802_1X != 0 && all & (AP_KEY_MGMT_PSK | AP_KEY_MGMT_SAE) == 0
+}
+
+/// What the password prompt says under a Wi-Fi password that is too short.
+pub const PASSWORD_HINT: &str = "Wi-Fi passwords are 8 to 63 characters.";
+
+/// Whether `text` can be a Wi-Fi password (WPA-PSK or SAE): 8 to 63
+/// characters, or exactly 64 hex digits (the key itself).
+pub fn password_ok(text: &str) -> bool {
+    let n = text.chars().count();
+    (8..=63).contains(&n) || (n == 64 && text.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
 /// What the prompt calls a network whose name can't be shown.
 pub const UNNAMED_NETWORK: &str = "this network";
 
@@ -504,5 +531,33 @@ mod tests {
         assert_eq!(q.cancel(&other_setting), Cancelled::Nothing);
         assert_eq!(q.done(), Some(3));
         assert_eq!(q.done(), None);
+    }
+
+    #[test]
+    fn work_or_school_networks_are_spotted() {
+        // 802.1X alone (RSN: pair/group CCMP + KEY_MGMT_802_1X).
+        assert!(is_enterprise(0, 0x200 | 0x88));
+        assert!(is_enterprise(0x200, 0));
+        // A shared password too: it can be joined that way.
+        assert!(!is_enterprise(0, 0x200 | 0x100));
+        assert!(!is_enterprise(0, 0x200 | 0x400));
+        // WPA2 or WPA3 home networks, open networks.
+        assert!(!is_enterprise(0, 0x188));
+        assert!(!is_enterprise(0, 0x400));
+        assert!(!is_enterprise(0, 0));
+    }
+
+    #[test]
+    fn wifi_passwords_are_8_to_63_characters_or_64_hex() {
+        assert!(!password_ok(""));
+        assert!(!password_ok("1234567"));
+        assert!(password_ok("12345678"));
+        assert!(password_ok(&"a".repeat(63)));
+        assert!(!password_ok(&"a".repeat(64).replace('a', "z")));
+        assert!(password_ok(&"aF09".repeat(16)));
+        assert!(!password_ok(&"a".repeat(65)));
+        // Counted in characters, not bytes.
+        assert!(password_ok("வைஃபைவைஃபை"));
+        assert!(!password_ok("é".repeat(7).as_str()));
     }
 }

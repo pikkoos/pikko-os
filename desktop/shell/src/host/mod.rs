@@ -14,7 +14,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use pikko_bridge::{
-    AgentCard, Call, CannedAsk, Event, IndicatorKind, OpenWithApp, OsdKind, PlugChoice,
+    AgentCard, Call, CannedAsk, Event, IndicatorKind, NetworkKind, OpenWithApp, OsdKind, PlugChoice,
     PowerAction, ResultAction, ResultKind, SearchMode, ShellTarget, SnippetView, Surface,
     WindowAction, WindowView,
 };
@@ -2335,8 +2335,14 @@ impl Host {
                 let Some(host) = host.upgrade() else {
                     return false;
                 };
+                let before = host.menubar.borrow().network();
                 if host.menubar.borrow_mut().set_status(s) {
                     host.menubar_changed();
+                }
+                // Once each time a network turns out to want a sign-in.
+                let now = host.menubar.borrow().network();
+                if now == NetworkKind::Portal && before != NetworkKind::Portal {
+                    host.portal_notice();
                 }
                 true
             })
@@ -3144,13 +3150,53 @@ impl Host {
         Ok(())
     }
 
+    /// The network in use wants a sign-in: a notification whose action (or
+    /// click) opens the sign-in page in the default browser.
+    fn portal_notice(self: &Rc<Self>) {
+        use pikko_shell_core::menubar::{
+            PORTAL_ACTION, PORTAL_BODY, PORTAL_LABEL, PORTAL_TITLE, PORTAL_URL,
+        };
+        let incoming = pikko_shell_core::notify::Incoming {
+            app_name: "Network".to_owned(),
+            summary: PORTAL_TITLE.to_owned(),
+            body: PORTAL_BODY.to_owned(),
+            actions: vec![(PORTAL_ACTION.to_owned(), PORTAL_LABEL.to_owned())],
+            expire_timeout: -1,
+            replaces_id: 0,
+            desktop_entry: None,
+            critical: false,
+        };
+        self.notifications.notify_own(incoming, |action| {
+            if action != PORTAL_ACTION && action != pikko_shell_core::notify::DEFAULT_ACTION {
+                return;
+            }
+            // Started without waiting for it; its output isn't wanted.
+            let argv: [&std::ffi::OsStr; 2] =
+                [std::ffi::OsStr::new("xdg-open"), std::ffi::OsStr::new(PORTAL_URL)];
+            if let Err(e) = gio::Subprocess::newv(
+                &argv,
+                gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
+            ) {
+                eprintln!("pikko-shell: the sign-in page didn't open: {e}");
+            }
+        });
+    }
+
     /// The Wi-Fi networks for `surface`, with fresh tokens (its earlier
     /// ones stop working), sent to it as an `Event::Wifi` and returned as
     /// that event's data.
     async fn wifi_list(&self, surface: Surface) -> Result<Value, String> {
-        let (enabled, aps) = nm::list().await?;
-        let networks = self.wifi_tokens.borrow_mut().issue(surface, networks(&aps));
-        let ev = Event::Wifi { enabled, networks };
+        let now = nm::list().await?;
+        let networks = self
+            .wifi_tokens
+            .borrow_mut()
+            .issue(surface, networks(&now.aps));
+        let ev = Event::Wifi {
+            enabled: now.enabled,
+            networks,
+            available: now.available,
+            switched_off: now.switched_off,
+        };
         self.emit_to(surface, &ev);
         let mut v = serde_json::to_value(&ev).map_err(|e| e.to_string())?;
         Ok(v["data"].take())

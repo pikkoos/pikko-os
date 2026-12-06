@@ -3,4 +3,4 @@
 /**
  * The connection in use, for the menu bar (NetworkManager's primary one).
  */
-export type NetworkKind = "offline" | "wifi" | "cable" | "other";
+export type NetworkKind = "offline" | "wifi" | "cable" | "other" | "portal" | "limited";

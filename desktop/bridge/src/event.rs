@@ -305,6 +305,10 @@ pub enum NetworkKind {
     Cable,
     /// Anything else in use (mobile broadband, Bluetooth, a bridge, a VPN…).
     Other,
+    /// Connected, but the network wants a sign-in first (a captive page).
+    Portal,
+    /// Connected, but without internet.
+    Limited,
 }
 
 /// The battery, for the menu bar (none on a computer without one).
@@ -591,6 +595,11 @@ pub enum Event {
     Wifi {
         enabled: bool,
         networks: Vec<WifiNet>,
+        /// This computer has a Wi-Fi adapter.
+        available: bool,
+        /// A key or switch on the computer has Wi-Fi off; it can't be
+        /// turned on from here.
+        switched_off: bool,
     },
     /// What the control centre shows besides Wi-Fi. `None` where there is
     /// no such thing: no Bluetooth adapter, no backlight (the brightness

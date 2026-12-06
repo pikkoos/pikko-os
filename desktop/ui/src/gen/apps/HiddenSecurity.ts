@@ -3,4 +3,4 @@
 /**
  * How a hidden network is secured. The password is never part of the call.
  */
-export type HiddenSecurity = "none" | "wpa";
+export type HiddenSecurity = "none" | "wpa" | "wpa3";

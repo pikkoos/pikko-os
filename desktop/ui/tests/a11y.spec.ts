@@ -82,6 +82,8 @@ const CONTROL: Event = {
 };
 const WIFI = {
   enabled: true,
+  available: true,
+  switched_off: false,
   networks: [
     { token: "w1-0", ssid: "Home-5G", strength: 74, secure: true, active: true },
     { token: "w1-1", ssid: "Library", strength: 40, secure: false, active: false },

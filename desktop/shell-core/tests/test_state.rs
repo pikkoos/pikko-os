@@ -108,13 +108,24 @@ fn state_json_has_the_documented_fields() {
 
 #[test]
 fn default_state_is_empty() {
+    // Every field, whatever fields there are: empty, zero, false or null (an object's fields
+    // too), so a field added later is held to the same rule without listing it here.
+    fn empty(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Null => true,
+            serde_json::Value::Bool(b) => !b,
+            serde_json::Value::Number(n) => n.as_f64() == Some(0.0),
+            serde_json::Value::String(s) => s.is_empty(),
+            serde_json::Value::Array(a) => a.is_empty(),
+            serde_json::Value::Object(o) => o.values().all(empty),
+        }
+    }
     let v = serde_json::to_value(ShellTestState::default()).unwrap();
-    assert_eq!(
-        v,
-        json!({
-            "surfaces": [], "indicator": "", "ask_placeholder": "", "web_process_pids": [],
-            "refused_loads": [], "bridge_errors": 0, "banners": 0, "held": 0,
-            "notifications": 0, "toplevels": [], "gamma": [], "protected": [], "cc_bar": "", "cc_calls": 0, "looking": false
-        })
-    );
+    let fields = v.as_object().expect("an object");
+    for key in ["surfaces", "indicator", "web_process_pids", "cc_calls", "looking"] {
+        assert!(fields.contains_key(key), "{key} is missing");
+    }
+    for (k, x) in fields {
+        assert!(empty(x), "{k} is not empty by default: {x}");
+    }
 }

@@ -147,6 +147,11 @@ impl MenuBarState {
         changed
     }
 
+    /// The connection in use now, as the bar shows it.
+    pub fn network(&self) -> NetworkKind {
+        self.network
+    }
+
     pub fn set_clock(&mut self, clock: String) -> bool {
         let changed = clock != self.clock;
         self.clock = clock;

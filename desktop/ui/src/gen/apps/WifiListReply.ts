@@ -10,6 +10,10 @@ export type WifiListReply = {
  */
 has_wifi: boolean, enabled: boolean, 
 /**
+ * A key or switch on the computer has Wi-Fi off.
+ */
+switched_off: boolean, 
+/**
  * Empty when Wi-Fi is off or there is no adapter.
  */
 networks: Array<WifiNetView>, hotspot_on: boolean, };

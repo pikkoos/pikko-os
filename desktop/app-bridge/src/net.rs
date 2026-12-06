@@ -14,6 +14,8 @@ use ts_rs::TS;
 pub enum HiddenSecurity {
     None,
     Wpa,
+    /// WPA3 only (key management `sae`).
+    Wpa3,
 }
 
 /// The proxy setting. Hosts and ports are checked by the host; a PAC
@@ -62,6 +64,8 @@ pub struct WifiListReply {
     /// This computer has a Wi-Fi adapter.
     pub has_wifi: bool,
     pub enabled: bool,
+    /// A key or switch on the computer has Wi-Fi off.
+    pub switched_off: bool,
     /// Empty when Wi-Fi is off or there is no adapter.
     pub networks: Vec<WifiNetView>,
     pub hotspot_on: bool,

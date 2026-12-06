@@ -624,12 +624,19 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "LogOut",
             "FocusDesktop",
             "FocusCard",
+            "ShowApproval",
+            "SetPresenting",
             "ToggleOverview",
-            "ScreenshotBar"
+            "ScreenshotBar",
+            "CannedAsk",
+            "Heads",
+            "ReapplyDisplays"
         ]
     );
-    // The two step methods take one i32 each; the rest take nothing.
-    assert_eq!(shellctl::XML.matches("<arg ").count(), 2);
+    // The two step methods take one i32 each; ShowApproval a strict, size-capped JSON
+    // payload, SetPresenting a bool, CannedAsk a kind from a closed set, and Heads returns
+    // one string. The rest take nothing.
+    assert_eq!(shellctl::XML.matches("<arg ").count(), 6);
     assert_eq!(
         shellctl::XML
             .matches(r#"<arg name="step" type="i" direction="in"/>"#)
@@ -699,7 +706,10 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
         // What the shell receives decodes back to the same call.
         assert_eq!(Shell1::from_call(call.method(), call.step()), Some(call));
     }
-    for m in &methods {
+    // Called by other Pikko programs (agentd's approvals, presenting mode, canned asks, the
+    // display tools), never by a `pikko-shellctl` verb.
+    let not_verbs = ["ShowApproval", "SetPresenting", "CannedAsk", "Heads", "ReapplyDisplays"];
+    for m in methods.iter().filter(|m| !not_verbs.contains(m)) {
         assert!(
             Verb::ALL.iter().any(|v| v.call().method() == *m),
             "no verb calls {m}"

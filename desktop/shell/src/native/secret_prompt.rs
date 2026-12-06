@@ -9,7 +9,7 @@
 //!   text is not readable through AT-SPI while hidden), with a show-text
 //!   toggle, labelled "Password for {name}". The name is outside text that
 //!   the caller made plain; GTK shows it as text, never markup.
-//! - **Connect** (or Enter) reads the text, clears the field at once and
+//! - **Connect** (or Enter), once the text can be a Wi-Fi password, reads the text, clears the field at once and
 //!   hands the text to the caller; **Cancel** or Esc clears it and answers
 //!   `None`. The text is never logged.
 
@@ -22,7 +22,7 @@ use gtk4_layer_shell::{KeyboardMode, Layer};
 use crate::host::layer::{self, Edges, LayerSpec};
 use crate::protect;
 use pikko_shell_core::protected::Rect;
-use pikko_shell_core::wifi::prompt_label;
+use pikko_shell_core::wifi::{PASSWORD_HINT, password_ok, prompt_label};
 
 /// The prompt's layer-shell namespace.
 pub const NAMESPACE: &str = "pikko-secret-prompt";
@@ -137,15 +137,27 @@ fn build(
     buttons.append(&connect);
     card.append(&heading);
     card.append(&label);
+    let hint = gtk4::Label::new(Some(PASSWORD_HINT));
+    hint.set_xalign(0.0);
+    hint.set_wrap(true);
+    hint.add_css_class("hint");
+    hint.set_visible(false);
     card.append(&entry);
+    card.append(&hint);
     card.append(&buttons);
     window.set_child(Some(&card));
 
-    // Connect only once something is typed (its length, not a copy of it).
+    // Connect only once what is typed can be a Wi-Fi password; a hint says
+    // so while it is too short.
     let c = connect.downgrade();
+    let h = hint.downgrade();
     entry.connect_changed(move |e| {
+        let ok = fits(e);
         if let Some(c) = c.upgrade() {
-            c.set_sensitive(typed(e));
+            c.set_sensitive(ok);
+        }
+        if let Some(h) = h.upgrade() {
+            h.set_visible(!ok && typed(e));
         }
     });
 
@@ -155,7 +167,7 @@ fn build(
             let (Some(e), Some(w)) = (e.upgrade(), w.upgrade()) else {
                 return;
             };
-            if !typed(&e) {
+            if !fits(&e) {
                 return;
             }
             let text = e.text();
@@ -234,6 +246,12 @@ fn typed(entry: &gtk4::PasswordEntry) -> bool {
         .is_some_and(|t| t.text_length() > 0)
 }
 
+/// Whether the field holds a Wi-Fi password ([`password_ok`]); the text is
+/// read only to be counted.
+fn fits(entry: &gtk4::PasswordEntry) -> bool {
+    password_ok(&entry.text())
+}
+
 /// The card's look (style guide): ink card, mist text, coral Connect, a
 /// 2 px sky focus ring.
 fn ensure_css() {
@@ -248,6 +266,7 @@ fn ensure_css() {
         ".pikko-secret-prompt { background: rgba(11, 21, 32, 0.96); color: #EAF0F5; \
            border-radius: 16px; padding: 24px; min-width: 360px; font-family: Inter; }\n\
          .pikko-secret-prompt .heading { font-family: Sora; font-size: 13.5pt; font-weight: 600; }\n\
+         .pikko-secret-prompt .hint { font-size: 10.5pt; opacity: 0.8; }\n\
          .pikko-secret-prompt button { border-radius: 10px; padding: 6px 16px; }\n\
          .pikko-secret-prompt button.suggested-action { background: #FF8A66; color: #0B1520; }\n\
          .pikko-secret-prompt button.suggested-action:disabled { opacity: 0.5; }\n\

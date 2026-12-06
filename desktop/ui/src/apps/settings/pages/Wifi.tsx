@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { LinkView } from "../../../gen/apps/LinkView";
 import type { ProxyMode } from "../../../gen/apps/ProxyMode";
 import type { SettingsEvent } from "../../../gen/apps/SettingsEvent";
+import type { HiddenSecurity } from "../../../gen/apps/HiddenSecurity";
 import type { WifiListReply } from "../../../gen/apps/WifiListReply";
 import { appCall, onHostEvent } from "../../../lib/appbridge";
 import "./wifi.css";
@@ -98,7 +99,7 @@ export function Wifi() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [hiddenName, setHiddenName] = useState("");
-  const [hiddenSecure, setHiddenSecure] = useState(true);
+  const [hiddenSecurity, setHiddenSecurity] = useState<HiddenSecurity>("wpa");
   const [hotspotName, setHotspotName] = useState("Pikko hotspot");
   const timer = useRef<number | undefined>(undefined);
 
@@ -196,7 +197,11 @@ export function Wifi() {
             <Switch on={wifi.enabled} label="Wi-Fi" onChange={setEnabled} />
           </div>
         ) : null}
-        {wifi?.has_wifi && !wifi.enabled ? <p class="wifi-note">Wi-Fi is off.</p> : null}
+        {wifi?.has_wifi && wifi.switched_off ? (
+          <p class="wifi-note">Wi-Fi is switched off by a key or switch on this computer.</p>
+        ) : wifi?.has_wifi && !wifi.enabled ? (
+          <p class="wifi-note">Wi-Fi is off.</p>
+        ) : null}
         {wifi?.has_wifi && wifi.enabled ? (
           <ul role="list" aria-label="Wi-Fi networks" style="list-style:none;margin:0;padding:0">
             {wifi.networks.map((n) => (
@@ -239,7 +244,7 @@ export function Wifi() {
         ) : null}
       </section>
 
-      {hasWifi && wifi?.enabled ? (
+      {hasWifi && wifi?.enabled && !wifi.switched_off ? (
         <section aria-labelledby="hidden-h">
           <h2 id="hidden-h">Join a hidden network</h2>
           <div class="wifi-field">
@@ -252,14 +257,18 @@ export function Wifi() {
               onInput={(e) => setHiddenName((e.target as HTMLInputElement).value)}
             />
           </div>
-          <label class="wifi-note">
-            <input
-              type="checkbox"
-              checked={hiddenSecure}
-              onChange={(e) => setHiddenSecure((e.target as HTMLInputElement).checked)}
-            />{" "}
-            It has a password (Pikko will ask for it)
-          </label>{" "}
+          <div class="wifi-field">
+            <label for="hidden-security">Security</label>
+            <select
+              id="hidden-security"
+              value={hiddenSecurity}
+              onChange={(e) => setHiddenSecurity((e.target as HTMLSelectElement).value as HiddenSecurity)}
+            >
+              <option value="wpa">Password (Pikko will ask for it)</option>
+              <option value="wpa3">Password, WPA3 only (Pikko will ask for it)</option>
+              <option value="none">No password</option>
+            </select>
+          </div>{" "}
           <button
             type="button"
             class="wifi-small"
@@ -267,7 +276,7 @@ export function Wifi() {
               run(
                 appCall({
                   call: "net_wifi_hidden",
-                  args: { ssid: hiddenName, security: hiddenSecure ? "wpa" : "none" },
+                  args: { ssid: hiddenName, security: hiddenSecurity },
                 }),
                 () => setNotice("Joining. If it needs a password, Pikko will ask."),
               )
