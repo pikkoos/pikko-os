@@ -424,6 +424,31 @@ impl NmPort for ZbusNm {
         self.conn_rows(&["vpn", "wireguard"]).await
     }
 
+    async fn saved_wifi(&self) -> Result<Vec<ConnRow>, String> {
+        let (conn, _) = self.nm().await?;
+        let mut rows = Vec::new();
+        for s in self.saved(&conn).await? {
+            if str_of(&s.settings, "connection", "type").as_deref() != Some("802-11-wireless") {
+                continue;
+            }
+            // The hotspot's own connection is this computer's network, not one it joins.
+            if str_of(&s.settings, "802-11-wireless", "mode").as_deref() == Some("ap") {
+                continue;
+            }
+            let name = bytes_of(&s.settings, "802-11-wireless", "ssid")
+                .filter(|b| !b.is_empty())
+                .or_else(|| str_of(&s.settings, "connection", "id").map(String::into_bytes))
+                .unwrap_or_default();
+            rows.push(ConnRow {
+                active: false,
+                metered: metered_of(&s.settings),
+                id: s.path,
+                name,
+            });
+        }
+        Ok(rows)
+    }
+
     async fn vpn_set(&self, connection: &str, on: bool) -> Result<(), String> {
         let (conn, nm) = self.nm().await?;
         if on {

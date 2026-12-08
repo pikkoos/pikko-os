@@ -40,6 +40,8 @@ pub enum Target {
     Wired(String),
     /// A VPN: its saved connection.
     Vpn(String),
+    /// A saved Wi-Fi network that is not in range: its saved connection.
+    SavedWifi(String),
 }
 
 /// `connection.metered` as NetworkManager stores it.
@@ -98,6 +100,8 @@ pub trait NmPort {
     /// asks the secret agent.
     async fn add_hidden(&self, ssid: &[u8], security: HiddenSecurity) -> Result<(), String>;
     async fn wired(&self) -> Result<Vec<ConnRow>, String>;
+    /// Every saved Wi-Fi network (not the hotspot's own connection).
+    async fn saved_wifi(&self) -> Result<Vec<ConnRow>, String>;
     async fn vpns(&self) -> Result<Vec<ConnRow>, String>;
     async fn vpn_set(&self, connection: &str, on: bool) -> Result<(), String>;
     /// Writes `connection.metered` ([`METERED_YES`], [`METERED_NO`],
@@ -272,6 +276,7 @@ impl Net {
                 enabled: false,
                 switched_off: false,
                 networks: Vec::new(),
+                saved: Vec::new(),
                 hotspot_on,
             });
         }
@@ -281,11 +286,13 @@ impl Net {
             self.tokens
                 .borrow_mut()
                 .retain(|t| !matches!(t, Target::Ap { .. }));
+            let saved = self.saved_out_of_range(&[]).await;
             return Self::value(&WifiListReply {
                 has_wifi: true,
                 enabled: false,
                 switched_off,
                 networks: Vec::new(),
+                saved,
                 hotspot_on,
             });
         }
@@ -317,13 +324,41 @@ impl Net {
             // Only this list's networks stay valid.
             tokens.retain(|t| !matches!(t, Target::Ap { .. }) || keep.contains(t));
         }
+        let in_range: Vec<String> = rows.iter().filter_map(|r| r.saved.clone()).collect();
+        let saved = self.saved_out_of_range(&in_range).await;
         Self::value(&WifiListReply {
             has_wifi: true,
             enabled: true,
             switched_off,
             networks: views,
+            saved,
             hotspot_on,
         })
+    }
+
+    /// The saved Wi-Fi networks whose connection is not one of `in_range`,
+    /// by name, each with a fresh token (the last list's go). A list that
+    /// can't be read is empty: the networks in range still show.
+    async fn saved_out_of_range(&self, in_range: &[String]) -> Vec<LinkView> {
+        let mut rows = self.nm.saved_wifi().await.unwrap_or_default();
+        rows.retain(|r| !in_range.contains(&r.id));
+        rows.sort_by_cached_key(|r| clean_label_bytes(&r.name, SSID_MAX).to_lowercase());
+        let mut tokens = self.tokens.borrow_mut();
+        let mut keep = Vec::new();
+        let mut views = Vec::new();
+        for r in rows {
+            let target = Target::SavedWifi(r.id.clone());
+            let token = tokens.issue(target.clone());
+            keep.push(target);
+            views.push(LinkView {
+                token,
+                name: clean_label_bytes(&r.name, SSID_MAX),
+                on: false,
+                metered: is_metered(r.metered),
+            });
+        }
+        tokens.retain(|t| !matches!(t, Target::SavedWifi(_)) || keep.contains(t));
+        views
     }
 
     pub async fn wifi_set_enabled(&self, on: bool) -> Result<Value, String> {
@@ -340,11 +375,13 @@ impl Net {
     }
 
     pub async fn wifi_forget(&self, token: &str) -> Result<Value, String> {
-        let Some(Target::Ap { saved, .. }) = self.target(token) else {
-            return Err(GONE.into());
-        };
-        let Some(connection) = saved else {
-            return Err(NOT_SAVED.into());
+        let connection = match self.target(token) {
+            Some(Target::Ap {
+                saved: Some(c), ..
+            })
+            | Some(Target::SavedWifi(c)) => c,
+            Some(Target::Ap { saved: None, .. }) => return Err(NOT_SAVED.into()),
+            _ => return Err(GONE.into()),
         };
         self.nm.forget(&connection).await?;
         // The token's saved connection is gone: the next list issues a new one.
@@ -380,7 +417,11 @@ impl Net {
             });
         }
         tokens.retain(|t| {
-            let same_kind = matches!(t, Target::Vpn(_)) == vpn && !matches!(t, Target::Ap { .. });
+            let same_kind = if vpn {
+                matches!(t, Target::Vpn(_))
+            } else {
+                matches!(t, Target::Wired(_))
+            };
             !same_kind || keep.contains(t)
         });
         drop(tokens);
@@ -411,7 +452,8 @@ impl Net {
         let connection = match self.target(token) {
             Some(Target::Ap { saved: Some(c), .. })
             | Some(Target::Wired(c))
-            | Some(Target::Vpn(c)) => c,
+            | Some(Target::Vpn(c))
+            | Some(Target::SavedWifi(c)) => c,
             Some(Target::Ap { saved: None, .. }) => return Err(NOT_SAVED.into()),
             None => return Err(GONE.into()),
         };

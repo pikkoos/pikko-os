@@ -244,6 +244,35 @@ export function Wifi() {
         ) : null}
       </section>
 
+      {wifi?.has_wifi && wifi.saved.length > 0 ? (
+        <section aria-labelledby="saved-h">
+          <h2 id="saved-h">Saved networks</h2>
+          <p class="wifi-note">Networks this computer joined before that aren't nearby now.</p>
+          <ul role="list" aria-label="Saved networks" style="list-style:none;margin:0;padding:0">
+            {wifi.saved.map((n) => (
+              <li key={n.token} class="wifi-row">
+                <span class="wifi-name" title={n.name}>
+                  {n.name}
+                </span>
+                <button
+                  type="button"
+                  class="wifi-small"
+                  aria-label={`Forget ${n.name}`}
+                  onClick={() =>
+                    run(appCall({ call: "net_wifi_forget", args: { token: n.token } }), () => {
+                      setNotice(`Forgot ${n.name}.`);
+                      void loadWifi();
+                    })
+                  }
+                >
+                  Forget
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       {hasWifi && wifi?.enabled && !wifi.switched_off ? (
         <section aria-labelledby="hidden-h">
           <h2 id="hidden-h">Join a hidden network</h2>

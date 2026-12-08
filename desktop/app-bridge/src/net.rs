@@ -68,6 +68,9 @@ pub struct WifiListReply {
     pub switched_off: bool,
     /// Empty when Wi-Fi is off or there is no adapter.
     pub networks: Vec<WifiNetView>,
+    /// Networks this computer has saved that are not in `networks` (out of
+    /// range, or Wi-Fi is off): each can be forgotten (`NetWifiForget`).
+    pub saved: Vec<LinkView>,
     pub hotspot_on: bool,
 }
 
