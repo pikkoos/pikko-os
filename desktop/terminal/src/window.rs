@@ -6,6 +6,7 @@ use std::rc::{Rc, Weak};
 
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
+use vte4::prelude::TerminalExt;
 use pikko_apps_core::term::profiles::Profile;
 
 use crate::app::Ctx;
@@ -235,6 +236,16 @@ impl Window {
                 if let Some(t) = w.current_tab() {
                     t.open_search();
                 }
+            } else if mods == cs && k == Key::Up {
+                w.jump(-1);
+            } else if mods == cs && k == Key::Down {
+                w.jump(1);
+            } else if mods == cs && k == Key::y {
+                w.copy_last_output();
+            } else if mods == cs && k == Key::b {
+                if let Some(t) = w.current_tab() {
+                    t.toggle_broadcast();
+                }
             } else if mods == cs && k == Key::p {
                 crate::profile_ui::show(&w);
             } else if mods == ctrl && k == Key::Page_Down {
@@ -263,6 +274,45 @@ impl Window {
         self.win.add_controller(keys);
     }
 
+    /// An item chosen from the Terminal's menu in the menu bar: the same
+    /// action as its key. Nothing here takes text from anywhere: Paste goes
+    /// through the same guard as Ctrl+Shift+V, and Copy sends the selection
+    /// to the clipboard only when there is one.
+    pub fn menu_item(self: &Rc<Self>, item: &str) {
+        self.win.present();
+        match item {
+            "file.new_tab" => self.new_tab_here(None),
+            "file.close" => self.close_current(),
+            "edit.copy" => {
+                if let Some(p) = self.current_tab().and_then(|t| t.focused_pane())
+                    && p.term.has_selection()
+                {
+                    p.term.copy_clipboard_format(vte4::Format::Text);
+                }
+            }
+            "edit.paste" => {
+                if let Some(p) = self.current_tab().and_then(|t| t.focused_pane()) {
+                    p.request_paste(false);
+                }
+            }
+            "edit.find" => {
+                if let Some(t) = self.current_tab() {
+                    t.open_search();
+                }
+            }
+            "view.split_right" => self.split(gtk4::Orientation::Horizontal),
+            "view.split_down" => self.split(gtk4::Orientation::Vertical),
+            "view.zoom" => self.set_zoom(self.zoom() * ZOOM_STEP),
+            "terminal.copy_last_output" => self.copy_last_output(),
+            "terminal.broadcast" => {
+                if let Some(t) = self.current_tab() {
+                    t.toggle_broadcast();
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn split(self: &Rc<Self>, o: gtk4::Orientation) {
         if let Some(t) = self.current_tab() {
             t.split(o);
@@ -284,6 +334,20 @@ impl Window {
         let cur = self.notebook.current_page().unwrap_or(0) as i32;
         self.notebook
             .set_current_page(Some(((cur + by).rem_euclid(n)) as u32));
+    }
+
+    /// Ctrl+Shift+Up/Down: the previous or next prompt.
+    fn jump(&self, dir: i32) {
+        if let Some(p) = self.current_tab().and_then(|t| t.focused_pane()) {
+            p.jump(dir);
+        }
+    }
+
+    /// Ctrl+Shift+Y: the last command's output to the clipboard.
+    fn copy_last_output(&self) {
+        if let Some(p) = self.current_tab().and_then(|t| t.focused_pane()) {
+            p.copy_last_output();
+        }
     }
 
     fn focus_dir(&self, d: Dir) {

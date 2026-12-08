@@ -49,7 +49,7 @@ term_bus_up() {
 term_start() {
   # A copy: zsh writes its completion cache into ZDOTDIR, never into the source tree.
   rm -rf "$RIG_OUT/terminal-data"
-  cp -R "$PWD/desktop/terminal/data" "$RIG_OUT/terminal-data"
+  cp -R "$PWD/desktop/apps/data/terminal" "$RIG_OUT/terminal-data"
   export PIKKO_TERMINAL_DATA="$RIG_OUT/terminal-data"
   export XDG_CONFIG_HOME="$RIG_OUT/config"
   export LANG=C.UTF-8

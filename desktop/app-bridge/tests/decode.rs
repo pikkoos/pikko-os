@@ -357,6 +357,12 @@ fn forbidden(name: &str) -> bool {
 }
 
 fn secret_named(name: &str) -> bool {
+    // `key` is never a secret in an app call: a made app's storage name
+    // (`MadeDataGet`, `MadeDataSet`) or a shortcut's keys (`InputSetShortcut`).
+    // A cloud key is typed in the shell's native field, never in a page.
+    if name == "key" {
+        return false;
+    }
     const NAMES: [&str; 5] = ["password", "passphrase", "psk", "secret", "key"];
     const SUFFIXES: [&str; 3] = ["_key", "_secret", "_password"];
     let n = name.to_ascii_lowercase();
@@ -439,7 +445,7 @@ fn no_call_takes_a_path_or_command() {
     let call_inline = &types[0].1;
     assert_eq!(
         call_inline.matches("{ \"call\": ").count(),
-        247,
+        250,
         "{call_inline}"
     );
 
@@ -528,21 +534,36 @@ fn bindings_are_current() {
     pikko_app_bridge::NoteView::export_all(&cfg).unwrap();
     pikko_app_bridge::NotesSummary::export_all(&cfg).unwrap();
     pikko_app_bridge::NotesEvent::export_all(&cfg).unwrap();
+    pikko_app_bridge::ViewerInfoReply::export_all(&cfg).unwrap();
+    pikko_app_bridge::ViewerChunk::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen/apps"));
     let committed = read_dir_files(&committed_gen_dir());
     assert!(!fresh.is_empty());
-    assert_eq!(
-        fresh.keys().collect::<Vec<_>>(),
-        committed.keys().collect::<Vec<_>>(),
-        "desktop/ui/src/gen/apps is out of date: run `cargo test -p pikko-app-bridge` and commit it"
-    );
+    // The roots above pull in the types they name, not every exported type,
+    // so the committed folder holds more files than this list makes; each
+    // file made here must be committed, word for word. ts-rs orders a file's
+    // imports differently from run to run, so they are compared sorted.
     for (name, text) in &fresh {
+        let Some(done) = committed.get(name) else {
+            panic!("desktop/ui/src/gen/apps/{name} is missing: run `cargo test -p pikko-app-bridge` and commit it");
+        };
         assert_eq!(
-            text, &committed[name],
+            imports_sorted(text),
+            imports_sorted(done),
             "desktop/ui/src/gen/apps/{name} is out of date: run `cargo test -p pikko-app-bridge` and commit it"
         );
     }
+}
+
+/// `text` with its `import` lines in order, so two exports of one type
+/// compare equal whatever order ts-rs wrote the imports in.
+fn imports_sorted(text: &str) -> String {
+    let (mut imports, rest): (Vec<&str>, Vec<&str>) =
+        text.lines().partition(|l| l.starts_with("import "));
+    imports.sort_unstable();
+    imports.extend(rest);
+    imports.join("\n")
 }
 
 const NOTE_ID: &str = "00000000-0000-0000-0000-0000000000a1";

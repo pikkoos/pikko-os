@@ -13,6 +13,7 @@ use futures_util::FutureExt;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, LayerShell};
+use pikko_appmenu::server::{AppMenuServer, ExeCheck, MenuEvent};
 use pikko_bridge::{
     AgentCard, Call, CannedAsk, Event, IndicatorKind, NetworkKind, OpenWithApp, OsdKind,
     PlugChoice, PowerAction, ResultAction, ResultKind, SearchMode, ShellTarget, SnippetView,
@@ -87,6 +88,13 @@ pub struct OpenSurface {
     pub view: Option<WebView>,
     /// The native fields the page may ask for (lock, greeter, first-run).
     pub native: Option<Rc<native::NativeSurface>>,
+}
+
+/// What the shell keeps of its app menu service.
+struct AppMenuHandle {
+    server: AppMenuServer<ExeCheck>,
+    /// `None` until the session bus has answered.
+    conn: Option<zbus::Connection>,
 }
 
 pub struct Host {
@@ -191,6 +199,9 @@ pub struct Host {
     glass_version: Cell<u32>,
     /// Kept: its `changed` signal stops when the last reference goes.
     app_monitor: RefCell<Option<gio::AppInfoMonitor>>,
+    /// The app menus' D-Bus server and the connection it is served on
+    /// (set when the bus answers).
+    appmenu: RefCell<Option<AppMenuHandle>>,
     /// The Wi-Fi tokens each surface was given with its latest list.
     wifi_tokens: RefCell<WifiTokens>,
     /// The panels between opens (a view is freed a while after its panel
@@ -362,6 +373,7 @@ impl Host {
             clock_zone: RefCell::new(None),
             clock_timer: RefCell::new(None),
             app_monitor: RefCell::new(None),
+            appmenu: RefCell::new(None),
             glass_version: Cell::new(0),
             wifi_tokens: RefCell::new(WifiTokens::default()),
             panel: RefCell::new(PanelHost::default()),
@@ -2425,6 +2437,7 @@ impl Host {
         };
         if changed {
             self.menubar_changed();
+            self.app_menu_changed();
         }
         self.dock_changed();
     }
@@ -2445,6 +2458,97 @@ impl Host {
 
     fn has_open(&self, surface: Surface) -> bool {
         self.open.borrow().iter().any(|o| o.surface == surface)
+    }
+
+    /// Sends the menu bars the front app's menus (none when it has none).
+    fn app_menu_changed(&self) {
+        let ev = self.menubar.borrow().app_menu_event();
+        self.emit_to(Surface::MenuBar, &ev);
+    }
+
+    /// Starts the app menu service: the name `org.pikkoos.AppMenu1` on the
+    /// session bus, for the five built-in apps (and only them: the caller's
+    /// executable is checked). Menus come in on the bus's thread and are
+    /// handed to this one.
+    pub fn start_app_menus(self: &Rc<Self>) {
+        let (tx, rx) = async_channel::unbounded::<MenuEvent>();
+        #[cfg(feature = "test-hooks")]
+        let check = ExeCheck::for_rig();
+        #[cfg(not(feature = "test-hooks"))]
+        let check = ExeCheck::production();
+        let server = AppMenuServer::new(check, move |ev| {
+            let _ = tx.try_send(ev);
+        });
+        *self.appmenu.borrow_mut() = Some(AppMenuHandle {
+            server: server.clone(),
+            conn: None,
+        });
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            while let Ok(ev) = rx.recv().await {
+                let Some(host) = host.upgrade() else { return };
+                host.app_menu_event(ev);
+            }
+        });
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            match server.serve().await {
+                Ok(conn) => {
+                    if let Some(host) = host.upgrade()
+                        && let Some(h) = host.appmenu.borrow_mut().as_mut()
+                    {
+                        h.conn = Some(conn);
+                    }
+                }
+                Err(e) => eprintln!("pikko-shell: org.pikkoos.AppMenu1 not served: {e}"),
+            }
+        });
+    }
+
+    /// An app published, replaced or withdrew its menu.
+    fn app_menu_event(&self, ev: MenuEvent) {
+        let changed = match ev {
+            MenuEvent::Published { app_id, groups } => {
+                // The server already checked the menu; the bridge's own
+                // type is the same shape.
+                let groups = serde_json::to_value(&groups)
+                    .and_then(serde_json::from_value::<Vec<pikko_bridge::MenuGroup>>);
+                match groups {
+                    Ok(groups) => self.menubar.borrow_mut().set_menu(&app_id, groups),
+                    Err(_) => false,
+                }
+            }
+            MenuEvent::Withdrawn { app_id } => self.menubar.borrow_mut().drop_menu(&app_id),
+        };
+        if changed {
+            self.app_menu_changed();
+        }
+    }
+
+    /// An item of the front app's menu was chosen in the bar: it goes to the
+    /// app that published that menu, and to no other.
+    fn app_menu_activate(&self, item: String) -> Result<Value, String> {
+        const NOT_THERE: &str = "That menu isn't open any more.";
+        if item.is_empty() || item.len() > 64 {
+            return Err(NOT_THERE.to_owned());
+        }
+        let app_id = self
+            .menubar
+            .borrow()
+            .front_menu_app()
+            .map(str::to_owned)
+            .ok_or(NOT_THERE)?;
+        let (server, conn) = {
+            let h = self.appmenu.borrow();
+            let h = h.as_ref().ok_or(NOT_THERE)?;
+            (h.server.clone(), h.conn.clone().ok_or(NOT_THERE)?)
+        };
+        glib::MainContext::default().spawn_local(async move {
+            if let Err(e) = server.activate(&conn, &app_id, &item).await {
+                eprintln!("pikko-shell: {app_id}: menu item {item}: {e}");
+            }
+        });
+        Ok(json!(true))
     }
 
     fn menubar_changed(&self) {
@@ -2475,6 +2579,7 @@ impl Host {
     /// A menu bar's page is ready: give it everything it shows.
     fn menubar_ready(&self, window: &gtk4::Window) {
         let ev = self.menubar.borrow().event();
+        let app_menu = self.menubar.borrow().app_menu_event();
         let indicator = Event::Indicator {
             state: self.indicator.get().view(),
         };
@@ -2489,6 +2594,7 @@ impl Host {
         for o in self.open.borrow().iter().filter(|o| &o.window == window) {
             if let Some(v) = &o.view {
                 view::emit(v, &ev);
+                view::emit(v, &app_menu);
                 view::emit(v, &indicator);
                 view::emit(v, &glass);
                 view::emit(v, &present);
@@ -4056,6 +4162,8 @@ fn set_protected_rects(surface: Surface, window: &gtk4::Window, rects: &[pikko_b
 }
 
 const NOT_OPEN: &str = "This surface isn't open.";
+/// An app's menu is chosen from in the menu bar only.
+const NOT_FROM_MENU_BAR: &str = "That choice is in the menu bar.";
 /// The screens' calls in a shell that doesn't arrange them (test builds).
 const NOT_ARRANGING: &str = "Pikko isn't arranging the screens here.";
 /// A Displays call from anything but the first-plug card that is open, or
@@ -4389,6 +4497,15 @@ async fn handle(
             Ok(json!({ "windows": host.window_list(""), "place": host.can_place.get() }))
         }
         Call::ShellOpen { target } => shell_open(host.as_ref(), target, window.as_ref()),
+        // Only the menu bar chooses from an app's menu (the Shell calls
+        // are open to other surfaces too).
+        Call::ShellAppMenuActivate { .. } if surface != Surface::MenuBar => {
+            Err(NOT_FROM_MENU_BAR.to_owned())
+        }
+        Call::ShellAppMenuActivate { item } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.app_menu_activate(item)
+        }
         // Only the menu bar and the command bar ask (the dialog surface
         // answers; it never starts anything).
         Call::PowerRequest { .. } if !matches!(surface, Surface::MenuBar | Surface::CommandBar) => {

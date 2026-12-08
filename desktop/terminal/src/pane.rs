@@ -6,12 +6,22 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib, pango};
+use pikko_apps_core::term::ask::{parse_ask, validate_suggestion};
 use pikko_apps_core::term::profiles::Profile;
 use pikko_apps_core::term::spawn;
 use vte4::prelude::*;
 
 use crate::app::{Ctx, resolve_shell};
+use crate::ask::{self, Outcome};
+use crate::danger_bar::{BarAction, BarKind, DangerBar};
+use crate::integration::{Channel, LINE_REPORT_KEYS};
+use crate::marks_ui::{MarkState, Phase};
+use crate::paste::paste_warning;
+use crate::suggest_card::SuggestCard;
 
+/// How long the Enter guard waits for the shell's `line` event.
+const GUARD_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+const GUARD_MAX_BYTES: usize = 2900;
 const SCROLLBACK_LINES: i64 = 10_000;
 pub const ZOOM_MIN: f64 = 0.5;
 pub const ZOOM_MAX: f64 = 4.0;
@@ -25,6 +35,9 @@ const REGEX_FLAGS: u32 = PCRE2_UTF | PCRE2_NO_UTF_CHECK | PCRE2_MULTILINE;
 
 const URL_PATTERN: &str = r#"https?://[^\s<>"'`\\^{}|]+[^\s<>"'`\\^{}|.,;:!?)\]]"#;
 
+/// Gives the other panes of a tab (broadcast typing).
+pub type PeerList = Box<dyn Fn() -> Vec<Rc<Pane>>>;
+
 pub struct Pane {
     /// What the tab places in its tree: the terminal now, bars under it later.
     pub root: gtk4::Box,
@@ -33,6 +46,21 @@ pub struct Pane {
     profile_id: String,
     pid: Cell<i32>,
     integration: Cell<bool>,
+    /// The FIFO the shell integration reports through (dropped with the pane).
+    channel: RefCell<Option<Channel>>,
+    /// Prompt marks, the gutter and the integration's other state.
+    pub marks: MarkState,
+    /// The warning bar under the pane (typed lines and held pastes).
+    pub bar: Rc<DangerBar>,
+    /// The card under the pane for a `#` ask (suggest only, never run).
+    pub card: Rc<SuggestCard>,
+    /// Which ask the card is waiting for; an older answer is dropped.
+    ask_gen: Cell<u32>,
+    /// True while the Enter guard waits for the shell's `line` event.
+    guard_waiting: Cell<bool>,
+    guard_gen: Cell<u32>,
+    /// The other panes of this tab while broadcast is on, else none. Set by the tab.
+    pub peers: RefCell<Option<PeerList>>,
     url_tag: Cell<i32>,
     zoom: Cell<f64>,
     // Kept so a pane never outlives what it must tell: set by the tab.
@@ -94,7 +122,24 @@ impl Pane {
         let root = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         root.set_hexpand(true);
         root.set_vexpand(true);
-        root.append(&term);
+        let marks = MarkState::new();
+        let body = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        body.set_hexpand(true);
+        body.set_vexpand(true);
+        body.append(&marks.gutter);
+        body.append(&term);
+        root.append(&body);
+        root.append(&marks.footer);
+        let bar = DangerBar::new();
+        root.append(&bar.root);
+        let card = SuggestCard::new();
+        root.append(&card.root);
+        {
+            let term = term.clone();
+            card.set_on_close(move || {
+                term.grab_focus();
+            });
+        }
 
         let pane = Rc::new(Pane {
             root,
@@ -103,6 +148,14 @@ impl Pane {
             profile_id: profile.id.clone(),
             pid: Cell::new(0),
             integration: Cell::new(false),
+            channel: RefCell::new(None),
+            marks,
+            bar,
+            card,
+            ask_gen: Cell::new(0),
+            guard_waiting: Cell::new(false),
+            guard_gen: Cell::new(0),
+            peers: RefCell::new(None),
             url_tag: Cell::new(-1),
             zoom: Cell::new(zoom.clamp(ZOOM_MIN, ZOOM_MAX)),
             on_exit: RefCell::new(None),
@@ -111,7 +164,9 @@ impl Pane {
         pane.wire_links();
         pane.wire_copy_on_select();
         pane.wire_exit();
+        pane.wire_guard();
         pane.spawn(profile, cwd);
+        pane.wire_marks(pane.integration.get());
         pane
     }
 
@@ -151,10 +206,12 @@ impl Pane {
     fn wire_exit(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.term.connect_child_exited(move |_, _| {
-            if let Some(p) = weak.upgrade()
-                && let Some(f) = p.on_exit.borrow().as_ref()
-            {
-                f();
+            if let Some(p) = weak.upgrade() {
+                // The shell is gone: so is its FIFO.
+                p.channel.borrow_mut().take();
+                if let Some(f) = p.on_exit.borrow().as_ref() {
+                    f();
+                }
             }
         });
     }
@@ -224,12 +281,33 @@ impl Pane {
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
             .collect();
         let plan = spawn::plan(&shell, &self.ctx.data_dir, &home, &base);
-        self.integration.set(plan.integration);
+        // Events arrive only over this pane's own FIFO. Without one (no
+        // runtime folder) the shell starts with no integration.
+        let weak = Rc::downgrade(self);
+        let channel = plan.integration.then(|| {
+            Channel::open(move |ev| {
+                if let Some(p) = weak.upgrade() {
+                    p.on_shell_event(ev);
+                }
+            })
+        });
+        let channel = channel.flatten();
+        self.integration.set(channel.is_some());
         let mut env: Vec<(String, String)> = base
             .into_iter()
+            // A terminal started from a terminal never passes its parent's values on.
+            .filter(|(k, _)| k != "PIKKO_TERMINAL_FIFO" && k != "PIKKO_TERMINAL_NONCE")
             .filter(|(k, _)| !plan.env.iter().any(|(pk, _)| pk == k))
             .collect();
         env.extend(plan.env.iter().cloned());
+        if let Some(ch) = &channel {
+            env.push((
+                "PIKKO_TERMINAL_FIFO".into(),
+                ch.path().to_string_lossy().into_owned(),
+            ));
+            env.push(("PIKKO_TERMINAL_NONCE".into(), ch.nonce.clone()));
+        }
+        *self.channel.borrow_mut() = channel;
         let envv: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
         let envr: Vec<&str> = envv.iter().map(String::as_str).collect();
         let argv: Vec<&str> = plan.argv.iter().map(String::as_str).collect();
@@ -273,22 +351,25 @@ impl Pane {
         self.pid.get()
     }
 
-    /// Whether the shell integration (Task 18) is running in this pane. The
-    /// plan says it could; nothing reports it until Task 18 ships the files.
-    #[allow(dead_code)]
-    pub fn integration_planned(&self) -> bool {
-        self.integration.get()
-    }
-
-    /// False until Task 18 ships the integration files and the shell proves it.
+    /// True once the shell has really reported a prompt over the FIFO.
     #[cfg(feature = "test-hooks")]
     pub fn integration_active(&self) -> bool {
-        false
+        self.marks.active.get()
     }
 
     /// The folder this pane is in: the OSC 7 URI when the shell sent one,
     /// else what the process itself says.
     pub fn cwd(&self) -> Option<String> {
+        // The shell's own report over the FIFO beats a sequence in the output.
+        if let Some(dir) = self
+            .marks
+            .shell_cwd
+            .borrow()
+            .as_deref()
+            .filter(|d| Path::new(d).is_dir())
+        {
+            return Some(dir.to_string());
+        }
         let from_uri = self
             .term
             .current_directory_uri()
@@ -312,12 +393,299 @@ impl Pane {
         self.term.feed_child(bytes);
     }
 
-    #[allow(dead_code)] // Task 19 pastes the AI's suggestion through here
     pub fn paste(&self, text: &str) {
         self.ctx
             .pty_bytes_fed
             .set(self.ctx.pty_bytes_fed.get() + text.len() as u64);
         self.term.paste_text(text);
+    }
+
+    /// Capture-phase key and click controllers: the Enter guard, the paste
+    /// guard and broadcast typing.
+    fn wire_guard(self: &Rc<Self>) {
+        use gdk::{Key, ModifierType as M};
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let Some(p) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let mods = state
+                & (M::CONTROL_MASK | M::SHIFT_MASK | M::ALT_MASK | M::SUPER_MASK | M::META_MASK);
+            let k = key.to_lower();
+            // Ctrl+Shift+V and Shift+Insert paste: read first, then decide.
+            if (mods == (M::CONTROL_MASK | M::SHIFT_MASK) && k == Key::v)
+                || (mods == M::SHIFT_MASK && k == Key::Insert)
+            {
+                p.request_paste(false);
+                return glib::Propagation::Stop;
+            }
+            // Return, keypad Enter, Ctrl+J and Ctrl+M all end a line.
+            let enter = (matches!(k, Key::Return | Key::KP_Enter | Key::ISO_Enter)
+                && !mods.intersects(M::ALT_MASK | M::SUPER_MASK | M::META_MASK))
+                || (mods == M::CONTROL_MASK && matches!(k, Key::j | Key::m));
+            let peers = p.peers_now();
+            if enter {
+                let swallowed = p.guard_return();
+                for q in &peers {
+                    // Each pane runs its own guard; one that has none gets the Return.
+                    if !q.guard_return() {
+                        q.feed_child(b"\r");
+                    }
+                }
+                return if swallowed {
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                };
+            }
+            if !peers.is_empty()
+                && let Some(bytes) = crate::broadcast::key_bytes(key, state)
+            {
+                for q in &peers {
+                    q.feed_child(&bytes);
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        self.term.add_controller(keys);
+
+        // Middle click pastes the primary selection. Left to the program when
+        // the shell is known to be running one (it may use the mouse itself).
+        let click = gtk4::GestureClick::new();
+        click.set_button(gdk::BUTTON_MIDDLE);
+        click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        click.connect_pressed(move |g, _, _, _| {
+            let Some(p) = weak.upgrade() else { return };
+            if p.marks.active.get() && p.marks.phase.get() == Phase::Running {
+                return;
+            }
+            g.set_state(gtk4::EventSequenceState::Claimed);
+            p.request_paste(true);
+        });
+        self.term.add_controller(click);
+    }
+
+    fn peers_now(&self) -> Vec<Rc<Pane>> {
+        self.peers
+            .borrow()
+            .as_ref()
+            .map(|f| f())
+            .unwrap_or_default()
+    }
+
+    /// Reads the clipboard (or the primary selection) as text and pastes it,
+    /// or holds it behind the bar when a line of it is dangerous. A paste
+    /// with no warning goes straight through, newlines and all.
+    pub fn request_paste(self: &Rc<Self>, primary: bool) {
+        let display = self.term.display();
+        let clipboard = if primary {
+            display.primary_clipboard()
+        } else {
+            display.clipboard()
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Ok(Some(text)) = clipboard.read_text_future().await else {
+                return;
+            };
+            if let Some(p) = weak.upgrade() {
+                p.paste_checked(text.as_str());
+            }
+        });
+    }
+
+    fn paste_checked(self: &Rc<Self>, text: &str) {
+        if text.is_empty() || self.bar.is_shown() {
+            return;
+        }
+        let Some(w) = paste_warning(text) else {
+            self.paste(text);
+            return;
+        };
+        let held = text.to_string();
+        let (a, b) = (Rc::downgrade(self), Rc::downgrade(self));
+        self.bar.show(
+            BarKind::Paste,
+            &format!("This paste: {}", w.title),
+            &w.plain,
+            Some(text),
+            vec![
+                BarAction {
+                    label: "Cancel".into(),
+                    destructive: false,
+                    run: Box::new(move || {
+                        if let Some(p) = a.upgrade() {
+                            p.bar.hide();
+                            p.term.grab_focus();
+                        }
+                    }),
+                },
+                BarAction {
+                    label: "Paste anyway".into(),
+                    destructive: true,
+                    run: Box::new(move || {
+                        if let Some(p) = b.upgrade() {
+                            p.bar.hide();
+                            p.paste(&held);
+                            p.term.grab_focus();
+                        }
+                    }),
+                },
+            ],
+        );
+    }
+
+    /// The Enter guard. True when the Return was swallowed (the caller must
+    /// not let it through). Only between a Prompt and its Command, with
+    /// integration on; anything else is left alone.
+    pub fn guard_return(self: &Rc<Self>) -> bool {
+        let m = &self.marks;
+        if !m.active.get() || m.phase.get() != Phase::AtPrompt {
+            return false;
+        }
+        // A second Return while the first is being checked, or while the bar
+        // is up, is dropped: the line must not change under the check.
+        if self.guard_waiting.get() || self.bar.is_shown() {
+            return true;
+        }
+        self.guard_waiting.set(true);
+        let gen_ = self.guard_gen.get().wrapping_add(1);
+        self.guard_gen.set(gen_);
+        self.feed_child(LINE_REPORT_KEYS);
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(GUARD_WAIT, move || {
+            if let Some(p) = weak.upgrade()
+                && p.guard_waiting.get()
+                && p.guard_gen.get() == gen_
+            {
+                // The shell is busy: the guard is a nudge, not a lock (ruling 11).
+                p.guard_waiting.set(false);
+                p.ctx.guard_timeouts.set(p.ctx.guard_timeouts.get() + 1);
+                p.feed_child(b"\r");
+            }
+        });
+        true
+    }
+
+    /// The shell's `line` event arrived while the guard was waiting.
+    pub fn guard_line(self: &Rc<Self>, text: &str) {
+        if !self.guard_waiting.replace(false) {
+            return;
+        }
+        // The shell sends at most 2900 bytes; cut again on a character edge.
+        let mut end = text.len().min(GUARD_MAX_BYTES);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let line = &text[..end];
+        // A `#` line is a question: the Return is still fed, so the shell
+        // takes it as a comment and shows a new prompt, and the question goes
+        // to agentd. Nothing else is sent, and nothing is run.
+        if let Some(q) = parse_ask(line) {
+            self.feed_child(b"\r");
+            // With broadcast on, every pane gets the Return, but only the
+            // pane being typed in asks (the question is sent once).
+            if self.peers_now().is_empty() || self.term.has_focus() || self.term.is_focus() {
+                self.start_ask(q);
+            }
+            return;
+        }
+        match pikko_apps_core::term::danger::classify(line) {
+            None => self.feed_child(b"\r"),
+            Some(w) => {
+                let (a, b) = (Rc::downgrade(self), Rc::downgrade(self));
+                let mut actions = vec![
+                    BarAction {
+                        label: "Cancel".into(),
+                        destructive: false,
+                        run: Box::new(move || {
+                            // The line stays typed; nothing is fed.
+                            if let Some(p) = a.upgrade() {
+                                p.bar.hide();
+                                p.term.grab_focus();
+                            }
+                        }),
+                    },
+                    BarAction {
+                        label: "Run anyway".into(),
+                        destructive: true,
+                        run: Box::new(move || {
+                            if let Some(p) = b.upgrade() {
+                                p.bar.hide();
+                                p.feed_child(b"\r");
+                                p.term.grab_focus();
+                            }
+                        }),
+                    },
+                ];
+                if let Some(s) = w.safer {
+                    let c = Rc::downgrade(self);
+                    let replacement = s.replacement;
+                    actions.push(BarAction {
+                        label: s.label,
+                        destructive: false,
+                        run: Box::new(move || {
+                            if let Some(p) = c.upgrade() {
+                                p.bar.hide();
+                                // Ctrl+E, Ctrl+U clear the line; the safer
+                                // text is typed, never run.
+                                let mut bytes = vec![0x05, 0x15];
+                                bytes.extend(
+                                    replacement
+                                        .bytes()
+                                        .filter(|b| *b >= 0x20 && *b != 0x7f),
+                                );
+                                p.feed_child(&bytes);
+                                p.term.grab_focus();
+                            }
+                        }),
+                    });
+                }
+                self.bar
+                    .show(BarKind::Line, &w.title, &w.plain, None, actions);
+            }
+        }
+    }
+
+    /// Sends a `#` question to agentd and shows the card. A newer ask or a
+    /// closed card makes an older answer be dropped.
+    fn start_ask(self: &Rc<Self>, question: String) {
+        let gen_ = self.ask_gen.get().wrapping_add(1);
+        self.ask_gen.set(gen_);
+        self.card.show_working();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let outcome = gio::spawn_blocking(move || ask::suggest_blocking(question))
+                .await
+                .unwrap_or_else(|_| Outcome::failed());
+            let Some(p) = weak.upgrade() else { return };
+            if p.ask_gen.get() != gen_ || !p.card.is_shown() {
+                return;
+            }
+            let put_weak = Rc::downgrade(&p);
+            let put: Rc<dyn Fn(&str)> = Rc::new(move |cmd: &str| {
+                if let Some(p) = put_weak.upgrade() {
+                    p.put_at_prompt(cmd);
+                }
+            });
+            p.card.show_outcome(outcome, put);
+        });
+    }
+
+    /// Types a checked suggestion at the prompt: Ctrl+E, Ctrl+U clear what is
+    /// there, then the command's own text. Never a Return, never a newline.
+    fn put_at_prompt(&self, cmd: &str) {
+        // The last check before the bytes: one plain line only.
+        let Ok(cmd) = validate_suggestion(cmd) else {
+            return;
+        };
+        let mut bytes = vec![0x05, 0x15];
+        bytes.extend_from_slice(cmd.as_bytes());
+        self.feed_child(&bytes);
+        self.term.grab_focus();
     }
 
     /// The visible rows as text, one string per row.

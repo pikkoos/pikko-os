@@ -12,7 +12,9 @@ use std::path::PathBuf;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer};
-use pikko_bridge::{BatteryView, Event, NetworkKind, WifiView};
+use std::collections::HashMap;
+
+use pikko_bridge::{BatteryView, Event, MenuGroup, NetworkKind, WifiView};
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::menubar::{
     ClockFormat, FrontApp, FrontTracker, LocalTime, clock_text, front_app,
@@ -61,6 +63,11 @@ pub fn query(connector: &str) -> String {
 pub struct MenuBarState {
     front: FrontTracker,
     front_app: Option<FrontApp>,
+    /// The front window's app id (what a published menu is looked up by).
+    front_app_id: Option<String>,
+    /// The menus apps have published, by app id (already checked by the
+    /// server).
+    menus: HashMap<String, Vec<MenuGroup>>,
     /// Installed apps, read when a window first needs a name.
     apps: Option<Vec<AppEntry>>,
     clock: String,
@@ -89,6 +96,35 @@ impl MenuBarState {
         }
     }
 
+    /// The `app_menu` event: the front app's menus, or none (an empty list)
+    /// when the app in front has published nothing.
+    pub fn app_menu_event(&self) -> Event {
+        let app_id = self.front_app_id.clone().unwrap_or_default();
+        let groups = self.menus.get(&app_id).cloned().unwrap_or_default();
+        Event::AppMenu { app_id, groups }
+    }
+
+    /// The app id whose menu is in front, when it has one: the only app an
+    /// item chosen in the bar may be sent to.
+    pub fn front_menu_app(&self) -> Option<&str> {
+        let id = self.front_app_id.as_deref()?;
+        self.menus.contains_key(id).then_some(id)
+    }
+
+    /// An app published its menu (or replaced it); true when the bar's
+    /// menus changed because of it.
+    pub fn set_menu(&mut self, app_id: &str, groups: Vec<MenuGroup>) -> bool {
+        let shown = self.front_app_id.as_deref() == Some(app_id);
+        self.menus.insert(app_id.to_owned(), groups);
+        shown
+    }
+
+    /// An app's menu is gone; true when it was the one in front.
+    pub fn drop_menu(&mut self, app_id: &str) -> bool {
+        let had = self.menus.remove(app_id).is_some();
+        had && self.front_app_id.as_deref() == Some(app_id)
+    }
+
     /// The front app's name, as shown (for the ask bar's placeholder).
     pub fn front_name(&self) -> Option<&str> {
         self.front_app.as_ref().map(|f| f.name.as_str())
@@ -96,17 +132,19 @@ impl MenuBarState {
 
     /// Follows the windows; true when the front app shown changed.
     pub fn set_windows(&mut self, windows: &[Toplevel]) -> bool {
-        let front = match self.front.front(windows) {
+        let (front, id) = match self.front.front(windows) {
             Some(w) => {
                 let apps = self
                     .apps
                     .get_or_insert_with(crate::services::apps::installed);
-                front_app(w, apps)
+                let id = Some(w.app_id.trim().to_owned()).filter(|i| !i.is_empty());
+                (front_app(w, apps), id)
             }
-            None => None,
+            None => (None, None),
         };
-        let changed = front != self.front_app;
+        let changed = front != self.front_app || id != self.front_app_id;
         self.front_app = front;
+        self.front_app_id = id;
         changed
     }
 

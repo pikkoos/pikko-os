@@ -7,10 +7,17 @@
 
 #![allow(dead_code)] // helpers kept for the tests and the next terminal features
 mod app;
+mod ask;
+mod broadcast;
+mod danger_bar;
+mod integration;
+mod marks_ui;
 mod pane;
+mod paste;
 mod profile_ui;
 mod scheme;
 mod search;
+mod suggest_card;
 mod tab;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;

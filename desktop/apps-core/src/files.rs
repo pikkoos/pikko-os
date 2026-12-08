@@ -194,6 +194,22 @@ fn push_clean(out: &mut String, s: &str) {
     out.extend(s.chars().map(|c| if is_hostile(c) { '\u{FFFD}' } else { c }));
 }
 
+/// Text safe to show: the same rule as [`display_name`] (bidi overrides and
+/// control characters become U+FFFD), except that a line break, a tab and a
+/// carriage return are kept, because text has lines. Markup is left alone;
+/// escaping is the UI's job. The Viewer shows file text through this.
+pub fn sanitize_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    out.extend(s.chars().map(|c| {
+        if matches!(c, '\n' | '\t' | '\r') || !is_hostile(c) {
+            c
+        } else {
+            '\u{FFFD}'
+        }
+    }));
+    out
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameError {
     Empty,

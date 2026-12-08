@@ -12,7 +12,7 @@
 // a release dist/ (pikko-shell's build.rs runs plain `node build.mjs`) has
 // none, so it can't be embedded even by mistake.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as esbuild from "esbuild";
 
@@ -52,6 +52,7 @@ const TITLES = {
   viewer: "Viewer",
   convert: "Make Pikko your desktop",
   hwcheck: "Hardware check",
+  "viewer/pdf": "PDF viewer",
 };
 
 const withTestPage = process.env.PIKKO_UI_TESTPAGE === "1";
@@ -86,6 +87,10 @@ const pageFolder = (name) => (name === "madeapp" ? "made" : name);
 const extraEntries = (name) =>
   name === "madeapp" ? { capability: "src/apps/madeapp/capability.ts" } : {};
 
+// A page of an app that has more than one (the Viewer's PDF page, dist/apps/viewer/pdf,
+// served with its own policy: Task 23).
+const subpages = ["viewer/pdf"].filter((p) => existsSync(`src/apps/${p}/index.tsx`));
+
 const pages = [
   ...surfaces.map((name) => ({ name, entry: `src/surfaces/${name}/index.tsx`, outdir: `dist/${name}`, extra: {} })),
   ...apps.map((name) => ({
@@ -94,6 +99,7 @@ const pages = [
     outdir: `dist/apps/${pageFolder(name)}`,
     extra: extraEntries(name),
   })),
+  ...subpages.map((name) => ({ name, entry: `src/apps/${name}/index.tsx`, outdir: `dist/apps/${name}`, extra: {} })),
   ...EXTERNAL_APPS.map(({ name, dir }) => ({ name, entry: `${dir}/index.tsx`, outdir: `dist/apps/${name}`, extra: {} })),
 ];
 
@@ -130,6 +136,29 @@ for (const { name, entry, outdir, extra } of pages) {
     "",
   ].join("\n");
   writeFileSync(`${outdir}/index.html`, html);
+}
+// What pdf.js loads at run time, from the package, beside the PDF page: its
+// worker, the WebAssembly image decoders, the fonts it draws with (no system
+// fonts are used), the character maps and the colour profile. The scripting
+// engine (quickjs) and the no-wasm fallbacks are left out: scripts are off,
+// and a script from the package would only be refused by the policy.
+const PDFJS = "node_modules/pdfjs-dist";
+const PDF_OUT = "dist/apps/viewer/pdf";
+if (subpages.includes("viewer/pdf")) {
+  const take = (from, to) => {
+    mkdirSync(`${PDF_OUT}/${to}`, { recursive: true });
+    for (const f of readdirSync(`${PDFJS}/${from}`)) {
+      if (/\.(pfb|ttf|bcmap|icc|wasm)$/.test(f) && !f.startsWith("quickjs")) {
+        copyFileSync(`${PDFJS}/${from}/${f}`, `${PDF_OUT}/${to}/${f}`);
+      }
+    }
+  };
+  copyFileSync(`${PDFJS}/build/pdf.worker.min.mjs`, `${PDF_OUT}/pdf.worker.min.mjs`);
+  copyFileSync(`${PDFJS}/LICENSE`, `${PDF_OUT}/LICENSE.txt`);
+  take("wasm", "wasm");
+  take("standard_fonts", "fonts");
+  take("cmaps", "cmaps");
+  take("iccs", "iccs");
 }
 writeFileSync("dist/inputs.sha256", `${inputsHash()}\n`);
 console.log(`built ${surfaces.length} surface(s): ${surfaces.join(", ")}; ${apps.length + EXTERNAL_APPS.length} app(s): ${[...apps, ...EXTERNAL_APPS.map((a) => a.name)].join(", ")}`);

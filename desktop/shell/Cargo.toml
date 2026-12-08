@@ -11,9 +11,10 @@ publish = false
 default = []
 # Test rig only, never packaged: the org.pikkoos.ShellTest1 D-Bus interface
 # (State, OpenTestPage, CallAs) and PIKKO_TESTPAGE_PROBE.
-test-hooks = ["pikko-web-host/test-hooks"]
+test-hooks = ["pikko-web-host/test-hooks", "pikko-appmenu/test-hooks"]
 
 [dependencies]
+pikko-appmenu = { path = "../appmenu" }
 pikko-bridge = { path = "../bridge" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-keyring-prompter = { path = "../keyring-prompter" }

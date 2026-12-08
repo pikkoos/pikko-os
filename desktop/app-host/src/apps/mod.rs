@@ -11,5 +11,7 @@ pub mod notes;
 pub mod photos;
 pub mod sheets;
 pub mod slides;
-pub mod store;
 pub mod settings;
+pub mod store;
+pub mod viewer;
+pub mod viewer_pdf;

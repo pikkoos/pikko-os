@@ -1,6 +1,6 @@
 //! One tab: a tree of `gtk::Paned` holding panes, and the search bar.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use gtk4::prelude::*;
@@ -26,6 +26,9 @@ pub struct Tab {
     /// What the notebook shows as this tab's label.
     pub tab_widget: gtk4::Box,
     label: gtk4::Label,
+    /// "Type into every pane in this tab" (Ctrl+Shift+B).
+    broadcast: Cell<bool>,
+    banner: gtk4::Label,
     body: gtk4::Box,
     pub panes: RefCell<Vec<Rc<Pane>>>,
     focused: RefCell<Weak<Pane>>,
@@ -41,6 +44,8 @@ impl Tab {
                 SearchBar::new(Box::new(move || m.upgrade().and_then(|t| t.focused_pane())));
             let root = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
             root.append(&search.root);
+            let banner = crate::broadcast::banner();
+            root.append(&banner);
             let body = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
             body.set_hexpand(true);
             body.set_vexpand(true);
@@ -68,6 +73,8 @@ impl Tab {
                 root,
                 tab_widget,
                 label,
+                broadcast: Cell::new(false),
+                banner,
                 body,
                 panes: RefCell::new(Vec::new()),
                 focused: RefCell::new(Weak::new()),
@@ -126,6 +133,21 @@ impl Tab {
             }
         });
 
+        // While broadcast is on, a key typed here is typed in every other pane.
+        let (t, p) = (Rc::downgrade(self), Rc::downgrade(pane));
+        *pane.peers.borrow_mut() = Some(Box::new(move || {
+            match (t.upgrade(), p.upgrade()) {
+                (Some(t), Some(p)) if t.broadcast.get() => t
+                    .panes
+                    .borrow()
+                    .iter()
+                    .filter(|q| !Rc::ptr_eq(q, &p))
+                    .cloned()
+                    .collect(),
+                _ => Vec::new(),
+            }
+        }));
+
         let (t, p) = (Rc::downgrade(self), Rc::downgrade(pane));
         *pane.on_exit.borrow_mut() = Some(Box::new(move || {
             if let (Some(t), Some(p)) = (t.upgrade(), p.upgrade()) {
@@ -142,9 +164,26 @@ impl Tab {
             .unwrap_or_else(|| "Terminal".into())
     }
 
+    pub fn broadcasting(&self) -> bool {
+        self.broadcast.get()
+    }
+
+    /// Ctrl+Shift+B.
+    pub fn toggle_broadcast(&self) {
+        let on = !self.broadcast.get();
+        self.broadcast.set(on);
+        self.banner.set_visible(on);
+        self.sync_title();
+    }
+
     pub fn sync_title(&self) {
         let title = self.title();
-        self.label.set_text(&title);
+        // The tab says so too, so it is obvious from the strip.
+        if self.broadcast.get() {
+            self.label.set_text(&format!("[Broadcast] {title}"));
+        } else {
+            self.label.set_text(&title);
+        }
         if let Some(w) = self.window.upgrade() {
             w.title_changed(self, &title);
         }

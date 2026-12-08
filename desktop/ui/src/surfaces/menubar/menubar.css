@@ -98,6 +98,15 @@
   unicode-bidi: isolate;
 }
 
+/* The front app's menus, next to its name. */
+.appmenus {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
 /* The AI indicator. */
 .indicator {
   display: inline-flex;
@@ -234,6 +243,36 @@
   font: inherit;
   text-align: left;
   cursor: default;
+}
+.app-menu {
+  width: auto;
+  min-width: 220px;
+  max-width: 360px;
+}
+.app-menu .menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+.app-menu .menu-item[aria-disabled="true"] {
+  opacity: 0.45;
+}
+.menu-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+.menu-key {
+  flex: none;
+  color: var(--mist-dim, rgba(255, 255, 255, 0.6));
+  font: 500 0.75rem var(--font-mono, var(--font-ui));
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: rgba(255, 255, 255, 0.14);
 }
 .menu-item:hover,
 .menu-item:focus {

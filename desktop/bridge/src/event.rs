@@ -217,6 +217,27 @@ pub enum AgentCard {
     AssistantTooOld,
 }
 
+/// One menu of an app, as the menu bar shows it (the shape of
+/// `pikko_apps_core::appmenu::MenuGroup`, after the shell checked it).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct MenuGroup {
+    pub label: String,
+    pub items: Vec<MenuItem>,
+}
+
+/// One item of a [`MenuGroup`]. `id` is what is sent back to activate it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct MenuItem {
+    pub id: String,
+    pub label: String,
+    pub shortcut: Option<String>,
+    pub enabled: bool,
+    pub checked: Option<bool>,
+    pub separator: bool,
+}
+
 /// The Wi-Fi network in use, for the menu bar. `ssid` is outside text (any
 /// bytes a network names itself with), already made plain and short by the
 /// host; the UI still shows it as a text node only.
@@ -524,6 +545,15 @@ pub enum Event {
         /// Pikko is looking at the screen (computer control): the bar
         /// shows a small dot labelled "Pikko is looking at your screen".
         looking: bool,
+    },
+    /// The menus of the app in front, when it has published some (the
+    /// menu bar shows them next to its name). `app_id` is one of the five
+    /// built-in apps' ids; `groups` have passed the shell's validation.
+    /// Sent with no groups when no app in front has a menu. All text is
+    /// shown as text nodes only.
+    AppMenu {
+        app_id: String,
+        groups: Vec<MenuGroup>,
     },
     /// The wallpaper was drawn again: glass slices
     /// (`pikko://shell/glass/<output>/<region>.png`) are new. `version`

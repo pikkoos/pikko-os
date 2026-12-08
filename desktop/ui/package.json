@@ -12,6 +12,7 @@
     "typecheck": "node node_modules/typescript-7/bin/tsc -p ."
   },
   "dependencies": {
+    "pdfjs-dist": "6.5.438",
     "preact": "11.2.0",
     "prosemirror-commands": "1.7.2",
     "prosemirror-history": "1.5.3",

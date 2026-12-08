@@ -17,9 +17,14 @@ test-hooks = ["pikko-web-host/test-hooks", "pikko-store/test-hooks", "pikko-sett
 name = "pikko-app"
 path = "src/main.rs"
 
+[[bin]]
+name = "pikko-drafts"
+path = "src/bin/pikko-drafts.rs"
+
 [dependencies]
 pikko-app-bridge = { path = "../app-bridge" }
 pikko-apps-common = { path = "../apps/common", features = ["gtk"] }
+pikko-appmenu = { path = "../appmenu" }
 pikko-apps-core = { path = "../apps-core" }
 pikko-convert = { path = "../../os/convert" }
 pikko-hwcheck = { path = "../../os/hwcheck" }
@@ -37,6 +42,7 @@ pikko-os-core = { path = "../../os/core" }
 pikko-settings = { path = "../apps/settings" }
 pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }
+async-channel = "2"
 async-trait.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 gio.workspace = true
@@ -47,6 +53,7 @@ serde_json = "1"
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time", "sync"] }
 uuid = { version = "~1.29", features = ["v4"] }
 webkit6.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 pikko-bridge = { path = "../bridge" }
@@ -80,6 +87,9 @@ assets = [
   # pikko-scan is a desktop-workspace binary (pikko-camera-core), so it ships
   # here: the core package cannot carry a binary from the other workspace.
   ["target/release/pikko-scan", "usr/libexec/pikko/", "755"],
+  ["target/release/pikko-drafts", "usr/bin/", "755"],
+  ["../session/data/units/pikko-drafts.service", "usr/lib/systemd/user/", "644"],
+  ["../session/data/units/pikko-session.target.d/pikko-drafts.conf", "usr/lib/systemd/user/pikko-session.target.d/", "644"],
   ["../apps/data/org.pikkoos.Calculator.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Files.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Notes.desktop", "usr/share/applications/", "644"],
@@ -102,4 +112,9 @@ assets = [
   ["../terminal/data/bashrc", "usr/share/pikko/terminal/", "644"],
   ["../terminal/data/zdotdir/.zshrc", "usr/share/pikko/terminal/zdotdir/", "644"],
   ["../terminal/data/zdotdir/.zshenv", "usr/share/pikko/terminal/zdotdir/", "644"],
+  ["../apps/data/terminal/bashrc", "usr/share/pikko/terminal/", "644"],
+  ["../apps/data/terminal/zdotdir/.zshrc", "usr/share/pikko/terminal/zdotdir/", "644"],
+  ["../apps/data/terminal/zdotdir/.zshenv", "usr/share/pikko/terminal/zdotdir/", "644"],
+  ["../apps/data/terminal/integration.bash", "usr/share/pikko/terminal/", "644"],
+  ["../apps/data/terminal/integration.zsh", "usr/share/pikko/terminal/", "644"],
 ]

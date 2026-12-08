@@ -39,7 +39,7 @@ pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
     CalcLoadReply, CamMode, CalcState, CalcTab, ConvCategory, ConvertCall, ConvertState, EvalMode, ExportFormat, FileResultView, HwCall,
     GroupingView, HandoffStep, HistoryRow, MixName, NoteRow, NoteView, NotesCloudChoice, NotesEvent, NotesListReply, NotesSummary,
-    PasteMode, PhotoCrop, PhotoEdits, PhotoGroupBy, Recovered, Repeat, ScanEnhance, SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat, SlideExportFormat, UnitGroup, UnitView, allowed,
+    PasteMode, PhotoCrop, PhotoEdits, PhotoGroupBy, Recovered, Repeat, ScanEnhance, SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat, SlideExportFormat, UnitGroup, UnitView, ViewerChunk, ViewerInfoReply, ViewerPdfInfoReply, allowed,
     PrefKey, PrefValue, SETTINGS_PAGES, SettingsEvent,
 };
 pub use files::{

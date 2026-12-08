@@ -12,7 +12,7 @@ use pikko_app_bridge::roots::Roots;
 use pikko_app_bridge::token::TokenTable;
 use pikko_app_bridge::{AppCall, AppId, PasteMode};
 use pikko_shell_core::agent::AgentClient;
-use pikko_web_host::scheme::Dynamic;
+use pikko_web_host::scheme::{Dynamic, Ranged};
 
 use crate::apps::calculator::Calculator;
 use crate::apps::convert::Convert;
@@ -27,7 +27,8 @@ use crate::apps::notes::Notes;
 use crate::apps::photos::PhotosApp;
 use crate::apps::store::StoreApp;
 use crate::apps::settings::Settings;
-use crate::window::WindowHandle;
+use crate::apps::viewer::Viewer;
+use crate::window::{Launch, WindowHandle};
 
 /// Every app's policy unless its backend says otherwise: everything from
 /// `pikko:` only, and no fetch, XHR, WebSocket or EventSource at all.
@@ -67,6 +68,9 @@ pub struct AppCtx {
     pub shared: Rc<AppShared>,
     pub roots: Roots,
     pub agent: AgentClient,
+    /// What this window was launched with (the Viewer's one file): the user's
+    /// own act, never named by a page.
+    pub launch: Vec<TokenTarget>,
 }
 
 impl pikko_apps_common::tokens::PathCtx for AppCtx {
@@ -92,6 +96,25 @@ pub trait AppBackend {
         DEFAULT_CSP
     }
 
+    /// The policy for the page or file with this key (`<app>/<path>`). The
+    /// default is [`AppBackend::csp`] for every key; only the Viewer's PDF
+    /// page is served with another.
+    fn csp_for(&self, _key: &str) -> &'static str {
+        self.csp()
+    }
+
+    /// The folder of the page a window launched with `launch` shows, when it
+    /// is not the app's own (the Viewer's PDF page); `None` for the default.
+    fn page_for(&self, _launch: &Launch) -> Option<String> {
+        None
+    }
+
+    /// Big bodies served a range at a time at `pikko://app/<key>` (the PDF's
+    /// bytes); `None` for none.
+    fn ranged(&self) -> Option<Ranged> {
+        None
+    }
+
     /// Pages and files the backend serves itself from memory at
     /// `pikko://app/<key>` (Files' thumbnails); `None` for none.
     fn dynamic(&self) -> Option<Dynamic> {
@@ -114,9 +137,7 @@ pub trait AppBackend {
     fn flush(&self, _closing_last: bool) {}
 }
 
-/// An app with no calls of its own yet (the Viewer gets its own in SP5 Task 22,
-/// which replaces this), or one whose backend could not
-/// start: then every call answers with the reason.
+/// An app whose backend could not start: every call answers with the reason.
 pub struct NoCalls(pub AppId, pub Option<String>);
 
 impl NoCalls {
@@ -180,6 +201,7 @@ pub fn backend_for(app: AppId, made: Option<&str>) -> Rc<dyn AppBackend> {
             Err(e) => Rc::new(NoCalls::because(AppId::Music, e)) as Rc<dyn AppBackend>,
         },
         AppId::Settings => Rc::new(Settings::new()),
+        AppId::Viewer => Rc::new(Viewer::new()),
         other => Rc::new(NoCalls(other, None)),
     }
 }

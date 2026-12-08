@@ -32,6 +32,8 @@ const XML: &str = r#"<node>
       <arg name="uri" type="s" direction="out"/>
     </method>
     <method name="Search"><arg name="json" type="s" direction="out"/></method>
+    <method name="Integration"><arg name="json" type="s" direction="out"/></method>
+    <method name="ForceAtPrompt"><arg name="pane" type="u" direction="in"/></method>
   </interface>
 </node>"#;
 
@@ -74,6 +76,20 @@ pub fn register(
                 let json = search(&ctx).to_string();
                 invocation.return_value(Some(&(json,).to_variant()));
             }
+            "Integration" => {
+                let json = integration(&ctx).to_string();
+                invocation.return_value(Some(&(json,).to_variant()));
+            }
+            "ForceAtPrompt" => match params.get::<(u32,)>() {
+                Some((pane,)) => match nth_pane(&ctx, pane) {
+                    Some(p) => {
+                        p.force_at_prompt();
+                        invocation.return_value(None);
+                    }
+                    None => bad(invocation, "no such pane"),
+                },
+                None => bad(invocation, "bad arguments"),
+            },
             _ => invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.UnknownMethod",
                 &format!("no method {method}"),
@@ -103,17 +119,73 @@ fn search(ctx: &Ctx) -> Value {
     json!({"open": open, "query": query, "found": found, "wrapped": wrapped, "selected": selected})
 }
 
+/// What `State` has no field for: each finished command's exit code and time,
+/// and whether the last typed line came back cut.
+fn integration(ctx: &Ctx) -> Value {
+    let Some(p) = ctx
+        .active_window()
+        .and_then(|w| w.current_tab())
+        .and_then(|t| t.focused_pane())
+    else {
+        return json!({"records": []});
+    };
+    let records: Vec<Value> = p
+        .marks
+        .records
+        .borrow()
+        .iter()
+        .map(|r| json!({"prompt": r.prompt, "exit": r.exit, "millis": r.millis}))
+        .collect();
+    json!({"records": records, "last_line_truncated": p.marks.last_truncated.get()})
+}
+
 fn state(ctx: &Ctx) -> Value {
     let Some(w) = ctx.active_window() else {
         return json!({"tabs": 0, "panes": 0});
     };
     let panes = w.all_panes();
     let focused = w.current_tab().and_then(|t| t.focused_pane());
+    let (marks, last_line, commands_run) = match &focused {
+        Some(p) => (
+            p.mark_lines(),
+            p.marks.last_line.borrow().clone(),
+            p.marks.commands_run.get(),
+        ),
+        None => (Vec::new(), String::new(), 0),
+    };
     let (rows, cols) = match &focused {
         Some(p) => (p.rows(), p.term.column_count()),
         None => (Vec::new(), 0),
     };
+    // The bar of the focused pane, and every pane's (a broadcast can warn in several).
+    let bar_json = |p: &crate::pane::Pane| {
+        p.bar.info().map(|b| {
+            json!({
+                "kind": match b.kind {
+                    crate::danger_bar::BarKind::Line => "line",
+                    crate::danger_bar::BarKind::Paste => "paste",
+                },
+                "title": b.title, "plain": b.plain, "text": b.text, "buttons": b.buttons,
+            })
+        })
+    };
+    let bar = focused.as_ref().and_then(|p| bar_json(p)).unwrap_or(Value::Null);
+    let bars: Vec<Value> = panes
+        .iter()
+        .map(|p| bar_json(p).unwrap_or(Value::Null))
+        .collect();
+    let card_json = |p: &crate::pane::Pane| {
+        p.card.info().map(|c| {
+            json!({
+                "state": c.state, "tag": c.tag, "command": c.command, "parts": c.parts,
+                "warning": c.warning, "message": c.message, "buttons": c.buttons,
+            })
+        })
+    };
+    let card = focused.as_ref().and_then(|p| card_json(p)).unwrap_or(Value::Null);
     json!({
+        "card": card,
+        "bars": bars,
         "tabs": w.tabs().len(),
         "panes": panes.len(),
         "rows": rows,
@@ -121,13 +193,14 @@ fn state(ctx: &Ctx) -> Value {
         "last_title": ctx.last_title.borrow().clone(),
         "pids": panes.iter().map(|p| p.pid()).collect::<Vec<_>>(),
         "decorated": w.win.is_decorated(),
-        // Task 18 fills these three; Tasks 19 and 20 the rest.
+        // Task 18 fills these four; Tasks 19 and 20 the rest.
         "integration": panes.iter().map(|p| p.integration_active()).collect::<Vec<_>>(),
-        "marks": Vec::<i64>::new(),
-        "last_line": "",
-        "commands_run": 0,
+        "marks": marks,
+        "last_line": last_line,
+        "commands_run": commands_run,
         "pty_bytes_fed": ctx.pty_bytes_fed.get(),
-        "guard_timeouts": 0,
-        "bar": Value::Null,
+        "guard_timeouts": ctx.guard_timeouts.get(),
+        "broadcast": w.current_tab().is_some_and(|t| t.broadcasting()),
+        "bar": bar,
     })
 }

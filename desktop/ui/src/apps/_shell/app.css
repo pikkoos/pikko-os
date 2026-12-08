@@ -11,3 +11,29 @@
   font-family: var(--font-ui);
   font-size: 1rem;
 }
+
+/* Reduced motion: nothing in a built-in app moves or fades when the person
+   asked for less (the Files "working" dot stays, steady). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* High contrast (forced colours): the focus ring and the selected row keep
+   a visible edge in the system colours. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
+  [aria-selected="true"],
+  [aria-current],
+  [aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

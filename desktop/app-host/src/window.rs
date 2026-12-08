@@ -8,7 +8,7 @@
 //! `app_save_state`, which the page's next `app_ready` gets back.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use futures_util::FutureExt;
 use gtk4::glib;
@@ -100,6 +100,9 @@ pub struct AppEnv {
     pub events: Rc<EventLog>,
     /// The Settings page last asked for, by id.
     pub settings_page: Cell<Option<&'static str>>,
+    /// The window that was active last: the menu bar holds the keyboard
+    /// while an item is chosen, so no window is active then.
+    last_active: RefCell<Weak<AppWindow>>,
     next_id: Cell<u32>,
 }
 
@@ -125,6 +128,7 @@ impl AppEnv {
             hidden: Cell::new(false),
             events: Rc::new(EventLog::default()),
             settings_page: Cell::new(None),
+            last_active: RefCell::new(Weak::new()),
             next_id: Cell::new(1),
         })
     }
@@ -166,8 +170,13 @@ impl AppEnv {
         for t in &launch.targets {
             tokens.issue(t.clone());
         }
+        let page = self
+            .backend
+            .page_for(&launch)
+            .unwrap_or_else(|| self.page.clone());
         let win = Rc::new(AppWindow {
             id,
+            page,
             window,
             view: Rc::new(RefCell::new(None)),
             state: RefCell::new(None),
@@ -180,10 +189,14 @@ impl AppEnv {
         // The page owns the keyboard: whenever the window becomes active (or
         // Esc has moved focus off the page) focus goes back to the view.
         let weak = Rc::downgrade(&win);
+        let env_weak = Rc::downgrade(self);
         win.window.connect_is_active_notify(move |w| {
             if w.is_active()
                 && let Some(win) = weak.upgrade()
             {
+                if let Some(env) = env_weak.upgrade() {
+                    *env.last_active.borrow_mut() = Rc::downgrade(&win);
+                }
                 win.focus_page();
             }
         });
@@ -204,6 +217,41 @@ impl AppEnv {
             win.attach_view(self);
         }
         win
+    }
+
+    /// The window an item chosen in the menu bar is for: the one that was
+    /// active last, else the newest.
+    fn menu_target(&self) -> Option<Rc<AppWindow>> {
+        self.last_active
+            .borrow()
+            .upgrade()
+            .filter(|w| self.windows.borrow().iter().any(|x| Rc::ptr_eq(x, w)))
+            .or_else(|| self.windows.borrow().last().cloned())
+    }
+
+    /// An item of this app's menu was chosen in the menu bar. "New window" and
+    /// the close items are the host's own; every other item goes to the page
+    /// of the window it is for, as `{"event":"menu","data":{"item":…}}`,
+    /// and the page does what the same key would do.
+    pub fn menu_activate(self: &Rc<Self>, app: &gtk4::Application, item: &str) {
+        match item {
+            "file.new_window" => {
+                self.set_hidden(false);
+                self.open_window(app, Launch::default());
+            }
+            "file.close" | "file.close_window" => {
+                if let Some(w) = self.menu_target() {
+                    w.handle().close();
+                }
+            }
+            _ => {
+                if let Some(w) = self.menu_target() {
+                    w.window.present();
+                    w.handle()
+                        .emit(&json!({"event": "menu", "data": {"item": item}}).to_string());
+                }
+            }
+        }
     }
 
     /// The app is hidden (`true`): each window's view is destroyed, so the
@@ -263,6 +311,9 @@ fn default_size(app: AppId) -> (i32, i32) {
 pub struct AppWindow {
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))] // the test hooks list it
     pub id: u32,
+    /// The folder of this window's page: the app's own, or the one its
+    /// backend chose for how the window was launched (the Viewer's PDF page).
+    page: String,
     pub window: gtk4::ApplicationWindow,
     view: Rc<RefCell<Option<webkit6::WebView>>>,
     /// What the page last kept (`app_save_state`).
@@ -304,7 +355,7 @@ impl AppWindow {
         if self.has_view() {
             return;
         }
-        let prefix = scheme::app_prefix(&env.page);
+        let prefix = scheme::app_prefix(&self.page);
         let web = env.views.borrow_mut().create_in(prefix.clone());
         let weak_env = Rc::downgrade(env);
         let weak_win = Rc::downgrade(self);
@@ -482,6 +533,7 @@ pub async fn handle_message(
                 // Home, plus the drives and network folders that are open now.
                 roots: env.roots.with_drives(env.shared.drives.borrow().clone()),
                 agent: env.agent.clone(),
+                launch: win.launch.targets.clone(),
             };
             match env.backend.handle(other, &ctx).await {
                 Ok(value) => Reply::ok(id, value),
