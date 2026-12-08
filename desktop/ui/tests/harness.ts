@@ -160,6 +160,8 @@ export interface MountAppOptions {
   notes?: MockNote[];
   /** Notes: what start-up recovery kept. */
   recovered?: unknown[];
+  /** Canned host answers by call name (Settings' pages); `{ err }` refuses. */
+  replies?: Record<string, unknown>;
 }
 
 /**
@@ -177,7 +179,9 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
     format: "iife",
     target: "es2023",
   }).outputFiles[0]!.text;
-  await page.setViewportSize(app === "notes" ? { width: 960, height: 640 } : { width: 380, height: 600 });
+  await page.setViewportSize(
+    app === "notes" ? { width: 960, height: 640 } : app === "settings" ? { width: 900, height: 900 } : { width: 380, height: 600 },
+  );
   await page.addInitScript({ content: appMockScript });
   await page.addInitScript(
     (o) => {
@@ -185,8 +189,15 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
       window.__mockApp!.saved = o.saved as never;
       window.__mockApp!.notes = o.notes as never;
       window.__mockApp!.recovered = o.recovered as never;
+      window.__mockApp!.replies = o.replies;
     },
-    { grouping: opts.grouping ?? "indian", saved: opts.saved ?? null, notes: opts.notes ?? [], recovered: opts.recovered ?? [] },
+    {
+      grouping: opts.grouping ?? "indian",
+      saved: opts.saved ?? null,
+      notes: opts.notes ?? [],
+      recovered: opts.recovered ?? [],
+      replies: opts.replies ?? {},
+    },
   );
   await page.goto(`${base}/apps/${app}/index.html`);
   await page.waitForFunction(() => window.__mockApp!.calls.some((c) => c.call === "app_ready"));
@@ -204,6 +215,13 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
       () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50)))),
     );
   }
+}
+
+/** Changes one canned host answer on a mounted app page (the next call sees it). */
+export function setReply(page: Page, call: string, value: unknown) {
+  return page.evaluate(([c, v]) => {
+    window.__mockApp!.replies[c as string] = v;
+  }, [call, value] as const);
 }
 
 /** Sends an event to an app page, as the host does (the event's JSON text). */

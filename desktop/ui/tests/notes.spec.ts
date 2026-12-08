@@ -123,7 +123,7 @@ test("summary shows where tag", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Summarise" }).click();
   await expect(summary).toContainText("Pretend cloud words.");
-  await expect(summary.getByText("in the cloud")).toBeVisible();
+  await expect(summary.getByText("Sent to the cloud")).toBeVisible();
   // Another note starts without a summary of the last.
   await open(page, "Trip plan");
   await expect(page.getByRole("region", { name: "Summary" })).toHaveCount(0);

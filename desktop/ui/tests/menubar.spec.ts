@@ -157,7 +157,8 @@ test("log out, restart and shut down each ask the host once", async ({ page }) =
     await page.getByRole("menuitem", { name }).click();
     await expect(page.getByRole("menu")).toBeHidden();
     const made = await calls(page);
-    expect(made.filter((c) => c.call.startsWith("power_"))).toEqual([
+    // Opening the menu also asks for the Switch user item (power_switch_item).
+    expect(made.filter((c) => c.call === "power_request")).toEqual([
       { call: "power_request", args: { action } },
     ]);
   }
@@ -170,7 +171,7 @@ test("lock asks the host to lock", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Lock" }).click();
   await expect(page.getByRole("menu")).toBeHidden();
   const made = await calls(page);
-  expect(made.filter((c) => c.call.startsWith("power_"))).toEqual([
+  expect(made.filter((c) => c.call === "power_request")).toEqual([
     { call: "power_request", args: { action: "lock" } },
   ]);
 });

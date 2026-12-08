@@ -14,7 +14,7 @@
     "skipLibCheck": true,
     "noEmit": true,
     "types": [],
-    "paths": { "*": ["./node_modules/*"] }
+    "paths": { "preact": ["./node_modules/preact"], "preact/*": ["./node_modules/preact/*"] }
   },
   "include": ["src", "../apps/convert/ui", "../apps/hwcheck/ui"]
 }

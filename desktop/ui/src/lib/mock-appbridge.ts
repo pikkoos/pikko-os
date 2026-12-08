@@ -39,6 +39,10 @@ export interface MockApp {
   /** "western" or "indian" (LC_NUMERIC). */
   grouping: "western" | "indian";
   history: HistoryRow[];
+  /** Canned answers by call name (Settings' pages): a value, or a host
+   * refusal as `{ err: "words" }`. A call with none falls through to the
+   * Calculator and Notes answers, else null. */
+  replies: Record<string, unknown>;
   clear(): void;
 }
 
@@ -182,6 +186,7 @@ const mock: MockApp = {
   saved: null,
   grouping: "indian",
   history: [],
+  replies: {},
   clear() {
     mock.calls.length = 0;
   },
@@ -207,6 +212,13 @@ function noteOf(id: string): MockNote {
 }
 
 function answer(body: AppCall): unknown {
+  if (Object.prototype.hasOwnProperty.call(mock.replies, body.call)) {
+    const r = mock.replies[body.call] as { err?: unknown } | null;
+    if (r && typeof r === "object" && typeof r.err === "string" && Object.keys(r).length === 1) {
+      throw new HostErr(r.err);
+    }
+    return r;
+  }
   switch (body.call) {
     case "app_ready":
       return { state: null };
