@@ -221,11 +221,10 @@ pub fn crop_png(
     rect: (u32, u32, u32, u32),
     logical: (u32, u32),
 ) -> Result<Vec<u8>, CaptureError> {
-    let texture = gdk::Texture::from_bytes(&glib::Bytes::from(png))
-        .map_err(|_| CaptureError::Encode)?;
+    let texture =
+        gdk::Texture::from_bytes(&glib::Bytes::from(png)).map_err(|_| CaptureError::Encode)?;
     let (tw, th) = (texture.width() as u32, texture.height() as u32);
-    let (x, y, w, h) =
-        picture_rect(rect, logical, (tw, th)).ok_or(CaptureError::Nothing)?;
+    let (x, y, w, h) = picture_rect(rect, logical, (tw, th)).ok_or(CaptureError::Nothing)?;
     if w == 0 || h == 0 || x.saturating_add(w) > tw || y.saturating_add(h) > th {
         return Err(CaptureError::Encode);
     }

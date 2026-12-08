@@ -320,7 +320,6 @@ fn create_file(dir: &Path, at: NaiveDateTime) -> io::Result<PathBuf> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
-
 /// Who the recording notifications are from.
 pub const FROM: &str = "Screen recording";
 /// The notification for a saved recording: fixed words, the file name as

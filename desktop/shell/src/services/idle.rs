@@ -344,9 +344,12 @@ impl Idle {
     /// The policy changed: a new machine with what is known now.
     fn set_policy(&mut self, p: IdlePolicy) {
         self.machine = IdleMachine::new(p);
-        self.machine.step(IdleInput::OnBattery(self.on_battery), Instant::now());
-        self.machine.step(IdleInput::Inhibited(self.inhibited), Instant::now());
-        self.machine.step(IdleInput::Locked(self.locked), Instant::now());
+        self.machine
+            .step(IdleInput::OnBattery(self.on_battery), Instant::now());
+        self.machine
+            .step(IdleInput::Inhibited(self.inhibited), Instant::now());
+        self.machine
+            .step(IdleInput::Locked(self.locked), Instant::now());
         if self.off {
             self.off = false;
             self.tick_gen += 1;

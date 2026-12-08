@@ -72,9 +72,15 @@ pub const QUIET_CHECK_SECONDS: u32 = 30;
 const SCHEMA: &str = "org.pikkoos.notifications";
 /// The alert sounds, by the value of `alert-sound` (`off` plays nothing).
 const ALERT_FILES: [(&str, &str); 3] = [
-    ("message", "/usr/share/sounds/freedesktop/stereo/message.oga"),
+    (
+        "message",
+        "/usr/share/sounds/freedesktop/stereo/message.oga",
+    ),
     ("bell", "/usr/share/sounds/freedesktop/stereo/bell.oga"),
-    ("complete", "/usr/share/sounds/freedesktop/stereo/complete.oga"),
+    (
+        "complete",
+        "/usr/share/sounds/freedesktop/stereo/complete.oga",
+    ),
 ];
 /// The most apps whose name is looked up (and remembered) for a desktop id.
 const MAX_NAMES: usize = 256;
@@ -226,8 +232,10 @@ impl Server {
         self.apply_rules(&settings);
         let server = Rc::downgrade(self);
         settings.connect_changed(None, move |s, key| {
-            if matches!(key, "rules-json" | "quiet-hours" | "quiet-from" | "quiet-to")
-                && let Some(server) = server.upgrade()
+            if matches!(
+                key,
+                "rules-json" | "quiet-hours" | "quiet-from" | "quiet-to"
+            ) && let Some(server) = server.upgrade()
             {
                 server.apply_rules(s);
             }
@@ -263,9 +271,7 @@ impl Server {
         );
         let on = s.boolean("quiet-hours")
             && match times {
-                (Some(from), Some(to)) => {
-                    in_quiet_hours(from, to, chrono::Local::now().time())
-                }
+                (Some(from), Some(to)) => in_quiet_hours(from, to, chrono::Local::now().time()),
                 _ => false,
             };
         if self.holding(HoldReason::QuietHours) != on {
@@ -502,10 +508,16 @@ impl Server {
 fn rules_settings() -> Option<gio::Settings> {
     let source = gio::SettingsSchemaSource::default()?;
     let schema = source.lookup(SCHEMA, true)?;
-    ["rules-json", "quiet-hours", "quiet-from", "quiet-to", "alert-sound"]
-        .iter()
-        .all(|k| schema.has_key(k))
-        .then(|| gio::Settings::new(SCHEMA))
+    [
+        "rules-json",
+        "quiet-hours",
+        "quiet-from",
+        "quiet-to",
+        "alert-sound",
+    ]
+    .iter()
+    .all(|k| schema.has_key(k))
+    .then(|| gio::Settings::new(SCHEMA))
 }
 
 /// `pw-play`: from `/usr/bin`, or (test hooks only) the folder

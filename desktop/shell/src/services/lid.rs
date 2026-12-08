@@ -23,8 +23,8 @@ use std::rc::Rc;
 use futures_util::StreamExt;
 use gtk4::gio::{self, prelude::*};
 use gtk4::glib;
-use zbus::proxy::CacheProperties;
 use zbus::OwnedFd;
+use zbus::proxy::CacheProperties;
 use zbus::{Connection, Proxy};
 
 use super::status::{self, Follow, changes, system_bus_loop};

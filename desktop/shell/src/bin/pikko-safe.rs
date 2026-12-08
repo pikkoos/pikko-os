@@ -58,9 +58,9 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use pikko_shell_core::safe::{
-    CANCEL, COPY, Choice, GO_BACK_ARGV, LOG_OUT_QUESTION, NAMESPACE, NOT_GONE_BACK,
-    NOT_LOGGED_OUT, NOT_RESTARTED, SAFE_BUS_NAME, STATUS_ARGV, SystemdCall, TRY_AGAIN_CALLS,
-    armed, can_undo_from, terminal_failure, valid_session_id,
+    CANCEL, COPY, Choice, GO_BACK_ARGV, LOG_OUT_QUESTION, NAMESPACE, NOT_GONE_BACK, NOT_LOGGED_OUT,
+    NOT_RESTARTED, SAFE_BUS_NAME, STATUS_ARGV, SystemdCall, TRY_AGAIN_CALLS, armed, can_undo_from,
+    terminal_failure, valid_session_id,
 };
 
 #[path = "../services/a11y.rs"]
@@ -578,10 +578,7 @@ async fn go_back() -> Result<(), String> {
         gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
     )
     .map_err(|e| e.to_string())?;
-    child
-        .wait_future()
-        .await
-        .map_err(|e| e.to_string())?;
+    child.wait_future().await.map_err(|e| e.to_string())?;
     match child.exit_status() {
         0 | 126 | 127 => Ok(()),
         code => Err(format!("pkexec exited with {code}")),

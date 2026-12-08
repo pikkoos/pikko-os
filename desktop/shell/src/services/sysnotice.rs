@@ -38,8 +38,8 @@ use std::time::{Duration, Instant};
 use gtk4::{gio, glib};
 use pikko_shell_core::notify::Incoming;
 use pikko_syscore::crash::{
-    COREDUMP_MESSAGE_ID, Coalesced, Coalescer, Crash, OomKill, ScrubCtx, SystemEvent, app_from_unit,
-    display_name, is_reportable, parse_journal_line, report_url,
+    COREDUMP_MESSAGE_ID, Coalesced, Coalescer, Crash, OomKill, ScrubCtx, SystemEvent,
+    app_from_unit, display_name, is_reportable, parse_journal_line, report_url,
 };
 use pikko_syscore::lowres::oom_copy;
 
@@ -139,7 +139,11 @@ fn read_lines(r: impl Read, mut f: impl FnMut(Vec<u8>) -> bool) {
     let mut skipping = false;
     loop {
         let mut buf = Vec::new();
-        let n = match r.by_ref().take(MAX_LINE as u64 + 1).read_until(b'\n', &mut buf) {
+        let n = match r
+            .by_ref()
+            .take(MAX_LINE as u64 + 1)
+            .read_until(b'\n', &mut buf)
+        {
             Ok(0) | Err(_) => return,
             Ok(n) => n,
         };
@@ -244,7 +248,9 @@ fn name_crash(c: &Crash) -> Option<(String, Option<String>)> {
     let mut c = c.clone();
     c.user_unit = c.user_unit.as_deref().map(scope_name);
     display_name(&c, |id| desktop_name(&unescape(id)?)).map(|(name, id)| {
-        let id = id.and_then(|i| unescape(&i)).map(|i| format!("{i}.desktop"));
+        let id = id
+            .and_then(|i| unescape(&i))
+            .map(|i| format!("{i}.desktop"));
         (name, id)
     })
 }
@@ -402,15 +408,17 @@ impl Watcher {
         };
         let crash = c.clone();
         let report_name = shown.clone();
-        let id = self.notifications.notify_own(incoming, move |action| match action {
-            a if a == REOPEN.0 => {
-                if let Some(d) = &desktop_id {
-                    reopen(d.clone());
+        let id = self
+            .notifications
+            .notify_own(incoming, move |action| match action {
+                a if a == REOPEN.0 => {
+                    if let Some(d) = &desktop_id {
+                        reopen(d.clone());
+                    }
                 }
-            }
-            a if a == REPORT.0 => open_report(&crash, &report_name),
-            _ => {}
-        });
+                a if a == REPORT.0 => open_report(&crash, &report_name),
+                _ => {}
+            });
         let mut inner = self.inner.borrow_mut();
         inner.last.insert(key, id);
         inner.reports.retain(|(i, _, _)| *i != id);

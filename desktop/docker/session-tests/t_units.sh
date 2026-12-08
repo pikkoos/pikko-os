@@ -18,15 +18,15 @@ out="$(grep -vxF "$E: error: file contains key \"DesktopNames\" in group \"Deskt
 rig_assert_eq "$out" "" "desktop-file-validate has nothing else to say"
 
 # The units verify (syntax, the ordering of the whole transaction). The rig
-# has neither pikko-shell (built later) nor lxpolkit, so the scratch copies
+# has no pikko-shell (built later), so the scratch copies
 # run /usr/bin/true instead; nothing else in them changes.
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -m 700 "$TMP/run-user" "$TMP/units"
 cp "$D"/units/*.service "$D"/units/*.target "$TMP/units/"
-sed -i 's#^ExecStart=/usr/\(bin/pikko-shell\|bin/lxpolkit\|libexec/pikko/pikko-safe\)$#ExecStart=/usr/bin/true#' "$TMP"/units/*.service
+sed -i 's#^ExecStart=/usr/\(bin/pikko-shell\|libexec/pikko/pikko-safe\)$#ExecStart=/usr/bin/true#' "$TMP"/units/*.service
 out="$(cd "$TMP/units" && XDG_RUNTIME_DIR="$TMP/run-user" systemd-analyze verify --user \
-  pikko-session.target pikko-shell.service pikko-safe.service pikko-polkit-stopgap.service 2>&1)" ||
+  pikko-session.target pikko-shell.service pikko-safe.service 2>&1)" ||
   { echo "$out"; exit 1; }
 rig_assert_eq "$out" "" "systemd-analyze verify is silent"
 
@@ -41,11 +41,10 @@ rig_assert_eq "$(key "$S" RestartSec)" 1 "shell RestartSec"
 rig_assert_eq "$(key "$S" StartLimitIntervalSec)" 60 "shell StartLimitIntervalSec"
 rig_assert_eq "$(key "$S" StartLimitBurst)" 3 "shell StartLimitBurst"
 rig_assert_eq "$(key "$S" OnFailure)" pikko-safe.service "shell gives way to the safe desktop"
-rig_assert_eq "$(key "$D/units/pikko-polkit-stopgap.service" ExecStart)" /usr/bin/lxpolkit "stopgap runs lxpolkit"
 rig_assert_eq "$(key "$D/units/xdg-desktop-portal-wlr.service.d/pikko-trusted.conf" EnvironmentFile)" \
   "-%t/pikko/trusted.env" "the wlr portal gets the real socket when there is one"
-grep -qx 'Wants=pikko-shell.service pikko-polkit-stopgap.service' "$D/units/pikko-session.target" ||
-  rig_assert_eq "no" "yes" "the target pulls in the shell and the stopgap"
+grep -qx 'Wants=pikko-shell.service' "$D/units/pikko-session.target" ||
+  rig_assert_eq "no" "yes" "the target pulls in the shell"
 
 for u in localsearch-3.service tracker-miner-fs-3.service evolution-source-registry.service \
   evolution-calendar-factory.service evolution-addressbook-factory.service; do

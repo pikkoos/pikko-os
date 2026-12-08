@@ -68,7 +68,9 @@ impl ScreenSaver {
         let who = caller(&hdr);
         let mut c = self.cookies.lock().unwrap_or_else(|e| e.into_inner());
         if c.held.len() >= MAX_COOKIES {
-            return Err(zbus::fdo::Error::LimitsExceeded("too many inhibitors".into()));
+            return Err(zbus::fdo::Error::LimitsExceeded(
+                "too many inhibitors".into(),
+            ));
         }
         let cookie = loop {
             c.next = c.next.wrapping_add(1).max(1);

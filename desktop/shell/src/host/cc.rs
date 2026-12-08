@@ -355,6 +355,7 @@ impl Host {
         };
         let snapshot = self.protected_snapshot();
         let system_prompt = secret_prompt::current().is_some_and(|w| w.is_mapped())
+            || crate::native::prompt::current().is_some_and(|w| w.is_mapped())
             || self
                 .windows
                 .borrow()

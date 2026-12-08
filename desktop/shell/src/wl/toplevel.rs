@@ -8,13 +8,13 @@ use std::collections::HashMap;
 
 use pikko_bridge::WindowAction;
 use pikko_shell_core::toplevel::{ToplevelEvent, ToplevelId, ToplevelTracker};
+use pikko_wl_protocols::shell_control::client::pikko_shell_control_manager_v1::{
+    self, Action, PikkoShellControlManagerV1,
+};
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_seat;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
-use pikko_wl_protocols::shell_control::client::pikko_shell_control_manager_v1::{
-    self, Action, PikkoShellControlManagerV1,
-};
 use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},

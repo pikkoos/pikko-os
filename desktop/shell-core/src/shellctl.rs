@@ -48,6 +48,7 @@ pub const XML: &str = r#"<node>
       <arg name="heads" type="s" direction="out"/>
     </method>
     <method name="ReapplyDisplays"/>
+    <property name="SystemPromptOpen" type="b" access="read"/>
   </interface>
 </node>"#;
 

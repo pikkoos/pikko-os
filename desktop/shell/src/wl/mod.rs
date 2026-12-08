@@ -65,9 +65,13 @@ pub enum WlEvent {
     /// time) or input came back (`false`).
     Idle(bool),
     /// The generic idle watch `id` fired: no input for its registered time.
-    Idled { id: u32 },
+    Idled {
+        id: u32,
+    },
     /// Input came back after the generic idle watch `id` had fired.
-    Resumed { id: u32 },
+    Resumed {
+        id: u32,
+    },
     /// The worker has ended (the compositor went away or the connection
     /// failed). No `Closed` follows for the windows it reported: forget
     /// them all. Commands sent from now on go nowhere.
@@ -108,7 +112,10 @@ pub enum WlCommand {
     /// `timeout_ms` of no input; `0` cancels it. Independent of
     /// `IdleTimeout` and of the other ids; answered by `Idled { id }` and
     /// `Resumed { id }`.
-    IdleWatch { id: u32, timeout_ms: u32 },
+    IdleWatch {
+        id: u32,
+        timeout_ms: u32,
+    },
     /// Every output's power: off (`false`) or on.
     ScreenPower(bool),
     /// Places a window (halves, thirds, centre, next screen) through

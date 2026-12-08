@@ -23,9 +23,9 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use gtk4::gdk;
 use gtk4::gio;
 use gtk4::prelude::*;
-use gtk4::gdk;
 use pikko_bridge::KeyboardLayoutView;
 
 pub const SCHEMA: &str = "org.gnome.desktop.input-sources";
@@ -248,7 +248,8 @@ pub fn start(changed: impl Fn(KeyboardLayoutView) + 'static) {
         .and_then(|s| s.keyboard())
     {
         let seen = me.clone();
-        keyboard.connect_active_layout_index_notify(move |k| seen.group_is(k.active_layout_index()));
+        keyboard
+            .connect_active_layout_index_notify(move |k| seen.group_is(k.active_layout_index()));
     }
     LAYOUTS.with(|l| *l.borrow_mut() = Some(me));
 }
@@ -385,7 +386,11 @@ mod tests {
     fn xkb_only_and_plain() {
         let s = |k: &str, i: &str| (k.to_string(), i.to_string());
         assert_eq!(
-            xkb_ids(&[s("xkb", "us"), s("ibus", "m17n:ta:tamil99"), s("xkb", "in+tam")]),
+            xkb_ids(&[
+                s("xkb", "us"),
+                s("ibus", "m17n:ta:tamil99"),
+                s("xkb", "in+tam")
+            ]),
             vec!["us", "in+tam"]
         );
         assert!(xkb_ids(&[s("xkb", "us"), s("xkb", "a b")]).is_empty());

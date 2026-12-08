@@ -40,8 +40,8 @@ use futures_util::StreamExt;
 use gtk4::{gio, glib};
 use pikko_login::session;
 use pikko_signin_core::lockview::{LockCmd, LockView, on_request, reconcile};
-use zbus::message::Type as MessageType;
 use zbus::Variant;
+use zbus::message::Type as MessageType;
 use zbus::{Connection, MatchRule, MessageStream};
 
 use crate::services::systemd::{self, LOCK_UNIT};
@@ -146,7 +146,9 @@ async fn may_lock() -> bool {
 
 async fn apply(mode: Mode) {
     if !may_lock().await {
-        eprintln!("pikko-shell: not locking: this session has no password (live session or none set)");
+        eprintln!(
+            "pikko-shell: not locking: this session has no password (live session or none set)"
+        );
         return;
     }
     // The hint and the session, when logind answers. Without them the
@@ -283,8 +285,12 @@ async fn follow_covered_once() -> Option<()> {
         .arg(0, LOCK_NAME)
         .build()
         .ok()?;
-    let props = MessageStream::for_match_rule(props, &conn, None).await.ok()?;
-    let owner = MessageStream::for_match_rule(owner, &conn, None).await.ok()?;
+    let props = MessageStream::for_match_rule(props, &conn, None)
+        .await
+        .ok()?;
+    let owner = MessageStream::for_match_rule(owner, &conn, None)
+        .await
+        .ok()?;
     set_covered(read_covered_on(&conn).await.unwrap_or(false));
 
     enum News {
@@ -338,15 +344,27 @@ mod tests {
     #[test]
     fn an_account_without_a_password_never_locks() {
         let installed = "BOOT_IMAGE=/roots/@/vmlinuz root=UUID=x rootflags=subvol=@ rw";
-        assert!(!lock_allowed(installed, Some("asha NP 12/06/2026 0 99999 7 -1")));
+        assert!(!lock_allowed(
+            installed,
+            Some("asha NP 12/06/2026 0 99999 7 -1")
+        ));
     }
 
     #[test]
     fn an_account_with_a_password_locks_and_unknown_locks() {
         let installed = "BOOT_IMAGE=/roots/@/vmlinuz root=UUID=x rootflags=subvol=@ rw";
-        assert!(lock_allowed(installed, Some("asha P 12/06/2026 0 99999 7 -1")));
-        assert!(lock_allowed(installed, Some("asha L 12/06/2026 0 99999 7 -1")));
+        assert!(lock_allowed(
+            installed,
+            Some("asha P 12/06/2026 0 99999 7 -1")
+        ));
+        assert!(lock_allowed(
+            installed,
+            Some("asha L 12/06/2026 0 99999 7 -1")
+        ));
         assert!(lock_allowed(installed, None), "can't tell: lock");
-        assert!(lock_allowed("root=/dev/sda2 noboot=casperx", Some("")), "only the exact word counts");
+        assert!(
+            lock_allowed("root=/dev/sda2 noboot=casperx", Some("")),
+            "only the exact word counts"
+        );
     }
 }

@@ -1,0 +1,226 @@
+/* First-run: an opaque sunrise (the overlay would otherwise show the menu
+   bar and dock through it) and one glass card in the middle. */
+.firstrun {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mist);
+  font: 16px/1.4 var(--font-ui);
+  user-select: none;
+  background: linear-gradient(180deg, #16263a 0%, #3a3550 38%, #c9695a 72%, var(--peach) 100%);
+}
+[data-hc] .firstrun {
+  background: #000;
+}
+
+.panel {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 28px 32px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(11, 21, 32, 0.78);
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.6);
+}
+[data-hc] .panel {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+
+.counter {
+  margin: 0;
+  font: 400 0.8125rem/1.25rem var(--font-mono);
+  color: var(--peach);
+}
+.title {
+  margin: 0;
+  font: 600 1.75rem/2.125rem var(--font-heading);
+  outline-offset: 4px;
+}
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 120px;
+  animation: rise 160ms ease-out;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.body {
+  margin: 0;
+  font: 400 1rem/1.5rem var(--font-ui);
+}
+
+button {
+  font-family: var(--font-ui);
+  cursor: pointer;
+  color: inherit;
+}
+button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Where may Pikko's AI run? */
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.05);
+}
+.choice-label {
+  font: 600 1rem/1.5rem var(--font-ui);
+}
+.choice-note {
+  font: 400 0.8125rem/1.25rem var(--font-ui);
+  color: var(--grey);
+}
+.choice[aria-checked="true"] {
+  border-color: var(--sky);
+  background: rgba(159, 211, 255, 0.14);
+}
+.choice[aria-checked="true"] .choice-note {
+  color: var(--mist);
+}
+[data-hc] .choice-note {
+  color: var(--mist);
+}
+
+/* The key */
+.key-field {
+  display: flex;
+}
+.key-slot {
+  flex: 1;
+  border-radius: 10px;
+}
+.caps {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.3);
+}
+.cap {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font: 500 0.8125rem var(--font-ui);
+}
+.cap[aria-checked="true"] {
+  background: var(--mist);
+  color: var(--ink);
+}
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.say {
+  margin: 0;
+  min-height: 1.25rem;
+  font: 400 0.8125rem/1.25rem var(--font-ui);
+  color: var(--peach);
+}
+
+/* Privacy */
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.05);
+  text-align: left;
+}
+.switch-label {
+  font: 500 1rem/1.5rem var(--font-ui);
+}
+.switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  transition: background 160ms;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--mist);
+  transition: transform 160ms;
+}
+.switch-row[aria-checked="true"] .switch {
+  background: var(--coral);
+}
+.switch-row[aria-checked="true"] .switch::after {
+  transform: translateX(18px);
+}
+
+.error {
+  margin: 0;
+  min-height: 1.25rem;
+  font: 500 0.8125rem/1.25rem var(--font-ui);
+  color: var(--peach);
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+}
+.btn {
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  font: 500 0.875rem var(--font-ui);
+}
+.btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.btn.go {
+  background: var(--coral);
+  border-color: var(--coral);
+  color: #1a0e09;
+  font-weight: 600;
+}
+.btn.go:hover {
+  background: #ff9c7d;
+}
+.btn[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+/* Back comes last for the keyboard (title, choices, primary, Skip) but sits at the left. */
+.btn.back {
+  order: -1;
+  margin-right: auto;
+}

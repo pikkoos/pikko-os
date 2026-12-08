@@ -521,3 +521,40 @@ body {
     animation: none;
   }
 }
+
+/* The tour (first-run): one chip above the ask bar with a pointer down at
+   it, and a small close for the person who wants none of it. */
+.tour {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.tour-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tour .chip {
+  border-color: var(--coral);
+}
+.tour-x {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--card-tint);
+  color: var(--mist);
+  font: 500 1rem var(--font-ui);
+  cursor: pointer;
+}
+.tour-x:hover {
+  border-color: var(--coral);
+}
+.tour-pointer {
+  width: 0;
+  height: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-top: 10px solid var(--coral);
+}

@@ -58,11 +58,15 @@ pub fn bind(state: &mut State, globals: &GlobalList, qh: &QueueHandle<State>) {
     state.idle.qh = Some(qh.clone());
     match globals.bind::<ExtIdleNotifierV1, _, _>(qh, 1..=1, ()) {
         Ok(n) => state.idle.notifier = Some(n),
-        Err(e) => eprintln!("pikko-shell: no idle notification here ({e}); the screens won't turn off by themselves"),
+        Err(e) => eprintln!(
+            "pikko-shell: no idle notification here ({e}); the screens won't turn off by themselves"
+        ),
     }
     match globals.bind::<ZwlrOutputPowerManagerV1, _, _>(qh, 1..=1, ()) {
         Ok(m) => state.idle.manager = Some(m),
-        Err(e) => eprintln!("pikko-shell: no output power control here ({e}); the screens can't be turned off"),
+        Err(e) => eprintln!(
+            "pikko-shell: no output power control here ({e}); the screens can't be turned off"
+        ),
     }
 }
 
@@ -82,12 +86,8 @@ pub fn set_timeout(state: &mut State, timeout: Option<Duration>) {
         return;
     };
     let ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
-    state.idle.notification = Some(notifier.get_idle_notification(
-        ms,
-        seat,
-        qh,
-        state.idle.generation,
-    ));
+    state.idle.notification =
+        Some(notifier.get_idle_notification(ms, seat, qh, state.idle.generation));
 }
 
 /// Registers the generic idle watch `id` for `timeout_ms` (`0`: none), in

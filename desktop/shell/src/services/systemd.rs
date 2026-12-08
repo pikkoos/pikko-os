@@ -230,7 +230,13 @@ pub async fn unit_active(unit: &str) -> bool {
         return false;
     };
     let Ok(reply) = conn
-        .call_method(Some(SYSTEMD), SYSTEMD_PATH, Some(MANAGER), "GetUnit", &(unit,))
+        .call_method(
+            Some(SYSTEMD),
+            SYSTEMD_PATH,
+            Some(MANAGER),
+            "GetUnit",
+            &(unit,),
+        )
         .await
     else {
         return false;
@@ -254,10 +260,7 @@ pub async fn unit_active(unit: &str) -> bool {
         return false;
     };
     let state: Result<String, _> = value.try_into();
-    matches!(
-        state.as_deref(),
-        Ok("active" | "activating" | "reloading")
-    )
+    matches!(state.as_deref(), Ok("active" | "activating" | "reloading"))
 }
 
 #[cfg(test)]

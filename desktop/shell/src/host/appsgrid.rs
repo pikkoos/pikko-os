@@ -91,7 +91,11 @@ impl Host {
         }
     }
 
-    pub(super) fn appsgrid_call(self: &Rc<Self>, surface: Surface, call: Call) -> Result<Value, String> {
+    pub(super) fn appsgrid_call(
+        self: &Rc<Self>,
+        surface: Surface,
+        call: Call,
+    ) -> Result<Value, String> {
         if surface != Surface::AppsGrid {
             return Err(ONLY_IN_APPS_GRID.to_owned());
         }

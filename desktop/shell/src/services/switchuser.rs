@@ -15,7 +15,9 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use gtk4::glib;
-use pikko_signin_core::users::{LoginUser, SWITCH_MODE, SwitchItem, SwitchMode, merge_users, switch_item};
+use pikko_signin_core::users::{
+    LoginUser, SWITCH_MODE, SwitchItem, SwitchMode, merge_users, switch_item,
+};
 use zbus::Connection;
 
 use crate::services::lockmgr;
@@ -46,7 +48,9 @@ pub enum SwitchError {
 impl SwitchError {
     pub fn words(&self) -> &'static str {
         match self {
-            SwitchError::NotLocked => "Pikko couldn't lock the screen, so it didn't switch. Try again.",
+            SwitchError::NotLocked => {
+                "Pikko couldn't lock the screen, so it didn't switch. Try again."
+            }
             SwitchError::NotStarted(_) => "Pikko couldn't switch user. Try again.",
         }
     }
@@ -144,5 +148,10 @@ async fn people() -> Vec<LoginUser> {
     };
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
     let defs = std::fs::read_to_string("/etc/login.defs").unwrap_or_default();
-    merge_users(accounts, &passwd, &defs, &pikko_login::sessions::live_uids(&live))
+    merge_users(
+        accounts,
+        &passwd,
+        &defs,
+        &pikko_login::sessions::live_uids(&live),
+    )
 }

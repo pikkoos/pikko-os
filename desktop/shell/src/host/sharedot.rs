@@ -62,7 +62,10 @@ async fn watch(host: Weak<Host>) {
     loop {
         let Some(h) = host.upgrade() else { return };
         let proc = match gio::Subprocess::newv(
-            &[std::ffi::OsStr::new("pw-dump"), std::ffi::OsStr::new("--monitor")],
+            &[
+                std::ffi::OsStr::new("pw-dump"),
+                std::ffi::OsStr::new("--monitor"),
+            ],
             gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
         ) {
             Ok(p) => p,
@@ -71,7 +74,9 @@ async fn watch(host: Weak<Host>) {
                 return;
             }
         };
-        let Some(out) = proc.stdout_pipe() else { return };
+        let Some(out) = proc.stdout_pipe() else {
+            return;
+        };
         look(&h).await;
         drop(h);
         // One task only reads and throws the output away (a pipe nobody

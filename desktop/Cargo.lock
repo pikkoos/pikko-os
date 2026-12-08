@@ -2235,6 +2235,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-keyring-prompter"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "gio",
+ "glib",
+ "secrecy",
+ "zeroize",
+]
+
+[[package]]
 name = "pikko-lock"
 version = "0.1.0"
 dependencies = [
@@ -2416,6 +2428,7 @@ name = "pikko-shell"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "async-trait",
  "chrono",
  "clap",
  "futures-util",
@@ -2426,7 +2439,9 @@ dependencies = [
  "libc",
  "pikko-bridge",
  "pikko-ipc",
+ "pikko-keyring-prompter",
  "pikko-login",
+ "pikko-polkit",
  "pikko-session",
  "pikko-shell-core",
  "pikko-signin-core",

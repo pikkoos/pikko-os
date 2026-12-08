@@ -77,7 +77,10 @@ pub fn start() {
             // Cover state first, then the inhibitor: a sleep that starts
             // from now on is held.
             let now = Instant::now();
-            state.borrow_mut().gate.step(SleepInput::Covered(covered), now);
+            state
+                .borrow_mut()
+                .gate
+                .step(SleepInput::Covered(covered), now);
             take(&state).await;
             let covered_msgs = changes.map(Msg::Covered);
             let all = futures_util::stream::select(rx, covered_msgs);

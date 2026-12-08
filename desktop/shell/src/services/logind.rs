@@ -15,9 +15,9 @@
 //!   ([`watch_locked`]; notifications are held while it is true).
 
 use futures_util::StreamExt;
+use pikko_login::session::{self, SessionRef};
 use pikko_shell_core::power::Inhibitor;
 use zbus::message::Type as MessageType;
-use pikko_login::session::{self, SessionRef};
 use zbus::{Connection, MatchRule, MessageStream};
 
 use crate::services::status::{Follow, system_bus_loop};
@@ -223,10 +223,8 @@ async fn follow_locked(conn: Connection, send: &impl Fn(bool) -> bool) -> Follow
         Locked(bool),
         Owner,
     }
-    let mut news = futures_util::stream::select(
-        changes.map(News::Locked),
-        owner.map(|_| News::Owner),
-    );
+    let mut news =
+        futures_util::stream::select(changes.map(News::Locked), owner.map(|_| News::Owner));
     while let Some(n) = news.next().await {
         match n {
             News::Locked(locked) => {

@@ -229,7 +229,9 @@ async fn start(
     // API this crate doesn't link): it runs by systemd or not at all.
     if action.is_some() {
         ctx.disconnect(handler);
-        return Err(LaunchError::Failed(format!("{desktop_id} action not started")));
+        return Err(LaunchError::Failed(format!(
+            "{desktop_id} action not started"
+        )));
     }
     let launched = app.launch(files, Some(&ctx));
     ctx.disconnect(handler);
@@ -268,8 +270,13 @@ impl Service {
         }
         // An action runs its own group's `Exec=`; the entry's otherwise.
         let command = match action {
-            Some(a) => kf.string(&format!("Desktop Action {a}"), "Exec").ok()?.to_string(),
-            None => app.commandline().and_then(|c| c.to_str().map(str::to_owned))?,
+            Some(a) => kf
+                .string(&format!("Desktop Action {a}"), "Exec")
+                .ok()?
+                .to_string(),
+            None => app
+                .commandline()
+                .and_then(|c| c.to_str().map(str::to_owned))?,
         };
         let words: Vec<String> = glib::shell_parse_argv(command)
             .ok()?

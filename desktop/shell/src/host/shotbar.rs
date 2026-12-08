@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
-use pikko_bridge::{CaptureMode, Call, Event, Surface};
+use pikko_bridge::{Call, CaptureMode, Event, Surface};
 use serde_json::{Value, json};
 
 use super::Host;
@@ -98,7 +98,11 @@ impl Host {
         }
     }
 
-    pub(super) fn shotbar_call(self: &Rc<Self>, surface: Surface, call: Call) -> Result<Value, String> {
+    pub(super) fn shotbar_call(
+        self: &Rc<Self>,
+        surface: Surface,
+        call: Call,
+    ) -> Result<Value, String> {
         if surface != Surface::ScreenshotBar {
             return Err(ONLY_IN_SHOTBAR.to_owned());
         }
@@ -191,11 +195,10 @@ impl Host {
         self.emit_to(Surface::ScreenshotBar, &self.shotbar_event());
         self.sync_recording_dot();
         self.watch_recording();
-        self.notifications
-            .notify(recorder::plain_notification(
-                "Recording the screen",
-                "Press Shift+Print and choose Stop to finish.",
-            ));
+        self.notifications.notify(recorder::plain_notification(
+            "Recording the screen",
+            "Press Shift+Print and choose Stop to finish.",
+        ));
         Ok(())
     }
 
@@ -282,7 +285,9 @@ impl Host {
                 (Some(_), Some(name)) if why == Why::ScreenGone => {
                     host.notifications.notify(recorder::plain_notification(
                         "Recording stopped",
-                        &format!("The screen was disconnected. What was recorded is saved as {name}."),
+                        &format!(
+                            "The screen was disconnected. What was recorded is saved as {name}."
+                        ),
                     ));
                 }
                 (None, _) if why == Why::ScreenGone => {

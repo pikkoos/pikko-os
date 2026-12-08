@@ -27,7 +27,10 @@ pub async fn sort_windows(
     features: &[String],
 ) -> Sorted {
     if !window_sort_on || !features.iter().any(|f| f == LOCAL_MODEL) {
-        return Sorted { groups: group_by_app(windows), note: None };
+        return Sorted {
+            groups: group_by_app(windows),
+            note: None,
+        };
     }
     let brief: Vec<WindowBrief> = windows
         .iter()
@@ -47,7 +50,10 @@ pub async fn sort_windows(
 }
 
 fn fallback(windows: &[WindowBrief]) -> Sorted {
-    Sorted { groups: group_by_app(windows), note: Some(SORT_FAILED_NOTE.into()) }
+    Sorted {
+        groups: group_by_app(windows),
+        note: Some(SORT_FAILED_NOTE.into()),
+    }
 }
 
 /// Sends space actions to the compositor through the shell's window command.

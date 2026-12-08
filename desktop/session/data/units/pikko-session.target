@@ -6,4 +6,4 @@ Documentation=man:systemd.special(7)
 BindsTo=graphical-session.target
 Wants=graphical-session-pre.target
 After=graphical-session-pre.target
-Wants=pikko-shell.service pikko-polkit-stopgap.service
+Wants=pikko-shell.service

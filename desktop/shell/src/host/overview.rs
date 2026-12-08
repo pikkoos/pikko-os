@@ -82,7 +82,9 @@ impl Host {
     pub(super) fn spaces_track(self: &Rc<Self>, ev: &ToplevelEvent) {
         match ev {
             ToplevelEvent::New(t) => {
-                self.spaces.borrow_mut().on_window(u64::from(t.id), &t.app_id);
+                self.spaces
+                    .borrow_mut()
+                    .on_window(u64::from(t.id), &t.app_id);
             }
             ToplevelEvent::Closed(id) => self.spaces.borrow_mut().on_closed(u64::from(*id)),
             // A new title: only what shows changes.
@@ -391,7 +393,8 @@ impl Host {
             });
         };
         let sent = briefs.clone();
-        let task = runtime.spawn(async move { sort_windows(&client, &sent, sort_on, &features).await });
+        let task =
+            runtime.spawn(async move { sort_windows(&client, &sent, sort_on, &features).await });
         Ok(task.await.unwrap_or_else(|_| Sorted {
             groups: group_by_app(&briefs),
             note: Some(SORT_FAILED_NOTE.to_owned()),

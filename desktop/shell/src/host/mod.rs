@@ -14,9 +14,9 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, LayerShell};
 use pikko_bridge::{
-    AgentCard, Call, CannedAsk, Event, IndicatorKind, NetworkKind, OpenWithApp, OsdKind, PlugChoice,
-    PowerAction, ResultAction, ResultKind, SearchMode, ShellTarget, SnippetView, Surface,
-    WindowAction, WindowView,
+    AgentCard, Call, CannedAsk, Event, IndicatorKind, NetworkKind, OpenWithApp, OsdKind,
+    PlugChoice, PowerAction, ResultAction, ResultKind, SearchMode, ShellTarget, SnippetView,
+    Surface, WindowAction, WindowView,
 };
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::a11y::{A11yPrefs, web_zoom_level, xft_dpi};
@@ -51,14 +51,14 @@ pub use pikko_web_host::{layer, scheme, view};
 
 mod appsgrid;
 pub mod bin;
-mod hidden;
-mod overview;
 mod cc;
 mod first_run;
+mod hidden;
 pub mod native;
+mod overview;
 mod power;
-mod shotbar;
 mod sharedot;
+mod shotbar;
 
 use crate::assistant::{self, Assistant};
 use crate::native::icons::DesktopIcons;
@@ -66,11 +66,11 @@ use crate::native::secret_prompt;
 use crate::native::wallpaper::{self, MENU_BAR_HEIGHT, WallpaperSurface, Wallpapers};
 use crate::protect;
 use crate::services::clock::{self, ClockNews};
-use crate::services::recorder::Recorder;
 use crate::services::notifications::{self, Server as Notifications};
+use crate::services::recorder::Recorder;
 use crate::services::{
-    a11y, apps, bluez, brightness, disk, idle, lid, lock, logind, nm, night_light, sleep_timer, sound, status, switchuser,
-    sysnotice, systemd, upower,
+    a11y, apps, bluez, brightness, disk, idle, lid, lock, logind, night_light, nm, sleep_timer,
+    sound, status, switchuser, sysnotice, systemd, upower,
 };
 use crate::surfaces::dock::{self, DockState};
 use crate::surfaces::menubar::{self, MenuBarState};
@@ -1300,14 +1300,16 @@ impl Host {
         *self.sysnotice.borrow_mut() = Some(sysnotice::Watcher::start(self.notifications.clone()));
         // "Free up space" asks agentd through the dock, as Settings' does.
         let host = Rc::downgrade(self);
-        *self.disk_monitor.borrow_mut() =
-            Some(disk::Monitor::start(self.notifications.clone(), move || {
+        *self.disk_monitor.borrow_mut() = Some(disk::Monitor::start(
+            self.notifications.clone(),
+            move || {
                 if let Some(host) = host.upgrade()
                     && let Err(e) = host.canned_ask(CannedAsk::FreeUpSpace)
                 {
                     eprintln!("pikko-shell: free up space: {e}");
                 }
-            }));
+            },
+        ));
     }
 
     /// `Call::CrashReport`: opens the report link for the crash notice
@@ -1719,7 +1721,12 @@ impl Host {
     /// `Shell1.Heads()`: the screens connected now, as JSON (`[]` when the
     /// shell doesn't arrange screens or none is connected).
     pub fn heads_json(&self) -> String {
-        heads_to_json(self.screens.borrow().as_ref().map_or(&[][..], Screens::heads))
+        heads_to_json(
+            self.screens
+                .borrow()
+                .as_ref()
+                .map_or(&[][..], Screens::heads),
+        )
     }
 
     /// `Shell1.ReapplyDisplays()`: Settings wrote `displays.json`. It is
@@ -3171,8 +3178,10 @@ impl Host {
                 return;
             }
             // Started without waiting for it; its output isn't wanted.
-            let argv: [&std::ffi::OsStr; 2] =
-                [std::ffi::OsStr::new("xdg-open"), std::ffi::OsStr::new(PORTAL_URL)];
+            let argv: [&std::ffi::OsStr; 2] = [
+                std::ffi::OsStr::new("xdg-open"),
+                std::ffi::OsStr::new(PORTAL_URL),
+            ];
             if let Err(e) = gio::Subprocess::newv(
                 &argv,
                 gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
@@ -3903,6 +3912,7 @@ impl Host {
             });
         }
         secret_prompt::refresh_protected();
+        crate::native::prompt::refresh_protected();
         self.cc_refresh_protected();
         protect::with(|r| r.snapshot(now))
     }
@@ -3917,15 +3927,17 @@ impl Host {
             visible: w.window().is_mapped(),
             has_view: false,
         });
-        let prompt = secret_prompt::current().map(|w| SurfaceInfo {
-            kind: "secret_prompt".to_owned(),
-            output: layer::layer_monitor(&w)
-                .and_then(|m| m.connector())
-                .map(|c| c.to_string())
-                .unwrap_or_default(),
-            visible: w.is_mapped(),
-            has_view: false,
-        });
+        let prompt = secret_prompt::current()
+            .or_else(crate::native::prompt::current)
+            .map(|w| SurfaceInfo {
+                kind: "secret_prompt".to_owned(),
+                output: layer::layer_monitor(&w)
+                    .and_then(|m| m.connector())
+                    .map(|c| c.to_string())
+                    .unwrap_or_default(),
+                visible: w.is_mapped(),
+                has_view: false,
+            });
         let icons = self.icons.borrow().clone();
         let confirm = icons.as_ref().and_then(DesktopIcons::confirm_window);
         let icons = icons.map(|i| SurfaceInfo {
@@ -4139,13 +4151,11 @@ fn agent_card_refusal(surface: Surface, call: &Call) -> Option<&'static str> {
         Call::AgentApprove { .. } | Call::AgentDecline { .. } => {
             (surface != Surface::Dock).then_some(NOT_ON_DOCK)
         }
-        Call::AgentUndo { .. } => {
-            (!matches!(
-                surface,
-                Surface::Dock | Surface::CommandBar | Surface::Overview
-            ))
-            .then_some(NOT_FROM_HERE)
-        }
+        Call::AgentUndo { .. } => (!matches!(
+            surface,
+            Surface::Dock | Surface::CommandBar | Surface::Overview
+        ))
+        .then_some(NOT_FROM_HERE),
         Call::AgentStartAssistant => (surface != Surface::Dock).then_some(NOT_FROM_HERE),
         _ => None,
     }
@@ -4342,9 +4352,7 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.appsgrid_call(surface, c)
         }
-        c @ (Call::CaptureStart { .. }
-        | Call::CaptureRect { .. }
-        | Call::CaptureStopRecording) => {
+        c @ (Call::CaptureStart { .. } | Call::CaptureRect { .. } | Call::CaptureStopRecording) => {
             let host = host.ok_or(NOT_OPEN)?;
             host.shotbar_call(surface, c)
         }
