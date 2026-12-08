@@ -79,6 +79,12 @@ impl Host {
         if std::env::var("PIKKO_NO_FIRST_RUN").as_deref() == Ok("1") {
             return;
         }
+        // "Try Pikko" from the USB stick: nothing chosen there is kept, and the person
+        // came to look around, so the setup screens wait for the installed system.
+        let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+        if crate::services::lockmgr::is_live(&cmdline) {
+            return;
+        }
         let state = firstrun_store::load();
         let (overlay, tour) = (state.overlay_wanted(), state.tour_wanted());
         self.first_run.borrow_mut().state = Some(state);

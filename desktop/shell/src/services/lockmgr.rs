@@ -113,12 +113,17 @@ fn run(mode: Mode) {
     });
 }
 
+/// Whether the kernel command line is the live session's ("Try Pikko" from the USB stick).
+pub fn is_live(cmdline: &str) -> bool {
+    cmdline.split_whitespace().any(|w| w == "boot=casper")
+}
+
 /// Whether this session may be locked at all. A lock screen only makes sense when there is a
 /// password to type: never in the live session ("Try Pikko", `boot=casper`, whose user has an
 /// empty password), never for an account with no password (`passwd -S` says `NP`). When either
 /// can't be read, it locks: the safe side.
 pub fn lock_allowed(cmdline: &str, passwd_status: Option<&str>) -> bool {
-    if cmdline.split_whitespace().any(|w| w == "boot=casper") {
+    if is_live(cmdline) {
         return false;
     }
     !matches!(
