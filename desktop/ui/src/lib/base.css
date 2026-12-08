@@ -62,3 +62,13 @@ textarea,
   outline: var(--focus-ring);
   outline-offset: 2px;
 }
+
+/* Right-to-left text (Arabic, Hebrew, Persian, Urdu…): every field, and every
+   paragraph someone writes in an editor, takes its direction from its own
+   first strong letter, as dir="auto" would, so Arabic starts at the right and
+   English at the left. The interface around it keeps its layout. :where()
+   keeps this at zero specificity, under every surface's own rules. */
+:where(input, textarea, [contenteditable="true"]),
+:where([contenteditable="true"]) :where(p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th) {
+  unicode-bidi: plaintext;
+}
