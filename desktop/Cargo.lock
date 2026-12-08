@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "pikko-appsrc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "quick-xml",
  "serde",
@@ -2178,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "pikko-calc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ironcalc_base",
  "pikko-doc",
@@ -2231,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "pikko-doc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2241,7 +2241,7 @@ dependencies = [
 
 [[package]]
 name = "pikko-genapp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "pikko-ipc",
  "regex",
@@ -2280,7 +2280,7 @@ dependencies = [
 
 [[package]]
 name = "pikko-ipc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2615,7 +2615,7 @@ dependencies = [
 
 [[package]]
 name = "pikko-wl-protocols"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "wayland-backend",
  "wayland-client",
