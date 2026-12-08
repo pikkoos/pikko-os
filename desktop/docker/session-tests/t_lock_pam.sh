@@ -64,11 +64,13 @@ rig_assert_eq "$?" 0 "the right passphrase unlocks after a wrong one"
 # An empty submit is one PAM attempt like any other (the live user has no password and
 # the stack's nullok lets it in); this account has a passphrase, so it stays locked.
 fresh_lock
+# The mock logind's log spans the run: the unlock above already wrote one false.
+unlocked_before="$(hint_calls | grep -c ' false')"
 rig_key Return
 wait_auth '"kind":"wrong","attempts":1'
 rig_assert_eq "$(pam_attempts)" 1 "empty_password_goes_to_pam"
 rig_assert_eq "$(lock_json 's["covered"]')" True "an empty password never unlocks an account that has one"
-rig_assert_eq "$(hint_calls | grep -c ' false')" 0 "no SetLockedHint(false) after an empty password"
+rig_assert_eq "$(hint_calls | grep -c ' false')" "$unlocked_before" "no SetLockedHint(false) after an empty password"
 end_lock
 
 # --- oversized_paste_is_wrong_without_pam (600 bytes)
