@@ -98,6 +98,27 @@ jobs:
       - run: sh core/packaging/release/phase-fetch-test.sh
       - run: sh core/packaging/release/workflow-test.sh
 
+  # The third-party notices every package ships (core/packaging/
+  # THIRD-PARTY-NOTICES.txt) match the crates and npm packages locked now.
+  notices:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/ui/package-lock.json
+      - run: npm ci --ignore-scripts --prefix desktop/ui
+      - run: python3 tools/third-party-notices.py cargo core/Cargo.toml desktop/Cargo.toml os/Cargo.toml --out "$RUNNER_TEMP/crates.json"
+      - run: python3 tools/third-party-notices.py npm desktop/ui --out "$RUNNER_TEMP/npm.json"
+      - run: python3 tools/third-party-notices.py write "$RUNNER_TEMP/crates.json" "$RUNNER_TEMP/npm.json" --out core/packaging/THIRD-PARTY-NOTICES.txt
+      - name: The committed notices are current
+        run: git diff --exit-code -- core/packaging/THIRD-PARTY-NOTICES.txt || { echo "run tools/third-party-notices.sh and commit core/packaging/THIRD-PARTY-NOTICES.txt" >&2; exit 1; }
+
   # The Pikko desktop (desktop/). Pure logic on the hosts; everything that
   # links GTK, WebKit or Wayland runs in Ubuntu 26.04 containers.
   desktop-logic:

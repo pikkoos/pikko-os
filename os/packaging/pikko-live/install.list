@@ -6,6 +6,7 @@ target/release/pikko-hwcheck usr/bin/pikko-hwcheck 755
 target/release/pikko-install usr/bin/pikko-install 755
 packaging/pikko-live/README usr/share/doc/pikko-live/README 644
 ../core/packaging/copyright usr/share/doc/pikko-live/copyright 644
+../core/packaging/THIRD-PARTY-NOTICES.txt usr/share/doc/pikko-live/THIRD-PARTY-NOTICES.txt 644
 # Task 19 Part A: the live medium rules (the computer's own disks are never touched).
 live/udev/90-pikko-live-no-automount.rules usr/lib/udev/rules.d/90-pikko-live-no-automount.rules 644
 live/pikko-live-no-swap.conf usr/share/pikko-live/pikko-live-no-swap.conf 644

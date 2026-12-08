@@ -37,6 +37,7 @@ recommends = "brightnessctl, wireplumber, unattended-upgrades, packagekit, appst
 suggests = "snapper"
 maintainer-scripts = "../packaging/debian/"
 assets = [
+  ["../packaging/THIRD-PARTY-NOTICES.txt", "usr/share/doc/pikko/THIRD-PARTY-NOTICES.txt", "644"],
   ["target/release/agentd", "usr/bin/", "755"],
   ["target/release/pikko", "usr/bin/", "755"],
   # Found by ChildLauncher::beside_this_program(): no service, no socket.

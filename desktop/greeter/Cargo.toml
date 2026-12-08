@@ -52,6 +52,7 @@ depends = "$auto, greetd, labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, accou
 recommends = "orca"
 maintainer-scripts = "debian"
 assets = [
+  ["../../core/packaging/THIRD-PARTY-NOTICES.txt", "usr/share/doc/pikko-greeter/THIRD-PARTY-NOTICES.txt", "644"],
   ["target/release/pikko-greeter", "usr/libexec/pikko/", "755"],
   ["target/release/pikko-lock", "usr/libexec/pikko/", "755"],
   ["data/libexec/pikko-greeter-labwc", "usr/libexec/pikko/", "755"],

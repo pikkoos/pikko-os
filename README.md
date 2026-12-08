@@ -96,6 +96,6 @@ We'd love help, especially from people who know Wayland, Ubuntu packaging, local
 
 ## License
 
-Pikko OS is [Apache-2.0](LICENSE). It includes other open-source projects under their own licences; [NOTICE](NOTICE) lists them, and every package carries the full notices in `/usr/share/doc/<package>/THIRD-PARTY-NOTICES.txt`.
+Pikko OS is [Apache-2.0](LICENSE). It includes other open-source projects under their own licences: see [NOTICE](NOTICE), and the full list with every licence text in [`core/packaging/THIRD-PARTY-NOTICES.txt`](core/packaging/THIRD-PARTY-NOTICES.txt), which every package also installs in `/usr/share/doc/<package>/`.
 
-"Windows" is a trademark of Microsoft; Pikko OS is not affiliated with or endorsed by Microsoft or Canonical.
+"Windows" is a trademark of Microsoft and "Ubuntu" of Canonical; Pikko OS is not affiliated with or endorsed by either.

@@ -15,3 +15,4 @@ packaging/pikko-os-image/pikko-live-ready.service usr/lib/systemd/system/pikko-l
 ../brand/pikko-app-icon.svg usr/share/icons/hicolor/scalable/apps/pikko.svg 644
 packaging/pikko-os-image/README usr/share/doc/pikko-os-image/README 644
 ../core/packaging/copyright usr/share/doc/pikko-os-image/copyright 644
+../core/packaging/THIRD-PARTY-NOTICES.txt usr/share/doc/pikko-os-image/THIRD-PARTY-NOTICES.txt 644
