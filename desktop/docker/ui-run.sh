@@ -36,6 +36,13 @@ if [ "$WANT" != "$HAVE" ]; then
   docker build --label "org.pikkoos.ui.dockerfile=$WANT" -t "$IMAGE" - <"$DOCKERFILE" >&2
 fi
 
+# UI_CACHE_DIR (CI): npm's download cache is a folder under it on the host,
+# so actions/cache can keep it between runs (node_modules stays a volume).
+NPM_CACHE="$VOLP-npm-cache"
+if [ -n "${UI_CACHE_DIR:-}" ]; then
+  mkdir -p "$UI_CACHE_DIR/npm-cache"
+  NPM_CACHE="$UI_CACHE_DIR/npm-cache"
+fi
 TTY=()
 if [ -t 0 ] && [ -t 1 ]; then
   TTY=(-it)
@@ -47,7 +54,7 @@ exec docker run --rm ${TTY[@]+"${TTY[@]}"} \
   --security-opt no-new-privileges \
   -v "$REPO:/src" \
   -v "$VOLP-node-modules":/src/desktop/ui/node_modules \
-  -v "$VOLP-npm-cache":/home/pwuser/.npm \
+  -v "$NPM_CACHE":/home/pwuser/.npm \
   -w /src/desktop/ui \
   "$IMAGE" bash -c '
     for d in /src/desktop/ui/node_modules /home/pwuser/.npm; do

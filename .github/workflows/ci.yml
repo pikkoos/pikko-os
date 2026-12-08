@@ -8,6 +8,11 @@ on:
     - cron: '17 6 * * 1'
 permissions:
   contents: read
+# A newer push to the same branch or pull request cancels the run it replaces
+# (main's runs are kept: each one is a build of record).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   test:
     if: github.event_name != 'schedule'
@@ -122,9 +127,21 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      UI_CACHE_DIR: ${{ runner.temp }}/ui-cache
     steps:
       - uses: actions/checkout@v4
       # The UI image runs as its own user, which writes dist/ and test-results/.
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: desktop/docker/ui.Dockerfile
+          tag: pikko-ui
+          label: org.pikkoos.ui.dockerfile
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ui-cache
+          key: npm-${{ runner.arch }}-${{ hashFiles('desktop/ui/package-lock.json') }}
+          restore-keys: npm-${{ runner.arch }}-
       - run: chmod -R a+rwX desktop/ui
       - run: desktop/docker/ui-run.sh npm ci
       # lint = eslint src + scripts/lint-check.mjs (the markup ban still flags
@@ -144,6 +161,9 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      RIG_CACHE_DIR: ${{ runner.temp }}/rig-cache
+      UI_CACHE_DIR: ${{ runner.temp }}/ui-cache
     steps:
       - uses: actions/checkout@v4
       - name: Free disk space
@@ -153,6 +173,28 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The UI and rig images run as their own users, which write dist/ and
       # the test output.
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: desktop/docker/ui.Dockerfile
+          tag: pikko-ui
+          label: org.pikkoos.ui.dockerfile
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: desktop/docker/rig.Dockerfile
+          tag: pikko-rig
+          label: org.pikkoos.rig.dockerfile
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ui-cache
+          key: npm-${{ runner.arch }}-${{ hashFiles('desktop/ui/package-lock.json') }}
+          restore-keys: npm-${{ runner.arch }}-
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rig-cache
+          key: rig-session-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            rig-session-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-
+            rig-session-${{ runner.arch }}-
       - run: chmod -R a+rwX desktop/ui && mkdir -m 777 test-artifacts
       - run: desktop/docker/ui-run.sh npm ci
       # With the test page: the rig's shell has test hooks.
@@ -168,6 +210,18 @@ jobs:
       # Every app test (the app host, each built-in app, the Terminal and the
       # shell wiring: title bars, hiding after two minutes, the default apps).
       - run: RIG_OUT=/src/test-artifacts/rig-apps desktop/docker/rig-run.sh desktop/docker/app-tests/run.sh
+      # What is kept for the next run: downloaded crates and compiled
+      # dependencies, not the incremental state or this repository's own crates
+      # (they are rebuilt from the changed source anyway).
+      - name: Trim the build cache
+        if: always()
+        run: |
+          c="$RUNNER_TEMP/rig-cache"
+          [ -d "$c" ] || exit 0
+          sudo find "$c" -type d -name incremental -prune -exec rm -rf {} +
+          sudo find "$c"/*-target -maxdepth 3 \( -name 'pikko*' -o -name 'libpikko*' -o -name 'agentd*' \) -prune -exec rm -rf {} + 2>/dev/null || true
+          sudo chmod -R a+rX "$c"
+          du -sh "$c"/* || true
       - name: Memory
         if: always()
         run: |
@@ -281,6 +335,9 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
+    env:
+      RIG_CACHE_DIR: ${{ runner.temp }}/rig-cache
+      UI_CACHE_DIR: ${{ runner.temp }}/ui-cache
     steps:
       - uses: actions/checkout@v4
       - name: Free disk space
@@ -289,6 +346,33 @@ jobs:
       # WebKit's bubblewrap sandbox needs unprivileged user namespaces, which
       # Ubuntu's AppArmor restricts by default (see desktop/docker/rig-run.sh).
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: os/pikko-labwc/build.Dockerfile
+          tag: pikko-labwc-build
+          label: org.pikkoos.labwc.dockerfile
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: desktop/docker/ui.Dockerfile
+          tag: pikko-ui
+          label: org.pikkoos.ui.dockerfile
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: desktop/docker/rig.Dockerfile
+          tag: pikko-rig
+          label: org.pikkoos.rig.dockerfile
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ui-cache
+          key: npm-${{ runner.arch }}-${{ hashFiles('desktop/ui/package-lock.json') }}
+          restore-keys: npm-${{ runner.arch }}-
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rig-cache
+          key: rig-labwc-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            rig-labwc-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-
+            rig-labwc-${{ runner.arch }}-
       - name: Build without test hooks (the shipped .deb)
         run: |
           os/pikko-labwc/build-run.sh
@@ -307,6 +391,18 @@ jobs:
       - run: desktop/docker/ui-run.sh npm run build
       # Every cc-test, on the test-hook build.
       - run: RIG_OUT=/src/test-artifacts/rig desktop/docker/rig-run.sh desktop/docker/cc-tests/run.sh
+      # What is kept for the next run: downloaded crates and compiled
+      # dependencies, not the incremental state or this repository's own crates
+      # (they are rebuilt from the changed source anyway).
+      - name: Trim the build cache
+        if: always()
+        run: |
+          c="$RUNNER_TEMP/rig-cache"
+          [ -d "$c" ] || exit 0
+          sudo find "$c" -type d -name incremental -prune -exec rm -rf {} +
+          sudo find "$c"/*-target -maxdepth 3 \( -name 'pikko*' -o -name 'libpikko*' -o -name 'agentd*' \) -prune -exec rm -rf {} + 2>/dev/null || true
+          sudo chmod -R a+rX "$c"
+          du -sh "$c"/* || true
       - if: always()
         uses: actions/upload-artifact@v4
         with:

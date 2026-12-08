@@ -36,6 +36,19 @@ hash_of() { sha256 "$1" | cut -d' ' -f1; }
 # (`docker volume ls --filter name=<prefix>-` lists them all.)
 ROOT_HASH="$(printf '%s' "$REPO" | sha256 | cut -c1-10)"
 TARGETS="$VOLP-$ROOT_HASH"
+# RIG_CACHE_DIR (CI): the target folders and the cargo registry are folders
+# under it on the host instead of named volumes, so actions/cache can keep
+# them between runs.
+if [ -n "${RIG_CACHE_DIR:-}" ]; then
+  mkdir -p "$RIG_CACHE_DIR/desktop-target" "$RIG_CACHE_DIR/core-target" "$RIG_CACHE_DIR/cargo-registry"
+  DESKTOP_TARGET="$RIG_CACHE_DIR/desktop-target"
+  CORE_TARGET="$RIG_CACHE_DIR/core-target"
+  REGISTRY="$RIG_CACHE_DIR/cargo-registry"
+else
+  DESKTOP_TARGET="$TARGETS-desktop-target"
+  CORE_TARGET="$TARGETS-core-target"
+  REGISTRY="$VOLP-cargo-registry"
+fi
 
 WANT="$(hash_of "$DOCKERFILE")"
 HAVE="$(docker image inspect --format '{{ index .Config.Labels "org.pikkoos.rig.dockerfile" }}' "$IMAGE" 2>/dev/null || true)"
@@ -83,9 +96,9 @@ exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} ${CONFINE[@]+
   --security-opt no-new-privileges \
   --shm-size=512m \
   -v "$REPO:/src" \
-  -v "$TARGETS-desktop-target":/src/desktop/target \
-  -v "$TARGETS-core-target":/src/core/target \
-  -v "$VOLP-cargo-registry":/usr/local/cargo/registry \
+  -v "$DESKTOP_TARGET":/src/desktop/target \
+  -v "$CORE_TARGET":/src/core/target \
+  -v "$REGISTRY":/usr/local/cargo/registry \
   -w /src \
   "$IMAGE" bash -c '
     for d in /src/desktop/target /src/core/target /usr/local/cargo/registry; do
