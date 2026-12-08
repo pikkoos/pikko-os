@@ -25,11 +25,16 @@ It still feels like a real operating system: wallpaper, windows, a dock, a contr
 
 ## Status
 
-**Early preview.** The AI core (`agentd`) and the `pikko` command work on Ubuntu and, as an assistant, on Mac: permission tiers, ask-first approvals, undo, brightness, volume and "free up space". The desktop shell is next.
+**Early preview, being tested on real laptops.** Pikko OS now boots from a USB stick as a whole desktop: the dock with the ask bar, menu bar, control centre, lock screen, Settings, built-in apps (Files, Notes, Terminal, Calculator, Camera, Photos, Music, Docs, Sheets, Slides, a text and PDF viewer, the Store), and an installer that puts Pikko beside Windows or on the whole disk.
 
-- AI core: [`core/`](core/)
+- **Try it without installing.** "Try Pikko" runs from the USB stick and never touches the computer's own disks; a hardware check says what works on that computer.
+- **Install.** Beside Windows (Windows is shrunk only after a dry run says it is safe) or on the whole disk; a power cut during install can be resumed.
+- **What it needs.** A 64-bit Intel or AMD PC, 8 GB of memory and about 41 GB of free disk; UEFI (Secure Boot works) or older BIOS.
+
+The first public USB image will be linked here once it is signed and published. Until then you can build it yourself (see [`os/image/`](os/image/)) or use the AI core on Ubuntu below.
+
+- AI core: [`core/`](core/) · desktop: [`desktop/`](desktop/) · the OS image and installer: [`os/`](os/)
 - Design: [`docs/design/2026-11-27-pikko-os-design.md`](docs/design/2026-11-27-pikko-os-design.md)
-- Concept page: open [`prototype/concept.html`](prototype/concept.html) in a browser
 - Website: [pikkoos.github.io](https://pikkoos.github.io), from [pikkoos/pikkoos.github.io](https://github.com/pikkoos/pikkoos.github.io)
 
 ## Install on Ubuntu (early preview)
@@ -78,12 +83,12 @@ For maintainers: the release workflow's tap bump runs in the `homebrew-tap` GitH
 
 ## Roadmap
 
-| Phase | What | How you'll install it |
+| Phase | What | Where it is |
 |---|---|---|
-| 1 | AI core: system control with permission tiers and snapshots, local model, basic shell with dock and ask bar | `apt install` on Ubuntu |
-| 2 | Make, don't install: AI-made documents, slides, sheets and apps, with Office export | Ubuntu |
-| 3 | Full OS feel: built-in apps, control centre, Overview, Bin, lock screen | Ubuntu |
-| 4 | Own OS: branded installer, plus a Windows migration assistant | USB installer |
+| 1 | AI core: system control with permission tiers and snapshots, local model, basic shell with dock and ask bar | Released for Ubuntu (`apt install pikko`) |
+| 2 | Make, don't install: AI-made documents, slides, sheets and apps, with Office export | In the preview |
+| 3 | Full OS feel: built-in apps, control centre, Overview, Bin, lock screen | In the preview |
+| 4 | Own OS: branded installer, plus a Windows migration assistant | In the preview, being tested on real laptops |
 
 ## Contributing
 
@@ -91,4 +96,6 @@ We'd love help, especially from people who know Wayland, Ubuntu packaging, local
 
 ## License
 
-[Apache-2.0](LICENSE)
+Pikko OS is [Apache-2.0](LICENSE). It includes other open-source projects under their own licences; [NOTICE](NOTICE) lists them, and every package carries the full notices in `/usr/share/doc/<package>/THIRD-PARTY-NOTICES.txt`.
+
+"Windows" is a trademark of Microsoft; Pikko OS is not affiliated with or endorsed by Microsoft or Canonical.
