@@ -92,11 +92,18 @@ pub fn estimate_step_cost(image_bytes: usize, fallback_price: f64) -> f64 {
 
 impl Msg {
     pub fn new(role: &str, content: &str) -> Msg {
-        Msg { role: role.into(), content: content.into(), image: None }
+        Msg {
+            role: role.into(),
+            content: content.into(),
+            image: None,
+        }
     }
     /// A user message with a screenshot (PNG) attached.
     pub fn user_with_image(text: &str, png: &[u8]) -> Msg {
-        Msg { image: Some(png.to_vec()), ..Msg::new("user", text) }
+        Msg {
+            image: Some(png.to_vec()),
+            ..Msg::new("user", text)
+        }
     }
     pub fn system(content: &str) -> Msg {
         Msg::new("system", content)
@@ -151,7 +158,11 @@ pub struct SpendTracker {
 
 /// Months since year 0 for a point in time, using the civil calendar.
 fn month_number(t: SystemTime) -> i64 {
-    let days = t.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs() as i64 / 86_400;
+    let days = t
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_secs() as i64
+        / 86_400;
     // Howard Hinnant's civil-from-days.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -166,7 +177,13 @@ fn month_number(t: SystemTime) -> i64 {
 
 impl SpendTracker {
     pub fn new(cap_usd_per_month: f64) -> Self {
-        SpendTracker { cap_usd_per_month: Mutex::new(cap_usd_per_month), state: Mutex::new((0, 0.0)), file: None, corrupt: false, reserved: Mutex::new(0.0) }
+        SpendTracker {
+            cap_usd_per_month: Mutex::new(cap_usd_per_month),
+            state: Mutex::new((0, 0.0)),
+            file: None,
+            corrupt: false,
+            reserved: Mutex::new(0.0),
+        }
     }
 
     pub fn unlimited() -> Self {
@@ -183,12 +200,21 @@ impl SpendTracker {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => ((0, 0.0), false),
             Err(_) => ((0, 0.0), true),
         };
-        SpendTracker { cap_usd_per_month: Mutex::new(cap_usd_per_month), state: Mutex::new(saved), file: Some(file), corrupt, reserved: Mutex::new(0.0) }
+        SpendTracker {
+            cap_usd_per_month: Mutex::new(cap_usd_per_month),
+            state: Mutex::new(saved),
+            file: Some(file),
+            corrupt,
+            reserved: Mutex::new(0.0),
+        }
     }
 
     /// The monthly cap in US dollars right now.
     pub fn cap(&self) -> f64 {
-        *self.cap_usd_per_month.lock().unwrap_or_else(|e| e.into_inner())
+        *self
+            .cap_usd_per_month
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Changes the monthly cap. The next `reserve` uses it; requests already
@@ -196,7 +222,10 @@ impl SpendTracker {
     /// non-negative number is ignored.
     pub fn set_cap(&self, usd: f64) {
         if usd.is_finite() && usd >= 0.0 {
-            *self.cap_usd_per_month.lock().unwrap_or_else(|e| e.into_inner()) = usd;
+            *self
+                .cap_usd_per_month
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = usd;
         }
     }
 
@@ -214,7 +243,11 @@ impl SpendTracker {
             return None;
         }
         *reserved += estimate_usd;
-        Some(Reservation { tracker: self.clone(), estimate: estimate_usd, settled: false })
+        Some(Reservation {
+            tracker: self.clone(),
+            estimate: estimate_usd,
+            settled: false,
+        })
     }
 
     pub fn record(&self, usd: f64) {
@@ -253,7 +286,11 @@ impl SpendTracker {
     pub fn snapshot(&self) -> (f64, f64) {
         let cap = self.cap();
         let st = self.state.lock().unwrap();
-        let spent = if st.0 == month_number(SystemTime::now()) { st.1 } else { 0.0 };
+        let spent = if st.0 == month_number(SystemTime::now()) {
+            st.1
+        } else {
+            0.0
+        };
         (spent, cap)
     }
 }
@@ -309,7 +346,13 @@ pub struct OpenAiCompatClient {
 }
 
 impl OpenAiCompatClient {
-    fn build(base_url: String, model: &str, key: Option<String>, spend: Arc<SpendTracker>, mask: bool) -> Self {
+    fn build(
+        base_url: String,
+        model: &str,
+        key: Option<String>,
+        spend: Arc<SpendTracker>,
+        mask: bool,
+    ) -> Self {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(120))
@@ -328,7 +371,13 @@ impl OpenAiCompatClient {
 
     /// A model running on this device. No key, no masking, no cost.
     pub fn local(base_url: String, model: &str) -> Self {
-        Self::build(base_url, model, None, Arc::new(SpendTracker::unlimited()), false)
+        Self::build(
+            base_url,
+            model,
+            None,
+            Arc::new(SpendTracker::unlimited()),
+            false,
+        )
     }
 
     /// Price per token to assume when a reply doesn't include its cost.
@@ -384,7 +433,11 @@ impl OpenAiCompatClient {
             .iter()
             .map(|m| Msg {
                 role: m.role.clone(),
-                content: if self.mask { mask_secrets(&m.content) } else { m.content.clone() },
+                content: if self.mask {
+                    mask_secrets(&m.content)
+                } else {
+                    m.content.clone()
+                },
                 image: m.image.clone(),
             })
             .collect();
@@ -401,8 +454,16 @@ impl OpenAiCompatClient {
             body["provider"] = json!({ "data_collection": "deny" });
         }
         // Screenshots count as bytes/750 tokens, not as their base64 text.
-        let image_bytes: usize = messages.iter().filter_map(|m| m.image.as_ref()).map(Vec::len).sum();
-        let base64_chars: usize = messages.iter().filter_map(|m| m.image.as_ref()).map(|i| i.len().div_ceil(3) * 4).sum();
+        let image_bytes: usize = messages
+            .iter()
+            .filter_map(|m| m.image.as_ref())
+            .map(Vec::len)
+            .sum();
+        let base64_chars: usize = messages
+            .iter()
+            .filter_map(|m| m.image.as_ref())
+            .map(|i| i.len().div_ceil(3) * 4)
+            .sum();
         let request_chars = (body.to_string().len() - base64_chars) + image_bytes / 750 * 4;
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
         let mut req = self.http.post(url).json(&body);
@@ -415,7 +476,8 @@ impl OpenAiCompatClient {
             let mut estimate = (request_chars / 4).max(1) as f64 * self.fallback_usd_per_token;
             if image_bytes > 0 {
                 // A screen step holds back at least the full step estimate.
-                estimate = estimate.max(estimate_step_cost(image_bytes, self.fallback_usd_per_token));
+                estimate =
+                    estimate.max(estimate_step_cost(image_bytes, self.fallback_usd_per_token));
             }
             Some(self.spend.reserve(estimate).ok_or(ModelError::CapReached)?)
         } else {
@@ -465,7 +527,10 @@ fn parse_reply(v: &Value) -> Result<Reply, ModelError> {
                 Value::Null => json!({}),
                 other => other.clone(),
             };
-            out.push(ToolCall { tool: crate::tool::from_wire_name(name), args });
+            out.push(ToolCall {
+                tool: crate::tool::from_wire_name(name),
+                args,
+            });
         }
         return Ok(Reply::ToolCalls(out));
     }
@@ -499,7 +564,9 @@ pub struct ModelChooser {
 /// Why a job's model couldn't be set. Always plain words.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum JobModelError {
-    #[error("That isn't a model name I can use. Use letters, numbers and . _ : / - only, up to 80 characters.")]
+    #[error(
+        "That isn't a model name I can use. Use letters, numbers and . _ : / - only, up to 80 characters."
+    )]
     BadName,
     #[error("Chat always uses the default model, so there's nothing to choose for it.")]
     ChatJob,
@@ -525,7 +592,9 @@ fn job_key(job: Job) -> Option<&'static str> {
 pub fn valid_model_name(name: &str) -> bool {
     !is_router_alias(name)
         && (1..=80).contains(&name.len())
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
 }
 
 /// A model chosen for one kind of work. It talks to the cloud with that job's
@@ -559,7 +628,11 @@ impl JobClient {
 impl ChatClient for JobClient {
     async fn chat(&self, messages: &[Msg], tools: &[Value]) -> Result<Reply, ModelError> {
         if self.device_only {
-            return self.local.chat(messages, tools).await.map_err(|_| ModelError::LocalUnavailable);
+            return self
+                .local
+                .chat(messages, tools)
+                .await
+                .map_err(|_| ModelError::LocalUnavailable);
         }
         if let Some(client) = &self.cloud_client {
             return client.chat(messages, tools).await;
@@ -570,14 +643,21 @@ impl ChatClient for JobClient {
             Ok(joined) => joined.ok().flatten().filter(|k| !k.trim().is_empty()),
             Err(_) => None,
         };
-        let Some(key) = key else { return Err(ModelError::Unreachable) };
+        let Some(key) = key else {
+            return Err(ModelError::Unreachable);
+        };
         if self.spend.is_corrupt() || self.spend.remaining() <= 0.0 {
             return Err(ModelError::CapReached);
         }
-        OpenAiCompatClient::cloud(self.cloud_base_url.clone(), &self.model, key, self.spend.clone())
-            .with_fallback_price(self.fallback_usd_per_token)
-            .chat(messages, tools)
-            .await
+        OpenAiCompatClient::cloud(
+            self.cloud_base_url.clone(),
+            &self.model,
+            key,
+            self.spend.clone(),
+        )
+        .with_fallback_price(self.fallback_usd_per_token)
+        .chat(messages, tools)
+        .await
     }
 }
 
@@ -626,12 +706,20 @@ impl VisionHandle {
 
     fn configured_model(&self, key: &str) -> Option<String> {
         let m = crate::models_cmd::read_models(self.models_file.as_ref()?).ok()?;
-        if key == "local_vision_model" { m.local_vision_model } else { m.cloud_vision_model }
+        if key == "local_vision_model" {
+            m.local_vision_model
+        } else {
+            m.cloud_vision_model
+        }
     }
 
     /// The cloud model with its spending check (`local` false), whatever the switch says.
     pub async fn route(&self, local: bool) -> Result<VisionRoute, VisionSetupError> {
-        let key_name = if local { "local_vision_model" } else { "cloud_vision_model" };
+        let key_name = if local {
+            "local_vision_model"
+        } else {
+            "cloud_vision_model"
+        };
         let Some(model) = self.configured_model(key_name) else {
             return Err(VisionSetupError(format!(
                 "I don't know which {} model to use for reading the screen yet. Choose one with: pikko models set {key_name} <id>",
@@ -658,15 +746,18 @@ impl VisionHandle {
                     .into(),
             ));
         };
-        let client = OpenAiCompatClient::cloud(self.cloud_base_url.clone(), &model, key, self.spend.clone())
-            .with_fallback_price(self.fallback_usd_per_token);
+        let client =
+            OpenAiCompatClient::cloud(self.cloud_base_url.clone(), &model, key, self.spend.clone())
+                .with_fallback_price(self.fallback_usd_per_token);
         Ok(VisionRoute {
             model: Arc::new(OpenAiVisionModel::new(Arc::new(client))),
-            budget: Arc::new(SpendBudget::new(self.spend.clone(), self.fallback_usd_per_token)),
+            budget: Arc::new(SpendBudget::new(
+                self.spend.clone(),
+                self.fallback_usd_per_token,
+            )),
             used: Used::Cloud,
         })
     }
-
 }
 
 impl ModelChooser {
@@ -779,7 +870,6 @@ impl ModelChooser {
         self
     }
 
-
     /// Where the on-device assistant listens (for screen-reading).
     pub fn with_local_url(mut self, url: String) -> Self {
         self.local_url = url;
@@ -793,7 +883,9 @@ impl ModelChooser {
     }
 
     fn models_path(&self) -> Option<PathBuf> {
-        self.models_file.clone().or_else(crate::models_cmd::default_models_file)
+        self.models_file
+            .clone()
+            .or_else(crate::models_cmd::default_models_file)
     }
 
     /// Picks the screen-reading model: the one on this device in "This device
@@ -841,8 +933,16 @@ impl ModelChooser {
 
     /// The cloud model new requests use.
     pub fn cloud_model(&self) -> String {
-        let m = self.cloud_model.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if is_router_alias(&m) { DEFAULT_CLOUD_MODEL.to_string() } else { m }
+        let m = self
+            .cloud_model
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if is_router_alias(&m) {
+            DEFAULT_CLOUD_MODEL.to_string()
+        } else {
+            m
+        }
     }
 
     /// Changes the cloud model for the next request.
@@ -887,7 +987,9 @@ impl ModelChooser {
     /// dropped (and wiped) as soon as the store has it.
     pub async fn store_cloud_key(&self, key: SecretString) -> KeySave {
         let secrets = self.secrets.clone();
-        let store = tokio::task::spawn_blocking(move || secrets.set(OPENROUTER_KEY, key.expose().trim()).is_ok());
+        let store = tokio::task::spawn_blocking(move || {
+            secrets.set(OPENROUTER_KEY, key.expose().trim()).is_ok()
+        });
         match tokio::time::timeout(self.key_save_timeout, store).await {
             Ok(Ok(true)) => KeySave::Saved,
             Ok(_) => KeySave::Failed,
@@ -908,7 +1010,10 @@ impl ModelChooser {
     }
 
     async fn ask_local(&self, msgs: &[Msg], tools: &[Value]) -> Result<Reply, ModelError> {
-        self.local.chat(msgs, tools).await.map_err(|_| ModelError::LocalUnavailable)
+        self.local
+            .chat(msgs, tools)
+            .await
+            .map_err(|_| ModelError::LocalUnavailable)
     }
 
     /// Runs the request where the route says, falling back to this device with
@@ -936,7 +1041,9 @@ impl ModelChooser {
     ) -> Result<(Reply, Used, Option<String>), ModelError> {
         let local = |notice: Option<String>| async move {
             on_route(Used::Local);
-            self.ask_local(msgs, tools).await.map(|r| (r, Used::Local, notice))
+            self.ask_local(msgs, tools)
+                .await
+                .map(|r| (r, Used::Local, notice))
         };
         if route != Route::Cloud || self.device_only.load(Ordering::SeqCst) {
             return local(None).await;
@@ -974,7 +1081,8 @@ impl ModelChooser {
         }
         if self.spend.remaining() <= 0.0 {
             return local(Some(
-                "You've reached your monthly limit for cloud AI, so I used this device instead.".into(),
+                "You've reached your monthly limit for cloud AI, so I used this device instead."
+                    .into(),
             ))
             .await;
         }
@@ -986,7 +1094,10 @@ impl ModelChooser {
         )
         .with_fallback_price(self.fallback_usd_per_token);
         // Reported only once the request is really about to go out.
-        match client.chat_observed(msgs, tools, &|| on_route(Used::Cloud)).await {
+        match client
+            .chat_observed(msgs, tools, &|| on_route(Used::Cloud))
+            .await
+        {
             Ok(r) => Ok((r, Used::Cloud, None)),
             Err(e) => local(Some(cloud_fallback_notice(&e).into())).await,
         }

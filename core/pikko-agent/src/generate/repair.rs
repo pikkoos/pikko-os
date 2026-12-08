@@ -1,8 +1,10 @@
 //! Turning a model's reply into a checked document, and saying plainly what
 //! was wrong so the one repair round trip can fix it.
 
-use pikko_doc::{Body, Container, Document, Kind, MAX_BODY_BYTES, Workbook, validate, validate_cell_input};
 use pikko_doc::Deck;
+use pikko_doc::{
+    Body, Container, Document, Kind, MAX_BODY_BYTES, Workbook, validate, validate_cell_input,
+};
 use serde::Deserialize;
 
 use crate::model::Reply;
@@ -29,7 +31,10 @@ pub(crate) fn unfence(text: &str) -> &str {
     let t = text.trim();
     if let Some(rest) = t.strip_prefix("```") {
         let rest = rest.split_once('\n').map_or("", |(_, r)| r);
-        return rest.rsplit_once("```").map_or(rest, |(body, _)| body).trim();
+        return rest
+            .rsplit_once("```")
+            .map_or(rest, |(body, _)| body)
+            .trim();
     }
     t
 }
@@ -45,11 +50,24 @@ pub fn parse_container(kind: Kind, reply: &str) -> Result<Container, String> {
     }
     let json = unfence(reply);
     let body = match kind {
-        Kind::Doc => Body::Doc(serde_json::from_str::<Document>(json).map_err(|e| format!("The JSON does not match the schema: {}", short(e)))?),
-        Kind::Sheet => Body::Sheet(serde_json::from_str::<Workbook>(json).map_err(|e| format!("The JSON does not match the schema: {}", short(e)))?),
-        Kind::Deck => Body::Deck(serde_json::from_str::<Deck>(json).map_err(|e| format!("The JSON does not match the schema: {}", short(e)))?),
+        Kind::Doc => Body::Doc(
+            serde_json::from_str::<Document>(json)
+                .map_err(|e| format!("The JSON does not match the schema: {}", short(e)))?,
+        ),
+        Kind::Sheet => Body::Sheet(
+            serde_json::from_str::<Workbook>(json)
+                .map_err(|e| format!("The JSON does not match the schema: {}", short(e)))?,
+        ),
+        Kind::Deck => Body::Deck(
+            serde_json::from_str::<Deck>(json)
+                .map_err(|e| format!("The JSON does not match the schema: {}", short(e)))?,
+        ),
     };
-    let c = Container { kind, body, assets: Default::default() };
+    let c = Container {
+        kind,
+        body,
+        assets: Default::default(),
+    };
     validate(&c).map_err(|e| e.to_string())?;
     Ok(c)
 }
@@ -65,14 +83,21 @@ pub fn parse_edits(reply: &str) -> Result<Vec<CellEdit>, String> {
     if reply.len() > MAX_BODY_BYTES {
         return Err("The reply was far too big. Make it much shorter.".into());
     }
-    let parsed: Edits = serde_json::from_str(unfence(reply))
-        .map_err(|e| format!("The JSON does not match {{\"edits\": [{{\"row\", \"col\", \"input\"}}]}}: {}", short(e)))?;
+    let parsed: Edits = serde_json::from_str(unfence(reply)).map_err(|e| {
+        format!(
+            "The JSON does not match {{\"edits\": [{{\"row\", \"col\", \"input\"}}]}}: {}",
+            short(e)
+        )
+    })?;
     let edits = parsed.edits;
     if edits.is_empty() {
         return Err("There were no edits.".into());
     }
     if edits.len() > MAX_EDITS {
-        return Err(format!("There were {} edits; at most {MAX_EDITS} are allowed.", edits.len()));
+        return Err(format!(
+            "There were {} edits; at most {MAX_EDITS} are allowed.",
+            edits.len()
+        ));
     }
     for e in &edits {
         if e.row >= MAX_CELL_ROW || e.col >= MAX_CELL_COL {

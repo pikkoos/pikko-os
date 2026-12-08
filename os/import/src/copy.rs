@@ -26,7 +26,11 @@ impl Placed {
 
 /// `name.ext` -> `name (from Windows).ext`, then `name (from Windows 2).ext`...
 pub fn clash_name(file_name: &str, n: u32) -> String {
-    let tag = if n <= 1 { "(from Windows)".to_string() } else { format!("(from Windows {n})") };
+    let tag = if n <= 1 {
+        "(from Windows)".to_string()
+    } else {
+        format!("(from Windows {n})")
+    };
     match file_name.rfind('.') {
         Some(i) if i > 0 => format!("{} {tag}{}", &file_name[..i], &file_name[i..]),
         _ => format!("{file_name} {tag}"),
@@ -64,7 +68,10 @@ fn same_content(a: &Path, b: &Path) -> bool {
 fn temp_name(dest: &Path) -> PathBuf {
     let mut h = Sha256::new();
     h.update(dest.as_os_str().as_encoded_bytes());
-    let hex: String = h.finalize()[..6].iter().map(|b| format!("{b:02x}")).collect();
+    let hex: String = h.finalize()[..6]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     dest.with_file_name(format!(".pikko-import-{hex}.part"))
 }
 
@@ -98,7 +105,11 @@ fn place(tmp: &Path, dest: &Path) -> io::Result<Placed> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "bad file name"))?
         .to_string();
     for n in 0u32..10_000 {
-        let candidate = if n == 0 { dest.to_path_buf() } else { dest.with_file_name(clash_name(&name, n)) };
+        let candidate = if n == 0 {
+            dest.to_path_buf()
+        } else {
+            dest.with_file_name(clash_name(&name, n))
+        };
         if present(&candidate) {
             if same_content(tmp, &candidate) {
                 return Ok(Placed::AlreadyThere(candidate));
@@ -107,7 +118,11 @@ fn place(tmp: &Path, dest: &Path) -> io::Result<Placed> {
         }
         match fs::hard_link(tmp, &candidate) {
             Ok(()) => {
-                return Ok(if n == 0 { Placed::AsIs(candidate) } else { Placed::Renamed(candidate) });
+                return Ok(if n == 0 {
+                    Placed::AsIs(candidate)
+                } else {
+                    Placed::Renamed(candidate)
+                });
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -139,7 +154,11 @@ pub fn walk_files(dir: &Path) -> (Vec<(PathBuf, String)>, u64) {
             } else if ty.is_dir() {
                 go(root, &p, out, skipped);
             } else if ty.is_file() {
-                let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                let rel = p
+                    .strip_prefix(root)
+                    .unwrap_or(&p)
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 out.push((p, rel));
             }
         }
@@ -153,5 +172,7 @@ pub fn safe_rel(rel: &str) -> bool {
     !rel.is_empty()
         && !rel.starts_with('/')
         && !rel.contains(':')
-        && !rel.split(['/', '\\']).any(|c| c == ".." || c.contains('\0'))
+        && !rel
+            .split(['/', '\\'])
+            .any(|c| c == ".." || c.contains('\0'))
 }

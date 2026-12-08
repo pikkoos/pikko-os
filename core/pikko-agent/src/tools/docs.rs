@@ -27,7 +27,12 @@ const MAX_SELECTION_BYTES: usize = 20 * 1024;
 /// Exporting a long document to PDF can take a while.
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(120);
 
-pub fn register(reg: &mut crate::tool::Registry, generator: Arc<dyn DocGenerator>, home: PathBuf, runner: Arc<dyn CommandRunner>) {
+pub fn register(
+    reg: &mut crate::tool::Registry,
+    generator: Arc<dyn DocGenerator>,
+    home: PathBuf,
+    runner: Arc<dyn CommandRunner>,
+) {
     reg.register(Box::new(DocsCreate::new(generator.clone(), home.clone())));
     reg.register(Box::new(DocsRewrite::new(generator)));
     reg.register(Box::new(DocsExport::new(home, runner)));
@@ -75,7 +80,9 @@ fn where_name(w: Where) -> &'static str {
 }
 
 fn gen_refusal(e: GenError) -> Outcome {
-    Outcome::Refused { message: e.to_string() }
+    Outcome::Refused {
+        message: e.to_string(),
+    }
 }
 
 fn bad(msg: &str) -> ToolError {
@@ -94,8 +101,9 @@ struct CreateArgs {
 }
 
 fn parse_create(args: &Value) -> Result<CreateArgs, ToolError> {
-    let a: CreateArgs = serde_json::from_value(args.clone())
-        .map_err(|_| bad("I need to know what kind of file (doc, sheet or deck) and what to make."))?;
+    let a: CreateArgs = serde_json::from_value(args.clone()).map_err(|_| {
+        bad("I need to know what kind of file (doc, sheet or deck) and what to make.")
+    })?;
     let n = a.prompt.chars().count();
     if n == 0 || n > MAX_PROMPT_CHARS {
         return Err(bad("Tell me what to make in up to 4,000 characters."));
@@ -119,7 +127,9 @@ impl DocsCreate {
     fn sources(&self, files: &[String]) -> Result<Vec<PathBuf>, ToolError> {
         files
             .iter()
-            .map(|f| source::check_source(&self.home, f).map_err(|e| ToolError::BadArgs(e.to_string())))
+            .map(|f| {
+                source::check_source(&self.home, f).map_err(|e| ToolError::BadArgs(e.to_string()))
+            })
             .collect()
     }
 }
@@ -128,12 +138,22 @@ impl DocsCreate {
 fn file_stem(title: &str) -> String {
     let mapped: String = title
         .chars()
-        .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '(' | ')') { c } else { ' ' })
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '(' | ')') {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect();
     let words: Vec<&str> = mapped.split_whitespace().collect();
     let joined: String = words.join(" ").chars().take(80).collect();
     let joined = joined.trim().to_string();
-    if joined.is_empty() { "Untitled".into() } else { joined }
+    if joined.is_empty() {
+        "Untitled".into()
+    } else {
+        joined
+    }
 }
 
 /// Saves bytes as a new file named after `stem`, never replacing anything:
@@ -141,9 +161,17 @@ fn file_stem(title: &str) -> String {
 fn write_new(dir: &Path, stem: &str, ext: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     for n in 1..=1000 {
-        let name = if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} {n}.{ext}") };
+        let name = if n == 1 {
+            format!("{stem}.{ext}")
+        } else {
+            format!("{stem} {n}.{ext}")
+        };
         let path = dir.join(name);
-        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
             Ok(mut f) => {
                 let wrote = f.write_all(bytes).and_then(|()| f.sync_all());
                 if let Err(e) = wrote {
@@ -157,7 +185,10 @@ fn write_new(dir: &Path, stem: &str, ext: &str, bytes: &[u8]) -> std::io::Result
             Err(e) => return Err(e),
         }
     }
-    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "too many files with that name"))
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "too many files with that name",
+    ))
 }
 
 #[async_trait]
@@ -195,11 +226,18 @@ impl Tool for DocsCreate {
         let paths = self.sources(&a.files)?;
         let details = paths
             .iter()
-            .map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+            .map(|p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
             .collect();
         Ok(ActionPlan {
             action: "docs.create".into(),
-            summary: format!("Make a new {} from what you asked for", thing(a.kind.kind())),
+            summary: format!(
+                "Make a new {} from what you asked for",
+                thing(a.kind.kind())
+            ),
             details,
             needs_undo: false,
             approve_label: None,
@@ -217,13 +255,18 @@ impl Tool for DocsCreate {
             Ok(t) => t,
             Err(e) => return Ok(gen_refusal(e)),
         };
-        let (container, place, template) = match self.generator.generate_noted(kind, &a.prompt, &texts).await {
-            Ok(r) => r,
-            Err(e) => return Ok(gen_refusal(e)),
-        };
+        let (container, place, template) =
+            match self.generator.generate_noted(kind, &a.prompt, &texts).await {
+                Ok(r) => r,
+                Err(e) => return Ok(gen_refusal(e)),
+            };
         let bytes = match save(&container) {
             Ok(b) => b,
-            Err(_) => return Ok(gen_refusal(GenError::Invalid(crate::generate::INVALID_SENTENCE.into()))),
+            Err(_) => {
+                return Ok(gen_refusal(GenError::Invalid(
+                    crate::generate::INVALID_SENTENCE.into(),
+                )));
+            }
         };
         let title = match &container.body {
             pikko_doc::Body::Doc(d) => d.title.as_str(),
@@ -236,16 +279,26 @@ impl Tool for DocsCreate {
         let path = tokio::task::spawn_blocking(move || write_new(&dir, &stem, ext, &bytes))
             .await
             .map_err(|_| ToolError::Failed("The file work was interrupted.".into()))?
-            .map_err(|_| ToolError::Failed("I couldn't save that in your Documents folder.".into()))?;
-        let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            .map_err(|_| {
+                ToolError::Failed("I couldn't save that in your Documents folder.".into())
+            })?;
+        let name = path
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let message = if template {
             TEMPLATE_NOTICE.to_string()
         } else {
-            format!("I made “{}” and saved it in your Documents folder.", strip_control(&name, false))
+            format!(
+                "I made “{}” and saved it in your Documents folder.",
+                strip_control(&name, false)
+            )
         };
         Ok(Outcome::Done {
             message,
-            result: Some(json!({"path": path, "kind": kind_name(kind), "where": where_name(place)})),
+            result: Some(
+                json!({"path": path, "kind": kind_name(kind), "where": where_name(place)}),
+            ),
         })
     }
 }
@@ -264,7 +317,9 @@ fn parse_rewrite(args: &Value) -> Result<RewriteArgs, ToolError> {
     let a: RewriteArgs = serde_json::from_value(args.clone())
         .map_err(|_| bad("I need the kind, the text you selected and what to change."))?;
     if a.selection.is_empty() || a.selection.len() > MAX_SELECTION_BYTES {
-        return Err(bad("The selection has to be between 1 character and 20 KB."));
+        return Err(bad(
+            "The selection has to be between 1 character and 20 KB.",
+        ));
     }
     let n = a.instruction.chars().count();
     if n == 0 || n > MAX_INSTRUCTION_CHARS {
@@ -321,16 +376,31 @@ impl Tool for DocsRewrite {
     async fn apply(&self, _plan: &ActionPlan, args: &Value) -> Result<Outcome, ToolError> {
         let a = parse_rewrite(args)?;
         let kind = a.kind.kind();
-        let (rewrite, place) = match self.generator.rewrite(kind, &a.selection, &a.instruction).await {
+        let (rewrite, place) = match self
+            .generator
+            .rewrite(kind, &a.selection, &a.instruction)
+            .await
+        {
             Ok(r) => r,
             Err(e) => return Ok(gen_refusal(e)),
         };
         let result = match (kind, rewrite) {
-            (Kind::Sheet, Rewrite::SheetEdits(edits)) => json!({"edits": edits, "where": where_name(place)}),
-            (Kind::Doc | Kind::Deck, Rewrite::Text(text)) => json!({"text": text, "where": where_name(place)}),
-            _ => return Ok(gen_refusal(GenError::Invalid(crate::generate::INVALID_SENTENCE.into()))),
+            (Kind::Sheet, Rewrite::SheetEdits(edits)) => {
+                json!({"edits": edits, "where": where_name(place)})
+            }
+            (Kind::Doc | Kind::Deck, Rewrite::Text(text)) => {
+                json!({"text": text, "where": where_name(place)})
+            }
+            _ => {
+                return Ok(gen_refusal(GenError::Invalid(
+                    crate::generate::INVALID_SENTENCE.into(),
+                )));
+            }
         };
-        Ok(Outcome::Done { message: "Here is the rewrite.".into(), result: Some(result) })
+        Ok(Outcome::Done {
+            message: "Here is the rewrite.".into(),
+            result: Some(result),
+        })
     }
 }
 
@@ -357,7 +427,10 @@ impl Format {
     fn suits(self, kind: Kind) -> bool {
         matches!(
             (kind, self),
-            (Kind::Doc, Format::Docx) | (Kind::Sheet, Format::Xlsx) | (Kind::Deck, Format::Pptx) | (_, Format::Pdf)
+            (Kind::Doc, Format::Docx)
+                | (Kind::Sheet, Format::Xlsx)
+                | (Kind::Deck, Format::Pptx)
+                | (_, Format::Pdf)
         )
     }
 }
@@ -391,8 +464,10 @@ impl DocsExport {
     fn check(&self, args: &Value) -> Result<(PathBuf, Format), ToolError> {
         let a: ExportArgs = serde_json::from_value(args.clone())
             .map_err(|_| bad("I need the file and a format: docx, xlsx, pptx or pdf."))?;
-        let path = source::resolve_in_home(&self.home, &a.path).map_err(|e| ToolError::BadArgs(e.to_string()))?;
-        let kind = kind_of_file(&path).ok_or_else(|| bad("I can only export Pikko documents, spreadsheets and slides."))?;
+        let path = source::resolve_in_home(&self.home, &a.path)
+            .map_err(|e| ToolError::BadArgs(e.to_string()))?;
+        let kind = kind_of_file(&path)
+            .ok_or_else(|| bad("I can only export Pikko documents, spreadsheets and slides."))?;
         if !a.format.suits(kind) {
             return Err(bad("That format doesn't suit this kind of file."));
         }
@@ -405,7 +480,13 @@ fn free_sibling(src: &Path, ext: &str) -> Option<PathBuf> {
     let dir = src.parent()?;
     let stem = src.file_stem()?.to_string_lossy().into_owned();
     (1..=1000)
-        .map(|n| if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} {n}.{ext}") })
+        .map(|n| {
+            if n == 1 {
+                format!("{stem}.{ext}")
+            } else {
+                format!("{stem} {n}.{ext}")
+            }
+        })
         .map(|name| dir.join(name))
         .find(|p| p.symlink_metadata().is_err())
 }
@@ -437,8 +518,15 @@ impl Tool for DocsExport {
         let (path, format) = self.check(args)?;
         Ok(ActionPlan {
             action: "docs.export".into(),
-            summary: format!("Save a {} copy beside the original", format.word().to_uppercase()),
-            details: vec![path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()],
+            summary: format!(
+                "Save a {} copy beside the original",
+                format.word().to_uppercase()
+            ),
+            details: vec![
+                path.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            ],
             needs_undo: false,
             approve_label: None,
         })
@@ -450,16 +538,27 @@ impl Tool for DocsExport {
             .ok_or_else(|| ToolError::Failed("I couldn't find a free name for the copy.".into()))?;
         let (s, o) = (src.display().to_string(), out.display().to_string());
         // Fixed argv, no shell, and no `--replace`: the program refuses to overwrite.
-        match run_command_with(&self.runner, &["pikko-export", &s, format.word(), &o], EXPORT_TIMEOUT).await {
+        match run_command_with(
+            &self.runner,
+            &["pikko-export", &s, format.word(), &o],
+            EXPORT_TIMEOUT,
+        )
+        .await
+        {
             Ok(_) => {}
             Err(UndoError::CommandMissing { .. }) => {
-                return Err(ToolError::Failed("Exporting isn't installed on this computer.".into()));
+                return Err(ToolError::Failed(
+                    "Exporting isn't installed on this computer.".into(),
+                ));
             }
             Err(_) => return Err(ToolError::Failed("I couldn't export that file.".into())),
         }
         if !out.is_file() {
             return Err(ToolError::Failed("I couldn't export that file.".into()));
         }
-        Ok(Outcome::Done { message: "Saved the copy beside the original.".into(), result: Some(json!({"path": out})) })
+        Ok(Outcome::Done {
+            message: "Saved the copy beside the original.".into(),
+            result: Some(json!({"path": out})),
+        })
     }
 }

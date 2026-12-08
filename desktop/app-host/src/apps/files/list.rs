@@ -14,13 +14,13 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use gtk4::gio::{self, prelude::*};
 use gtk4::glib;
-use pikko_apps_core::files::{
-    EntryMeta, Kind, SMART_BUDGET, ScanBudget, SmartFolder as CoreSmart, SortKey, SortSpec,
-    display_name, kind_of, smart_matches, sort_by_meta,
-};
 use pikko_app_bridge::roots::Roots;
 use pikko_app_bridge::{
     Crumb, Entry, FileKind, Listing, Place as PlaceView, PlaceKind, SmartFolder,
+};
+use pikko_apps_core::files::{
+    EntryMeta, Kind, SMART_BUDGET, ScanBudget, SmartFolder as CoreSmart, SortKey, SortSpec,
+    display_name, kind_of, smart_matches, sort_by_meta,
 };
 
 use super::{Files, NOT_A_FOLDER, Via, resolve};
@@ -85,14 +85,49 @@ pub fn places(ctx: &AppCtx) -> Vec<PlaceView> {
             token: tokens.issue(target),
         });
     };
-    push("home", "Home", PlaceKind::Home, TokenTarget::Place("home".into()));
+    push(
+        "home",
+        "Home",
+        PlaceKind::Home,
+        TokenTarget::Place("home".into()),
+    );
     let dirs = [
-        ("desktop", "Desktop", PlaceKind::Desktop, glib::UserDirectory::Desktop),
-        ("documents", "Documents", PlaceKind::Documents, glib::UserDirectory::Documents),
-        ("downloads", "Downloads", PlaceKind::Downloads, glib::UserDirectory::Downloads),
-        ("pictures", "Pictures", PlaceKind::Pictures, glib::UserDirectory::Pictures),
-        ("music", "Music", PlaceKind::Music, glib::UserDirectory::Music),
-        ("videos", "Videos", PlaceKind::Videos, glib::UserDirectory::Videos),
+        (
+            "desktop",
+            "Desktop",
+            PlaceKind::Desktop,
+            glib::UserDirectory::Desktop,
+        ),
+        (
+            "documents",
+            "Documents",
+            PlaceKind::Documents,
+            glib::UserDirectory::Documents,
+        ),
+        (
+            "downloads",
+            "Downloads",
+            PlaceKind::Downloads,
+            glib::UserDirectory::Downloads,
+        ),
+        (
+            "pictures",
+            "Pictures",
+            PlaceKind::Pictures,
+            glib::UserDirectory::Pictures,
+        ),
+        (
+            "music",
+            "Music",
+            PlaceKind::Music,
+            glib::UserDirectory::Music,
+        ),
+        (
+            "videos",
+            "Videos",
+            PlaceKind::Videos,
+            glib::UserDirectory::Videos,
+        ),
     ];
     for (id, label, kind, dir) in dirs {
         let Some(path) = glib::user_special_dir(dir) else {
@@ -108,8 +143,18 @@ pub fn places(ctx: &AppCtx) -> Vec<PlaceView> {
         }
         push(id, label, kind, TokenTarget::Path(canon));
     }
-    push("recent", "Recent", PlaceKind::Recent, TokenTarget::Place("recent".into()));
-    push("bin", "Bin", PlaceKind::Bin, TokenTarget::Place("bin".into()));
+    push(
+        "recent",
+        "Recent",
+        PlaceKind::Recent,
+        TokenTarget::Place("recent".into()),
+    );
+    push(
+        "bin",
+        "Bin",
+        PlaceKind::Bin,
+        TokenTarget::Place("bin".into()),
+    );
     out
 }
 
@@ -166,10 +211,18 @@ pub fn folder_text(roots: &Roots, dir: &Path) -> String {
     let rel = dir.strip_prefix(root).unwrap_or(Path::new(""));
     let rel_text = display_name(rel.as_os_str());
     if root == roots.home {
-        if rel_text.is_empty() { "Home".into() } else { rel_text }
+        if rel_text.is_empty() {
+            "Home".into()
+        } else {
+            rel_text
+        }
     } else {
         let drive = root.file_name().map(display_name).unwrap_or_default();
-        if rel_text.is_empty() { drive } else { format!("{drive}/{rel_text}") }
+        if rel_text.is_empty() {
+            drive
+        } else {
+            format!("{drive}/{rel_text}")
+        }
     }
 }
 
@@ -183,7 +236,9 @@ pub async fn list(
 ) -> Result<Listing, String> {
     let target = ctx.tokens.borrow().get(token).cloned();
     match target {
-        Some(TokenTarget::Place(p)) if p == "recent" => return smart(ctx, SmartFolder::Recent).await,
+        Some(TokenTarget::Place(p)) if p == "recent" => {
+            return smart(ctx, SmartFolder::Recent).await;
+        }
         Some(TokenTarget::Place(p)) if p == "bin" => {
             // The Bin has its own call; this keeps a page that asks for it
             // from failing.
@@ -290,7 +345,10 @@ fn row(ctx: &AppCtx, dir: &Path, info: &gio::FileInfo) -> (EntryMeta, Entry) {
         kind_of(&name, ct.as_deref())
     };
     let size = u64::try_from(info.size()).unwrap_or(0);
-    let modified = info.modification_date_time().map(|d| d.to_unix()).unwrap_or(0);
+    let modified = info
+        .modification_date_time()
+        .map(|d| d.to_unix())
+        .unwrap_or(0);
     let hidden = info.is_hidden() || name.starts_with('.');
     let token = ctx.tokens.borrow_mut().issue(TokenTarget::Path(child));
     (
@@ -368,7 +426,11 @@ fn walk(
                 .and_then(|d| i64::try_from(d.as_secs()).ok())
                 .unwrap_or(0);
             let meta = EntryMeta {
-                kind: if is_dir { Kind::Folder } else { kind_of(&name, None) },
+                kind: if is_dir {
+                    Kind::Folder
+                } else {
+                    kind_of(&name, None)
+                },
                 name,
                 is_dir,
                 size: if is_dir { 0 } else { md.len() },
@@ -443,8 +505,17 @@ pub async fn search(ctx: &AppCtx, token: &str, text: &str) -> Result<Listing, St
             next_offset: None,
         });
     }
-    let found = run_walk(vec![dir.clone()], move |m| m.name.to_lowercase().contains(&needle)).await?;
-    Ok(listing_of(ctx, crumbs(ctx, &dir), found, SortKey::Name, false))
+    let found = run_walk(vec![dir.clone()], move |m| {
+        m.name.to_lowercase().contains(&needle)
+    })
+    .await?;
+    Ok(listing_of(
+        ctx,
+        crumbs(ctx, &dir),
+        found,
+        SortKey::Name,
+        false,
+    ))
 }
 
 /// A smart folder: deterministic local rules over home and drives.
@@ -469,7 +540,10 @@ pub async fn smart(ctx: &AppCtx, which: SmartFolder) -> Result<Listing, String> 
     let crumbs = match which {
         SmartFolder::Recent => vec![Crumb {
             label: "Recent".into(),
-            token: ctx.tokens.borrow_mut().issue(TokenTarget::Place("recent".into())),
+            token: ctx
+                .tokens
+                .borrow_mut()
+                .issue(TokenTarget::Place("recent".into())),
         }],
         _ => Vec::new(),
     };

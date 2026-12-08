@@ -24,10 +24,23 @@ const MAX_NAME_CHARS: usize = 60;
 const MAX_TEXT_CHARS: usize = 4000;
 const UNSAFE_SENTENCE: &str = "I couldn't make a safe app from that. Nothing was saved.";
 
-pub fn register(reg: &mut Registry, generator: Arc<dyn AppGenerator>, store: Arc<Store>, staging: PathBuf) {
-    reg.register(Box::new(AppsMake { generator: generator.clone(), store: store.clone() }));
-    reg.register(Box::new(AppsChange { generator, store: store.clone() }));
-    reg.register(Box::new(AppsRevert { store: store.clone() }));
+pub fn register(
+    reg: &mut Registry,
+    generator: Arc<dyn AppGenerator>,
+    store: Arc<Store>,
+    staging: PathBuf,
+) {
+    reg.register(Box::new(AppsMake {
+        generator: generator.clone(),
+        store: store.clone(),
+    }));
+    reg.register(Box::new(AppsChange {
+        generator,
+        store: store.clone(),
+    }));
+    reg.register(Box::new(AppsRevert {
+        store: store.clone(),
+    }));
     reg.register(Box::new(AppsRemoveMade { store, staging }));
 }
 
@@ -47,19 +60,27 @@ fn where_name(w: Where) -> &'static str {
 }
 
 fn gen_refusal(e: GenError) -> Outcome {
-    Outcome::Refused { message: e.to_string() }
+    Outcome::Refused {
+        message: e.to_string(),
+    }
 }
 
 fn store_failure(e: StoreError) -> Result<Outcome, ToolError> {
     match e {
-        StoreError::Scan(_) => Ok(Outcome::Refused { message: UNSAFE_SENTENCE.into() }),
+        StoreError::Scan(_) => Ok(Outcome::Refused {
+            message: UNSAFE_SENTENCE.into(),
+        }),
         other => Err(ToolError::Failed(other.to_string())),
     }
 }
 
 /// Runs a store call off the async thread.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ToolError> {
-    tokio::task::spawn_blocking(f).await.map_err(|_| interrupted())
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ToolError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|_| interrupted())
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(args: &Value, what: &str) -> Result<T, ToolError> {
@@ -67,14 +88,22 @@ fn parse<T: for<'de> Deserialize<'de>>(args: &Value, what: &str) -> Result<T, To
 }
 
 fn check_id(id: &str) -> Result<(), ToolError> {
-    if valid_id(id) { Ok(()) } else { Err(bad("I can't find that app.")) }
+    if valid_id(id) {
+        Ok(())
+    } else {
+        Err(bad("I can't find that app."))
+    }
 }
 
 /// The name of an app that exists, or a plain refusal.
 fn name_of(store: &Store, id: &str) -> Result<(String, u32), ToolError> {
     check_id(id)?;
-    let current = store.current(id).map_err(|_| bad("I can't find that app."))?;
-    let m = store.manifest(id, current).map_err(|_| bad("I can't find that app."))?;
+    let current = store
+        .current(id)
+        .map_err(|_| bad("I can't find that app."))?;
+    let m = store
+        .manifest(id, current)
+        .map_err(|_| bad("I can't find that app."))?;
     Ok((strip_control(&m.name, false), current))
 }
 
@@ -107,7 +136,11 @@ fn slug(name: &str) -> String {
     }
     let mut s: String = out.trim_matches('-').chars().take(36).collect();
     s = s.trim_end_matches('-').to_string();
-    if s.len() < 3 { format!("app-{s}").trim_end_matches('-').to_string() } else { s }
+    if s.len() < 3 {
+        format!("app-{s}").trim_end_matches('-').to_string()
+    } else {
+        s
+    }
 }
 
 // -------------------------------------------------------------------- make
@@ -122,7 +155,10 @@ struct MakeArgs {
 fn parse_make(args: &Value) -> Result<(String, String), ToolError> {
     let a: MakeArgs = parse(args, "I need a name for the app and what it should do.")?;
     let name = check_name(&a.name)?;
-    check_text(&a.description, "Tell me what the app should do in up to 4,000 characters.")?;
+    check_text(
+        &a.description,
+        "Tell me what the app should do in up to 4,000 characters.",
+    )?;
     Ok((name, a.description))
 }
 
@@ -179,8 +215,18 @@ impl Tool for AppsMake {
         let made = blocking(move || {
             let base = slug(&made_name);
             let id = (1..100)
-                .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
-                .find(|id| store.app_dir(id).is_ok_and(|d| d.symlink_metadata().is_err()))
+                .map(|n| {
+                    if n == 1 {
+                        base.clone()
+                    } else {
+                        format!("{base}-{n}")
+                    }
+                })
+                .find(|id| {
+                    store
+                        .app_dir(id)
+                        .is_ok_and(|d| d.symlink_metadata().is_err())
+                })
                 .ok_or(StoreError::Exists)?;
             let m = Manifest {
                 id: id.clone(),
@@ -188,7 +234,11 @@ impl Tool for AppsMake {
                 version: 1,
                 entry: "index.html".into(),
                 capabilities: vec![Capability::Data],
-                icon_letter: made_name.chars().find(|c| c.is_alphabetic()).and_then(|c| c.to_uppercase().next()).unwrap_or('A'),
+                icon_letter: made_name
+                    .chars()
+                    .find(|c| c.is_alphabetic())
+                    .and_then(|c| c.to_uppercase().next())
+                    .unwrap_or('A'),
             };
             store.create(&m, &files).map(|v| (id, v))
         })
@@ -196,7 +246,9 @@ impl Tool for AppsMake {
         match made {
             Ok((id, version)) => Ok(Outcome::Done {
                 message: format!("I made “{name}” and added it to your Apps."),
-                result: Some(json!({"id": id, "name": name, "version": version, "where": where_name(place)})),
+                result: Some(
+                    json!({"id": id, "name": name, "version": version, "where": where_name(place)}),
+                ),
             }),
             Err(e) => store_failure(e),
         }
@@ -215,7 +267,10 @@ struct ChangeArgs {
 fn parse_change(args: &Value) -> Result<ChangeArgs, ToolError> {
     let a: ChangeArgs = parse(args, "I need the app and what to change.")?;
     check_id(&a.id)?;
-    check_text(&a.change, "Tell me what to change in up to 4,000 characters.")?;
+    check_text(
+        &a.change,
+        "Tell me what to change in up to 4,000 characters.",
+    )?;
     Ok(a)
 }
 
@@ -258,7 +313,10 @@ impl Tool for AppsChange {
         Ok(ActionPlan {
             action: "apps.change".into(),
             summary: format!("Change your app “{name}”"),
-            details: vec![strip_control(&a.change.chars().take(200).collect::<String>(), false), "The old version is kept".into()],
+            details: vec![
+                strip_control(&a.change.chars().take(200).collect::<String>(), false),
+                "The old version is kept".into(),
+            ],
             needs_undo: true,
             approve_label: None,
         })
@@ -270,7 +328,9 @@ impl Tool for AppsChange {
         let id = a.id.clone();
         let (name, current, files) = blocking(move || -> Result<_, ToolError> {
             let (name, current) = name_of(&store, &id)?;
-            let files = store.read_files(&id, current).map_err(|_| bad("I can't find that app."))?;
+            let files = store
+                .read_files(&id, current)
+                .map_err(|_| bad("I can't find that app."))?;
             Ok((name, current, files))
         })
         .await??;
@@ -283,7 +343,9 @@ impl Tool for AppsChange {
         match blocking(move || store.add_version(&id, &new_files)).await? {
             Ok(version) => Ok(Outcome::Done {
                 message: format!("I changed “{name}”. The old version is kept."),
-                result: Some(json!({"id": a.id, "version": version, "previous": current, "where": where_name(place)})),
+                result: Some(
+                    json!({"id": a.id, "version": version, "previous": current, "where": where_name(place)}),
+                ),
             }),
             Err(e) => store_failure(e),
         }
@@ -353,12 +415,17 @@ impl Tool for AppsRevert {
     async fn apply(&self, _plan: &ActionPlan, args: &Value) -> Result<Outcome, ToolError> {
         let (a, name, current) = self.check(args)?;
         if a.to == current {
-            return Ok(Outcome::Done { message: format!("“{name}” is already on that version."), result: None });
+            return Ok(Outcome::Done {
+                message: format!("“{name}” is already on that version."),
+                result: None,
+            });
         }
         let store = self.store.clone();
         let id = a.id.clone();
         let to = a.to;
-        blocking(move || store.revert(&id, to)).await?.map_err(|e| ToolError::Failed(e.to_string()))?;
+        blocking(move || store.revert(&id, to))
+            .await?
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
         Ok(Outcome::Done {
             message: format!("“{name}” is back to version {}.", a.to),
             result: Some(json!({"id": a.id, "version": a.to, "previous": current})),
@@ -412,7 +479,10 @@ impl Tool for AppsRemoveMade {
         Ok(ActionPlan {
             action: "apps.remove_made".into(),
             summary: format!("Remove your app “{name}”"),
-            details: vec!["Its saved data goes with it".into(), "You can undo this".into()],
+            details: vec![
+                "Its saved data goes with it".into(),
+                "You can undo this".into(),
+            ],
             needs_undo: true,
             approve_label: None,
         })
@@ -425,7 +495,9 @@ impl Tool for AppsRemoveMade {
         let dir = self.staging.join(&restore_point);
         let summary = plan.summary.clone();
         let moved = blocking(move || -> Result<(), ToolError> {
-            let app = store.app_dir(&id).map_err(|e| ToolError::Failed(e.to_string()))?;
+            let app = store
+                .app_dir(&id)
+                .map_err(|e| ToolError::Failed(e.to_string()))?;
             let mut staged = vec![(app.clone(), dir.join("0"))];
             move_path(&app, &dir.join("0")).map_err(|e| ToolError::Failed(e.to_string()))?;
             // Only a launcher that is ours moves; anything else stays where it is.
@@ -438,7 +510,8 @@ impl Tool for AppsRemoveMade {
                 staged.push((launcher, to));
             }
             // So Undo still works after a restart.
-            write_staged_list(&dir, &summary, &staged).map_err(|e| ToolError::Failed(e.to_string()))?;
+            write_staged_list(&dir, &summary, &staged)
+                .map_err(|e| ToolError::Failed(e.to_string()))?;
             Ok(())
         })
         .await?;

@@ -37,8 +37,12 @@ pub enum Skip {
 impl Skip {
     pub fn plain(&self) -> String {
         match self {
-            Skip::Enterprise => "needs a work or school sign-in, so it was not brought across".into(),
-            Skip::Unsupported(s) => format!("uses an old kind of security ({s}), so it was not brought across"),
+            Skip::Enterprise => {
+                "needs a work or school sign-in, so it was not brought across".into()
+            }
+            Skip::Unsupported(s) => {
+                format!("uses an old kind of security ({s}), so it was not brought across")
+            }
             Skip::UnexpectedKey => "held a password that was not ticked, so it was left out".into(),
             Skip::Damaged => "could not be read".into(),
         }
@@ -46,7 +50,11 @@ impl Skip {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 /// Text of the first `<tag>` at or after `from`.
@@ -66,7 +74,10 @@ fn from_hex(s: &str) -> Option<Vec<u8>> {
     if s.is_empty() || !s.len().is_multiple_of(2) {
         return None;
     }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
 }
 
 /// The settings for NetworkManager's `AddConnection`, or why the profile is skipped.
@@ -77,7 +88,10 @@ pub fn to_settings(
     uuid: &str,
 ) -> Result<Settings, Skip> {
     let name = unescape(tag(xml, "name").ok_or(Skip::Damaged)?);
-    let ssid = match tag(xml, "SSID").and_then(|s| tag(s, "hex")).and_then(from_hex) {
+    let ssid = match tag(xml, "SSID")
+        .and_then(|s| tag(s, "hex"))
+        .and_then(from_hex)
+    {
         Some(b) => b,
         None => {
             let ssid_block = tag(xml, "SSID").unwrap_or(xml);
@@ -91,7 +105,9 @@ pub fn to_settings(
     if tag(xml, "useOneX").is_some_and(|v| v.trim().eq_ignore_ascii_case("true")) {
         return Err(Skip::Enterprise);
     }
-    let key = tag(xml, "keyMaterial").map(|k| unescape(k.trim())).filter(|k| !k.is_empty());
+    let key = tag(xml, "keyMaterial")
+        .map(|k| unescape(k.trim()))
+        .filter(|k| !k.is_empty());
     if !has_password && key.is_some() {
         return Err(Skip::UnexpectedKey);
     }
@@ -101,8 +117,12 @@ pub fn to_settings(
     conn.insert("id".into(), Val::Str(name));
     conn.insert("type".into(), Val::Str("802-11-wireless".into()));
     conn.insert("uuid".into(), Val::Str(uuid.into()));
-    conn.insert("permissions".into(), Val::StrList(vec![format!("user:{user}:")]));
-    let manual = tag(xml, "connectionMode").is_some_and(|m| m.trim().eq_ignore_ascii_case("manual"));
+    conn.insert(
+        "permissions".into(),
+        Val::StrList(vec![format!("user:{user}:")]),
+    );
+    let manual =
+        tag(xml, "connectionMode").is_some_and(|m| m.trim().eq_ignore_ascii_case("manual"));
     conn.insert("autoconnect".into(), Val::Bool(!manual));
     s.insert("connection".into(), conn);
 
@@ -129,9 +149,10 @@ pub fn to_settings(
         }
         // With no stored key NetworkManager asks for it when first connecting.
         s.insert("802-11-wireless-security".into(), sec);
-        s.get_mut("802-11-wireless")
-            .expect("just inserted")
-            .insert("security".into(), Val::Str("802-11-wireless-security".into()));
+        s.get_mut("802-11-wireless").expect("just inserted").insert(
+            "security".into(),
+            Val::Str("802-11-wireless-security".into()),
+        );
     }
     Ok(s)
 }
@@ -144,7 +165,14 @@ pub fn new_uuid() -> std::io::Result<String> {
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: Vec<String> = b.iter().map(|x| format!("{x:02x}")).collect();
-    Ok(format!("{}-{}-{}-{}-{}", h[..4].concat(), h[4..6].concat(), h[6..8].concat(), h[8..10].concat(), h[10..].concat()))
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        h[..4].concat(),
+        h[4..6].concat(),
+        h[6..8].concat(),
+        h[8..10].concat(),
+        h[10..].concat()
+    ))
 }
 
 /// Adds one connection through `org.freedesktop.NetworkManager.Settings.AddConnection`
@@ -152,7 +180,8 @@ pub fn new_uuid() -> std::io::Result<String> {
 pub fn add_connection(settings: &Settings) -> Result<(), String> {
     use std::collections::HashMap;
     use zbus::zvariant::{Array, Value};
-    let conn = zbus::blocking::Connection::system().map_err(|e| format!("no network service: {e}"))?;
+    let conn =
+        zbus::blocking::Connection::system().map_err(|e| format!("no network service: {e}"))?;
     let mut all: HashMap<String, HashMap<String, Value<'static>>> = HashMap::new();
     for (sect, kv) in settings {
         let mut m = HashMap::new();
@@ -174,6 +203,8 @@ pub fn add_connection(settings: &Settings) -> Result<(), String> {
         "org.freedesktop.NetworkManager.Settings",
     )
     .map_err(|e| e.to_string())?;
-    let _: zbus::zvariant::OwnedObjectPath = proxy.call("AddConnection", &(all,)).map_err(|e| e.to_string())?;
+    let _: zbus::zvariant::OwnedObjectPath = proxy
+        .call("AddConnection", &(all,))
+        .map_err(|e| e.to_string())?;
     Ok(())
 }

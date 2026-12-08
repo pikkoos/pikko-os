@@ -12,10 +12,10 @@ use std::time::UNIX_EPOCH;
 
 use pikko_ipc::MadeApp;
 
+use crate::Files;
 use crate::launcher::{self, LauncherError};
 use crate::manifest::{Manifest, ManifestError, valid_id};
 use crate::scan::{ScanError, scan};
-use crate::Files;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -46,7 +46,11 @@ impl From<io::Error> for StoreError {
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp_name(tag: &str) -> String {
-    format!(".tmp-{tag}-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))
+    format!(
+        ".tmp-{tag}-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -57,7 +61,10 @@ pub struct Store {
 
 impl Store {
     pub fn new(root: PathBuf) -> Store {
-        Store { root, launchers: None }
+        Store {
+            root,
+            launchers: None,
+        }
     }
 
     /// Where `.desktop` entries go (`~/.local/share/applications`).
@@ -75,7 +82,11 @@ impl Store {
     }
 
     fn checked(&self, id: &str) -> Result<PathBuf, StoreError> {
-        if valid_id(id) { Ok(self.root.join(id)) } else { Err(StoreError::BadId) }
+        if valid_id(id) {
+            Ok(self.root.join(id))
+        } else {
+            Err(StoreError::BadId)
+        }
     }
 
     /// The app's folder, for an id that is valid (it need not exist).
@@ -86,7 +97,9 @@ impl Store {
     /// The app's launcher file, when launchers are kept and it is ours.
     pub fn launcher_path(&self, id: &str) -> Option<PathBuf> {
         let dir = self.launchers.as_deref()?;
-        valid_id(id).then(|| launcher::entry_path(dir, id)).filter(|p| launcher::is_ours(p))
+        valid_id(id)
+            .then(|| launcher::entry_path(dir, id))
+            .filter(|p| launcher::is_ours(p))
     }
 
     pub fn exists(&self, id: &str) -> bool {
@@ -113,14 +126,21 @@ impl Store {
 
     pub fn manifest(&self, id: &str, version: u32) -> Result<Manifest, StoreError> {
         let dir = self.checked(id)?.join("versions").join(version.to_string());
-        let text = fs::read_to_string(dir.join("app.json")).map_err(|_| StoreError::NoSuchVersion(version))?;
+        let text = fs::read_to_string(dir.join("app.json"))
+            .map_err(|_| StoreError::NoSuchVersion(version))?;
         Ok(Manifest::from_json(&text)?)
     }
 
     pub fn read_files(&self, id: &str, version: u32) -> Result<Files, StoreError> {
         let dir = self.checked(id)?.join("versions").join(version.to_string());
-        let read = |n: &str| fs::read_to_string(dir.join(n)).map_err(|_| StoreError::NoSuchVersion(version));
-        Ok(Files { index_html: read("index.html")?, app_css: read("app.css")?, app_js: read("app.js")? })
+        let read = |n: &str| {
+            fs::read_to_string(dir.join(n)).map_err(|_| StoreError::NoSuchVersion(version))
+        };
+        Ok(Files {
+            index_html: read("index.html")?,
+            app_css: read("app.css")?,
+            app_js: read("app.js")?,
+        })
     }
 
     /// Writes a version folder (files read-only) at `dir`.
@@ -210,14 +230,21 @@ impl Store {
     pub fn revert(&self, id: &str, to: u32) -> Result<(), StoreError> {
         let dir = self.checked(id)?;
         self.current(id)?;
-        if !dir.join("versions").join(to.to_string()).join("app.json").is_file() {
+        if !dir
+            .join("versions")
+            .join(to.to_string())
+            .join("app.json")
+            .is_file()
+        {
             return Err(StoreError::NoSuchVersion(to));
         }
         Self::write_current(&dir, to)
     }
 
     pub fn list(&self) -> Vec<MadeApp> {
-        let Ok(rd) = fs::read_dir(&self.root) else { return Vec::new() };
+        let Ok(rd) = fs::read_dir(&self.root) else {
+            return Vec::new();
+        };
         let mut apps: Vec<MadeApp> = rd
             .flatten()
             .filter_map(|e| {
@@ -229,7 +256,12 @@ impl Store {
                     .ok()
                     .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                     .map_or(0, |d| d.as_secs());
-                Some(MadeApp { id: m.id, name: m.name, version, updated_unix })
+                Some(MadeApp {
+                    id: m.id,
+                    name: m.name,
+                    version,
+                    updated_unix,
+                })
             })
             .collect();
         apps.sort_by(|a, b| a.id.cmp(&b.id));

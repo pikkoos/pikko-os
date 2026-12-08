@@ -8,7 +8,17 @@ fn tags_with_control_chars_and_huge_values_are_cleaned() {
     let dir = tempfile::tempdir().unwrap();
     let huge = "A".repeat(5000);
     let dirty = "Ti\u{0007}tle\u{001b}[31m\u{0000}x\n";
-    write_mp3(dir.path(), "a.mp3", &[("TIT2", dirty), ("TPE1", &huge), ("TCON", "Rock"), ("TBPM", "128"), ("TYER", "1999")]);
+    write_mp3(
+        dir.path(),
+        "a.mp3",
+        &[
+            ("TIT2", dirty),
+            ("TPE1", &huge),
+            ("TCON", "Rock"),
+            ("TBPM", "128"),
+            ("TYER", "1999"),
+        ],
+    );
     let lib = Library::open_in_memory().unwrap();
     let rep = scan(&lib, dir.path());
     assert_eq!(rep.added, 1);
@@ -45,7 +55,10 @@ fn scan_never_modifies_files() {
         .iter()
         .map(|n| {
             let p = dir.path().join(n);
-            (std::fs::read(&p).unwrap(), std::fs::metadata(&p).unwrap().modified().unwrap())
+            (
+                std::fs::read(&p).unwrap(),
+                std::fs::metadata(&p).unwrap().modified().unwrap(),
+            )
         })
         .collect();
     let lib = Library::open_in_memory().unwrap();
@@ -55,7 +68,10 @@ fn scan_never_modifies_files() {
         .iter()
         .map(|n| {
             let p = dir.path().join(n);
-            (std::fs::read(&p).unwrap(), std::fs::metadata(&p).unwrap().modified().unwrap())
+            (
+                std::fs::read(&p).unwrap(),
+                std::fs::metadata(&p).unwrap().modified().unwrap(),
+            )
         })
         .collect();
     assert_eq!(before, after);
@@ -70,7 +86,8 @@ fn scan_does_not_follow_symlinks_and_drops_removed_files() {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
-        std::os::unix::fs::symlink(outside.path().join("secret.mp3"), dir.path().join("l.mp3")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("secret.mp3"), dir.path().join("l.mp3"))
+            .unwrap();
     }
     let lib = Library::open_in_memory().unwrap();
     let rep = scan(&lib, dir.path());
@@ -95,12 +112,24 @@ fn cancel_stops_scan() {
 #[test]
 fn tamil_titles_search_and_sort() {
     let lib = Library::open_in_memory().unwrap();
-    for (i, t) in ["தமிழ் பாடல்", "Zebra", "10 Things", "apple", "அம்மா", "Apple"].iter().enumerate() {
-        lib.insert_track(&track(&format!("{i}.mp3"), t), "").unwrap();
+    for (i, t) in ["தமிழ் பாடல்", "Zebra", "10 Things", "apple", "அம்மா", "Apple"]
+        .iter()
+        .enumerate()
+    {
+        lib.insert_track(&track(&format!("{i}.mp3"), t), "")
+            .unwrap();
     }
-    let titles = |q: &str| lib.tracks(q, 0, 50).into_iter().map(|t| t.title).collect::<Vec<_>>();
+    let titles = |q: &str| {
+        lib.tracks(q, 0, 50)
+            .into_iter()
+            .map(|t| t.title)
+            .collect::<Vec<_>>()
+    };
     let all = titles("");
-    assert_eq!(all, ["10 Things", "apple", "Apple", "Zebra", "அம்மா", "தமிழ் பாடல்"]);
+    assert_eq!(
+        all,
+        ["10 Things", "apple", "Apple", "Zebra", "அம்மா", "தமிழ் பாடல்"]
+    );
     assert_eq!(all, titles(""), "stable across calls");
     assert_eq!(titles("அம்"), ["அம்மா"]);
     assert_eq!(titles("APPLE").len(), 2);
@@ -118,7 +147,10 @@ fn record_play_changes_on_repeat() {
     lib.record_play(b);
     lib.record_play(a);
     lib.record_play(a);
-    let ids: Vec<_> = build_mix(&lib, Mix::OnRepeat, 10).iter().map(|t| t.id).collect();
+    let ids: Vec<_> = build_mix(&lib, Mix::OnRepeat, 10)
+        .iter()
+        .map(|t| t.id)
+        .collect();
     assert_eq!(ids, [a, b]);
     assert_eq!(lib.track(a).unwrap().plays, 2);
 }

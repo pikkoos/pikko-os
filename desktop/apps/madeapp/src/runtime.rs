@@ -34,7 +34,9 @@ impl DataError {
     /// Plain words for the page's reply.
     pub fn words(self) -> &'static str {
         match self {
-            DataError::BadKey => "A name here is 1 to 40 lowercase letters, digits, dashes or underscores.",
+            DataError::BadKey => {
+                "A name here is 1 to 40 lowercase letters, digits, dashes or underscores."
+            }
             DataError::TooBig => "That is more than an app can keep in one place (256 KB).",
             DataError::TooManyKeys => "This app already keeps as many things as it can (200).",
             DataError::Unsafe => "This app's data folder isn't safe to use.",
@@ -54,7 +56,9 @@ impl std::error::Error for DataError {}
 /// True for `^[a-z0-9_-]{1,40}$`.
 pub fn valid_key(key: &str) -> bool {
     (1..=40).contains(&key.len())
-        && key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -71,7 +75,11 @@ impl DataDir {
     }
 
     fn file(&self, key: &str) -> Result<PathBuf, DataError> {
-        if valid_key(key) { Ok(self.dir.join(format!("{key}{SUFFIX}"))) } else { Err(DataError::BadKey) }
+        if valid_key(key) {
+            Ok(self.dir.join(format!("{key}{SUFFIX}")))
+        } else {
+            Err(DataError::BadKey)
+        }
     }
 
     /// The folder must be a real folder, not a link to somewhere else.
@@ -117,7 +125,10 @@ impl DataDir {
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         let written = (|| -> std::io::Result<()> {
-            let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)?;
             f.write_all(&bytes)?;
             f.sync_all()?;
             // `rename` replaces a link at `path` itself; it never writes through it.

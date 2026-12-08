@@ -546,7 +546,9 @@ fn bindings_are_current() {
     // imports differently from run to run, so they are compared sorted.
     for (name, text) in &fresh {
         let Some(done) = committed.get(name) else {
-            panic!("desktop/ui/src/gen/apps/{name} is missing: run `cargo test -p pikko-app-bridge` and commit it");
+            panic!(
+                "desktop/ui/src/gen/apps/{name} is missing: run `cargo test -p pikko-app-bridge` and commit it"
+            );
         };
         assert_eq!(
             imports_sorted(text),

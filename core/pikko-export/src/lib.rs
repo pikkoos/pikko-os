@@ -3,7 +3,11 @@
 //! The writers are small and hand-made on `zip`, so the output is byte-for-byte the same for
 //! the same input and `today_days` (fixed entry order, fixed entry dates, no clock reads).
 //! PDF goes through `typst-pdf` (see `pdf.rs`) and needs the fonts in /usr/share/fonts.
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
+#![allow(
+    clippy::collapsible_if,
+    clippy::needless_range_loop,
+    clippy::type_complexity
+)]
 
 mod docx;
 mod pdf;

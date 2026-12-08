@@ -52,27 +52,137 @@ const STATE_NAMES: &[(u32, &str)] = &[
 /// which are the role words the recordings and `translate_role` use. GTK 4's
 /// own `GetRoleName` answers differently ("window", "generic", "text box").
 const ROLE_NAMES: [&str; 131] = [
-    "invalid", "accelerator label", "alert", "animation", "arrow", "calendar", "canvas",
-    "check box", "check menu item", "color chooser", "column header", "combo box",
-    "date editor", "desktop icon", "desktop frame", "dial", "dialog", "directory pane",
-    "drawing area", "file chooser", "filler", "focus traversable", "font chooser", "frame",
-    "glass pane", "html container", "icon", "image", "internal frame", "label", "layered pane",
-    "list", "list item", "menu", "menu bar", "menu item", "option pane", "page tab",
-    "page tab list", "panel", "password text", "popup menu", "progress bar", "button",
-    "radio button", "radio menu item", "root pane", "row header", "scroll bar", "scroll pane",
-    "separator", "slider", "spin button", "split pane", "status bar", "table", "table cell",
-    "table column header", "table row header", "tearoff menu item", "terminal", "text",
-    "toggle button", "tool bar", "tool tip", "tree", "tree table", "unknown", "viewport",
-    "window", "extended", "header", "footer", "paragraph", "ruler", "application",
-    "autocomplete", "editbar", "embedded", "entry", "chart", "caption", "document frame",
-    "heading", "page", "section", "redundant object", "form", "link", "input method window",
-    "table row", "tree item", "document spreadsheet", "document presentation", "document text",
-    "document web", "document email", "comment", "list box", "grouping", "image map",
-    "notification", "info bar", "level bar", "title bar", "block quote", "audio", "video",
-    "definition", "article", "landmark", "log", "marquee", "math", "rating", "timer", "static",
-    "math fraction", "math root", "subscript", "superscript", "description list",
-    "description term", "description value", "footnote", "content deletion",
-    "content insertion", "mark", "suggestion", "push button menu", "switch",
+    "invalid",
+    "accelerator label",
+    "alert",
+    "animation",
+    "arrow",
+    "calendar",
+    "canvas",
+    "check box",
+    "check menu item",
+    "color chooser",
+    "column header",
+    "combo box",
+    "date editor",
+    "desktop icon",
+    "desktop frame",
+    "dial",
+    "dialog",
+    "directory pane",
+    "drawing area",
+    "file chooser",
+    "filler",
+    "focus traversable",
+    "font chooser",
+    "frame",
+    "glass pane",
+    "html container",
+    "icon",
+    "image",
+    "internal frame",
+    "label",
+    "layered pane",
+    "list",
+    "list item",
+    "menu",
+    "menu bar",
+    "menu item",
+    "option pane",
+    "page tab",
+    "page tab list",
+    "panel",
+    "password text",
+    "popup menu",
+    "progress bar",
+    "button",
+    "radio button",
+    "radio menu item",
+    "root pane",
+    "row header",
+    "scroll bar",
+    "scroll pane",
+    "separator",
+    "slider",
+    "spin button",
+    "split pane",
+    "status bar",
+    "table",
+    "table cell",
+    "table column header",
+    "table row header",
+    "tearoff menu item",
+    "terminal",
+    "text",
+    "toggle button",
+    "tool bar",
+    "tool tip",
+    "tree",
+    "tree table",
+    "unknown",
+    "viewport",
+    "window",
+    "extended",
+    "header",
+    "footer",
+    "paragraph",
+    "ruler",
+    "application",
+    "autocomplete",
+    "editbar",
+    "embedded",
+    "entry",
+    "chart",
+    "caption",
+    "document frame",
+    "heading",
+    "page",
+    "section",
+    "redundant object",
+    "form",
+    "link",
+    "input method window",
+    "table row",
+    "tree item",
+    "document spreadsheet",
+    "document presentation",
+    "document text",
+    "document web",
+    "document email",
+    "comment",
+    "list box",
+    "grouping",
+    "image map",
+    "notification",
+    "info bar",
+    "level bar",
+    "title bar",
+    "block quote",
+    "audio",
+    "video",
+    "definition",
+    "article",
+    "landmark",
+    "log",
+    "marquee",
+    "math",
+    "rating",
+    "timer",
+    "static",
+    "math fraction",
+    "math root",
+    "subscript",
+    "superscript",
+    "description list",
+    "description term",
+    "description value",
+    "footnote",
+    "content deletion",
+    "content insertion",
+    "mark",
+    "suggestion",
+    "push button menu",
+    "switch",
 ];
 
 /// Why a call gave nothing: it did not answer in time, or it answered with an
@@ -91,28 +201,45 @@ pub struct ZbusAtspi {
 
 impl ZbusAtspi {
     pub fn connect() -> Result<ZbusAtspi, HelperError> {
-        let fail = |what: &str, e: &dyn std::fmt::Display| HelperError::Failed(format!("AT-SPI: {what}: {e}"));
+        let fail = |what: &str, e: &dyn std::fmt::Display| {
+            HelperError::Failed(format!("AT-SPI: {what}: {e}"))
+        };
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
             .build()
             .map_err(|e| fail("runtime", &e))?;
         let conn = rt.block_on(async {
-            let session = Connection::session().await.map_err(|e| fail("session bus", &e))?;
+            let session = Connection::session()
+                .await
+                .map_err(|e| fail("session bus", &e))?;
             let reply = tokio::time::timeout(
                 Duration::from_secs(2),
-                session.call_method(Some("org.a11y.Bus"), "/org/a11y/bus", Some("org.a11y.Bus"), "GetAddress", &()),
+                session.call_method(
+                    Some("org.a11y.Bus"),
+                    "/org/a11y/bus",
+                    Some("org.a11y.Bus"),
+                    "GetAddress",
+                    &(),
+                ),
             )
             .await
             .map_err(|_| HelperError::Unreachable)?
             .map_err(|_| HelperError::Unreachable)?;
-            let address: String = reply.body().deserialize().map_err(|e| fail("bus address", &e))?;
+            let address: String = reply
+                .body()
+                .deserialize()
+                .map_err(|e| fail("bus address", &e))?;
             zbus::connection::Builder::address(address.as_str())
                 .build()
                 .await
                 .map_err(|e| fail("accessibility bus", &e))
         })?;
-        Ok(ZbusAtspi { rt, conn, read_started: None })
+        Ok(ZbusAtspi {
+            rt,
+            conn,
+            read_started: None,
+        })
     }
 
     fn out_of_time(&self) -> bool {
@@ -141,8 +268,14 @@ mod serde_like {
     use zbus::{Connection, Message};
 
     pub(super) trait Body {
-        async fn send(&self, conn: &Connection, bus: &str, path: &str, iface: &str, member: &str)
-        -> zbus::Result<Message>;
+        async fn send(
+            &self,
+            conn: &Connection,
+            bus: &str,
+            path: &str,
+            iface: &str,
+            member: &str,
+        ) -> zbus::Result<Message>;
     }
 
     macro_rules! body {
@@ -156,7 +289,8 @@ mod serde_like {
                     iface: &str,
                     member: &str,
                 ) -> zbus::Result<Message> {
-                    conn.call_method(Some(bus), path, Some(iface), member, self).await
+                    conn.call_method(Some(bus), path, Some(iface), member, self)
+                        .await
                 }
             }
         };
@@ -168,22 +302,49 @@ mod serde_like {
     body!((i32, &str, i32));
 }
 
-async fn property_string(conn: &Connection, n: &NodeRef, iface: &str, name: &str) -> Result<String, Miss> {
-    let m = call(conn, &n.bus, &n.path, IFACE_PROPERTIES, "Get", &(iface, name)).await?;
+async fn property_string(
+    conn: &Connection,
+    n: &NodeRef,
+    iface: &str,
+    name: &str,
+) -> Result<String, Miss> {
+    let m = call(
+        conn,
+        &n.bus,
+        &n.path,
+        IFACE_PROPERTIES,
+        "Get",
+        &(iface, name),
+    )
+    .await?;
     let v: OwnedVariant = m.body().deserialize().map_err(|_| Miss::Error)?;
     String::try_from(v).map_err(|_| Miss::Error)
 }
 
 fn state_names(bits: &[u32]) -> Vec<String> {
-    let set = |bit: u32| bits.get((bit / 32) as usize).is_some_and(|w| w & (1 << (bit % 32)) != 0);
-    STATE_NAMES.iter().filter(|(bit, _)| set(*bit)).map(|(_, n)| n.to_string()).collect()
+    let set = |bit: u32| {
+        bits.get((bit / 32) as usize)
+            .is_some_and(|w| w & (1 << (bit % 32)) != 0)
+    };
+    STATE_NAMES
+        .iter()
+        .filter(|(bit, _)| set(*bit))
+        .map(|(_, n)| n.to_string())
+        .collect()
 }
 
 async fn read_raw(conn: &Connection, n: &NodeRef) -> Option<Raw> {
-    let name = property_string(conn, n, IFACE_ACCESSIBLE, "Name").await.ok()?;
+    let name = property_string(conn, n, IFACE_ACCESSIBLE, "Name")
+        .await
+        .ok()?;
     // The role comes from the enum (GetRole), named as libatspi names it; an
     // enum value beyond the table falls back to the app's own role name.
-    let role_id: u32 = call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetRole", &()).await.ok()?.body().deserialize().ok()?;
+    let role_id: u32 = call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetRole", &())
+        .await
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()?;
     let role: String = match ROLE_NAMES.get(role_id as usize) {
         Some(name) => (*name).to_string(),
         None => call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetRoleName", &())
@@ -199,21 +360,35 @@ async fn read_raw(conn: &Connection, n: &NodeRef) -> Option<Raw> {
         .body()
         .deserialize()
         .ok()?;
-    let kids: Vec<(String, OwnedObjectPath)> = call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetChildren", &())
-        .await
-        .ok()?
-        .body()
-        .deserialize()
-        .ok()?;
+    let kids: Vec<(String, OwnedObjectPath)> =
+        call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetChildren", &())
+            .await
+            .ok()?
+            .body()
+            .deserialize()
+            .ok()?;
     // No Component interface is normal (a label may not have one); a timeout
     // is a miss of the whole object.
-    let rel_extents = match call(conn, &n.bus, &n.path, IFACE_COMPONENT, "GetExtents", &(COORD_WINDOW,)).await {
-        Ok(m) => m.body().deserialize::<(i32, i32, i32, i32)>().ok().map(|(x, y, w, h)| Rect {
-            x: f64::from(x),
-            y: f64::from(y),
-            width: f64::from(w),
-            height: f64::from(h),
-        }),
+    let rel_extents = match call(
+        conn,
+        &n.bus,
+        &n.path,
+        IFACE_COMPONENT,
+        "GetExtents",
+        &(COORD_WINDOW,),
+    )
+    .await
+    {
+        Ok(m) => m
+            .body()
+            .deserialize::<(i32, i32, i32, i32)>()
+            .ok()
+            .map(|(x, y, w, h)| Rect {
+                x: f64::from(x),
+                y: f64::from(y),
+                width: f64::from(w),
+                height: f64::from(h),
+            }),
         Err(Miss::Timeout) => return None,
         Err(Miss::Error) => None,
     };
@@ -223,16 +398,29 @@ async fn read_raw(conn: &Connection, n: &NodeRef) -> Option<Raw> {
         role,
         name,
         states,
-        children: kids.into_iter().map(|(bus, path)| NodeRef { bus, path: path.to_string() }).collect(),
+        children: kids
+            .into_iter()
+            .map(|(bus, path)| NodeRef {
+                bus,
+                path: path.to_string(),
+            })
+            .collect(),
         rel_extents,
         is_default,
     })
 }
 
 async fn pid_of(conn: &Connection, bus: &str) -> Option<i32> {
-    let m = call(conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID", &(bus,))
-        .await
-        .ok()?;
+    let m = call(
+        conn,
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetConnectionUnixProcessID",
+        &(bus,),
+    )
+    .await
+    .ok()?;
     let pid: u32 = m.body().deserialize().ok()?;
     i32::try_from(pid).ok()
 }
@@ -249,13 +437,27 @@ impl AtspiRead for ZbusAtspi {
     fn app_roots(&mut self) -> Option<Vec<AtspiApp>> {
         let conn = self.conn.clone();
         self.rt.block_on(async move {
-            let m = call(&conn, REGISTRY_BUS, REGISTRY_ROOT, IFACE_ACCESSIBLE, "GetChildren", &()).await.ok()?;
+            let m = call(
+                &conn,
+                REGISTRY_BUS,
+                REGISTRY_ROOT,
+                IFACE_ACCESSIBLE,
+                "GetChildren",
+                &(),
+            )
+            .await
+            .ok()?;
             let kids: Vec<(String, OwnedObjectPath)> = m.body().deserialize().ok()?;
             let mut apps = Vec::new();
             for (bus, path) in kids {
-                let root = NodeRef { bus: bus.clone(), path: path.to_string() };
+                let root = NodeRef {
+                    bus: bus.clone(),
+                    path: path.to_string(),
+                };
                 // An app that won't say its name is left out: it can't be read.
-                let Ok(name) = property_string(&conn, &root, IFACE_ACCESSIBLE, "Name").await else { continue };
+                let Ok(name) = property_string(&conn, &root, IFACE_ACCESSIBLE, "Name").await else {
+                    continue;
+                };
                 let pid = pid_of(&conn, &bus).await;
                 apps.push(AtspiApp { root, name, pid });
             }
@@ -267,18 +469,43 @@ impl AtspiRead for ZbusAtspi {
         let conn = self.conn.clone();
         self.rt.block_on(async move {
             let at = {
-                let m = call(&conn, &n.bus, &n.path, IFACE_PROPERTIES, "Get", &(IFACE_TEXT, "CaretOffset"))
-                    .await
+                let m = call(
+                    &conn,
+                    &n.bus,
+                    &n.path,
+                    IFACE_PROPERTIES,
+                    "Get",
+                    &(IFACE_TEXT, "CaretOffset"),
+                )
+                .await
+                .map_err(|_| "caret position not known".to_string())?;
+                let v: OwnedVariant = m
+                    .body()
+                    .deserialize()
                     .map_err(|_| "caret position not known".to_string())?;
-                let v: OwnedVariant = m.body().deserialize().map_err(|_| "caret position not known".to_string())?;
                 i32::try_from(v).map_err(|_| "caret position not known".to_string())?
             };
-            let chars = i32::try_from(text.chars().count()).map_err(|_| "text too long".to_string())?;
-            let m = call(&conn, &n.bus, &n.path, IFACE_EDITABLE, "InsertText", &(at, text, chars))
-                .await
+            let chars =
+                i32::try_from(text.chars().count()).map_err(|_| "text too long".to_string())?;
+            let m = call(
+                &conn,
+                &n.bus,
+                &n.path,
+                IFACE_EDITABLE,
+                "InsertText",
+                &(at, text, chars),
+            )
+            .await
+            .map_err(|_| "InsertText failed".to_string())?;
+            let ok: bool = m
+                .body()
+                .deserialize()
                 .map_err(|_| "InsertText failed".to_string())?;
-            let ok: bool = m.body().deserialize().map_err(|_| "InsertText failed".to_string())?;
-            if ok { Ok(()) } else { Err("the object refused the text".into()) }
+            if ok {
+                Ok(())
+            } else {
+                Err("the object refused the text".into())
+            }
         })
     }
 
@@ -305,7 +532,10 @@ mod tests {
     fn state_bits_become_names() {
         // ENABLED (8) and DEFAULT (39: second word, bit 7)
         let bits = [1u32 << 8, 1u32 << 7];
-        assert_eq!(state_names(&bits), vec!["enabled".to_string(), "default".to_string()]);
+        assert_eq!(
+            state_names(&bits),
+            vec!["enabled".to_string(), "default".to_string()]
+        );
         assert!(state_names(&[]).is_empty());
     }
 }

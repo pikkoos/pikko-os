@@ -93,15 +93,17 @@ fn is_plain(c: char) -> bool {
 }
 
 fn plain_label(s: &str, allow_empty: bool) -> bool {
-    (allow_empty || !s.trim().is_empty()) && s.chars().count() <= MAX_LABEL && s.chars().all(is_plain)
+    (allow_empty || !s.trim().is_empty())
+        && s.chars().count() <= MAX_LABEL
+        && s.chars().all(is_plain)
 }
 
 fn good_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.' | b'-'))
+        && id.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.' | b'-')
+        })
 }
 
 /// Checks a menu against the limits: at most 8 groups and 40 items each, ids

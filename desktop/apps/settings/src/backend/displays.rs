@@ -43,8 +43,7 @@ const SAVE_FAILED: &str = "I couldn't save the screen layout.";
 const BAD_SCALE: &str = "A screen's size can be 50% to 300%, in steps of 25%.";
 const BAD_MODE: &str = "That resolution isn't one this screen can use.";
 const FAILED: &str = "I couldn't read the screens.";
-const MIRROR_OF_ITSELF: &str =
-    "This is the main display, so it can't show a copy of itself. Choose Mirror on the other screen.";
+const MIRROR_OF_ITSELF: &str = "This is the main display, so it can't show a copy of itself. Choose Mirror on the other screen.";
 
 /// A mode's id on the wire: `<width>x<height>@<refresh in mHz>`.
 pub fn mode_id(m: &Mode) -> String {
@@ -405,7 +404,9 @@ impl Displays {
 
     /// `DisplaysSetScale`: 0.5 to 3.0 in quarters, as thousandths.
     pub fn set_scale(&self, head: &str, milli: u32) -> Result<Value, String> {
-        if !(MIN_SCALE_MILLI..=MAX_SCALE_MILLI).contains(&milli) || !milli.is_multiple_of(SCALE_STEP_MILLI) {
+        if !(MIN_SCALE_MILLI..=MAX_SCALE_MILLI).contains(&milli)
+            || !milli.is_multiple_of(SCALE_STEP_MILLI)
+        {
             return Err(BAD_SCALE.to_string());
         }
         self.edit(head, |l, _| {

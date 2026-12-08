@@ -67,7 +67,11 @@ impl std::error::Error for AppError {}
 pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     // A made app may send one value of up to 256 KB (`made_data_set`); that is
     // the only message anyone may send over the usual cap, and only a made app.
-    let cap = if a == AppId::MadeApp { MAX_MADE_MESSAGE_BYTES } else { MAX_MESSAGE_BYTES };
+    let cap = if a == AppId::MadeApp {
+        MAX_MADE_MESSAGE_BYTES
+    } else {
+        MAX_MESSAGE_BYTES
+    };
     if raw.len() > cap {
         return Err(AppError::TooLarge);
     }
@@ -178,8 +182,7 @@ fn check_docs(call: &AppCall) -> Result<(), AppError> {
             if prompt.chars().count() > MAX_DOCS_PROMPT_CHARS {
                 return bad("description too long");
             }
-            if sources.len() > MAX_DOCS_SOURCES || sources.iter().any(|t| t.chars().count() > 255)
-            {
+            if sources.len() > MAX_DOCS_SOURCES || sources.iter().any(|t| t.chars().count() > 255) {
                 return bad("too many files");
             }
             Ok(())
@@ -556,7 +559,9 @@ fn check_music(call: &AppCall) -> Result<(), AppError> {
         AppCall::MusicSearch { query } if query.chars().count() > MAX_MUSIC_QUERY_CHARS => {
             Err(AppError::Malformed("search too long".into()))
         }
-        AppCall::MusicVolume { percent } if *percent > 100 => Err(AppError::Malformed("volume out of range".into())),
+        AppCall::MusicVolume { percent } if *percent > 100 => {
+            Err(AppError::Malformed("volume out of range".into()))
+        }
         _ => Ok(()),
     }
 }

@@ -27,7 +27,13 @@ impl<'a> A11ySwitch<'a> {
     /// can't be read counts as off, the desktop's default.
     pub fn on(bus: &'a dyn A11yStatus) -> A11ySwitch<'a> {
         let old = bus.get().unwrap_or(false);
-        let restore = if old { None } else if bus.set(true) { Some(false) } else { None };
+        let restore = if old {
+            None
+        } else if bus.set(true) {
+            Some(false)
+        } else {
+            None
+        };
         A11ySwitch { bus, restore }
     }
 }
@@ -68,7 +74,9 @@ mod zbus_status {
                 .enable_all()
                 .build()
                 .map_err(|e| format!("runtime: {e}"))?;
-            let conn = rt.block_on(Connection::session()).map_err(|e| format!("session bus: {e}"))?;
+            let conn = rt
+                .block_on(Connection::session())
+                .map_err(|e| format!("session bus: {e}"))?;
             Ok(Self { rt, conn })
         }
     }
@@ -119,7 +127,10 @@ mod tests {
 
     impl Fake {
         fn new(v: Option<bool>) -> Self {
-            Fake { value: Cell::new(v), sets: RefCell::new(Vec::new()) }
+            Fake {
+                value: Cell::new(v),
+                sets: RefCell::new(Vec::new()),
+            }
         }
     }
 

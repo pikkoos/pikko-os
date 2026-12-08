@@ -4,10 +4,10 @@ mod common;
 use std::sync::Mutex;
 
 use common::*;
+use futures_util::StreamExt;
 use pikko_login::session::{
     SessionRef, locked_hint, locked_hint_stream, own_session, own_session_with, set_locked_hint,
 };
-use futures_util::StreamExt;
 use zbus::Variant;
 
 // own_session reads the process environment; tests that change it take turns.
@@ -52,7 +52,9 @@ fn uses_xdg_session_id_and_never_self() {
 
 #[test]
 fn falls_back_to_user_display_when_env_unset() {
-    let r = with_env(None, || block_on(async { own_session(&system().await).await.unwrap() }));
+    let r = with_env(None, || {
+        block_on(async { own_session(&system().await).await.unwrap() })
+    });
     assert_eq!(r.id, "3");
     assert!(log_has("CALL GetUser /org/freedesktop/login1 1000"));
 }
@@ -84,7 +86,9 @@ fn set_locked_hint_calls_the_exact_session_path() {
         let c = system().await;
         let r = own_session_with(&c, Some("3")).await.unwrap();
         set_locked_hint(&c, &r, true).await.unwrap();
-        assert!(log_has("CALL SetLockedHint /org/freedesktop/login1/session/_3 true"));
+        assert!(log_has(
+            "CALL SetLockedHint /org/freedesktop/login1/session/_3 true"
+        ));
         assert!(locked_hint(&c, &r).await.unwrap());
         set_locked_hint(&c, &r, false).await.unwrap();
         assert!(!locked_hint(&c, &r).await.unwrap());

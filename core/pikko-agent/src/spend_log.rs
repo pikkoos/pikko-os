@@ -25,17 +25,31 @@ impl CloudLog {
         if rows.len() > KEEP {
             rows.drain(..rows.len() - KEEP);
         }
-        CloudLog { file: file.to_path_buf(), rows }
+        CloudLog {
+            file: file.to_path_buf(),
+            rows,
+        }
     }
 
     /// A log that is kept in memory only (nothing is saved).
     pub fn in_memory() -> Self {
-        CloudLog { file: PathBuf::new(), rows: Vec::new() }
+        CloudLog {
+            file: PathBuf::new(),
+            rows: Vec::new(),
+        }
     }
 
     pub fn record(&mut self, at_unix: u64, model: &str, cost_usd: f64) {
-        let cost = if cost_usd.is_finite() { cost_usd.max(0.0) } else { 0.0 };
-        self.rows.push(CloudLogItem { at_unix, model: clean_plain(model, 80), cost_usd: cost });
+        let cost = if cost_usd.is_finite() {
+            cost_usd.max(0.0)
+        } else {
+            0.0
+        };
+        self.rows.push(CloudLogItem {
+            at_unix,
+            model: clean_plain(model, 80),
+            cost_usd: cost,
+        });
         if self.rows.len() > KEEP {
             self.rows.remove(0);
         }

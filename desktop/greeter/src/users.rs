@@ -126,14 +126,24 @@ mod tests {
             signed_in: false,
         };
         let mut a = Avatars::new(&icons);
-        let ok = a.url_for(&user(1, icons.join("asha"))).expect("inside is allowed");
+        let ok = a
+            .url_for(&user(1, icons.join("asha")))
+            .expect("inside is allowed");
         assert_eq!(ok, "pikko://shell/greeter/avatar/u1");
         assert_eq!(a.url_for(&user(2, root.join("outside.png"))), None);
-        assert_eq!(a.url_for(&user(3, icons.join("sneaky"))), None, "a link out is refused");
+        assert_eq!(
+            a.url_for(&user(3, icons.join("sneaky"))),
+            None,
+            "a link out is refused"
+        );
         assert_eq!(a.url_for(&user(4, icons.join("passwd"))), None);
         assert_eq!(a.url_for(&user(5, PathBuf::from("/etc/passwd"))), None);
         assert_eq!(a.url_for(&user(6, icons.join("../outside.png"))), None);
-        assert_eq!(a.url_for(&user(7, icons.clone())), None, "the folder itself is not a picture");
+        assert_eq!(
+            a.url_for(&user(7, icons.clone())),
+            None,
+            "the folder itself is not a picture"
+        );
 
         let (bytes, mime) = a.serve("greeter/avatar/u1").unwrap();
         assert_eq!((bytes.as_slice(), mime), (PNG, "image/png"));
@@ -155,6 +165,9 @@ mod tests {
         fs::write(root.join("jpeg"), b"\xFF\xD8\xFF\xE0data").unwrap();
         assert!(read_avatar(&root.join("text"), &root).is_none());
         assert!(read_avatar(&root.join("big"), &root).is_none());
-        assert_eq!(read_avatar(&root.join("jpeg"), &root).unwrap().1, "image/jpeg");
+        assert_eq!(
+            read_avatar(&root.join("jpeg"), &root).unwrap().1,
+            "image/jpeg"
+        );
     }
 }

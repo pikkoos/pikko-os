@@ -183,7 +183,9 @@ impl Hub {
         roots.extend(self.remote.borrow().iter().map(|r| r.path.clone()));
         let old = self.known.replace(roots.clone());
         // A mount point that is back is no longer gone.
-        self.gone.borrow_mut().retain(|g| !roots.iter().any(|r| r == g));
+        self.gone
+            .borrow_mut()
+            .retain(|g| !roots.iter().any(|r| r == g));
         for r in old {
             if !roots.contains(&r) {
                 self.drive_removed(&r);
@@ -220,7 +222,9 @@ impl Hub {
                 slot.borrow_mut().take();
             }
         }
-        self.remote.borrow_mut().retain(|r| !r.path.starts_with(mount_point));
+        self.remote
+            .borrow_mut()
+            .retain(|r| !r.path.starts_with(mount_point));
     }
 
     pub fn add_remote(&self, r: Remote) {
@@ -266,7 +270,10 @@ impl Hub {
             }
             let (token, mounted) = match under {
                 Some(p) => (tokens.issue(TokenTarget::Path(p)), true),
-                None => (tokens.issue(TokenTarget::Place(format!("{DRIVE_PLACE}{}", d.id))), false),
+                None => (
+                    tokens.issue(TokenTarget::Place(format!("{DRIVE_PLACE}{}", d.id))),
+                    false,
+                ),
             };
             out.push(DriveView {
                 label: d.label,
@@ -300,7 +307,9 @@ impl Hub {
         let drives = self.source.drives();
         match target {
             TokenTarget::Place(name) => {
-                let id = name.strip_prefix(DRIVE_PLACE).ok_or_else(|| NOT_A_DRIVE.to_owned())?;
+                let id = name
+                    .strip_prefix(DRIVE_PLACE)
+                    .ok_or_else(|| NOT_A_DRIVE.to_owned())?;
                 drives.into_iter().find(|d| d.id == id)
             }
             TokenTarget::Path(p) => drives.into_iter().find(|d| {
@@ -323,7 +332,10 @@ impl Hub {
             .await
             .map_err(|_| CANT_OPEN_DRIVE.to_owned())?;
         // Only a drive under the media folders is opened for the person.
-        let canon = self.dirs.canonical(&mp).ok_or_else(|| CANT_OPEN_DRIVE.to_owned())?;
+        let canon = self
+            .dirs
+            .canonical(&mp)
+            .ok_or_else(|| CANT_OPEN_DRIVE.to_owned())?;
         self.refresh();
         let token = ctx.tokens.borrow_mut().issue(TokenTarget::Path(canon));
         Ok(DriveView {
@@ -348,7 +360,11 @@ impl Hub {
         // Its mount point is no longer a place to look in, even before the
         // monitor says so.
         self.refresh();
-        if let Some(c) = drive.mount_point.as_deref().and_then(|m| self.dirs.canonical(m)) {
+        if let Some(c) = drive
+            .mount_point
+            .as_deref()
+            .and_then(|m| self.dirs.canonical(m))
+        {
             self.drive_removed(&c);
         }
         Ok(())
@@ -380,7 +396,10 @@ fn drive_of_volume(v: &gio::Volume) -> Drive {
 }
 
 fn volume_by_id(id: &str) -> Option<gio::Volume> {
-    gio::VolumeMonitor::get().volumes().into_iter().find(|v| id_of(v) == id)
+    gio::VolumeMonitor::get()
+        .volumes()
+        .into_iter()
+        .find(|v| id_of(v) == id)
 }
 
 #[async_trait(?Send)]

@@ -136,7 +136,16 @@ impl SoundPort for PipeWire {
         let path = program("pw-record");
         let node = node.to_string();
         let args = [
-            "--raw", "--rate", "8000", "--channels", "1", "--format", "s16", "--target", &node, "-",
+            "--raw",
+            "--rate",
+            "8000",
+            "--channels",
+            "1",
+            "--format",
+            "s16",
+            "--target",
+            &node,
+            "-",
         ];
         let mut argv: Vec<&OsStr> = vec![path.as_os_str()];
         argv.extend(args.iter().map(OsStr::new));
@@ -160,7 +169,10 @@ impl SoundPort for PipeWire {
             glib::spawn_future_local(async move {
                 let mut odd: Option<u8> = None;
                 loop {
-                    match stream.read_bytes_future(4096, glib::Priority::DEFAULT).await {
+                    match stream
+                        .read_bytes_future(4096, glib::Priority::DEFAULT)
+                        .await
+                    {
                         Ok(bytes) if !bytes.is_empty() => {
                             let mut data = Vec::with_capacity(bytes.len() + 1);
                             data.extend(odd.take());

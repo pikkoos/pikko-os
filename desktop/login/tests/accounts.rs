@@ -15,7 +15,14 @@ fn accounts_lists_cached_users() {
             "/org/freedesktop/Accounts",
             Some("org.freedesktop.DBus.Mock"),
             "AddUser",
-            &(1500u32, "tester", "Test User", "/var/lib/icons/t.png", false, false),
+            &(
+                1500u32,
+                "tester",
+                "Test User",
+                "/var/lib/icons/t.png",
+                false,
+                false,
+            ),
         )
         .await
         .expect("AddUser");
@@ -32,7 +39,10 @@ fn accounts_lists_cached_users() {
         let t = users.iter().find(|u| u.uid == 1500).expect("tester");
         assert_eq!(t.name, "tester");
         assert_eq!(t.real_name, "Test User");
-        assert_eq!(t.icon.as_deref(), Some(std::path::Path::new("/var/lib/icons/t.png")));
+        assert_eq!(
+            t.icon.as_deref(),
+            Some(std::path::Path::new("/var/lib/icons/t.png"))
+        );
         assert!(!t.locked && !t.system);
         let s = users.iter().find(|u| u.uid == 1501).expect("sysish");
         assert!(s.icon.is_none() && s.locked && s.system);

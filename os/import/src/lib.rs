@@ -57,14 +57,22 @@ pub struct RunLock(#[allow(dead_code)] File);
 
 pub fn try_lock(state: &Path) -> io::Result<Option<RunLock>> {
     fs::create_dir_all(state)?;
-    let f = OpenOptions::new().create(true).truncate(false).write(true).open(state.join("lock"))?;
+    let f = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(state.join("lock"))?;
     // SAFETY: plain flock on a descriptor we own.
     let r = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if r == 0 {
         Ok(Some(RunLock(f)))
     } else {
         let e = io::Error::last_os_error();
-        if e.kind() == io::ErrorKind::WouldBlock { Ok(None) } else { Err(e) }
+        if e.kind() == io::ErrorKind::WouldBlock {
+            Ok(None)
+        } else {
+            Err(e)
+        }
     }
 }
 
@@ -175,7 +183,10 @@ impl Journal {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn chromium_node(v: &Value, out: &mut String, depth: usize) {
@@ -185,13 +196,25 @@ fn chromium_node(v: &Value, out: &mut String, depth: usize) {
         Some("url") => {
             let url = v.get("url").and_then(Value::as_str).unwrap_or("");
             // Links only: no script or local-file bookmarklets.
-            if ["http://", "https://", "ftp://"].iter().any(|p| url.to_lowercase().starts_with(p)) {
-                out.push_str(&format!("{pad}<DT><A HREF=\"{}\">{}</A>\n", esc(url), esc(name)));
+            if ["http://", "https://", "ftp://"]
+                .iter()
+                .any(|p| url.to_lowercase().starts_with(p))
+            {
+                out.push_str(&format!(
+                    "{pad}<DT><A HREF=\"{}\">{}</A>\n",
+                    esc(url),
+                    esc(name)
+                ));
             }
         }
         Some("folder") => {
             out.push_str(&format!("{pad}<DT><H3>{}</H3>\n{pad}<DL><p>\n", esc(name)));
-            for c in v.get("children").and_then(Value::as_array).into_iter().flatten() {
+            for c in v
+                .get("children")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
                 chromium_node(c, out, depth + 1);
             }
             out.push_str(&format!("{pad}</DL><p>\n"));
@@ -223,47 +246,88 @@ struct Plan {
 }
 
 fn plan(bundle: &Path, m: &Manifest, home: &Path) -> Plan {
-    let mut p = Plan { jobs: vec![], skipped: vec![], printers: vec![] };
+    let mut p = Plan {
+        jobs: vec![],
+        skipped: vec![],
+        printers: vec![],
+    };
     let from_windows = |sub: &str| home.join(sub).join("From Windows");
     let mut chromium_seen = 0;
     let add_dir = |p: &mut Plan, rel: &str, base: PathBuf, tag: &str| {
         let dir = bundle.join(rel);
         if !safe_rel(rel) || !real_dir(&dir) {
-            p.skipped.push(Skipped { what: rel.into(), reason: "this part of the bundle is missing or not safe to read".into() });
+            p.skipped.push(Skipped {
+                what: rel.into(),
+                reason: "this part of the bundle is missing or not safe to read".into(),
+            });
             return;
         }
         let (files, odd) = walk_files(&dir);
         if odd > 0 {
-            p.skipped.push(Skipped { what: rel.into(), reason: format!("{odd} link(s) or unreadable item(s) were left out") });
+            p.skipped.push(Skipped {
+                what: rel.into(),
+                reason: format!("{odd} link(s) or unreadable item(s) were left out"),
+            });
         }
         for (src, sub) in files {
             let whole = format!("{rel}/{sub}");
             if is_forbidden(&whole) {
-                p.skipped.push(Skipped { what: whole, reason: "saved passwords are never copied".into() });
+                p.skipped.push(Skipped {
+                    what: whole,
+                    reason: "saved passwords are never copied".into(),
+                });
                 continue;
             }
             let bytes = src.metadata().map(|m| m.len()).unwrap_or(0);
-            p.jobs.push(Job { dest: base.join(&sub), src, key: format!("{tag}:{whole}"), bytes, chromium_bookmarks: false });
+            p.jobs.push(Job {
+                dest: base.join(&sub),
+                src,
+                key: format!("{tag}:{whole}"),
+                bytes,
+                chromium_bookmarks: false,
+            });
         }
     };
     for item in &m.items {
         match item {
-            Item::Folder { kind, rel, .. } => add_dir(&mut p, rel, home.join(folder_dir(*kind)), "f"),
-            Item::Fonts { rel } => add_dir(&mut p, rel, home.join(".local/share/fonts/From Windows"), "fonts"),
+            Item::Folder { kind, rel, .. } => {
+                add_dir(&mut p, rel, home.join(folder_dir(*kind)), "f")
+            }
+            Item::Fonts { rel } => add_dir(
+                &mut p,
+                rel,
+                home.join(".local/share/fonts/From Windows"),
+                "fonts",
+            ),
             Item::Wallpaper { rel } => {
                 let src = bundle.join(rel);
                 if safe_rel(rel) && real_file(&src) && !is_forbidden(rel) {
-                    let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let name = src
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
                     let bytes = src.metadata().map(|m| m.len()).unwrap_or(0);
-                    p.jobs.push(Job { dest: from_windows("Pictures").join(name), src, key: format!("wp:{rel}"), bytes, chromium_bookmarks: false });
+                    p.jobs.push(Job {
+                        dest: from_windows("Pictures").join(name),
+                        src,
+                        key: format!("wp:{rel}"),
+                        bytes,
+                        chromium_bookmarks: false,
+                    });
                 } else {
-                    p.skipped.push(Skipped { what: "wallpaper".into(), reason: "missing from the bundle".into() });
+                    p.skipped.push(Skipped {
+                        what: "wallpaper".into(),
+                        reason: "missing from the bundle".into(),
+                    });
                 }
             }
             Item::Bookmarks { browser, rel } => {
                 let src = bundle.join(rel);
                 if !(safe_rel(rel) && real_file(&src)) || is_forbidden(rel) {
-                    p.skipped.push(Skipped { what: "bookmarks".into(), reason: "missing from the bundle".into() });
+                    p.skipped.push(Skipped {
+                        what: "bookmarks".into(),
+                        reason: "missing from the bundle".into(),
+                    });
                     continue;
                 }
                 let bytes = src.metadata().map(|m| m.len()).unwrap_or(0);
@@ -274,16 +338,32 @@ fn plan(bundle: &Path, m: &Manifest, home: &Path) -> Plan {
                         let n = if chromium_seen == 1 {
                             "bookmarks.html".to_string()
                         } else {
-                            format!("bookmarks ({}).html", if *browser == Browser::Edge { "Edge" } else { "Chrome" })
+                            format!(
+                                "bookmarks ({}).html",
+                                if *browser == Browser::Edge {
+                                    "Edge"
+                                } else {
+                                    "Chrome"
+                                }
+                            )
                         };
                         (dir.join(n), true)
                     }
                     Browser::Firefox => {
-                        let n = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let n = src
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
                         (dir.join(format!("Firefox {n}")), false)
                     }
                 };
-                p.jobs.push(Job { src, dest, key: format!("bm:{rel}"), bytes, chromium_bookmarks: chromium });
+                p.jobs.push(Job {
+                    src,
+                    dest,
+                    key: format!("bm:{rel}"),
+                    bytes,
+                    chromium_bookmarks: chromium,
+                });
             }
             Item::Printer { name } => p.printers.push(name.clone()),
             Item::WifiProfile { .. } => {}
@@ -313,7 +393,10 @@ impl Run<'_> {
 
     fn skip(&mut self, what: &str, reason: &str) {
         (self.emit)(json!({ "event": "skipped", "what": what, "reason": reason }));
-        self.st.skipped.push(Skipped { what: what.into(), reason: reason.into() });
+        self.st.skipped.push(Skipped {
+            what: what.into(),
+            reason: reason.into(),
+        });
     }
 }
 
@@ -321,7 +404,10 @@ pub fn read_status(state: &Path) -> Status {
     let mut st: Status = fs::read(state.join("status.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(Status { state: "idle".into(), ..Default::default() });
+        .unwrap_or(Status {
+            state: "idle".into(),
+            ..Default::default()
+        });
     // "running" with nobody holding the lock means the run was cut short.
     if st.state == "running" && matches!(try_lock(state), Ok(Some(_))) {
         st.state = "interrupted".into();
@@ -338,17 +424,22 @@ pub fn run_import(
     wifi_add: WifiAdd<'_>,
     emit: &mut dyn FnMut(Value),
 ) -> Result<Status, String> {
-    fs::create_dir_all(&dirs.state).map_err(|e| format!("could not make the import notes folder: {e}"))?;
+    fs::create_dir_all(&dirs.state)
+        .map_err(|e| format!("could not make the import notes folder: {e}"))?;
     let _lock = match try_lock(&dirs.state).map_err(|e| e.to_string())? {
         Some(l) => l,
         None => return Err("an import is already running".into()),
     };
     let manifest = Manifest::load(&bundle.join("manifest.json")).map_err(|e| e.to_string())?;
-    let mut journal = Journal::open(&dirs.state, &bundle_id(&manifest)).map_err(|e| e.to_string())?;
+    let mut journal =
+        Journal::open(&dirs.state, &bundle_id(&manifest)).map_err(|e| e.to_string())?;
     let plan = plan(bundle, &manifest, &dirs.home);
 
     let mut run = Run {
-        st: Status { state: "running".into(), ..Default::default() },
+        st: Status {
+            state: "running".into(),
+            ..Default::default()
+        },
         state_dir: &dirs.state,
         emit,
         last_write: Instant::now() - Duration::from_secs(1),
@@ -358,7 +449,9 @@ pub fn run_import(
     }
     run.st.total_files = plan.jobs.len() as u64;
     run.st.total_bytes = plan.jobs.iter().map(|j| j.bytes).sum();
-    (run.emit)(json!({ "event": "start", "files": run.st.total_files, "bytes": run.st.total_bytes }));
+    (run.emit)(
+        json!({ "event": "start", "files": run.st.total_files, "bytes": run.st.total_bytes }),
+    );
     run.flush(true);
 
     let tmp_dir = dirs.state.join("tmp");
@@ -376,7 +469,9 @@ pub fn run_import(
         let mut src = job.src.clone();
         let mut converted = None;
         if job.chromium_bookmarks {
-            let html = fs::read_to_string(&job.src).map_err(|e| e.to_string()).and_then(|t| chromium_to_html(&t));
+            let html = fs::read_to_string(&job.src)
+                .map_err(|e| e.to_string())
+                .and_then(|t| chromium_to_html(&t));
             match html {
                 Ok(h) => {
                     let _ = fs::create_dir_all(&tmp_dir);
@@ -394,13 +489,19 @@ pub fn run_import(
                 }
             }
         }
-        let name = job.dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = job
+            .dest
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         match copy_no_clobber(&src, &job.dest) {
             Ok(placed) => {
                 if matches!(placed, Placed::Renamed(_)) {
                     run.st.renamed += 1;
                 }
-                journal.record(&job.key).map_err(|e| format!("could not save progress: {e}"))?;
+                journal
+                    .record(&job.key)
+                    .map_err(|e| format!("could not save progress: {e}"))?;
                 run.st.done_files += 1;
                 run.st.done_bytes += job.bytes;
                 if job.key.starts_with("bm:") {
@@ -426,7 +527,14 @@ pub fn run_import(
 
     // Wi-Fi: each profile once, for this user only.
     for item in &manifest.items {
-        let Item::WifiProfile { name, has_password, rel } = item else { continue };
+        let Item::WifiProfile {
+            name,
+            has_password,
+            rel,
+        } = item
+        else {
+            continue;
+        };
         let key = format!("wifi:{rel}");
         if journal.done.contains(&key) {
             run.st.wifi_added += 1;
@@ -479,14 +587,19 @@ pub fn run_import(
     }
     run.st.state = "done".into();
     run.st.message = "Your files are here.".into();
-    (run.emit)(json!({ "event": "done", "copied": run.st.done_files, "renamed": run.st.renamed, "skipped": run.st.skipped.len(), "wifi": run.st.wifi_added }));
+    (run.emit)(
+        json!({ "event": "done", "copied": run.st.done_files, "renamed": run.st.renamed, "skipped": run.st.skipped.len(), "wifi": run.st.wifi_added }),
+    );
     run.flush(true);
     let _ = fs::remove_dir(&tmp_dir);
     Ok(run.st)
 }
 
 fn hex8(s: &str) -> String {
-    Sha256::digest(s.as_bytes())[..6].iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(s.as_bytes())[..6]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 // ---- the backend call for the first-run page ----
@@ -518,7 +631,9 @@ pub struct Found {
 }
 
 fn unescape_mount(s: &str) -> String {
-    s.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\")
+    s.replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\134", "\\")
 }
 
 fn mount_points(mounts: &str) -> Vec<PathBuf> {
@@ -526,7 +641,11 @@ fn mount_points(mounts: &str) -> Vec<PathBuf> {
         .lines()
         .filter_map(|l| l.split_whitespace().nth(1))
         .map(|m| PathBuf::from(unescape_mount(m)))
-        .filter(|p| ["/media", "/run/media", "/mnt"].iter().any(|r| p.starts_with(r)))
+        .filter(|p| {
+            ["/media", "/run/media", "/mnt"]
+                .iter()
+                .any(|r| p.starts_with(r))
+        })
         .collect()
 }
 
@@ -580,7 +699,10 @@ pub fn handle_call(call: ImportCall, dirs: &Dirs, mounts: &str, exe: &Path) -> I
                 .collect(),
         },
         ImportCall::Run { token } => {
-            let Some((path, _)) = find_bundles(mounts).into_iter().find(|(p, _)| token_for(p) == token) else {
+            let Some((path, _)) = find_bundles(mounts)
+                .into_iter()
+                .find(|(p, _)| token_for(p) == token)
+            else {
                 return ImportReply::NotFound;
             };
             if read_status(&dirs.state).state == "running" {
@@ -597,7 +719,9 @@ pub fn handle_call(call: ImportCall, dirs: &Dirs, mounts: &str, exe: &Path) -> I
                 .spawn();
             match child {
                 Ok(_) => ImportReply::Started,
-                Err(e) => ImportReply::Failed { message: format!("could not start the import: {e}") },
+                Err(e) => ImportReply::Failed {
+                    message: format!("could not start the import: {e}"),
+                },
             }
         }
     }

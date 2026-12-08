@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 
 use super::session::{Budget, StepHold, VisionModel};
 use crate::guard::wrap_untrusted;
-use crate::model::{ChatClient, ModelError, Msg, OpenAiCompatClient, Reply, SpendTracker, estimate_step_cost};
+use crate::model::{
+    ChatClient, ModelError, Msg, OpenAiCompatClient, Reply, SpendTracker, estimate_step_cost,
+};
 use crate::tool::wire_name;
 
 const BASE_PROMPT: &str = "You operate the user's computer, one step at a time, to reach the goal they gave you. \
@@ -20,7 +22,11 @@ computer__session__give_up; if you need the user's answer call computer__session
 
 /// One sentence about this platform's keys, appended to the prompt (R10).
 pub fn platform_note() -> &'static str {
-    if cfg!(target_os = "linux") { "On this computer, cmd means the Ctrl key." } else { "" }
+    if cfg!(target_os = "linux") {
+        "On this computer, cmd means the Ctrl key."
+    } else {
+        ""
+    }
 }
 
 /// The model's instructions, with the platform sentence when there is one.
@@ -43,7 +49,12 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 pub fn computer_tool_schemas() -> Vec<Value> {
     let point = json!({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"]});
     vec![
-        tool("computer.screen.look", "Look at the screen again.", json!({"window":{"type":"string"}}), &[]),
+        tool(
+            "computer.screen.look",
+            "Look at the screen again.",
+            json!({"window":{"type":"string"}}),
+            &[],
+        ),
         tool(
             "computer.pointer.click",
             "Click an element by id, or a point x,y when no id fits.",
@@ -51,7 +62,12 @@ pub fn computer_tool_schemas() -> Vec<Value> {
                    "button":{"type":"string","enum":["left","right"]},"count":{"type":"integer","enum":[1,2]}}),
             &[],
         ),
-        tool("computer.pointer.drag", "Drag from one point to another.", json!({"from":point,"to":point}), &["from", "to"]),
+        tool(
+            "computer.pointer.drag",
+            "Drag from one point to another.",
+            json!({"from":point,"to":point}),
+            &["from", "to"],
+        ),
         tool(
             "computer.pointer.scroll",
             "Scroll the window or an element.",
@@ -59,7 +75,12 @@ pub fn computer_tool_schemas() -> Vec<Value> {
                    "amount":{"type":"integer","minimum":1,"maximum":10},"element":{"type":"string"}}),
             &["direction", "amount"],
         ),
-        tool("computer.keyboard.type", "Type text into the focused field.", json!({"text":{"type":"string"}}), &["text"]),
+        tool(
+            "computer.keyboard.type",
+            "Type text into the focused field.",
+            json!({"text":{"type":"string"}}),
+            &["text"],
+        ),
         tool(
             "computer.keyboard.press",
             "Press one key or shortcut: enter, tab, shift+tab, escape, up, down, left, right, space, backspace, delete, \
@@ -67,10 +88,30 @@ pub fn computer_tool_schemas() -> Vec<Value> {
             json!({"combo":{"type":"string"}}),
             &["combo"],
         ),
-        tool("computer.app.open", "Open an installed app by name.", json!({"name":{"type":"string"}}), &["name"]),
-        tool("computer.session.done", "The goal is reached.", json!({"summary":{"type":"string"}}), &["summary"]),
-        tool("computer.session.give_up", "The goal can't be reached.", json!({"reason":{"type":"string"}}), &["reason"]),
-        tool("computer.session.ask_user", "Ask the user a question.", json!({"question":{"type":"string"}}), &["question"]),
+        tool(
+            "computer.app.open",
+            "Open an installed app by name.",
+            json!({"name":{"type":"string"}}),
+            &["name"],
+        ),
+        tool(
+            "computer.session.done",
+            "The goal is reached.",
+            json!({"summary":{"type":"string"}}),
+            &["summary"],
+        ),
+        tool(
+            "computer.session.give_up",
+            "The goal can't be reached.",
+            json!({"reason":{"type":"string"}}),
+            &["reason"],
+        ),
+        tool(
+            "computer.session.ask_user",
+            "Ask the user a question.",
+            json!({"question":{"type":"string"}}),
+            &["question"],
+        ),
     ]
 }
 
@@ -83,7 +124,10 @@ pub struct OpenAiVisionModel {
 
 impl OpenAiVisionModel {
     pub fn new(client: Arc<OpenAiCompatClient>) -> Self {
-        Self { client, ignored: AtomicUsize::new(0) }
+        Self {
+            client,
+            ignored: AtomicUsize::new(0),
+        }
     }
 }
 
@@ -100,7 +144,12 @@ impl VisionModel for OpenAiVisionModel {
             "(none yet)".to_string()
         } else {
             // Step texts hold on-screen element names, so they are data too.
-            let list = history.iter().enumerate().map(|(i, h)| format!("{}. {h}", i + 1)).collect::<Vec<_>>().join("\n");
+            let list = history
+                .iter()
+                .enumerate()
+                .map(|(i, h)| format!("{}. {h}", i + 1))
+                .collect::<Vec<_>>()
+                .join("\n");
             wrap_untrusted("step history", &list)
         };
         let text = format!(
@@ -108,10 +157,14 @@ impl VisionModel for OpenAiVisionModel {
             wrap_untrusted("screen outline", outline)
         );
         self.ignored.store(0, Ordering::Relaxed);
-        let msgs = [Msg::system(&system_prompt()), Msg::user_with_image(&text, screenshot_png)];
+        let msgs = [
+            Msg::system(&system_prompt()),
+            Msg::user_with_image(&text, screenshot_png),
+        ];
         match self.client.chat(&msgs, &computer_tool_schemas()).await? {
             Reply::ToolCalls(calls) => {
-                self.ignored.store(calls.len().saturating_sub(1), Ordering::Relaxed);
+                self.ignored
+                    .store(calls.len().saturating_sub(1), Ordering::Relaxed);
                 let call = calls.into_iter().next().ok_or(ModelError::BadReply)?;
                 Ok((wire_name(&call.tool), call.args))
             }
@@ -126,7 +179,10 @@ impl VisionModel for OpenAiVisionModel {
              Elements on screen:\n{}",
             wrap_untrusted("screen outline", outline)
         );
-        let msgs = [Msg::system(DESCRIBE_PROMPT), Msg::user_with_image(&text, screenshot_png)];
+        let msgs = [
+            Msg::system(DESCRIBE_PROMPT),
+            Msg::user_with_image(&text, screenshot_png),
+        ];
         match self.client.chat(&msgs, &[]).await? {
             Reply::Text(t) if !t.trim().is_empty() => Ok(t),
             _ => Err(ModelError::BadReply),
@@ -152,7 +208,11 @@ impl SpendBudget {
     pub fn new(spend: Arc<SpendTracker>, fallback_price: f64) -> Self {
         // Only used by `before_model_call`, which has no picture to measure;
         // a session passes the real length to `hold_step`.
-        Self { spend, fallback_price, image_bytes: AtomicUsize::new(500_000) }
+        Self {
+            spend,
+            fallback_price,
+            image_bytes: AtomicUsize::new(500_000),
+        }
     }
 
     pub fn with_image_bytes(self, bytes: usize) -> Self {
@@ -165,7 +225,8 @@ impl Budget for SpendBudget {
     /// True when the cap has room for one step. The step itself holds back and
     /// settles its own cost in the client, so the room is only checked here.
     fn before_model_call(&self) -> bool {
-        self.hold_step(self.image_bytes.load(Ordering::Relaxed)).is_some()
+        self.hold_step(self.image_bytes.load(Ordering::Relaxed))
+            .is_some()
     }
 
     fn step_estimate(&self, image_bytes: usize) -> Option<f64> {
@@ -176,7 +237,9 @@ impl Budget for SpendBudget {
     /// the hold is dropped; dropping it (a cancelled call) gives it back.
     fn hold_step(&self, image_bytes: usize) -> Option<StepHold> {
         let estimate = estimate_step_cost(image_bytes, self.fallback_price);
-        self.spend.reserve(estimate).map(|r| StepHold::of(GiveBack(Some(r))))
+        self.spend
+            .reserve(estimate)
+            .map(|r| StepHold::of(GiveBack(Some(r))))
     }
 }
 

@@ -39,7 +39,11 @@ impl FindArgs {
         let mut a = FindArgs::default();
         if let Some(list) = v.get("ext") {
             for e in list.as_array().ok_or_else(|| bad("ext must be a list"))? {
-                let e = e.as_str().ok_or_else(|| bad("ext must be text"))?.trim_start_matches('.').to_lowercase();
+                let e = e
+                    .as_str()
+                    .ok_or_else(|| bad("ext must be text"))?
+                    .trim_start_matches('.')
+                    .to_lowercase();
                 if e.is_empty() || e.len() > 12 || !e.chars().all(|c| c.is_ascii_alphanumeric()) {
                     return Err(bad("That isn't a file type I can look for."));
                 }
@@ -47,7 +51,11 @@ impl FindArgs {
             }
         }
         if let Some(n) = v.get("name") {
-            let n = n.as_str().ok_or_else(|| bad("name must be text"))?.trim().to_lowercase();
+            let n = n
+                .as_str()
+                .ok_or_else(|| bad("name must be text"))?
+                .trim()
+                .to_lowercase();
             if n.len() > 100 || n.chars().any(|c| c.is_control() || c == '/') {
                 return Err(bad("That isn't a file name I can look for."));
             }
@@ -58,7 +66,10 @@ impl FindArgs {
         let num = |key: &str| -> Result<Option<u64>, ToolError> {
             match v.get(key) {
                 None | Some(Value::Null) => Ok(None),
-                Some(x) => x.as_u64().map(Some).ok_or_else(|| ToolError::BadArgs(format!("{key} must be a whole number"))),
+                Some(x) => x
+                    .as_u64()
+                    .map(Some)
+                    .ok_or_else(|| ToolError::BadArgs(format!("{key} must be a whole number"))),
             }
         };
         a.min_size = num("min_size")?;
@@ -79,7 +90,9 @@ pub fn find(home: &Path, args: &FindArgs) -> Vec<FileHit> {
     let mut stack = vec![home.to_path_buf()];
     let mut visited = 0usize;
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             visited += 1;
             if visited > MAX_VISITED {
@@ -87,7 +100,9 @@ pub fn find(home: &Path, args: &FindArgs) -> Vec<FileHit> {
                 break;
             }
             let path = entry.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
             let ft = meta.file_type();
             if ft.is_symlink() {
                 continue;
@@ -105,12 +120,19 @@ pub fn find(home: &Path, args: &FindArgs) -> Vec<FileHit> {
             }
             let lower = name.to_lowercase();
             if !args.ext.is_empty() {
-                let ext = Path::new(&lower).extension().and_then(|e| e.to_str()).unwrap_or("");
+                let ext = Path::new(&lower)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("");
                 if !args.ext.iter().any(|e| e == ext) {
                     continue;
                 }
             }
-            if args.name.as_ref().is_some_and(|n| !lower.contains(n.as_str())) {
+            if args
+                .name
+                .as_ref()
+                .is_some_and(|n| !lower.contains(n.as_str()))
+            {
                 continue;
             }
             let size = meta.len();
@@ -120,13 +142,21 @@ pub fn find(home: &Path, args: &FindArgs) -> Vec<FileHit> {
             let modified = meta.modified().ok();
             if let Some(d) = args.modified_within_days {
                 match modified {
-                    Some(m) if now.duration_since(m).map(|age| age <= days(d)).unwrap_or(true) => {}
+                    Some(m)
+                        if now
+                            .duration_since(m)
+                            .map(|age| age <= days(d))
+                            .unwrap_or(true) => {}
                     _ => continue,
                 }
             }
             if let Some(d) = args.modified_before_days {
                 match modified {
-                    Some(m) if now.duration_since(m).map(|age| age > days(d)).unwrap_or(false) => {}
+                    Some(m)
+                        if now
+                            .duration_since(m)
+                            .map(|age| age > days(d))
+                            .unwrap_or(false) => {}
                     _ => continue,
                 }
             }
@@ -134,11 +164,17 @@ pub fn find(home: &Path, args: &FindArgs) -> Vec<FileHit> {
             hits.push(FileHit {
                 path: path.to_string(),
                 size: Some(size),
-                modified: modified.and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64),
+                modified: modified
+                    .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64),
             });
         }
     }
-    hits.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+    hits.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.path.cmp(&b.path))
+    });
     hits.truncate(MAX_HITS);
     hits
 }
@@ -148,7 +184,11 @@ pub fn hits_text(hits: &[FileHit]) -> String {
     if hits.is_empty() {
         return "I didn't find any files like that.".into();
     }
-    let head = if hits.len() == 1 { "I found 1 file:".to_string() } else { format!("I found {} files:", hits.len()) };
+    let head = if hits.len() == 1 {
+        "I found 1 file:".to_string()
+    } else {
+        format!("I found {} files:", hits.len())
+    };
     let mut out = head;
     for h in hits {
         let path: String = h.path.chars().filter(|c| !c.is_control()).collect();
@@ -229,8 +269,19 @@ pub fn parse_request(text: &str) -> Option<ToolCall> {
         args["name"] = json!(c[1].trim());
         matched = true;
     }
-    let subject = lower.split_whitespace().take_while(|w| !matches!(*w, "named" | "called" | "larger" | "bigger" | "from" | "in" | "modified" | "changed")).collect::<Vec<_>>();
-    let subject: Vec<&str> = subject.into_iter().filter(|w| !matches!(*w, "files" | "file" | "all")).collect();
+    let subject = lower
+        .split_whitespace()
+        .take_while(|w| {
+            !matches!(
+                *w,
+                "named" | "called" | "larger" | "bigger" | "from" | "in" | "modified" | "changed"
+            )
+        })
+        .collect::<Vec<_>>();
+    let subject: Vec<&str> = subject
+        .into_iter()
+        .filter(|w| !matches!(*w, "files" | "file" | "all"))
+        .collect();
     if let [word] = subject.as_slice() {
         let word = word.trim_end_matches('s');
         if let Some((_, exts)) = kind_words().iter().find(|(k, _)| *k == word) {
@@ -240,7 +291,10 @@ pub fn parse_request(text: &str) -> Option<ToolCall> {
     }
     // Anything the patterns don't fully understand goes to the model; so does
     // "find files" with nothing to narrow it.
-    matched.then(|| ToolCall { tool: ACTION.into(), args })
+    matched.then(|| ToolCall {
+        tool: ACTION.into(),
+        args,
+    })
 }
 
 pub struct FilesFind {
@@ -300,6 +354,9 @@ impl Tool for FilesFind {
         let hits = tokio::task::spawn_blocking(move || find(&home, &a))
             .await
             .map_err(|_| ToolError::Failed("I couldn't search your files.".into()))?;
-        Ok(Outcome::Done { message: hits_text(&hits), result: None })
+        Ok(Outcome::Done {
+            message: hits_text(&hits),
+            result: None,
+        })
     }
 }

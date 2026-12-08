@@ -33,8 +33,8 @@ use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use pikko_auth::GreetdClient;
 use pikko_bridge::{
-    AccessSetting, AccessView, BatteryView, Call, Event, GreeterPowerAction, GreeterState, LockAuthState,
-    NativeSlot, Rect, Surface, TextScale, UserTile, WifiView,
+    AccessSetting, AccessView, BatteryView, Call, Event, GreeterPowerAction, GreeterState,
+    LockAuthState, NativeSlot, Rect, Surface, TextScale, UserTile, WifiView,
 };
 use pikko_login::sessions::{self, LiveSession};
 use pikko_signin_core::users::{GreeterView, LoginUser, view as users_view};
@@ -238,7 +238,14 @@ impl Greeter {
     }
 
     fn select(self: &Rc<Self>, uid: u32) -> Result<(), String> {
-        if self.switch && self.model.borrow().users.iter().any(|u| u.uid == uid && u.signed_in) {
+        if self.switch
+            && self
+                .model
+                .borrow()
+                .users
+                .iter()
+                .any(|u| u.uid == uid && u.signed_in)
+        {
             return self.switch_to(uid);
         }
         let name = {
@@ -549,7 +556,11 @@ impl Greeter {
         }
     }
 
-    fn make_wallpaper(&self, monitor: &gdk::Monitor, paper: Option<&std::path::Path>) -> gtk4::Window {
+    fn make_wallpaper(
+        &self,
+        monitor: &gdk::Monitor,
+        paper: Option<&std::path::Path>,
+    ) -> gtk4::Window {
         let spec = LayerSpec {
             layer: Layer::Background,
             anchors: Edges::ALL,
@@ -597,7 +608,9 @@ impl Greeter {
                 height: 40,
             },
         );
-        field.widget().set_visible(self.model.borrow().selected.is_some());
+        field
+            .widget()
+            .set_visible(self.model.borrow().selected.is_some());
         let handler = make_handler(field.clone(), slots, Rc::downgrade(self));
         view::bridge_attach(&view, Surface::Greeter, handler.clone());
 
@@ -645,7 +658,10 @@ impl Greeter {
             });
         });
         window.present();
-        view.load_uri(&format!("{}index.html", scheme::surface_prefix(Surface::Greeter)));
+        view.load_uri(&format!(
+            "{}index.html",
+            scheme::surface_prefix(Surface::Greeter)
+        ));
         Page {
             output,
             window,
@@ -677,7 +693,9 @@ fn make_handler(field: PasswordField, slots: NativeSlots, g: Weak<Greeter>) -> H
                     slots.place(NativeSlot::Password, &field.widget(), rect);
                     Ok(json!(true))
                 }
-                Call::SurfaceSetNativeSlot { .. } => Err("The sign-in screen has no key field.".into()),
+                Call::SurfaceSetNativeSlot { .. } => {
+                    Err("The sign-in screen has no key field.".into())
+                }
                 Call::GreeterSelect { uid } => greeter.select(uid).map(|()| json!(true)),
                 Call::GreeterBack => {
                     greeter.back();

@@ -360,10 +360,9 @@ impl NotificationStore {
             // Quiet hours leave critical notifications on the screen (and
             // in the queue); every other hold takes them off too.
             let spare = reason == HoldReason::QuietHours;
-            let (kept, off): (Vec<u32>, Vec<u32>) =
-                std::mem::take(&mut self.banners)
-                    .into_iter()
-                    .partition(|&id| spare && self.is_critical(id));
+            let (kept, off): (Vec<u32>, Vec<u32>) = std::mem::take(&mut self.banners)
+                .into_iter()
+                .partition(|&id| spare && self.is_critical(id));
             self.banners = kept;
             let (kept_queue, off_queue): (VecDeque<u32>, VecDeque<u32>) =
                 std::mem::take(&mut self.queue)

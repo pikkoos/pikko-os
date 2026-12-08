@@ -19,7 +19,11 @@ pub struct OutputInfo {
 impl OutputInfo {
     /// From the mode in pixels and the scale: 3840x2160 at 2 is 1920x1080 points.
     pub fn from_mode(name: &str, x: i32, y: i32, pixel_w: i32, pixel_h: i32, scale: f64) -> Self {
-        let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        let s = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
         Self {
             name: name.to_string(),
             x,
@@ -56,19 +60,33 @@ pub fn screens_from(outputs: &[OutputInfo]) -> Vec<Rect> {
 /// The pixel box `(left, top, width, height)` of `window` (layout points)
 /// inside a frame of `out`, clipped to the frame. None if nothing of the
 /// window is on this output.
-pub fn window_pixels(frame_w: u32, frame_h: u32, out: &OutputInfo, window: Rect) -> Option<(u32, u32, u32, u32)> {
+pub fn window_pixels(
+    frame_w: u32,
+    frame_h: u32,
+    out: &OutputInfo,
+    window: Rect,
+) -> Option<(u32, u32, u32, u32)> {
     let all = [window.x, window.y, window.width, window.height];
     if !all.iter().all(|v| v.is_finite()) || window.width <= 0.0 || window.height <= 0.0 {
         return None;
     }
     let left = ((window.x - f64::from(out.x)) * out.scale).floor().max(0.0);
     let top = ((window.y - f64::from(out.y)) * out.scale).floor().max(0.0);
-    let right = ((window.x + window.width - f64::from(out.x)) * out.scale).ceil().min(f64::from(frame_w));
-    let bottom = ((window.y + window.height - f64::from(out.y)) * out.scale).ceil().min(f64::from(frame_h));
+    let right = ((window.x + window.width - f64::from(out.x)) * out.scale)
+        .ceil()
+        .min(f64::from(frame_w));
+    let bottom = ((window.y + window.height - f64::from(out.y)) * out.scale)
+        .ceil()
+        .min(f64::from(frame_h));
     if right <= left || bottom <= top {
         return None;
     }
-    Some((left as u32, top as u32, (right - left) as u32, (bottom - top) as u32))
+    Some((
+        left as u32,
+        top as u32,
+        (right - left) as u32,
+        (bottom - top) as u32,
+    ))
 }
 
 /// The part of `frame` (the whole of `out`) that `window` covers.
@@ -82,7 +100,11 @@ pub fn crop_window(frame: &RgbaFrame, out: &OutputInfo, window: Rect) -> Option<
         let start = (row as usize * frame.width as usize + left as usize) * 4;
         rgba.extend_from_slice(&frame.rgba[start..start + w as usize * 4]);
     }
-    Some(RgbaFrame { width: w, height: h, rgba })
+    Some(RgbaFrame {
+        width: w,
+        height: h,
+        rgba,
+    })
 }
 
 /// A PNG of the frame.
@@ -93,7 +115,8 @@ pub fn frame_to_png(f: &RgbaFrame) -> Result<Vec<u8>, HelperError> {
     }
     let mut out = Vec::new();
     let img = image::RgbaImage::from_raw(f.width, f.height, f.rgba.clone()).ok_or_else(bad)?;
-    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|_| bad())?;
+    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .map_err(|_| bad())?;
     Ok(out)
 }
 
@@ -112,7 +135,14 @@ pub enum Px {
 
 /// Rows of `stride` bytes read from shared memory, as an RGBA frame. `x`
 /// formats get a full alpha. `y_invert` says the rows came bottom first.
-pub fn frame_from_shm(data: &[u8], width: u32, height: u32, stride: u32, px: Px, y_invert: bool) -> Option<RgbaFrame> {
+pub fn frame_from_shm(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    stride: u32,
+    px: Px,
+    y_invert: bool,
+) -> Option<RgbaFrame> {
     let (w, h, stride) = (width as usize, height as usize, stride as usize);
     if w == 0 || h == 0 || stride < w.checked_mul(4)? || data.len() < stride.checked_mul(h)? {
         return None;
@@ -130,12 +160,18 @@ pub fn frame_from_shm(data: &[u8], width: u32, height: u32, stride: u32, px: Px,
             rgba.extend_from_slice(&[r, g, b, a]);
         }
     }
-    Some(RgbaFrame { width, height, rgba })
+    Some(RgbaFrame {
+        width,
+        height,
+        rgba,
+    })
 }
 
 /// The output at the layout's origin-most position: leftmost, then topmost.
 pub fn origin_most(outputs: &[OutputInfo]) -> Option<&OutputInfo> {
-    outputs.iter().min_by(|a, b| (a.x, a.y, &a.name).cmp(&(b.x, b.y, &b.name)))
+    outputs
+        .iter()
+        .min_by(|a, b| (a.x, a.y, &a.name).cmp(&(b.x, b.y, &b.name)))
 }
 
 #[cfg(test)]
@@ -143,11 +179,22 @@ mod tests {
     use super::*;
 
     fn out(name: &str, x: i32, w: i32, h: i32, scale: f64) -> OutputInfo {
-        OutputInfo { name: name.into(), x, y: 0, logical_w: w, logical_h: h, scale }
+        OutputInfo {
+            name: name.into(),
+            x,
+            y: 0,
+            logical_w: w,
+            logical_h: h,
+            scale,
+        }
     }
 
     fn solid(w: u32, h: u32, rgba: [u8; 4]) -> RgbaFrame {
-        RgbaFrame { width: w, height: h, rgba: rgba.repeat((w * h) as usize) }
+        RgbaFrame {
+            width: w,
+            height: h,
+            rgba: rgba.repeat((w * h) as usize),
+        }
     }
 
     fn put(f: &mut RgbaFrame, x: u32, y: u32, rgba: [u8; 4]) {
@@ -156,7 +203,12 @@ mod tests {
     }
 
     fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
-        Rect { x, y, width: w, height: h }
+        Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+        }
     }
 
     #[test]
@@ -170,14 +222,23 @@ mod tests {
     fn two_outputs_lay_out_side_by_side() {
         let a = out("HEADLESS-1", 0, 1440, 900, 1.0);
         let b = out("HEADLESS-2", 1440, 1440, 900, 1.0);
-        assert_eq!(screens_from(&[a, b]), vec![rect(0.0, 0.0, 1440.0, 900.0), rect(1440.0, 0.0, 1440.0, 900.0)]);
+        assert_eq!(
+            screens_from(&[a, b]),
+            vec![
+                rect(0.0, 0.0, 1440.0, 900.0),
+                rect(1440.0, 0.0, 1440.0, 900.0)
+            ]
+        );
     }
 
     #[test]
     fn a_screen_need_not_start_at_zero() {
         // What the rig leaves after `rig_output_remove HEADLESS-1` (R26).
         let only = out("HEADLESS-2", 1440, 1440, 900, 1.0);
-        assert_eq!(screens_from(std::slice::from_ref(&only)), vec![rect(1440.0, 0.0, 1440.0, 900.0)]);
+        assert_eq!(
+            screens_from(std::slice::from_ref(&only)),
+            vec![rect(1440.0, 0.0, 1440.0, 900.0)]
+        );
         assert_eq!(origin_most(std::slice::from_ref(&only)), Some(&only));
     }
 
@@ -229,25 +290,39 @@ mod tests {
         put(&mut f, 2, 1, [200, 100, 50, 255]);
         let png = frame_to_png(&f).unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
-        let back = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap().to_rgba8();
+        let back = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgba8();
         assert_eq!((back.width(), back.height()), (3, 2));
         assert_eq!(back.into_raw(), f.rgba);
     }
 
     #[test]
     fn a_frame_that_does_not_add_up_is_not_a_picture() {
-        let bad = RgbaFrame { width: 2, height: 2, rgba: vec![0; 3] };
+        let bad = RgbaFrame {
+            width: 2,
+            height: 2,
+            rgba: vec![0; 3],
+        };
         assert!(frame_to_png(&bad).is_err());
     }
 
     #[test]
     fn shm_pixels_become_rgba() {
         // Two pixels a row, stride 12 (4 bytes of padding), two rows.
-        let data = [1, 2, 3, 0, 4, 5, 6, 0, 99, 99, 99, 99, 7, 8, 9, 0, 10, 11, 12, 0, 99, 99, 99, 99];
+        let data = [
+            1, 2, 3, 0, 4, 5, 6, 0, 99, 99, 99, 99, 7, 8, 9, 0, 10, 11, 12, 0, 99, 99, 99, 99,
+        ];
         let f = frame_from_shm(&data, 2, 2, 12, Px::Bgrx, false).unwrap();
-        assert_eq!(f.rgba, vec![3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, 12, 11, 10, 255]);
+        assert_eq!(
+            f.rgba,
+            vec![3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, 12, 11, 10, 255]
+        );
         let flipped = frame_from_shm(&data, 2, 2, 12, Px::Rgbx, true).unwrap();
-        assert_eq!(flipped.rgba, vec![7, 8, 9, 255, 10, 11, 12, 255, 1, 2, 3, 255, 4, 5, 6, 255]);
+        assert_eq!(
+            flipped.rgba,
+            vec![7, 8, 9, 255, 10, 11, 12, 255, 1, 2, 3, 255, 4, 5, 6, 255]
+        );
         assert!(frame_from_shm(&data[..10], 2, 2, 12, Px::Bgra, false).is_none());
     }
 }

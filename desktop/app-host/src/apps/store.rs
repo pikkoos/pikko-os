@@ -67,7 +67,9 @@ impl StoreApp {
         if self.pumping.replace(true) {
             return;
         }
-        let Some(mut rx) = self.events.borrow_mut().take() else { return };
+        let Some(mut rx) = self.events.borrow_mut().take() else {
+            return;
+        };
         let window = ctx.window.clone();
         glib::MainContext::default().spawn_local(async move {
             while let Some(json) = rx.recv().await {

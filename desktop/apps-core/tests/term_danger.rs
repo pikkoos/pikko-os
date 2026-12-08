@@ -1,14 +1,16 @@
-use pikko_apps_core::term::danger::{classify, DangerId};
+use pikko_apps_core::term::danger::{DangerId, classify};
 use std::time::Instant;
 
 #[test]
 fn rm_rf_root_and_sudo_home_warn() {
     assert_eq!(classify("rm -rf /").unwrap().id, DangerId::RmRecursive);
     assert!(classify("sudo rm -rf ~").is_some());
-    assert!(classify("rm -rf /")
-        .unwrap()
-        .plain
-        .contains("don't go to the Bin"));
+    assert!(
+        classify("rm -rf /")
+            .unwrap()
+            .plain
+            .contains("don't go to the Bin")
+    );
 }
 
 #[test]

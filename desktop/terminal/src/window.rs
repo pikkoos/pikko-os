@@ -6,8 +6,8 @@ use std::rc::{Rc, Weak};
 
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
-use vte4::prelude::TerminalExt;
 use pikko_apps_core::term::profiles::Profile;
+use vte4::prelude::TerminalExt;
 
 use crate::app::Ctx;
 use crate::pane::Pane;

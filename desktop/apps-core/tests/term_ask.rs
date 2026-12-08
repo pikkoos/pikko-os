@@ -1,4 +1,4 @@
-use pikko_apps_core::term::ask::{parse_ask, validate_suggestion, SuggestionRefusal};
+use pikko_apps_core::term::ask::{SuggestionRefusal, parse_ask, validate_suggestion};
 
 #[test]
 fn parses_ask_lines() {

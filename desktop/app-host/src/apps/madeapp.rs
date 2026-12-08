@@ -40,8 +40,12 @@ pub struct MadeApp {
 
 impl MadeApp {
     pub fn open(id: &str) -> Result<MadeApp, String> {
-        let module = MadeAppModule::new(store()).bind(id).map_err(|e| e.to_string())?;
-        Ok(MadeApp { module: Rc::new(module) })
+        let module = MadeAppModule::new(store())
+            .bind(id)
+            .map_err(|e| e.to_string())?;
+        Ok(MadeApp {
+            module: Rc::new(module),
+        })
     }
 }
 

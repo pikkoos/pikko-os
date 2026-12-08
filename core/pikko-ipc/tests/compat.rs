@@ -48,7 +48,9 @@ mod v030 {
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(tag = "type", content = "data", rename_all = "snake_case")]
     pub enum Response {
-        Done { message: String },
+        Done {
+            message: String,
+        },
         NeedsApproval {
             id: Uuid,
             summary: String,
@@ -56,10 +58,14 @@ mod v030 {
             #[serde(default)]
             not_run: Vec<String>,
         },
-        Refused { message: String },
+        Refused {
+            message: String,
+        },
         History(Vec<HistoryItem>),
         Tiers(Vec<TierItem>),
-        Error { message: String },
+        Error {
+            message: String,
+        },
     }
 }
 
@@ -72,34 +78,64 @@ fn old_client_lines_still_parse() {
     let r: Request = serde_json::from_str(r#"{"type":"undo"}"#).unwrap();
     assert_eq!(r, Request::Undo { change_id: None });
     let r: Request = serde_json::from_str(r#"{"type":"ask","text":"hi"}"#).unwrap();
-    assert_eq!(r, Request::Ask { text: "hi".into(), stream: false, accept: vec![] });
+    assert_eq!(
+        r,
+        Request::Ask {
+            text: "hi".into(),
+            stream: false,
+            accept: vec![]
+        }
+    );
 }
 
 #[test]
 fn new_defaults_serialise_byte_identical_to_v030() {
     let id = Uuid::new_v4();
     let reqs: Vec<(Request, v030::Request)> = vec![
-        (Request::Ask { text: "x".into(), stream: false, accept: vec![] }, v030::Request::Ask { text: "x".into() }),
+        (
+            Request::Ask {
+                text: "x".into(),
+                stream: false,
+                accept: vec![],
+            },
+            v030::Request::Ask { text: "x".into() },
+        ),
         (Request::Approve { id }, v030::Request::Approve { id }),
         (Request::Decline { id }, v030::Request::Decline { id }),
         (Request::Undo { change_id: None }, v030::Request::Undo),
         (Request::History, v030::Request::History),
         (Request::Tiers, v030::Request::Tiers),
         (
-            Request::SetTier { action: "a.b".into(), tier: Tier::AsksFirst },
-            v030::Request::SetTier { action: "a.b".into(), tier: v030::Tier::AsksFirst },
+            Request::SetTier {
+                action: "a.b".into(),
+                tier: Tier::AsksFirst,
+            },
+            v030::Request::SetTier {
+                action: "a.b".into(),
+                tier: v030::Tier::AsksFirst,
+            },
         ),
         (Request::ClearSafeMode, v030::Request::ClearSafeMode),
         (Request::EmptyStaging, v030::Request::EmptyStaging),
-        (Request::SetDeviceOnly { on: true }, v030::Request::SetDeviceOnly { on: true }),
+        (
+            Request::SetDeviceOnly { on: true },
+            v030::Request::SetDeviceOnly { on: true },
+        ),
     ];
     for (new, old) in &reqs {
         assert_eq!(json(new), json(old));
     }
     let resps: Vec<(Response, v030::Response)> = vec![
         (
-            Response::Done { message: "m".into(), place: None, change_id: None, result: None },
-            v030::Response::Done { message: "m".into() },
+            Response::Done {
+                message: "m".into(),
+                place: None,
+                change_id: None,
+                result: None,
+            },
+            v030::Response::Done {
+                message: "m".into(),
+            },
         ),
         (
             Response::NeedsApproval {
@@ -118,8 +154,13 @@ fn new_defaults_serialise_byte_identical_to_v030() {
             },
         ),
         (
-            Response::Refused { message: "r".into(), place: None },
-            v030::Response::Refused { message: "r".into() },
+            Response::Refused {
+                message: "r".into(),
+                place: None,
+            },
+            v030::Response::Refused {
+                message: "r".into(),
+            },
         ),
         (
             Response::History(vec![HistoryItem {
@@ -129,13 +170,30 @@ fn new_defaults_serialise_byte_identical_to_v030() {
                 change_id: None,
                 kind: None,
             }]),
-            v030::Response::History(vec![v030::HistoryItem { at_unix: 5, summary: "s".into(), undoable: true }]),
+            v030::Response::History(vec![v030::HistoryItem {
+                at_unix: 5,
+                summary: "s".into(),
+                undoable: true,
+            }]),
         ),
         (
-            Response::Tiers(vec![TierItem { action: "a".into(), tier: Tier::Off }]),
-            v030::Response::Tiers(vec![v030::TierItem { action: "a".into(), tier: v030::Tier::Off }]),
+            Response::Tiers(vec![TierItem {
+                action: "a".into(),
+                tier: Tier::Off,
+            }]),
+            v030::Response::Tiers(vec![v030::TierItem {
+                action: "a".into(),
+                tier: v030::Tier::Off,
+            }]),
         ),
-        (Response::Error { message: "e".into() }, v030::Response::Error { message: "e".into() }),
+        (
+            Response::Error {
+                message: "e".into(),
+            },
+            v030::Response::Error {
+                message: "e".into(),
+            },
+        ),
     ];
     for (new, old) in &resps {
         assert_eq!(json(new), json(old));
@@ -145,7 +203,12 @@ fn new_defaults_serialise_byte_identical_to_v030() {
 #[test]
 fn v030_client_reads_new_replies() {
     let id = Uuid::new_v4();
-    let done = Response::Done { message: "ok".into(), place: Some(Where::Cloud), change_id: Some(Uuid::new_v4()), result: None };
+    let done = Response::Done {
+        message: "ok".into(),
+        place: Some(Where::Cloud),
+        change_id: Some(Uuid::new_v4()),
+        result: None,
+    };
     match serde_json::from_str::<v030::Response>(&json(&done)).unwrap() {
         v030::Response::Done { message } => assert_eq!(message, "ok"),
         other => panic!("{other:?}"),
@@ -177,7 +240,11 @@ fn v030_history_decodes_new_history_fields() {
         kind: Some(ChangeKind::Files),
     }]);
     assert!(serde_json::from_str::<v030::Response>(&json(&h)).is_ok());
-    let old = json(&v030::Response::History(vec![v030::HistoryItem { at_unix: 1, summary: "s".into(), undoable: true }]));
+    let old = json(&v030::Response::History(vec![v030::HistoryItem {
+        at_unix: 1,
+        summary: "s".into(),
+        undoable: true,
+    }]));
     match serde_json::from_str::<Response>(&old).unwrap() {
         Response::History(v) => assert_eq!((v[0].change_id, v[0].kind), (None, None)),
         other => panic!("{other:?}"),
@@ -186,8 +253,17 @@ fn v030_history_decodes_new_history_fields() {
 
 #[test]
 fn where_is_spelled_where_on_the_wire() {
-    let done = Response::Done { message: "m".into(), place: Some(Where::Cloud), change_id: None, result: None };
-    assert!(json(&done).contains(r#""where":"cloud""#), "{}", json(&done));
+    let done = Response::Done {
+        message: "m".into(),
+        place: Some(Where::Cloud),
+        change_id: None,
+        result: None,
+    };
+    assert!(
+        json(&done).contains(r#""where":"cloud""#),
+        "{}",
+        json(&done)
+    );
     let back: Response = serde_json::from_str(&json(&done)).unwrap();
     assert_eq!(back, done);
 }
@@ -218,14 +294,25 @@ fn status_round_trips() {
         }
         other => panic!("{other:?}"),
     }
-    for r in [Request::Status, Request::Subscribe, Request::SetCloudKey { key: SecretString::new("k") }] {
+    for r in [
+        Request::Status,
+        Request::Subscribe,
+        Request::SetCloudKey {
+            key: SecretString::new("k"),
+        },
+    ] {
         assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
     }
     for r in [
-        Response::Working { place: Some(Where::Device) },
+        Response::Working {
+            place: Some(Where::Device),
+        },
         Response::CloudUse { active: true },
         Response::DeviceOnly { on: false },
-        Response::Changed { change_id: None, summary: "x".into() },
+        Response::Changed {
+            change_id: None,
+            summary: "x".into(),
+        },
     ] {
         assert_eq!(serde_json::from_str::<Response>(&json(&r)).unwrap(), r);
     }
@@ -233,11 +320,16 @@ fn status_round_trips() {
 
 #[test]
 fn cloud_key_never_appears_in_debug() {
-    let r = Request::SetCloudKey { key: SecretString::new("sk-very-secret") };
+    let r = Request::SetCloudKey {
+        key: SecretString::new("sk-very-secret"),
+    };
     assert!(!format!("{r:?}").contains("sk-very-secret"));
     assert!(!format!("{r:#?}").contains("sk-very-secret"));
     // Plain JSON string on the wire, both ways.
-    assert_eq!(json(&r), r#"{"type":"set_cloud_key","key":"sk-very-secret"}"#);
+    assert_eq!(
+        json(&r),
+        r#"{"type":"set_cloud_key","key":"sk-very-secret"}"#
+    );
     match serde_json::from_str::<Request>(&json(&r)).unwrap() {
         Request::SetCloudKey { key } => assert_eq!(key.expose(), "sk-very-secret"),
         other => panic!("{other:?}"),
@@ -250,20 +342,38 @@ fn cloud_key_never_appears_in_debug() {
 #[test]
 fn old_daemon_ignores_new_fields_on_old_requests() {
     let id = Uuid::new_v4();
-    let a = json(&Request::Ask { text: "hi".into(), stream: true, accept: vec![] });
+    let a = json(&Request::Ask {
+        text: "hi".into(),
+        stream: true,
+        accept: vec![],
+    });
     assert_eq!(
         serde_json::from_str::<v030::Request>(&a).unwrap(),
         v030::Request::Ask { text: "hi".into() }
     );
-    let u = json(&Request::Undo { change_id: Some(id) });
-    assert_eq!(serde_json::from_str::<v030::Request>(&u).unwrap(), v030::Request::Undo);
+    let u = json(&Request::Undo {
+        change_id: Some(id),
+    });
+    assert_eq!(
+        serde_json::from_str::<v030::Request>(&u).unwrap(),
+        v030::Request::Undo
+    );
 }
 
 /// A 0.3.0 daemon cannot parse the new request types, so the shell can detect it.
 #[test]
 fn old_daemon_rejects_new_request_types() {
-    for r in [Request::Status, Request::Subscribe, Request::SetCloudKey { key: SecretString::new("k") }] {
-        assert!(serde_json::from_str::<v030::Request>(&json(&r)).is_err(), "{r:?}");
+    for r in [
+        Request::Status,
+        Request::Subscribe,
+        Request::SetCloudKey {
+            key: SecretString::new("k"),
+        },
+    ] {
+        assert!(
+            serde_json::from_str::<v030::Request>(&json(&r)).is_err(),
+            "{r:?}"
+        );
     }
 }
 
@@ -272,16 +382,40 @@ fn new_prefs_requests_round_trip() {
     let reqs = vec![
         Request::GetPrefs,
         Request::Spend,
-        Request::SetPref { pref: AiPref::CloudModel("openrouter/auto".into()) },
-        Request::SetPref { pref: AiPref::SpendCapUsd(7.5) },
-        Request::SetPref { pref: AiPref::Tone(Tone::Chatty) },
-        Request::SetPref { pref: AiPref::Formality(Formality::Formal) },
-        Request::SetPref { pref: AiPref::AssistantName("Pikko".into()) },
-        Request::SetPref { pref: AiPref::WindowSort(false) },
-        Request::SetPref { pref: AiPref::ShowMeHow(true) },
-        Request::SetPref { pref: AiPref::CloudFolderAdd("/home/a/Docs".into()) },
-        Request::SetPref { pref: AiPref::CloudFolderRemove("/home/a/Docs".into()) },
-        Request::GroupWindows { windows: vec![WindowBrief { id: 3, app: "firefox".into(), title: "News".into() }] },
+        Request::SetPref {
+            pref: AiPref::CloudModel("openrouter/auto".into()),
+        },
+        Request::SetPref {
+            pref: AiPref::SpendCapUsd(7.5),
+        },
+        Request::SetPref {
+            pref: AiPref::Tone(Tone::Chatty),
+        },
+        Request::SetPref {
+            pref: AiPref::Formality(Formality::Formal),
+        },
+        Request::SetPref {
+            pref: AiPref::AssistantName("Pikko".into()),
+        },
+        Request::SetPref {
+            pref: AiPref::WindowSort(false),
+        },
+        Request::SetPref {
+            pref: AiPref::ShowMeHow(true),
+        },
+        Request::SetPref {
+            pref: AiPref::CloudFolderAdd("/home/a/Docs".into()),
+        },
+        Request::SetPref {
+            pref: AiPref::CloudFolderRemove("/home/a/Docs".into()),
+        },
+        Request::GroupWindows {
+            windows: vec![WindowBrief {
+                id: 3,
+                app: "firefox".into(),
+                title: "News".into(),
+            }],
+        },
     ];
     for r in reqs {
         assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
@@ -302,9 +436,16 @@ fn new_prefs_requests_round_trip() {
         Response::Spend(SpendView {
             month_usd: 0.25,
             cap_usd: 5.0,
-            recent: vec![CloudLogItem { at_unix: 9, model: "m".into(), cost_usd: 0.01 }],
+            recent: vec![CloudLogItem {
+                at_unix: 9,
+                model: "m".into(),
+                cost_usd: 0.01,
+            }],
         }),
-        Response::WindowGroups(vec![WindowGroup { name: "Work".into(), ids: vec![1, 2] }]),
+        Response::WindowGroups(vec![WindowGroup {
+            name: "Work".into(),
+            ids: vec![1, 2],
+        }]),
     ];
     for r in resps {
         assert_eq!(serde_json::from_str::<Response>(&json(&r)).unwrap(), r);
@@ -327,8 +468,15 @@ fn old_status_without_features_still_parses() {
 #[test]
 fn v030_client_reads_unchanged_replies() {
     // A reply that uses none of the new types is byte-identical to 0.3.0.
-    let new = Response::Done { message: "ok".into(), place: None, change_id: None, result: None };
-    let old = v030::Response::Done { message: "ok".into() };
+    let new = Response::Done {
+        message: "ok".into(),
+        place: None,
+        change_id: None,
+        result: None,
+    };
+    let old = v030::Response::Done {
+        message: "ok".into(),
+    };
     assert_eq!(json(&new), json(&old));
     assert!(serde_json::from_str::<v030::Response>(&json(&new)).is_ok());
 }
@@ -336,38 +484,76 @@ fn v030_client_reads_unchanged_replies() {
 #[test]
 fn new_requests_round_trip() {
     let reqs = [
-        Request::Invoke { tool: "docs.create".into(), args: serde_json::json!({"kind": "document", "title": "Notes"}) },
-        Request::SetJobModel { job: Job::Slides, model: "vendor/model-1:free".into() },
+        Request::Invoke {
+            tool: "docs.create".into(),
+            args: serde_json::json!({"kind": "document", "title": "Notes"}),
+        },
+        Request::SetJobModel {
+            job: Job::Slides,
+            model: "vendor/model-1:free".into(),
+        },
         Request::MadeApps,
-        Request::SummarisePage { title: "A page".into(), text: "Some text".into() },
+        Request::SummarisePage {
+            title: "A page".into(),
+            text: "Some text".into(),
+        },
     ];
     for r in reqs {
         let line = json(&r);
         assert!(!line.contains('\n'));
         assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), r);
     }
-    assert_eq!(json(&Request::SetJobModel { job: Job::Rewrite, model: "m".into() }), r#"{"type":"set_job_model","job":"rewrite","model":"m"}"#);
+    assert_eq!(
+        json(&Request::SetJobModel {
+            job: Job::Rewrite,
+            model: "m".into()
+        }),
+        r#"{"type":"set_job_model","job":"rewrite","model":"m"}"#
+    );
     assert_eq!(json(&Request::MadeApps), r#"{"type":"made_apps"}"#);
-    let apps = Response::MadeApps(vec![MadeApp { id: "a1".into(), name: "Budget".into(), version: 3, updated_unix: 9 }]);
-    assert_eq!(serde_json::from_str::<Response>(&json(&apps)).unwrap(), apps);
+    let apps = Response::MadeApps(vec![MadeApp {
+        id: "a1".into(),
+        name: "Budget".into(),
+        version: 3,
+        updated_unix: 9,
+    }]);
+    assert_eq!(
+        serde_json::from_str::<Response>(&json(&apps)).unwrap(),
+        apps
+    );
     let with_result = Response::Done {
         message: "m".into(),
         place: None,
         change_id: None,
         result: Some(serde_json::json!({"id": "x"})),
     };
-    assert_eq!(serde_json::from_str::<Response>(&json(&with_result)).unwrap(), with_result);
+    assert_eq!(
+        serde_json::from_str::<Response>(&json(&with_result)).unwrap(),
+        with_result
+    );
     // A 0.3.0 client still reads it.
     assert!(serde_json::from_str::<v030::Response>(&json(&with_result)).is_ok());
 }
 
 #[test]
 fn done_without_result_is_byte_identical_to_v030() {
-    let new = Response::Done { message: "m".into(), place: None, change_id: None, result: None };
-    assert_eq!(json(&new), json(&v030::Response::Done { message: "m".into() }));
+    let new = Response::Done {
+        message: "m".into(),
+        place: None,
+        change_id: None,
+        result: None,
+    };
+    assert_eq!(
+        json(&new),
+        json(&v030::Response::Done {
+            message: "m".into()
+        })
+    );
     assert!(!json(&new).contains("result"));
     // And a 0.3.0 line decodes with no result.
-    let old = json(&v030::Response::Done { message: "m".into() });
+    let old = json(&v030::Response::Done {
+        message: "m".into(),
+    });
     match serde_json::from_str::<Response>(&old).unwrap() {
         Response::Done { result, .. } => assert_eq!(result, None),
         other => panic!("{other:?}"),
@@ -380,8 +566,18 @@ fn old_clients_never_see_approval_settled_unless_subscribed() {
     // gains a field because of this one: replies to Approve and Decline are
     // the same bytes as in 0.3.0.
     let id = Uuid::new_v4();
-    let done = Response::Done { message: "m".into(), place: None, change_id: None, result: None };
-    assert_eq!(json(&done), json(&v030::Response::Done { message: "m".into() }));
+    let done = Response::Done {
+        message: "m".into(),
+        place: None,
+        change_id: None,
+        result: None,
+    };
+    assert_eq!(
+        json(&done),
+        json(&v030::Response::Done {
+            message: "m".into()
+        })
+    );
     // The new event is its own variant with its own tag; a 0.3.0 reader that
     // met one would fail to parse it rather than misread another reply.
     let ev = Response::ApprovalSettled {
@@ -406,7 +602,10 @@ fn old_clients_never_see_approval_settled_unless_subscribed() {
 fn suggestion() -> Response {
     Response::Suggestion {
         command: "du -ah ~/Downloads | sort -rh | head -n 10".into(),
-        parts: vec![SuggestionPart { bit: "du -ah".into(), means: "sizes of everything".into() }],
+        parts: vec![SuggestionPart {
+            bit: "du -ah".into(),
+            means: "sizes of everything".into(),
+        }],
         place: Some(Where::Cloud),
     }
 }
@@ -415,12 +614,20 @@ fn suggestion() -> Response {
 /// (the Terminal turns that into "Pikko's assistant needs an update.").
 #[test]
 fn old_agentd_error_for_suggest_is_a_plain_error() {
-    let line = json(&Request::SuggestCommand { text: "find big files".into() });
-    assert_eq!(line, r#"{"type":"suggest_command","text":"find big files"}"#);
+    let line = json(&Request::SuggestCommand {
+        text: "find big files".into(),
+    });
+    assert_eq!(
+        line,
+        r#"{"type":"suggest_command","text":"find big files"}"#
+    );
     assert!(serde_json::from_str::<v030::Request>(&line).is_err());
     // What a 0.3.0 server writes for a line it cannot parse.
     let old_reply = r#"{"type":"error","data":{"message":"I didn't understand that request."}}"#;
-    assert!(matches!(serde_json::from_str::<Response>(old_reply).unwrap(), Response::Error { .. }));
+    assert!(matches!(
+        serde_json::from_str::<Response>(old_reply).unwrap(),
+        Response::Error { .. }
+    ));
 }
 
 #[test]
@@ -429,9 +636,16 @@ fn suggestion_round_trips() {
     let back: Response = serde_json::from_str(&json(&s)).unwrap();
     assert_eq!(back, s);
     assert!(json(&s).contains(r#""where":"cloud""#), "{}", json(&s));
-    let no_place = Response::Suggestion { command: "ls".into(), parts: vec![], place: None };
+    let no_place = Response::Suggestion {
+        command: "ls".into(),
+        parts: vec![],
+        place: None,
+    };
     assert!(!json(&no_place).contains("where"));
-    assert_eq!(serde_json::from_str::<Response>(&json(&no_place)).unwrap(), no_place);
+    assert_eq!(
+        serde_json::from_str::<Response>(&json(&no_place)).unwrap(),
+        no_place
+    );
     let r = Request::SuggestCommand { text: "x".into() };
     assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
 }
@@ -441,7 +655,11 @@ fn suggestion_round_trips() {
 /// is the only way to get one. Ask bytes are unchanged (next test).
 #[test]
 fn v030_client_never_sees_suggestion_unasked() {
-    let old_requests = [r#"{"type":"ask","text":"find big files"}"#, r#"{"type":"history"}"#, r#"{"type":"tiers"}"#];
+    let old_requests = [
+        r#"{"type":"ask","text":"find big files"}"#,
+        r#"{"type":"history"}"#,
+        r#"{"type":"tiers"}"#,
+    ];
     for line in old_requests {
         let req: Request = serde_json::from_str(line).unwrap();
         assert!(!matches!(req, Request::SuggestCommand { .. }), "{line}");
@@ -453,21 +671,46 @@ fn v030_client_never_sees_suggestion_unasked() {
 
 #[test]
 fn ask_without_accept_is_byte_identical_to_030() {
-    let new = Request::Ask { text: "find my pdfs".into(), stream: false, accept: vec![] };
-    assert_eq!(json(&new), json(&v030::Request::Ask { text: "find my pdfs".into() }));
-    let streamed = Request::Ask { text: "x".into(), stream: true, accept: vec![] };
-    assert_eq!(json(&streamed), r#"{"type":"ask","text":"x","stream":true}"#);
+    let new = Request::Ask {
+        text: "find my pdfs".into(),
+        stream: false,
+        accept: vec![],
+    };
+    assert_eq!(
+        json(&new),
+        json(&v030::Request::Ask {
+            text: "find my pdfs".into()
+        })
+    );
+    let streamed = Request::Ask {
+        text: "x".into(),
+        stream: true,
+        accept: vec![],
+    };
+    assert_eq!(
+        json(&streamed),
+        r#"{"type":"ask","text":"x","stream":true}"#
+    );
 }
 
 #[test]
 fn ask_with_accept_round_trips() {
-    let r = Request::Ask { text: "find my pdfs".into(), stream: true, accept: vec!["file_results".into()] };
-    assert_eq!(json(&r), r#"{"type":"ask","text":"find my pdfs","stream":true,"accept":["file_results"]}"#);
+    let r = Request::Ask {
+        text: "find my pdfs".into(),
+        stream: true,
+        accept: vec!["file_results".into()],
+    };
+    assert_eq!(
+        json(&r),
+        r#"{"type":"ask","text":"find my pdfs","stream":true,"accept":["file_results"]}"#
+    );
     assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
     // A 0.3.0 daemon ignores the unknown field.
     assert_eq!(
         serde_json::from_str::<v030::Request>(&json(&r)).unwrap(),
-        v030::Request::Ask { text: "find my pdfs".into() }
+        v030::Request::Ask {
+            text: "find my pdfs".into()
+        }
     );
 }
 
@@ -476,13 +719,25 @@ fn file_results_round_trips() {
     let r = Response::FileResults {
         message: "I found 2 files.".into(),
         files: vec![
-            FileHit { path: "/home/a/Documents/x.pdf".into(), size: Some(10), modified: Some(1_700_000_000) },
-            FileHit { path: "/home/a/y.pdf".into(), size: None, modified: None },
+            FileHit {
+                path: "/home/a/Documents/x.pdf".into(),
+                size: Some(10),
+                modified: Some(1_700_000_000),
+            },
+            FileHit {
+                path: "/home/a/y.pdf".into(),
+                size: None,
+                modified: None,
+            },
         ],
         place: Some(Where::Device),
     };
     assert_eq!(serde_json::from_str::<Response>(&json(&r)).unwrap(), r);
-    assert!(json(&r).starts_with(r#"{"type":"file_results","data":{"message""#), "{}", json(&r));
+    assert!(
+        json(&r).starts_with(r#"{"type":"file_results","data":{"message""#),
+        "{}",
+        json(&r)
+    );
     assert!(json(&r).contains(r#""where":"device""#));
 }
 
@@ -500,7 +755,10 @@ fn features_list_left_out_when_empty() {
         cap_usd_per_month: None,
     };
     assert!(!json(&s).contains("features"), "{}", json(&s));
-    let with = StatusInfo { features: vec!["suggest".into()], ..s.clone() };
+    let with = StatusInfo {
+        features: vec!["suggest".into()],
+        ..s.clone()
+    };
     assert!(json(&with).contains(r#""features":["suggest"]"#));
     let back: StatusInfo = serde_json::from_str(&json(&s)).unwrap();
     assert!(back.features.is_empty());
@@ -528,15 +786,27 @@ fn old_client_lines_still_parse_with_v3_types() {
         assert!(serde_json::from_str::<Request>(line).is_ok(), "{line}");
     }
     // The new requests need no optional field.
-    assert_eq!(serde_json::from_str::<Request>(r#"{"type":"look"}"#).unwrap(), Request::Look { window: None });
+    assert_eq!(
+        serde_json::from_str::<Request>(r#"{"type":"look"}"#).unwrap(),
+        Request::Look { window: None }
+    );
     assert_eq!(
         serde_json::from_str::<Request>(r#"{"type":"do","goal":"g"}"#).unwrap(),
-        Request::Do { goal: "g".into(), allow_while_shared: false }
+        Request::Do {
+            goal: "g".into(),
+            allow_while_shared: false
+        }
     );
     assert_eq!(PROTOCOL_VERSION, 3);
     // Optional fields at their defaults are left out of the JSON.
     assert_eq!(json(&Request::Look { window: None }), r#"{"type":"look"}"#);
-    assert_eq!(json(&Request::Do { goal: "g".into(), allow_while_shared: false }), r#"{"type":"do","goal":"g"}"#);
+    assert_eq!(
+        json(&Request::Do {
+            goal: "g".into(),
+            allow_while_shared: false
+        }),
+        r#"{"type":"do","goal":"g"}"#
+    );
     // A v3 reply to a 0.3.0 reader is an unknown kind, which it reports as an error.
     assert!(serde_json::from_str::<v030::Response>(&json(&Response::Pending(vec![]))).is_err());
 }
@@ -545,9 +815,14 @@ fn old_client_lines_still_parse_with_v3_types() {
 fn look_do_stop_pending_round_trip() {
     let id = Uuid::new_v4();
     for r in [
-        Request::Look { window: Some("Files".into()) },
+        Request::Look {
+            window: Some("Files".into()),
+        },
         Request::Look { window: None },
-        Request::Do { goal: "open the thing".into(), allow_while_shared: true },
+        Request::Do {
+            goal: "open the thing".into(),
+            allow_while_shared: true,
+        },
         Request::Stop,
         Request::Pending,
     ] {
@@ -568,7 +843,10 @@ fn look_do_stop_pending_round_trip() {
         estimate: Some("about ₹4–8 for this task".into()),
     };
     for r in [
-        Response::Looked { description: "a window".into(), place: Some(Where::Cloud) },
+        Response::Looked {
+            description: "a window".into(),
+            place: Some(Where::Cloud),
+        },
         Response::Session(view),
         Response::Pending(vec![q]),
         Response::Pending(vec![]),
@@ -580,14 +858,40 @@ fn look_do_stop_pending_round_trip() {
 
 #[test]
 fn where_spelled_where_on_looked() {
-    let looked = Response::Looked { description: "d".into(), place: Some(Where::Cloud) };
-    assert!(json(&looked).contains(r#""where":"cloud""#), "{}", json(&looked));
+    let looked = Response::Looked {
+        description: "d".into(),
+        place: Some(Where::Cloud),
+    };
+    assert!(
+        json(&looked).contains(r#""where":"cloud""#),
+        "{}",
+        json(&looked)
+    );
     assert!(!json(&looked).contains("place"));
-    let view = SessionView { phase: SessionPhase::Running, text: "t".into(), step: 1, place: Some(Where::Device), estimate: None };
+    let view = SessionView {
+        phase: SessionPhase::Running,
+        text: "t".into(),
+        step: 1,
+        place: Some(Where::Device),
+        estimate: None,
+    };
     assert!(json(&Response::Session(view)).contains(r#""where":"device""#));
-    let q = PendingQuestion { id: Uuid::new_v4(), summary: "s".into(), details: vec![], approve_label: None, place: Some(Where::Cloud) };
+    let q = PendingQuestion {
+        id: Uuid::new_v4(),
+        summary: "s".into(),
+        details: vec![],
+        approve_label: None,
+        place: Some(Where::Cloud),
+    };
     assert!(json(&Response::Pending(vec![q])).contains(r#""where":"cloud""#));
     // A reply without the place still reads.
-    let back: Response = serde_json::from_str(r#"{"type":"looked","data":{"description":"d"}}"#).unwrap();
-    assert_eq!(back, Response::Looked { description: "d".into(), place: None });
+    let back: Response =
+        serde_json::from_str(r#"{"type":"looked","data":{"description":"d"}}"#).unwrap();
+    assert_eq!(
+        back,
+        Response::Looked {
+            description: "d".into(),
+            place: None
+        }
+    );
 }

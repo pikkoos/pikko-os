@@ -65,8 +65,14 @@ impl CameraPortal for RealPortal {
         if !camera.is_present().await.map_err(map_portal_error)? {
             return Err(CameraError::NoCamera);
         }
-        camera.request_access(Default::default()).await.map_err(map_portal_error)?;
-        let fd = camera.open_pipe_wire_remote(Default::default()).await.map_err(map_portal_error)?;
+        camera
+            .request_access(Default::default())
+            .await
+            .map_err(map_portal_error)?;
+        let fd = camera
+            .open_pipe_wire_remote(Default::default())
+            .await
+            .map_err(map_portal_error)?;
         let node = first_camera_node(&fd)?;
         Ok(Portal { fd, node })
     }
@@ -75,8 +81,8 @@ impl CameraPortal for RealPortal {
 /// Find the camera on the portal's PipeWire remote. The remote only shows
 /// cameras the user allowed, so the first video source is the one.
 fn first_camera_node(fd: &OwnedFd) -> Result<u32, CameraError> {
-    use gstreamer as gst;
     use gst::prelude::*;
+    use gstreamer as gst;
     use std::os::fd::AsFd;
 
     gst::init().map_err(|e| CameraError::Other(e.to_string()))?;
@@ -102,15 +108,17 @@ fn first_camera_node(fd: &OwnedFd) -> Result<u32, CameraError> {
         .filter(|d| d.has_classes("Video/Source"))
         .find_map(|d| {
             let props = d.properties()?;
-            ["object.serial", "node.id", "object.id"].iter().find_map(|k| {
-                props
-                    .get::<u64>(*k)
-                    .ok()
-                    .map(|v| v as u32)
-                    .or_else(|| props.get::<&str>(*k).ok().and_then(|s| s.parse().ok()))
-                    .or_else(|| props.get::<u32>(*k).ok())
-                    .or_else(|| props.get::<i32>(*k).ok().map(|v| v as u32))
-            })
+            ["object.serial", "node.id", "object.id"]
+                .iter()
+                .find_map(|k| {
+                    props
+                        .get::<u64>(*k)
+                        .ok()
+                        .map(|v| v as u32)
+                        .or_else(|| props.get::<&str>(*k).ok().and_then(|s| s.parse().ok()))
+                        .or_else(|| props.get::<u32>(*k).ok())
+                        .or_else(|| props.get::<i32>(*k).ok().map(|v| v as u32))
+                })
         });
     provider.stop();
     found.ok_or(CameraError::NoCamera)

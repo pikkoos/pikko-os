@@ -43,7 +43,11 @@ pub(crate) fn tool_error(platform: Platform, e: UndoError, fallback: Option<&str
     {
         return ToolError::Failed(hint.into());
     }
-    ToolError::Failed(fallback.map(str::to_string).unwrap_or_else(|| e.to_string()))
+    ToolError::Failed(
+        fallback
+            .map(str::to_string)
+            .unwrap_or_else(|| e.to_string()),
+    )
 }
 
 /// All built-in tools on the real system. Storage cleanup is included when a
@@ -64,7 +68,12 @@ pub fn default_registry_for(
     runner: Arc<dyn CommandRunner>,
     staging: PathBuf,
 ) -> Registry {
-    registry_for(platform, runner, staging, std::env::var_os("HOME").map(PathBuf::from))
+    registry_for(
+        platform,
+        runner,
+        staging,
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
 }
 
 pub fn registry_for_home(
@@ -87,7 +96,9 @@ pub fn registry_for(
     reg.register(Box::new(storage::StorageEmptyStaging::new(staging.clone())));
     if let Some(home) = home {
         reg.register(Box::new(files::FilesFind::new(home.clone())));
-        reg.register(Box::new(storage::StorageCleanup::new(home, staging).with_platform(platform)));
+        reg.register(Box::new(
+            storage::StorageCleanup::new(home, staging).with_platform(platform),
+        ));
     }
     reg
 }

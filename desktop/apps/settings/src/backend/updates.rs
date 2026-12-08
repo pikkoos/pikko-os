@@ -11,9 +11,7 @@ use std::rc::Rc;
 
 use chrono::{NaiveTime, Timelike};
 pub use pikko_app_bridge::UpdateMode;
-use pikko_app_bridge::{
-    MajorUpgradeView, UpdateItemView, UpdateRecordView, UpdatesReply,
-};
+use pikko_app_bridge::{MajorUpgradeView, UpdateItemView, UpdateRecordView, UpdatesReply};
 use serde_json::Value;
 
 const FAILED: &str = "I couldn't read that.";

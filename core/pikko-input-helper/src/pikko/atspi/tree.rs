@@ -85,8 +85,12 @@ impl<R: AtspiRead> AtspiTree<R> {
     }
 
     fn find_focused(&mut self, roots: &[NodeRef], cap: usize) -> Option<(Vec<usize>, NodeRef)> {
-        let mut stack: Vec<(NodeRef, Vec<usize>)> =
-            roots.iter().enumerate().rev().map(|(i, r)| (r.clone(), vec![i])).collect();
+        let mut stack: Vec<(NodeRef, Vec<usize>)> = roots
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, r)| (r.clone(), vec![i]))
+            .collect();
         let mut looked_at = 0usize;
         while let Some((n, path)) = stack.pop() {
             looked_at += 1;
@@ -127,21 +131,34 @@ impl<R: AtspiRead> AtspiTree<R> {
         let inherited = self.origin.get(n).copied().flatten();
         let rel = raw.rel_extents?;
         let pid = self.pids.get(&n.bus).copied();
-        let ours: Vec<&CompWindow> = self.windows.iter().filter(|w| pid.is_none_or(|p| w.pid == p)).collect();
-        let titled: Vec<&CompWindow> = ours.iter().copied().filter(|w| w.title == raw.name).collect();
+        let ours: Vec<&CompWindow> = self
+            .windows
+            .iter()
+            .filter(|w| pid.is_none_or(|p| w.pid == p))
+            .collect();
+        let titled: Vec<&CompWindow> = ours
+            .iter()
+            .copied()
+            .filter(|w| w.title == raw.name)
+            .collect();
         // A dialog the compositor knows nothing of is drawn inside its parent.
         if is_sheet && titled.is_empty() {
             return inherited;
         }
         let pool = if titled.is_empty() { ours } else { titled };
-        let fits: Vec<&CompWindow> =
-            pool.into_iter().filter(|w| window_origin_ok(w.rect, (rel.width, rel.height))).collect();
+        let fits: Vec<&CompWindow> = pool
+            .into_iter()
+            .filter(|w| window_origin_ok(w.rect, (rel.width, rel.height)))
+            .collect();
         let first = fits.first()?;
         // Two different windows that both fit: can't tell which, so none.
         if fits.iter().any(|w| w.rect != first.rect) {
             return None;
         }
-        Some(Point { x: first.rect.x, y: first.rect.y })
+        Some(Point {
+            x: first.rect.x,
+            y: first.rect.y,
+        })
     }
 }
 
@@ -165,10 +182,27 @@ impl<R: AtspiRead> Tree for AtspiTree<R> {
         for k in &raw.children {
             self.origin.insert(k.clone(), origin);
         }
-        let frame = origin.zip(raw.rel_extents).and_then(|(o, rel)| screen_frame(o, rel));
-        let name = element_name(&NameParts { role, title: &raw.name, secure, ..Default::default() });
-        let enabled = raw.states.iter().any(|s| s == "enabled" || s == "sensitive");
-        let info = NodeInfo { role: role.into(), title: name.clone(), name, secure, frame, enabled };
+        let frame = origin
+            .zip(raw.rel_extents)
+            .and_then(|(o, rel)| screen_frame(o, rel));
+        let name = element_name(&NameParts {
+            role,
+            title: &raw.name,
+            secure,
+            ..Default::default()
+        });
+        let enabled = raw
+            .states
+            .iter()
+            .any(|s| s == "enabled" || s == "sensitive");
+        let info = NodeInfo {
+            role: role.into(),
+            title: name.clone(),
+            name,
+            secure,
+            frame,
+            enabled,
+        };
         Some((info, raw.children))
     }
 
@@ -199,7 +233,11 @@ impl<R: AtspiRead> Tree for AtspiTree<R> {
             }
             stack.extend(raw.children.into_iter().rev());
         }
-        if unknown { DefaultButton::Unknown } else { DefaultButton::Known(None) }
+        if unknown {
+            DefaultButton::Unknown
+        } else {
+            DefaultButton::Known(None)
+        }
     }
 
     fn window_number(&mut self, _n: &NodeRef) -> Option<u32> {

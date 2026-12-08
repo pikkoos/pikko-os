@@ -8,10 +8,14 @@
 //!
 //! `pikko-app-host` wraps [`MadeAppModule`] in its `AppBackend`; that trait
 //! lives in the host's own crate, which this one cannot depend on.
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
+#![allow(
+    clippy::collapsible_if,
+    clippy::needless_range_loop,
+    clippy::type_complexity
+)]
 
 mod module;
 pub mod runtime;
 
-pub use module::{Done, MadeAppModule, MadeError, MAX_NOTIFY_CHARS, NOTIFY_EVERY};
+pub use module::{Done, MAX_NOTIFY_CHARS, MadeAppModule, MadeError, NOTIFY_EVERY};
 pub use runtime::{DataError, MAX_KEYS, MAX_VALUE_BYTES, valid_key};

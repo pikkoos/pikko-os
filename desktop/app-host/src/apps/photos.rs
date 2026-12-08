@@ -17,8 +17,8 @@ use gtk4::gio::{self, prelude::*};
 use gtk4::glib;
 use pikko_app_bridge::{AppCall, AppId, PhotoEdits, PhotoGroupBy};
 use pikko_photos::PhotosModule;
-use pikko_photos_core::edits::{CropPct, EditStack, default_data_dir};
 use pikko_photos_core::GroupBy;
+use pikko_photos_core::edits::{CropPct, EditStack, default_data_dir};
 use pikko_web_host::scheme::Dynamic;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
@@ -90,11 +90,20 @@ impl PhotosApp {
     async fn delete(&self, id: i64) -> Result<Value, String> {
         let module = self.module.clone();
         let path = self.blocking(move |m| m.path_of(id)).await?;
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        match gio::File::for_path(&path).trash_future(glib::Priority::DEFAULT).await {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        match gio::File::for_path(&path)
+            .trash_future(glib::Priority::DEFAULT)
+            .await
+        {
             Ok(()) => {}
             Err(e) if e.matches(gio::IOErrorEnum::NotSupported) => {
-                return Err("This photo is on a place that has no Bin, so Photos leaves it where it is.".into());
+                return Err(
+                    "This photo is on a place that has no Bin, so Photos leaves it where it is."
+                        .into(),
+                );
             }
             Err(_) => return Err("That photo couldn't be moved to the Bin.".into()),
         }
@@ -135,9 +144,11 @@ impl AppBackend for PhotosApp {
                 };
                 self.blocking(move |m| m.groups(by)).await
             }
-            AppCall::PhotosList { group, offset, limit } => {
-                self.blocking(move |m| m.list(&group, offset, limit)).await
-            }
+            AppCall::PhotosList {
+                group,
+                offset,
+                limit,
+            } => self.blocking(move |m| m.list(&group, offset, limit)).await,
             AppCall::PhotosOpen { id } => self.blocking(move |m| m.open(id)).await,
             AppCall::PhotosEditPreview { id, edits } => {
                 let n = self.preview_n.get().wrapping_add(1);

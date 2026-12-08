@@ -9,9 +9,7 @@
 //! Anything else is a usage error: exit 2 and nothing on stdout. An id is parsed by
 //! `AppRef::parse` before any backend is touched. Exit 0 ok, 1 error, 2 usage.
 
-use pikko_appsrc::{
-    AppRef, InstallPlan, Level, Progress, Source, SourceBackend, SourceError,
-};
+use pikko_appsrc::{AppRef, InstallPlan, Level, Progress, Source, SourceBackend, SourceError};
 use serde_json::{Value, json};
 use std::io::Write;
 
@@ -74,7 +72,10 @@ fn search_cmd(q: &str, limit: usize) -> Option<Cmd> {
     if q.trim().is_empty() || q.chars().count() > QUERY_MAX || q.chars().any(char::is_control) {
         return None;
     }
-    Some(Cmd::Search { query: q.to_string(), limit })
+    Some(Cmd::Search {
+        query: q.to_string(),
+        limit,
+    })
 }
 
 fn emit(out: &mut dyn Write, v: Value) {
@@ -83,7 +84,10 @@ fn emit(out: &mut dyn Write, v: Value) {
 }
 
 fn emit_error(out: &mut dyn Write, e: &SourceError) -> i32 {
-    emit(out, json!({"error": {"kind": e.kind(), "message": e.to_string()}}));
+    emit(
+        out,
+        json!({"error": {"kind": e.kind(), "message": e.to_string()}}),
+    );
     EXIT_ERROR
 }
 
@@ -164,7 +168,10 @@ pub fn run(args: &[String], backends: &[Box<dyn SourceBackend>], out: &mut dyn W
                 Err(e) => return emit_error(out, &e),
             };
             let mut progress = |p: Progress| {
-                emit(out, json!({"progress": {"step": p.step, "percent": p.percent}}));
+                emit(
+                    out,
+                    json!({"progress": {"step": p.step, "percent": p.percent}}),
+                );
             };
             match b.install(&app, &mut progress) {
                 Ok(()) => {
@@ -194,7 +201,10 @@ pub fn run(args: &[String], backends: &[Box<dyn SourceBackend>], out: &mut dyn W
                         all.extend(v.into_iter().map(|i| json!({"app": i.app, "name": i.name})))
                     }
                     Err(e) => {
-                        emit(out, json!({"source_error": {"source": source_word(b.source()), "kind": e.kind()}}));
+                        emit(
+                            out,
+                            json!({"source_error": {"source": source_word(b.source()), "kind": e.kind()}}),
+                        );
                         first_err.get_or_insert(e);
                     }
                 }
@@ -223,7 +233,10 @@ fn fan_out(
         match f(*b) {
             Ok(_) => any_ok = true,
             Err(e) => {
-                emit(out, json!({"source_error": {"source": source_word(b.source()), "kind": e.kind()}}));
+                emit(
+                    out,
+                    json!({"source_error": {"source": source_word(b.source()), "kind": e.kind()}}),
+                );
                 first_err.get_or_insert(e);
             }
         }
@@ -252,7 +265,10 @@ fn fan_out_merge(
                 merged.extend(v);
             }
             Err(e) => {
-                emit(out, json!({"source_error": {"source": source_word(b.source()), "kind": e.kind()}}));
+                emit(
+                    out,
+                    json!({"source_error": {"source": source_word(b.source()), "kind": e.kind()}}),
+                );
                 first_err.get_or_insert(e);
             }
         }

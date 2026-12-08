@@ -36,19 +36,28 @@ fn needs_approval_becomes_after_unlock_words() {
     };
     assert_eq!(
         lock_card(r),
-        LockCard::Refused { message: AFTER_UNLOCK.into() }
+        LockCard::Refused {
+            message: AFTER_UNLOCK.into()
+        }
     );
     // Every other kind of answer is the same plain refusal, never its content.
     for other in [
-        Response::Error { message: "secret detail".into() },
+        Response::Error {
+            message: "secret detail".into(),
+        },
         Response::CloudUse { active: true },
         Response::DeviceOnly { on: true },
         Response::History(vec![]),
-        Response::Changed { change_id: None, summary: "x".into() },
+        Response::Changed {
+            change_id: None,
+            summary: "x".into(),
+        },
     ] {
         assert_eq!(
             lock_card(other),
-            LockCard::Refused { message: AFTER_UNLOCK.into() }
+            LockCard::Refused {
+                message: AFTER_UNLOCK.into()
+            }
         );
     }
 }
@@ -61,12 +70,19 @@ fn refused_keeps_words() {
     };
     assert_eq!(
         lock_card(r),
-        LockCard::Refused { message: AFTER_UNLOCK.into() }
+        LockCard::Refused {
+            message: AFTER_UNLOCK.into()
+        }
     );
-    let r = Response::Refused { message: "No music is open.".into(), place: None };
+    let r = Response::Refused {
+        message: "No music is open.".into(),
+        place: None,
+    };
     assert_eq!(
         lock_card(r),
-        LockCard::Refused { message: "No music is open.".into() }
+        LockCard::Refused {
+            message: "No music is open.".into()
+        }
     );
 }
 
@@ -78,13 +94,26 @@ fn done_passes_through() {
         change_id: Some(Uuid::nil()),
         result: None,
     };
-    assert_eq!(lock_card(r), LockCard::Done { message: "Playing.".into() });
-    assert_eq!(lock_card(Response::Working { place: Some(Where::Cloud) }), LockCard::Working);
+    assert_eq!(
+        lock_card(r),
+        LockCard::Done {
+            message: "Playing.".into()
+        }
+    );
+    assert_eq!(
+        lock_card(Response::Working {
+            place: Some(Where::Cloud)
+        }),
+        LockCard::Working
+    );
 }
 
 #[test]
 fn ask_text_is_trimmed_and_limited() {
-    assert_eq!(prepare("  pause the music \n").as_deref(), Some("pause the music"));
+    assert_eq!(
+        prepare("  pause the music \n").as_deref(),
+        Some("pause the music")
+    );
     assert_eq!(prepare("   "), None);
     assert_eq!(prepare(&"a".repeat(501)), None);
     assert!(prepare(&"a".repeat(500)).is_some());
@@ -107,7 +136,8 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        let dir = std::env::temp_dir().join(format!("pikko-lock-slept-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("pikko-lock-slept-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("dpkg.log"), LOG).unwrap();
@@ -141,7 +171,10 @@ fn gather_counts_only_upgrades_after_lock_since() {
     let cards = gather_from(&f.src, "7", at(8, 0));
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].kind, SleptKind::Updates);
-    assert_eq!(cards[0].text, "2 updates installed. Nothing needs a restart.");
+    assert_eq!(
+        cards[0].text,
+        "2 updates installed. Nothing needs a restart."
+    );
     // A restart-needed marker changes the second sentence.
     fs::write(&f.src.reboot_required, "*** System restart required ***\n").unwrap();
     let cards = gather_from(&f.src, "7", at(8, 0));

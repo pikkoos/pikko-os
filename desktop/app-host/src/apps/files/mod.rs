@@ -15,9 +15,9 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use gtk4::gio::{self, prelude::*};
 use gtk4::glib;
-use pikko_apps_core::files::UndoStack;
 use pikko_app_bridge::roots::Roots;
 use pikko_app_bridge::{AppAgentReply, AppCall, AppId, FileResultView, FilesDone};
+use pikko_apps_core::files::UndoStack;
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::dock::{MAX_CARD_MESSAGE, card_text};
 use pikko_web_host::scheme::Dynamic;
@@ -149,7 +149,12 @@ impl Files {
             .await
             .unwrap_or(Err(pikko_shell_core::agent::AgentDown));
         Ok(match asked {
-            Err(_) => card_from_response(&Response::Error { message: String::new() }, true),
+            Err(_) => card_from_response(
+                &Response::Error {
+                    message: String::new(),
+                },
+                true,
+            ),
             Ok(Response::FileResults {
                 message,
                 files,
@@ -205,7 +210,12 @@ impl Files {
             .await
             .unwrap_or(Err(pikko_shell_core::agent::AgentDown));
         Ok(match answered {
-            Err(_) => card_from_response(&Response::Error { message: String::new() }, true),
+            Err(_) => card_from_response(
+                &Response::Error {
+                    message: String::new(),
+                },
+                true,
+            ),
             Ok(r) => card_from_response(&r, false),
         })
     }
@@ -274,7 +284,9 @@ pub fn resolve(ctx: &AppCtx, token: &str, via: Via) -> Result<PathBuf, String> {
         // A network folder: gvfs shows it as a folder of its own, and the
         // person asked for it, so it is not held to home and drives by
         // path (it is a root once connected, `Hub::add_remote`).
-        TokenTarget::Uri(u) => gio::File::for_uri(&u).path().ok_or_else(|| NOT_THERE.to_owned())?,
+        TokenTarget::Uri(u) => gio::File::for_uri(&u)
+            .path()
+            .ok_or_else(|| NOT_THERE.to_owned())?,
     };
     check(&ctx.roots, &raw, via)
 }
@@ -442,7 +454,9 @@ impl AppBackend for Files {
                 ops::hold(ctx, &items, mode, ops::Slot::Drag)?;
                 Ok(Value::Null)
             }
-            AppCall::FilesDrop { dest, copy } => to_value(&ops::drop_on(self, ctx, &dest, copy).await?),
+            AppCall::FilesDrop { dest, copy } => {
+                to_value(&ops::drop_on(self, ctx, &dest, copy).await?)
+            }
             AppCall::FilesDragEnd => {
                 ctx.shared.drag.borrow_mut().take();
                 Ok(Value::Null)
@@ -453,12 +467,12 @@ impl AppBackend for Files {
             }
             AppCall::FilesUndo => to_value(&ops::undo(self, ctx).await?),
             AppCall::FilesBinList => to_value(&bin::list(self, ctx).await?),
-            AppCall::FilesBinRestore { token } => {
-                to_value(&bin::restore(self, ctx, &token).await?)
-            }
+            AppCall::FilesBinRestore { token } => to_value(&bin::restore(self, ctx, &token).await?),
             AppCall::FilesBinEmptyRequest => to_value(&bin::empty_request(self).await?),
             AppCall::FilesBinEmptyConfirm => to_value(&bin::empty_confirm(self).await?),
-            AppCall::FilesPreview { token } => to_value(&preview::preview(self, ctx, &token).await?),
+            AppCall::FilesPreview { token } => {
+                to_value(&preview::preview(self, ctx, &token).await?)
+            }
             _ => Err("This app can't do that.".to_owned()),
         }
     }

@@ -4,8 +4,8 @@
 //! service said goes to the debug log only.
 
 use async_trait::async_trait;
-use zbus::proxy::CacheProperties;
 use zbus::OwnedVariant;
+use zbus::proxy::CacheProperties;
 use zbus::{Connection, Proxy};
 
 use super::power::{PowerPort, RawBattery, RawProfiles};

@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gtk4::gio::{self, prelude::*};
 use gtk4::glib;
-use pikko_apps_core::files::display_name;
 use pikko_app_bridge::{BinEmptyAsk, BinItem, BinListReply, FilesDone, MovedItem};
+use pikko_apps_core::files::display_name;
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::bin as rules;
 
@@ -62,13 +62,20 @@ fn secs(t: SystemTime) -> Option<i64> {
 pub async fn list(files: &Files, ctx: &AppCtx) -> Result<BinListReply, String> {
     let mut entries = files.trash.list().await?;
     // Newest first; undated last.
-    entries.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at).then_with(|| a.name.cmp(&b.name)));
+    entries.sort_by(|a, b| {
+        b.deleted_at
+            .cmp(&a.deleted_at)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     let now = SystemTime::now();
     let first = first_start(now);
     let items = entries
         .iter()
         .map(|e| BinItem {
-            token: ctx.tokens.borrow_mut().issue(TokenTarget::Uri(e.id.clone())),
+            token: ctx
+                .tokens
+                .borrow_mut()
+                .issue(TokenTarget::Uri(e.id.clone())),
             name: display_name(
                 e.original
                     .as_deref()
@@ -99,7 +106,10 @@ async fn moved(files: &Files, ctx: &AppCtx, now: SystemTime) -> Vec<MovedItem> {
     let Ok(Ok(Response::History(history))) = asked else {
         return Vec::new();
     };
-    let now_unix = now.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let now_unix = now
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     rules::moved_by_pikko(&history, now_unix)
         .into_iter()
         .map(|m| MovedItem {
@@ -125,7 +135,9 @@ pub async fn put_back(files: &Files, ctx: &AppCtx, item: &TrashEntry) -> Result<
         .original
         .as_deref()
         .ok_or_else(|| rules::NO_ORIGIN.to_owned())?;
-    let name = orig.file_name().ok_or_else(|| rules::NO_ORIGIN.to_owned())?;
+    let name = orig
+        .file_name()
+        .ok_or_else(|| rules::NO_ORIGIN.to_owned())?;
     let parent = orig.parent().ok_or_else(|| rules::NO_ORIGIN.to_owned())?;
     let parent = std::fs::canonicalize(parent).map_err(|_| rules::FOLDER_GONE.to_owned())?;
     if !ctx.roots.contains(&parent) {
@@ -172,7 +184,13 @@ fn forever_words(n: usize) -> String {
 /// How many items Empty Bin would delete; remembers which, so the confirm
 /// deletes exactly those (nothing binned after the question).
 pub async fn empty_request(files: &Files) -> Result<BinEmptyAsk, String> {
-    let ids: Vec<String> = files.trash.list().await?.into_iter().map(|e| e.id).collect();
+    let ids: Vec<String> = files
+        .trash
+        .list()
+        .await?
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
     let count = u32::try_from(ids.len()).unwrap_or(u32::MAX);
     if ids.is_empty() {
         files.empty_ask.borrow_mut().take();

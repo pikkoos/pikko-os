@@ -28,11 +28,18 @@ fn executor(control: Arc<FakeMedia>) -> Executor {
     let mut reg = Registry::new();
     media::register(&mut reg, control);
     let dir = tempfile::tempdir().unwrap();
-    Executor::new(Policy::defaults(), reg, Box::new(FallbackUndo::new(dir.path().join("staging"))))
+    Executor::new(
+        Policy::defaults(),
+        reg,
+        Box::new(FallbackUndo::new(dir.path().join("staging"))),
+    )
 }
 
 fn call(tool: &str) -> ToolCall {
-    ToolCall { tool: tool.into(), args: json!({}) }
+    ToolCall {
+        tool: tool.into(),
+        args: json!({}),
+    }
 }
 
 #[test]
@@ -47,9 +54,20 @@ fn the_messages_are_plain_words() {
 async fn media_tools_just_do_it_and_take_no_snapshot() {
     let control = Arc::new(FakeMedia::default());
     let ex = executor(control.clone());
-    for (tool, cmd) in [("media.play", MediaCmd::Play), ("media.pause", MediaCmd::Pause), ("media.next", MediaCmd::Next)] {
+    for (tool, cmd) in [
+        ("media.play", MediaCmd::Play),
+        ("media.pause", MediaCmd::Pause),
+        ("media.next", MediaCmd::Next),
+    ] {
         match ex.submit(call(tool), false).await {
-            Submit::Done { outcome: Outcome::Done { message, result: None }, change_id } => {
+            Submit::Done {
+                outcome:
+                    Outcome::Done {
+                        message,
+                        result: None,
+                    },
+                change_id,
+            } => {
                 assert_eq!(message, cmd.done_message());
                 assert_eq!(change_id, None, "{tool} has nothing to put back");
             }
@@ -62,7 +80,10 @@ async fn media_tools_just_do_it_and_take_no_snapshot() {
 
 #[tokio::test]
 async fn no_player_is_said_plainly_and_changes_nothing() {
-    let ex = executor(Arc::new(FakeMedia { no_player: true, ..Default::default() }));
+    let ex = executor(Arc::new(FakeMedia {
+        no_player: true,
+        ..Default::default()
+    }));
     match ex.submit(call("media.play"), false).await {
         Submit::Refused(message) => assert_eq!(message, NO_PLAYER),
         other => panic!("{other:?}"),
@@ -74,22 +95,34 @@ async fn no_player_is_said_plainly_and_changes_nothing() {
 fn media_is_just_does_it_by_default() {
     let p = Policy::defaults();
     for action in ["media.play", "media.pause", "media.next"] {
-        assert_eq!(p.tier_for(action), pikko_agent::Tier::JustDoesIt, "{action}");
+        assert_eq!(
+            p.tier_for(action),
+            pikko_agent::Tier::JustDoesIt,
+            "{action}"
+        );
     }
 }
 
 #[test]
 fn the_playing_player_is_chosen_else_the_first() {
     let p = |v: &[(&str, Option<&str>)]| -> Vec<(String, Option<String>)> {
-        v.iter().map(|(n, s)| (n.to_string(), s.map(str::to_string))).collect()
+        v.iter()
+            .map(|(n, s)| (n.to_string(), s.map(str::to_string)))
+            .collect()
     };
     assert_eq!(pick_player(&p(&[])), None);
     assert_eq!(
-        pick_player(&p(&[("org.mpris.MediaPlayer2.a", Some("Paused")), ("org.mpris.MediaPlayer2.b", Some("Playing"))])),
+        pick_player(&p(&[
+            ("org.mpris.MediaPlayer2.a", Some("Paused")),
+            ("org.mpris.MediaPlayer2.b", Some("Playing"))
+        ])),
         Some("org.mpris.MediaPlayer2.b")
     );
     assert_eq!(
-        pick_player(&p(&[("org.mpris.MediaPlayer2.a", Some("Stopped")), ("org.mpris.MediaPlayer2.b", None)])),
+        pick_player(&p(&[
+            ("org.mpris.MediaPlayer2.a", Some("Stopped")),
+            ("org.mpris.MediaPlayer2.b", None)
+        ])),
         Some("org.mpris.MediaPlayer2.a")
     );
 }

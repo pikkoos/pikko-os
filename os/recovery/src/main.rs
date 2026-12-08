@@ -14,8 +14,10 @@ fn ask(prompt: &str) -> Option<String> {
 }
 
 fn yes(question: &str) -> bool {
-    ask(&format!("{question}\nType y to go ahead, anything else to cancel: "))
-        .is_some_and(|a| a == "y" || a == "Y")
+    ask(&format!(
+        "{question}\nType y to go ahead, anything else to cancel: "
+    ))
+    .is_some_and(|a| a == "y" || a == "Y")
 }
 
 fn now() -> u64 {
@@ -55,7 +57,8 @@ fn go_back_to_yesterday(r: &SystemRunner) {
     for (i, row) in rows.iter().enumerate() {
         println!("  {}  {}", i + 1, friendly_date(row.created_unix));
     }
-    let Some(n) = ask("Which one? Number (or Enter to cancel): ").and_then(|a| a.parse::<usize>().ok())
+    let Some(n) =
+        ask("Which one? Number (or Enter to cancel): ").and_then(|a| a.parse::<usize>().ok())
     else {
         return;
     };
@@ -63,7 +66,10 @@ fn go_back_to_yesterday(r: &SystemRunner) {
         println!("That is not on the list.");
         return;
     };
-    if !yes(&format!("Start from the version saved on {}?", friendly_date(row.created_unix))) {
+    if !yes(&format!(
+        "Start from the version saved on {}?",
+        friendly_date(row.created_unix)
+    )) {
         return;
     }
     match r.run(&rollback_argv(&row.id)) {
@@ -102,7 +108,10 @@ fn main() {
             }
             continue;
         }
-        let Some(c) = a.parse::<u8>().ok().and_then(|n| choices.iter().find(|c| c.number == n))
+        let Some(c) = a
+            .parse::<u8>()
+            .ok()
+            .and_then(|n| choices.iter().find(|c| c.number == n))
         else {
             println!("That is not on the list.\n");
             continue;

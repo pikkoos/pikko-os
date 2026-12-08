@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use pikko_signin_core::users::AccountsUser;
-use zbus::{OwnedObjectPath, OwnedVariant};
 use zbus::{Connection, proxy};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 #[proxy(
     interface = "org.freedesktop.Accounts",
@@ -29,7 +29,12 @@ fn user_from(props: &HashMap<String, OwnedVariant>) -> Option<AccountsUser> {
         .and_then(|v| <&str>::try_from(v).ok())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    let flag = |k: &str| props.get(k).and_then(|v| bool::try_from(v).ok()).unwrap_or(false);
+    let flag = |k: &str| {
+        props
+            .get(k)
+            .and_then(|v| bool::try_from(v).ok())
+            .unwrap_or(false)
+    };
     Some(AccountsUser {
         uid,
         name,

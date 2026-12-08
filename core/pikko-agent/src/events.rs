@@ -31,7 +31,10 @@ impl EventHub {
 
     pub fn new() -> Self {
         let (tx, _) = broadcast::channel(Self::CAPACITY);
-        EventHub { tx, cloud_users: Mutex::new(0) }
+        EventHub {
+            tx,
+            cloud_users: Mutex::new(0),
+        }
     }
 
     /// Sends an event to every subscriber. Nobody listening is fine.

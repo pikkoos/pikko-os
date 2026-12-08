@@ -122,12 +122,13 @@ pub fn type_plan(text: &str, keys: &dyn KeyLookup) -> Vec<TypeStep> {
     let mut chunk: Vec<KeyEvent> = Vec::new();
     let mut in_chunk = 0usize;
     let mut insert = String::new();
-    let flush_keys = |chunk: &mut Vec<KeyEvent>, in_chunk: &mut usize, steps: &mut Vec<TypeStep>| {
-        if !chunk.is_empty() {
-            steps.push(TypeStep::Keys(KeyPlan(std::mem::take(chunk))));
-        }
-        *in_chunk = 0;
-    };
+    let flush_keys =
+        |chunk: &mut Vec<KeyEvent>, in_chunk: &mut usize, steps: &mut Vec<TypeStep>| {
+            if !chunk.is_empty() {
+                steps.push(TypeStep::Keys(KeyPlan(std::mem::take(chunk))));
+            }
+            *in_chunk = 0;
+        };
     for c in text.chars() {
         match keys.key_for(c) {
             Some((code, mods)) => {
@@ -170,8 +171,14 @@ pub(crate) mod fakes {
         }
     }
 
-    const NO: Mods = Mods { shift: false, altgr: false };
-    const SHIFT: Mods = Mods { shift: true, altgr: false };
+    const NO: Mods = Mods {
+        shift: false,
+        altgr: false,
+    };
+    const SHIFT: Mods = Mods {
+        shift: true,
+        altgr: false,
+    };
 
     /// Rows of the US layout: (first evdev code, unshifted, shifted).
     const QWERTY_ROWS: &[(u32, &str, &str)] = &[
@@ -225,13 +232,26 @@ mod tests {
         let c = q.key_for('c').unwrap().0;
         assert_eq!(
             codes(&key_plan("cmd+c", &q).unwrap()),
-            vec![KeyEvent::Down(KEY_LEFTCTRL), KeyEvent::Down(c), KeyEvent::Up(c), KeyEvent::Up(KEY_LEFTCTRL)]
+            vec![
+                KeyEvent::Down(KEY_LEFTCTRL),
+                KeyEvent::Down(c),
+                KeyEvent::Up(c),
+                KeyEvent::Up(KEY_LEFTCTRL)
+            ]
         );
         assert_eq!(
             codes(&key_plan("shift+tab", &q).unwrap()),
-            vec![KeyEvent::Down(KEY_LEFTSHIFT), KeyEvent::Down(15), KeyEvent::Up(15), KeyEvent::Up(KEY_LEFTSHIFT)]
+            vec![
+                KeyEvent::Down(KEY_LEFTSHIFT),
+                KeyEvent::Down(15),
+                KeyEvent::Up(15),
+                KeyEvent::Up(KEY_LEFTSHIFT)
+            ]
         );
-        assert_eq!(codes(&key_plan("enter", &q).unwrap()), vec![KeyEvent::Down(28), KeyEvent::Up(28)]);
+        assert_eq!(
+            codes(&key_plan("enter", &q).unwrap()),
+            vec![KeyEvent::Down(28), KeyEvent::Up(28)]
+        );
     }
 
     #[test]
@@ -244,7 +264,13 @@ mod tests {
         let plan = key_plan("cmd+a", &a).unwrap();
         assert_eq!(plan.0[1], KeyEvent::Down(16));
         // On AZERTY a digit needs Shift.
-        assert_eq!(a.key_for('1').unwrap().1, Mods { shift: true, altgr: false });
+        assert_eq!(
+            a.key_for('1').unwrap().1,
+            Mods {
+                shift: true,
+                altgr: false
+            }
+        );
     }
 
     #[test]
@@ -261,8 +287,16 @@ mod tests {
         for layout in [qwerty(), azerty()] {
             for combo in ALLOWED_KEYS {
                 let plan = key_plan(combo, &layout).unwrap_or_else(|e| panic!("{combo}: {e}"));
-                let downs = plan.0.iter().filter(|e| matches!(e, KeyEvent::Down(_))).count();
-                let ups = plan.0.iter().filter(|e| matches!(e, KeyEvent::Up(_))).count();
+                let downs = plan
+                    .0
+                    .iter()
+                    .filter(|e| matches!(e, KeyEvent::Down(_)))
+                    .count();
+                let ups = plan
+                    .0
+                    .iter()
+                    .filter(|e| matches!(e, KeyEvent::Up(_)))
+                    .count();
                 assert_eq!(downs, ups, "{combo} leaves a key down");
             }
         }
@@ -297,8 +331,18 @@ mod tests {
         assert_eq!(sizes, vec![20, 20, 5]);
         // A capital is Shift down, key, key up, Shift up.
         let steps = type_plan("A", &q);
-        let TypeStep::Keys(p) = &steps[0] else { panic!() };
-        assert_eq!(p.0, vec![KeyEvent::Down(KEY_LEFTSHIFT), KeyEvent::Down(30), KeyEvent::Up(30), KeyEvent::Up(KEY_LEFTSHIFT)]);
+        let TypeStep::Keys(p) = &steps[0] else {
+            panic!()
+        };
+        assert_eq!(
+            p.0,
+            vec![
+                KeyEvent::Down(KEY_LEFTSHIFT),
+                KeyEvent::Down(30),
+                KeyEvent::Up(30),
+                KeyEvent::Up(KEY_LEFTSHIFT)
+            ]
+        );
         assert!(type_plan("", &q).is_empty());
     }
 }

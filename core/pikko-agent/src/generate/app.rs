@@ -17,8 +17,7 @@ use crate::model::Msg;
 use super::repair::{reply_text, unfence};
 use super::{GenError, INVALID_SENTENCE, ModelSource};
 
-pub const MAKE_NEEDS_CLOUD: &str =
-    "Making an app needs the cloud assistant for now. The on-device assistant arrives in an update.";
+pub const MAKE_NEEDS_CLOUD: &str = "Making an app needs the cloud assistant for now. The on-device assistant arrives in an update.";
 
 /// The most a reply may be before it is not even parsed.
 const MAX_REPLY_BYTES: usize = 1200 * 1024;
@@ -28,7 +27,12 @@ pub trait AppGenerator: Send + Sync {
     /// False when there is no model to ask right now.
     async fn available(&self) -> bool;
     async fn make(&self, name: &str, description: &str) -> Result<(Files, Where), GenError>;
-    async fn change(&self, name: &str, current: &Files, change: &str) -> Result<(Files, Where), GenError>;
+    async fn change(
+        &self,
+        name: &str,
+        current: &Files,
+        change: &str,
+    ) -> Result<(Files, Where), GenError>;
 }
 
 pub struct ModelAppGenerator {
@@ -52,7 +56,10 @@ impl ModelAppGenerator {
             match parse_files(&text) {
                 Ok(f) => return Ok((f, Where::Cloud)),
                 Err(reason) if attempt == 0 => {
-                    msgs.push(Msg::new("assistant", &text.chars().take(2000).collect::<String>()));
+                    msgs.push(Msg::new(
+                        "assistant",
+                        &text.chars().take(2000).collect::<String>(),
+                    ));
                     msgs.push(Msg::user(&format!(
                         "That reply was not accepted. Reply again with only the corrected JSON object.\n{}",
                         wrap_untrusted("validator", &reason)
@@ -84,7 +91,11 @@ pub(crate) fn parse_files(text: &str) -> Result<Files, String> {
     if r.index_html.trim().is_empty() {
         return Err("index_html was empty.".into());
     }
-    Ok(Files { index_html: r.index_html, app_css: r.app_css, app_js: r.app_js })
+    Ok(Files {
+        index_html: r.index_html,
+        app_css: r.app_css,
+        app_js: r.app_js,
+    })
 }
 
 const RULES: &str = "You make small apps that run entirely on the person's computer. Reply with one JSON object and \
@@ -100,7 +111,9 @@ fn make_system() -> String {
 }
 
 fn change_system() -> String {
-    format!("{RULES} You are given the app's current files and a change to make. Reply with the complete new files.")
+    format!(
+        "{RULES} You are given the app's current files and a change to make. Reply with the complete new files."
+    )
 }
 
 #[async_trait]
@@ -110,10 +123,19 @@ impl AppGenerator for ModelAppGenerator {
     }
 
     async fn make(&self, name: &str, description: &str) -> Result<(Files, Where), GenError> {
-        self.ask(make_system(), format!("App name: {name}\nWhat it should do:\n{description}")).await
+        self.ask(
+            make_system(),
+            format!("App name: {name}\nWhat it should do:\n{description}"),
+        )
+        .await
     }
 
-    async fn change(&self, name: &str, current: &Files, change: &str) -> Result<(Files, Where), GenError> {
+    async fn change(
+        &self,
+        name: &str,
+        current: &Files,
+        change: &str,
+    ) -> Result<(Files, Where), GenError> {
         let files = serde_json::json!({
             "index_html": current.index_html,
             "app_css": current.app_css,
@@ -122,7 +144,10 @@ impl AppGenerator for ModelAppGenerator {
         .to_string();
         self.ask(
             change_system(),
-            format!("App name: {name}\nThe change to make:\n{change}\n\n{}", wrap_untrusted("current app files", &files)),
+            format!(
+                "App name: {name}\nThe change to make:\n{change}\n\n{}",
+                wrap_untrusted("current app files", &files)
+            ),
         )
         .await
     }
@@ -138,6 +163,9 @@ mod tests {
         assert_eq!(parse_files(ok).unwrap().index_html, "<p>hi</p>");
         assert!(parse_files("not json").is_err());
         assert!(parse_files("{\"index_html\":\"\",\"app_css\":\"\",\"app_js\":\"\"}").is_err());
-        assert!(parse_files("{\"index_html\":\"x\",\"app_css\":\"\",\"app_js\":\"\",\"more\":1}").is_err());
+        assert!(
+            parse_files("{\"index_html\":\"x\",\"app_css\":\"\",\"app_js\":\"\",\"more\":1}")
+                .is_err()
+        );
     }
 }

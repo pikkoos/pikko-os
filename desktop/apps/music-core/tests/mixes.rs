@@ -51,7 +51,10 @@ fn recently_added_orders_newest_first() {
     let lib = Library::open_in_memory().unwrap();
     add(&lib, "old", "", None, "", 1);
     add(&lib, "new", "", None, "", 9);
-    assert_eq!(names(build_mix(&lib, Mix::RecentlyAdded, 10)), ["new", "old"]);
+    assert_eq!(
+        names(build_mix(&lib, Mix::RecentlyAdded, 10)),
+        ["new", "old"]
+    );
 }
 
 #[test]

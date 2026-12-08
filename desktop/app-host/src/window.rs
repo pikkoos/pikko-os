@@ -415,7 +415,10 @@ impl AppWindow {
                 }
             });
         });
-        let page = env.backend.start_page().unwrap_or_else(|| "index.html".to_owned());
+        let page = env
+            .backend
+            .start_page()
+            .unwrap_or_else(|| "index.html".to_owned());
         web.load_uri(&format!("{prefix}{page}"));
         self.window.set_child(Some(&web));
         *self.view.borrow_mut() = Some(web);

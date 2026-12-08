@@ -10,7 +10,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: pikko-export <in> <docx|xlsx|pptx|pdf> <out> [--replace] [--today YYYY-MM-DD]";
+const USAGE: &str =
+    "Usage: pikko-export <in> <docx|xlsx|pptx|pdf> <out> [--replace] [--today YYYY-MM-DD]";
 /// The container's own unpacked cap is 64 MB; a file far past that is not read at all.
 const MAX_INPUT_BYTES: u64 = 96 * 1024 * 1024;
 
@@ -111,7 +112,8 @@ fn write_atomic(out: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
             if fs::symlink_metadata(out).is_ok() {
                 return Err(cleanup(exists()));
             }
-            fs::rename(&tmp, out).map_err(|e| cleanup(format!("Cannot put the file in place: {e}.")))
+            fs::rename(&tmp, out)
+                .map_err(|e| cleanup(format!("Cannot put the file in place: {e}.")))
         }
     }
 }

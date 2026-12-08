@@ -17,7 +17,11 @@ pub struct Queue {
 
 impl Queue {
     pub fn new(tracks: Vec<Track>) -> Self {
-        Queue { tracks, index: 0, repeat: Repeat::Off }
+        Queue {
+            tracks,
+            index: 0,
+            repeat: Repeat::Off,
+        }
     }
 
     pub fn len(&self) -> usize {

@@ -18,11 +18,11 @@ use pikko_app_bridge::{AppCall, PrefValue};
 use serde_json::Value;
 
 pub use backend::EventSink;
-pub use backend::ai::{Ai, AgentPort};
+pub use backend::ai::{AgentPort, Ai};
 pub use backend::appearance::Appearance;
 pub use backend::apps::{Apps, MimePort, PermPort};
-pub use backend::language::Language;
 pub use backend::displays::Displays;
+pub use backend::language::Language;
 pub use backend::net::{Net, NmPort, ProxyStore};
 pub use backend::notifications::{Notifications, RulesStore};
 pub use backend::power::{Power, PowerPort};
@@ -313,7 +313,9 @@ impl SettingsBackend {
             }
             AppCall::NotifyAlertPreview => self.alert_preview().await,
             AppCall::AppsDefaultsList => self.apps.defaults_list(),
-            AppCall::AppsDefaultSet { kind, desktop_id } => self.apps.default_set(kind, &desktop_id),
+            AppCall::AppsDefaultSet { kind, desktop_id } => {
+                self.apps.default_set(kind, &desktop_id)
+            }
             AppCall::AppsStartupList => self.apps.startup_list(),
             AppCall::AppsStartupSet { desktop_id, on } => self.apps.startup_set(&desktop_id, on),
             AppCall::AppsPermissions => self.apps.permissions_list().await,

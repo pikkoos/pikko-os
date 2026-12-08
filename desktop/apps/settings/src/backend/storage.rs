@@ -90,7 +90,10 @@ impl DrivePort for GioDrives {
             .map(|m| {
                 let (total, free) = m
                     .root()
-                    .query_filesystem_info("filesystem::size,filesystem::free", gio::Cancellable::NONE)
+                    .query_filesystem_info(
+                        "filesystem::size,filesystem::free",
+                        gio::Cancellable::NONE,
+                    )
                     .map(|i| {
                         (
                             i.attribute_uint64("filesystem::size"),
@@ -185,7 +188,8 @@ fn delete_tree(f: &gio::File, depth: u32) -> Result<(), String> {
             delete_tree(&f.child(child.name()), depth + 1)?;
         }
     }
-    f.delete(gio::Cancellable::NONE).map_err(|_| FAILED.to_owned())
+    f.delete(gio::Cancellable::NONE)
+        .map_err(|_| FAILED.to_owned())
 }
 
 impl BinStore for GioBin {
@@ -291,7 +295,13 @@ impl Storage {
         if let Some(p) = std::env::var_os("PIKKO_CONVERSION_JOURNAL").filter(|p| !p.is_empty()) {
             journal = PathBuf::from(p);
         }
-        Storage::new(shell, Rc::new(Statvfs), Rc::new(GioDrives), Rc::new(GioBin), journal)
+        Storage::new(
+            shell,
+            Rc::new(Statvfs),
+            Rc::new(GioDrives),
+            Rc::new(GioBin),
+            journal,
+        )
     }
 
     /// Whether the old desktop's row shows: the machine was converted, the
@@ -319,7 +329,10 @@ impl Storage {
         if word("profile") != "converted" {
             return false;
         }
-        if matches!(word("state").as_str(), "undone" | "undoing" | "gnomeremoved" | "gnome_removed") {
+        if matches!(
+            word("state").as_str(),
+            "undone" | "undoing" | "gnomeremoved" | "gnome_removed"
+        ) {
             return false;
         }
         let Some(started) = j.get("started_unix").and_then(Value::as_u64) else {
@@ -331,7 +344,8 @@ impl Storage {
         let Ok(now_s) = now.duration_since(UNIX_EPOCH).map(|d| d.as_secs()) else {
             return false;
         };
-        started >= rules::TIME_FLOOR_UNIX && now_s >= started.saturating_add(rules::KEEP_DAYS * rules::DAY)
+        started >= rules::TIME_FLOOR_UNIX
+            && now_s >= started.saturating_add(rules::KEEP_DAYS * rules::DAY)
     }
 
     /// `StorageInfo`.
@@ -349,7 +363,11 @@ impl Storage {
             total,
             plain_words: plain_words(used, total),
             low,
-            low_words: if low { DISK_COPY.to_owned() } else { String::new() },
+            low_words: if low {
+                DISK_COPY.to_owned()
+            } else {
+                String::new()
+            },
             drives: self.drives.drives(),
             old_desktop: self.old_desktop_due(now).then(|| OldDesktopView {
                 label: OLD_DESKTOP_LABEL.to_owned(),
@@ -435,7 +453,11 @@ impl Storage {
             (0, f) => format!("Pikko couldn't delete {f} items."),
             (n, f) => format!("Deleted {n} items; {f} couldn't be deleted."),
         };
-        serde_json::to_value(BinEmptyDone { message, deleted: ok, failed })
-            .map_err(|_| FAILED.to_owned())
+        serde_json::to_value(BinEmptyDone {
+            message,
+            deleted: ok,
+            failed,
+        })
+        .map_err(|_| FAILED.to_owned())
     }
 }

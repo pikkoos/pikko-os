@@ -15,15 +15,15 @@
 
 mod access;
 mod accounts;
+mod ai;
 mod apps;
 mod bluetooth;
-mod language;
-mod ai;
 mod call;
 mod decode;
 mod displays;
 mod files;
 mod input;
+mod language;
 mod net;
 mod notify;
 mod power;
@@ -32,56 +32,56 @@ pub mod roots;
 mod sound;
 mod storage;
 mod system;
-mod updates;
 pub mod token;
+mod updates;
 
-pub use call::{
-    Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
-    CalcLoadReply, CamMode, CalcState, CalcTab, ConvCategory, ConvertCall, ConvertState, EvalMode, ExportFormat, FileResultView, HwCall,
-    GroupingView, HandoffStep, HistoryRow, MixName, NoteRow, NoteView, NotesCloudChoice, NotesEvent, NotesListReply, NotesSummary,
-    PasteMode, PhotoCrop, PhotoEdits, PhotoGroupBy, Recovered, Repeat, ScanEnhance, SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat, SlideExportFormat, UnitGroup, UnitView, ViewerChunk, ViewerInfoReply, ViewerPdfInfoReply, allowed,
-    PrefKey, PrefValue, SETTINGS_PAGES, SettingsEvent,
-};
-pub use files::{
-    BinEmptyAsk, BinItem, BinListReply, Crumb, DriveView, Entry, FileKind, FilesDone, Listing, MovedItem,
-    OpenReply, OpenWithApp, Place, PlaceKind, Preview, SmartFolder,
-};
-pub use displays::{DisplayHeadView, DisplayModeView, DisplaysReply};
-pub use pikko_bridge::PlugChoice;
-pub use sound::{AlertSound, SoundAppView, SoundDeviceView, SoundReply};
 pub use access::AccessReply;
 pub use accounts::{AccountView, AccountsListReply, PasswordChangeReply};
 pub use ai::{
-    AiAppChoice, AiCloudLogItem, AiEvent, AiFormality, AiNotesCloud, AiKeyReply, AiNeverShowReply,
+    AiAppChoice, AiCloudLogItem, AiEvent, AiFormality, AiKeyReply, AiNeverShowReply, AiNotesCloud,
     AiOverviewReply, AiPrefChoice, AiPrefsView, AiPrivacyReply, AiSpendView, AiStatusView, AiTier,
     AiTierChoice, AiTierView, AiTone,
 };
-pub use input::{InputShortcutsReply, ShortcutRow};
 pub use apps::{
     AppChoice, AppsDefaultsReply, AppsPermissionsReply, AppsStartupReply, DefaultKind, DefaultRow,
     PermApp, PermGrant, PermTable, StartupRow,
 };
+pub use bluetooth::{BtDeviceView, BtKind, BtListReply, BtPromptKind, BtPromptView};
+pub use call::{
+    Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
+    CalcLoadReply, CalcState, CalcTab, CamMode, ConvCategory, ConvertCall, ConvertState, EvalMode,
+    ExportFormat, FileResultView, GroupingView, HandoffStep, HistoryRow, HwCall, MixName, NoteRow,
+    NoteView, NotesCloudChoice, NotesEvent, NotesListReply, NotesSummary, PasteMode, PhotoCrop,
+    PhotoEdits, PhotoGroupBy, PrefKey, PrefValue, Recovered, Repeat, SETTINGS_PAGES, ScanEnhance,
+    SettingsEvent, SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat, SlideExportFormat,
+    UnitGroup, UnitView, ViewerChunk, ViewerInfoReply, ViewerPdfInfoReply, allowed,
+};
+pub use decode::{
+    AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_MADE_MESSAGE_BYTES, MAX_STATE_BYTES,
+    MAX_TITLE_CHARS, decode,
+};
+pub use displays::{DisplayHeadView, DisplayModeView, DisplaysReply};
+pub use files::{
+    BinEmptyAsk, BinItem, BinListReply, Crumb, DriveView, Entry, FileKind, FilesDone, Listing,
+    MovedItem, OpenReply, OpenWithApp, Place, PlaceKind, Preview, SmartFolder,
+};
+pub use input::{InputShortcutsReply, ShortcutRow};
 pub use language::{
     ImChoice, LangChoice, LangFormats, LangInfoReply, LangSource, LangSourceKind, LayoutChoice,
 };
-pub use storage::{
-    BinEmptyDone, BinInfoReply, OldDesktopView, SecurityInfoReply, SecurityRow, StorageDriveView,
-    StorageInfoReply,
-};
-pub use updates::{
-    MajorUpgradeView, UpdateItemView, UpdateMode, UpdateRecordView, UpdatesReply,
-};
-pub use system::{AboutInfoReply, DevInfoReply, SshState, TimeInfoReply};
+pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};
 pub use notify::{NotifyAppView, NotifyRule, NotifyRulesReply};
+pub use pikko_bridge::PlugChoice;
+pub use pikko_bridge::{AgentCard, MAX_MESSAGE_BYTES, Reply};
 pub use power::{Battery, BatteryState, PowerReply, Profile};
 pub use print::{
     FoundPrinterView, InkView, PrintDiscoverReply, PrintListReply, PrinterStateView, PrinterView,
     ScanDoneReply, ScanListReply, ScannerView,
 };
-pub use bluetooth::{BtDeviceView, BtKind, BtListReply, BtPromptKind, BtPromptView};
-pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};
-pub use decode::{
-    AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_MADE_MESSAGE_BYTES, MAX_STATE_BYTES, MAX_TITLE_CHARS,
-    decode,
+pub use sound::{AlertSound, SoundAppView, SoundDeviceView, SoundReply};
+pub use storage::{
+    BinEmptyDone, BinInfoReply, OldDesktopView, SecurityInfoReply, SecurityRow, StorageDriveView,
+    StorageInfoReply,
 };
-pub use pikko_bridge::{AgentCard, MAX_MESSAGE_BYTES, Reply};
+pub use system::{AboutInfoReply, DevInfoReply, SshState, TimeInfoReply};
+pub use updates::{MajorUpgradeView, UpdateItemView, UpdateMode, UpdateRecordView, UpdatesReply};

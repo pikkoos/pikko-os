@@ -6,7 +6,8 @@
 mod logic;
 #[cfg(target_os = "macos")]
 mod mac;
-#[cfg_attr(target_os = "macos", allow(dead_code))] // the Pikko backend is Linux; only its pure parts build here
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+// the Pikko backend is Linux; only its pure parts build here
 mod pikko;
 #[cfg(target_os = "macos")]
 mod selftest;
@@ -31,7 +32,12 @@ To check permissions and screens, run: pikko-input-helper --selftest";
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
         ["--fd", n] => match n.parse().ok().and_then(server::take_socket) {
             Some(stream) => serve(stream),
             None => {
@@ -75,7 +81,10 @@ fn serve(stream: std::os::unix::net::UnixStream) -> std::process::ExitCode {
     // agentd is served from a second thread; the main thread is left to macOS
     // (dispatch_main) so callbacks aimed at the main queue still run.
     std::thread::spawn(move || {
-        let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("I couldn't start: {e}");
@@ -147,7 +156,9 @@ To check the desktop session, run: pikko-input-helper --selftest";
     }
 
     fn helper(config: PikkoConfig, _args: &Args) -> PikkoHelper {
-        let helper = PikkoHelper::new(config).with_guard(std::sync::Arc::new(crate::pikko::shellbus::DBusShellGuard::new()));
+        let helper = PikkoHelper::new(config).with_guard(std::sync::Arc::new(
+            crate::pikko::shellbus::DBusShellGuard::new(),
+        ));
         #[cfg(feature = "test-hooks")]
         let helper = match &_args.fake_guard {
             Some(f) => helper.with_fake_guard(f.clone()),
@@ -204,14 +215,19 @@ To check the desktop session, run: pikko-input-helper --selftest";
                 ExitCode::from(1)
             }
         } else {
-            println!("permissions: problem. I can't reach the Pikko desktop's screen socket, so I can't see or control anything.");
+            println!(
+                "permissions: problem. I can't reach the Pikko desktop's screen socket, so I can't see or control anything."
+            );
             ExitCode::from(1)
         }
     }
 
     fn serve(stream: std::os::unix::net::UnixStream, config: PikkoConfig, args: &Args) -> ExitCode {
         let helper = helper(config, args);
-        let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("I couldn't start: {e}");

@@ -3,7 +3,11 @@
 //! A pinned web app is a Desktop Entry that opens one https site in a new
 //! Firefox window. Every entry we write carries `X-Pikko-WebApp=true`; we
 //! never overwrite or remove a file without that key.
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
+#![allow(
+    clippy::collapsible_if,
+    clippy::needless_range_loop,
+    clippy::type_complexity
+)]
 
 use std::fmt;
 use std::io;
@@ -54,7 +58,11 @@ pub fn validate(name: &str, url: &str) -> Result<WebApp, WebAppError> {
         return Err(WebAppError::BadName);
     }
     let url = validate_url(url)?;
-    Ok(WebApp { id: make_id(&name), name, url })
+    Ok(WebApp {
+        id: make_id(&name),
+        name,
+        url,
+    })
 }
 
 fn validate_url(url: &str) -> Result<String, WebAppError> {
@@ -96,15 +104,24 @@ fn check_host(host: &str) -> Result<(), WebAppError> {
     if host.is_empty() || !host.contains('.') {
         return Err(WebAppError::BadHost);
     }
-    if !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') {
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
         return Err(WebAppError::BadHost);
     }
     let labels: Vec<&str> = host.split('.').collect();
-    if labels.iter().any(|l| l.is_empty() || l.starts_with('-') || l.ends_with('-')) {
+    if labels
+        .iter()
+        .any(|l| l.is_empty() || l.starts_with('-') || l.ends_with('-'))
+    {
         return Err(WebAppError::BadHost);
     }
     // IP addresses (v4) are refused: the last label of a name is never all digits.
-    if labels.last().is_some_and(|l| l.chars().all(|c| c.is_ascii_digit())) {
+    if labels
+        .last()
+        .is_some_and(|l| l.chars().all(|c| c.is_ascii_digit()))
+    {
         return Err(WebAppError::BadHost);
     }
     Ok(())
@@ -167,11 +184,17 @@ fn unescape_value(s: &str) -> String {
 /// because it starts a field code.
 fn exec_arg(s: &str, always_quote: bool) -> String {
     let s = s.replace('%', "%%");
-    let plain = s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+%".contains(c));
+    let plain = s
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._-+%".contains(c));
     if plain && !always_quote {
         s
     } else {
-        let s = s.replace('\\', "\\\\\\\\").replace('"', "\\\\\"").replace('`', "\\\\`").replace('$', "\\\\$");
+        let s = s
+            .replace('\\', "\\\\\\\\")
+            .replace('"', "\\\\\"")
+            .replace('`', "\\\\`")
+            .replace('$', "\\\\$");
         format!("\"{s}\"")
     }
 }
@@ -209,7 +232,10 @@ fn valid_id(id: &str) -> bool {
 
 fn file_for(dir: &Path, id: &str) -> io::Result<PathBuf> {
     if !valid_id(id) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a pinned web app id"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a pinned web app id",
+        ));
     }
     Ok(dir.join(format!("{id}.desktop")))
 }
@@ -238,7 +264,9 @@ pub fn write(dir: &Path, app: &WebApp, browser: &Path) -> io::Result<PathBuf> {
 }
 
 pub fn list(dir: &Path) -> Vec<WebApp> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     for e in rd.flatten() {
         let path = e.path();
@@ -252,7 +280,9 @@ pub fn list(dir: &Path) -> Vec<WebApp> {
         if !valid_id(id) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
         if !is_ours(&text) {
             continue;
         }
@@ -261,10 +291,21 @@ pub fn list(dir: &Path) -> Vec<WebApp> {
                 .find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('=')))
                 .map(str::to_string)
         };
-        let (Some(name), Some(url)) = (get("Name"), get(URL_KEY)) else { continue };
-        out.push(WebApp { id: id.to_string(), name: unescape_value(&name), url });
+        let (Some(name), Some(url)) = (get("Name"), get(URL_KEY)) else {
+            continue;
+        };
+        out.push(WebApp {
+            id: id.to_string(),
+            name: unescape_value(&name),
+            url,
+        });
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.id.cmp(&b.id))
+    });
     out
 }
 

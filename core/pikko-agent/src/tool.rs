@@ -31,7 +31,9 @@ pub enum Outcome {
         #[serde(default)]
         result: Option<Value>,
     },
-    Refused { message: String },
+    Refused {
+        message: String,
+    },
 }
 
 /// What a tool may know about this call when it decides how careful to be.
@@ -97,12 +99,19 @@ impl Registry {
     }
 
     pub fn register(&mut self, tool: Box<dyn Tool>) {
-        assert!(!tool.name().contains("__"), "tool names must not contain \"__\": {}", tool.name());
+        assert!(
+            !tool.name().contains("__"),
+            "tool names must not contain \"__\": {}",
+            tool.name()
+        );
         self.tools.push(tool);
     }
 
     pub fn get(&self, name: &str) -> Option<&dyn Tool> {
-        self.tools.iter().find(|t| t.name() == name).map(|t| t.as_ref())
+        self.tools
+            .iter()
+            .find(|t| t.name() == name)
+            .map(|t| t.as_ref())
     }
 
     /// Tool definitions in OpenAI tool-call format.

@@ -50,11 +50,20 @@ pub struct Library {
 /// Strip control characters, trim, and cut to 200 characters.
 pub fn clean_tag(s: &str) -> String {
     let no_ctl: String = s.chars().filter(|c| !c.is_control()).collect();
-    no_ctl.trim().chars().take(MAX_TAG_CHARS).collect::<String>().trim().to_string()
+    no_ctl
+        .trim()
+        .chars()
+        .take(MAX_TAG_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 fn now_unix() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 struct Parsed {
@@ -88,7 +97,9 @@ fn parse(path: &Path) -> Parsed {
         bpm: None,
         duration_s: 0,
     };
-    let Ok(probe) = Probe::open(path) else { return p };
+    let Ok(probe) = Probe::open(path) else {
+        return p;
+    };
     let Ok(file) = probe.read() else { return p };
     p.duration_s = file.properties().duration().as_secs().min(u32::MAX as u64) as u32;
     if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
@@ -119,15 +130,20 @@ fn row_to_track(r: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
         artist: r.get(3)?,
         album: r.get(4)?,
         genre: r.get(5)?,
-        year: r.get::<_, Option<i64>>(6)?.and_then(|v| u16::try_from(v).ok()),
-        bpm: r.get::<_, Option<i64>>(7)?.and_then(|v| u16::try_from(v).ok()),
+        year: r
+            .get::<_, Option<i64>>(6)?
+            .and_then(|v| u16::try_from(v).ok()),
+        bpm: r
+            .get::<_, Option<i64>>(7)?
+            .and_then(|v| u16::try_from(v).ok()),
         duration_s: r.get::<_, i64>(8)? as u32,
         added_unix: r.get(9)?,
         plays: r.get::<_, i64>(10)? as u32,
     })
 }
 
-const COLS: &str = "id, rel_path, title, artist, album, genre, year, bpm, duration_s, added_unix, plays";
+const COLS: &str =
+    "id, rel_path, title, artist, album, genre, year, bpm, duration_s, added_unix, plays";
 
 impl Library {
     /// Open (creating if needed) the index at `db_path`, e.g.
@@ -247,9 +263,11 @@ impl Library {
 
                 let existing: Option<(i64, i64)> = self
                     .db
-                    .query_row("SELECT mtime, size FROM tracks WHERE rel_path=?1", [&rel], |r| {
-                        Ok((r.get(0)?, r.get(1)?))
-                    })
+                    .query_row(
+                        "SELECT mtime, size FROM tracks WHERE rel_path=?1",
+                        [&rel],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
                     .ok();
                 if existing == Some((mtime, size)) {
                     rep.unchanged += 1;
@@ -282,7 +300,11 @@ impl Library {
                 .and_then(|mut s| s.query_map([], |r| r.get::<_, String>(0))?.collect())
                 .unwrap_or_default();
             for rel in gone.into_iter().filter(|r| !seen.contains(r)) {
-                if self.db.execute("DELETE FROM tracks WHERE rel_path=?1", [&rel]).is_ok() {
+                if self
+                    .db
+                    .execute("DELETE FROM tracks WHERE rel_path=?1", [&rel])
+                    .is_ok()
+                {
                     rep.removed += 1;
                 }
             }
@@ -298,33 +320,45 @@ impl Library {
         let q = clean_tag(q);
         let like = format!(
             "%{}%",
-            q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+            q.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
         );
         let sql = format!(
             "SELECT {COLS} FROM tracks
              WHERE ?1='' OR title LIKE ?2 ESCAPE '\\' OR artist LIKE ?2 ESCAPE '\\' OR album LIKE ?2 ESCAPE '\\'
              ORDER BY lower(title), id LIMIT ?3 OFFSET ?4"
         );
-        let Ok(mut st) = self.db.prepare(&sql) else { return vec![] };
+        let Ok(mut st) = self.db.prepare(&sql) else {
+            return vec![];
+        };
         st.query_map(params![q, like, limit as i64, offset as i64], row_to_track)
             .map(|it| it.filter_map(|r| r.ok()).collect())
             .unwrap_or_default()
     }
 
     pub fn record_play(&self, id: i64) {
-        let _ = self.db.execute("UPDATE tracks SET plays = plays + 1 WHERE id=?1", [id]);
+        let _ = self
+            .db
+            .execute("UPDATE tracks SET plays = plays + 1 WHERE id=?1", [id]);
     }
 
     pub fn track(&self, id: i64) -> Option<Track> {
         self.db
-            .query_row(&format!("SELECT {COLS} FROM tracks WHERE id=?1"), [id], row_to_track)
+            .query_row(
+                &format!("SELECT {COLS} FROM tracks WHERE id=?1"),
+                [id],
+                row_to_track,
+            )
             .ok()
     }
 
     /// Every track with its language tag text (for mixes).
     pub(crate) fn all_with_language(&self) -> Vec<(Track, String)> {
         let sql = format!("SELECT {COLS}, language FROM tracks");
-        let Ok(mut st) = self.db.prepare(&sql) else { return vec![] };
+        let Ok(mut st) = self.db.prepare(&sql) else {
+            return vec![];
+        };
         st.query_map([], |r| Ok((row_to_track(r)?, r.get::<_, String>(11)?)))
             .map(|it| it.filter_map(|r| r.ok()).collect())
             .unwrap_or_default()

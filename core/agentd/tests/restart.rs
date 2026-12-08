@@ -65,7 +65,10 @@ fn a_replaced_program_exits_for_a_restart_when_idle() {
         if let Some(s) = d.0.try_wait().unwrap() {
             break s;
         }
-        assert!(Instant::now() < end, "agentd kept running after being replaced");
+        assert!(
+            Instant::now() < end,
+            "agentd kept running after being replaced"
+        );
         std::thread::sleep(Duration::from_millis(50));
     };
     // 75 (EX_TEMPFAIL), not 0: systemd restarts it under Restart=always and
@@ -73,7 +76,10 @@ fn a_replaced_program_exits_for_a_restart_when_idle() {
     assert_eq!(status.code(), Some(75), "{status}");
     let mut err = String::new();
     d.0.stderr.take().unwrap().read_to_string(&mut err).unwrap();
-    assert!(err.contains("A new version of agentd was installed"), "{err}");
+    assert!(
+        err.contains("A new version of agentd was installed"),
+        "{err}"
+    );
     assert!(!socket.exists(), "the socket is cleaned up");
 }
 
@@ -85,7 +91,10 @@ fn an_unchanged_program_keeps_running() {
     let mut d = spawn(&exe, &socket);
     wait_for(&socket);
     std::thread::sleep(Duration::from_millis(600));
-    assert!(d.0.try_wait().unwrap().is_none(), "agentd stopped without a reason");
+    assert!(
+        d.0.try_wait().unwrap().is_none(),
+        "agentd stopped without a reason"
+    );
     assert!(UnixStream::connect(&socket).is_ok());
 }
 
@@ -99,11 +108,15 @@ fn a_pending_approval_holds_the_restart_back() {
     wait_for(&socket);
     // "free up space" waits for an OK.
     let mut s = UnixStream::connect(&socket).unwrap();
-    s.write_all(b"{\"type\":\"ask\",\"text\":\"free up space\"}\n").unwrap();
+    s.write_all(b"{\"type\":\"ask\",\"text\":\"free up space\"}\n")
+        .unwrap();
     let mut reply = String::new();
     BufReader::new(&s).read_line(&mut reply).unwrap();
     assert!(reply.contains("needs_approval"), "{reply}");
     replace(&exe);
     std::thread::sleep(Duration::from_millis(800));
-    assert!(d.0.try_wait().unwrap().is_none(), "restarted while an approval was waiting");
+    assert!(
+        d.0.try_wait().unwrap().is_none(),
+        "restarted while an approval was waiting"
+    );
 }

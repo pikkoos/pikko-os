@@ -160,12 +160,7 @@ impl CcState {
     /// Follows `Bar(state, text)`. `looking` shows only the dot;
     /// `working`, `paused` and `needs_you` show the bar and turn the hold
     /// on; `hidden` frees both.
-    pub fn apply_bar(
-        &mut self,
-        state: &str,
-        text: &str,
-        now: Instant,
-    ) -> Result<BarView, CcError> {
+    pub fn apply_bar(&mut self, state: &str, text: &str, now: Instant) -> Result<BarView, CcError> {
         let state = BarState::parse(state).ok_or(CcError::UnknownState)?;
         let bar = matches!(
             state,

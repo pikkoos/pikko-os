@@ -56,7 +56,9 @@ impl RulesStore for GRulesStore {
 
     fn set(&self, json: &str) -> Result<(), String> {
         let settings = Self::settings().ok_or_else(|| NOT_SAVED.to_owned())?;
-        settings.set_string(KEY, json).map_err(|_| NOT_SAVED.to_owned())?;
+        settings
+            .set_string(KEY, json)
+            .map_err(|_| NOT_SAVED.to_owned())?;
         Ok(())
     }
 }
@@ -72,7 +74,10 @@ pub fn known_apps() -> Vec<String> {
         && let Ok(f) = std::fs::File::open(file)
     {
         let mut text = String::new();
-        if f.take(MAX_JSON_BYTES as u64 + 1).read_to_string(&mut text).is_ok() {
+        if f.take(MAX_JSON_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .is_ok()
+        {
             out.extend(notify_rules::parse_seen(&text));
         }
     }
@@ -126,7 +131,8 @@ impl Notifications {
         let apps: Vec<NotifyAppView> = (self.installed)()
             .into_iter()
             .filter(|(id, _)| {
-                known.iter().any(|k| k == id) || rules.rule_for(Some(id.as_str())) != Rule::default()
+                known.iter().any(|k| k == id)
+                    || rules.rule_for(Some(id.as_str())) != Rule::default()
             })
             .map(|(id, name)| {
                 let rule = rules.rule_for(Some(id.as_str()));

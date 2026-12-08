@@ -332,12 +332,28 @@ fn about_names_the_preview() {
 fn connectivity_marks_a_sign_in_or_no_internet() {
     // NMConnectivityState: 0 unknown, 1 none, 2 portal, 3 limited, 4 full.
     assert_eq!(with_connectivity(NetworkKind::Wifi, 2), NetworkKind::Portal);
-    assert_eq!(with_connectivity(NetworkKind::Cable, 2), NetworkKind::Portal);
-    assert_eq!(with_connectivity(NetworkKind::Wifi, 3), NetworkKind::Limited);
+    assert_eq!(
+        with_connectivity(NetworkKind::Cable, 2),
+        NetworkKind::Portal
+    );
+    assert_eq!(
+        with_connectivity(NetworkKind::Wifi, 3),
+        NetworkKind::Limited
+    );
     for other in [0, 1, 4, 99] {
-        assert_eq!(with_connectivity(NetworkKind::Wifi, other), NetworkKind::Wifi, "{other}");
+        assert_eq!(
+            with_connectivity(NetworkKind::Wifi, other),
+            NetworkKind::Wifi,
+            "{other}"
+        );
     }
     // No connection stays offline whatever NetworkManager says.
-    assert_eq!(with_connectivity(NetworkKind::Offline, 2), NetworkKind::Offline);
-    assert_eq!(with_connectivity(NetworkKind::Offline, 3), NetworkKind::Offline);
+    assert_eq!(
+        with_connectivity(NetworkKind::Offline, 2),
+        NetworkKind::Offline
+    );
+    assert_eq!(
+        with_connectivity(NetworkKind::Offline, 3),
+        NetworkKind::Offline
+    );
 }

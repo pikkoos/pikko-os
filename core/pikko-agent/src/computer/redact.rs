@@ -9,11 +9,14 @@ use super::helper::Capture;
 use super::rules::NeverShow;
 
 /// Apps whose windows are notification banners: always blacked out.
-pub const NOTIFICATION_OWNERS: &[&str] = &["com.apple.notificationcenterui", "org.pikkoos.shell.banner"];
+pub const NOTIFICATION_OWNERS: &[&str] =
+    &["com.apple.notificationcenterui", "org.pikkoos.shell.banner"];
 
 /// True when `bundle` is one of the banner owners (any capitals).
 pub fn is_notification_owner(bundle: &str) -> bool {
-    NOTIFICATION_OWNERS.iter().any(|o| o.eq_ignore_ascii_case(bundle))
+    NOTIFICATION_OWNERS
+        .iter()
+        .any(|o| o.eq_ignore_ascii_case(bundle))
 }
 
 /// True for what is always blacked out: password boxes, never-show windows
@@ -53,8 +56,14 @@ pub fn redact(capture: &Capture, elements: &[Element], never_show: &NeverShow) -
             return Vec::new();
         };
         // Round outward so the box never leaves an edge uncovered.
-        let (x0, y0) = (x0.floor().clamp(0.0, w) as u32, y0.floor().clamp(0.0, h) as u32);
-        let (x1, y1) = (x1.ceil().clamp(0.0, w) as u32, y1.ceil().clamp(0.0, h) as u32);
+        let (x0, y0) = (
+            x0.floor().clamp(0.0, w) as u32,
+            y0.floor().clamp(0.0, h) as u32,
+        );
+        let (x1, y1) = (
+            x1.ceil().clamp(0.0, w) as u32,
+            y1.ceil().clamp(0.0, h) as u32,
+        );
         for y in y0..y1 {
             for x in x0..x1 {
                 img.put_pixel(x, y, Rgba([0, 0, 0, 255]));

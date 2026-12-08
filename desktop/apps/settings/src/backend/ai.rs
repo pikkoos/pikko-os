@@ -23,11 +23,13 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use pikko_app_bridge::{
-    AiAppChoice, AiCloudLogItem, AiFormality, AiNotesCloud, AiKeyReply, AiNeverShowReply, AiOverviewReply,
-    AiPrefChoice, AiPrefsView, AiPrivacyReply, AiSpendView, AiStatusView, AiTier, AiTierChoice,
-    AiTierView, AiTone,
+    AiAppChoice, AiCloudLogItem, AiFormality, AiKeyReply, AiNeverShowReply, AiNotesCloud,
+    AiOverviewReply, AiPrefChoice, AiPrefsView, AiPrivacyReply, AiSpendView, AiStatusView, AiTier,
+    AiTierChoice, AiTierView, AiTone,
 };
-use pikko_ipc::{AiPref, Formality, NotesCloud, PrefsView, Request, Response, SecretString, Tier, Tone};
+use pikko_ipc::{
+    AiPref, Formality, NotesCloud, PrefsView, Request, Response, SecretString, Tier, Tone,
+};
 use pikko_syscore::text::clean_label;
 use serde_json::Value;
 

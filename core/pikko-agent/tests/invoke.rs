@@ -52,7 +52,10 @@ impl Tool for Fake {
     }
     async fn apply(&self, _: &ActionPlan, args: &Value) -> Result<Outcome, ToolError> {
         self.ran.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: "done".into(), result: Some(json!({"ran": self.name, "args": args})) })
+        Ok(Outcome::Done {
+            message: "done".into(),
+            result: Some(json!({"ran": self.name, "args": args})),
+        })
     }
 }
 
@@ -81,7 +84,10 @@ const NAMES: &[&str] = &[
 fn service(ran: &Arc<AtomicUsize>, tmp: &std::path::Path) -> Service {
     let mut reg = Registry::new();
     for name in NAMES {
-        reg.register(Box::new(Fake { name, ran: ran.clone() }));
+        reg.register(Box::new(Fake {
+            name,
+            ran: ran.clone(),
+        }));
     }
     let undo = FallbackUndo::new(tmp.join("staging"));
     Service::new(
@@ -98,12 +104,24 @@ fn service(ran: &Arc<AtomicUsize>, tmp: &std::path::Path) -> Service {
 }
 
 fn invoke(tool: &str) -> Request {
-    Request::Invoke { tool: tool.into(), args: json!({"name": "Notes"}) }
+    Request::Invoke {
+        tool: tool.into(),
+        args: json!({"name": "Notes"}),
+    }
 }
 
 #[test]
 fn the_list_is_exactly_what_the_plan_says() {
-    assert_eq!(INVOCABLE, &["docs.create", "docs.rewrite", "apps.install", "apps.uninstall", "apps.remove_made"]);
+    assert_eq!(
+        INVOCABLE,
+        &[
+            "docs.create",
+            "docs.rewrite",
+            "apps.install",
+            "apps.uninstall",
+            "apps.remove_made"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -111,9 +129,18 @@ async fn invoke_refuses_tools_not_on_the_list() {
     let tmp = tempfile::tempdir().unwrap();
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(&ran, tmp.path());
-    for tool in ["storage.delete", "storage.cleanup", "audio.set_volume", "docs.export", "music.play_mix"] {
+    for tool in [
+        "storage.delete",
+        "storage.cleanup",
+        "audio.set_volume",
+        "docs.export",
+        "music.play_mix",
+    ] {
         match svc.handle(invoke(tool)).await {
-            Response::Refused { message, .. } => assert_eq!(message, "That isn't something an app can ask for.", "{tool}"),
+            Response::Refused { message, .. } => assert_eq!(
+                message, "That isn't something an app can ask for.",
+                "{tool}"
+            ),
             other => panic!("{tool}: {other:?}"),
         }
     }
@@ -126,7 +153,8 @@ async fn invoke_goes_through_approval() {
     let tmp = tempfile::tempdir().unwrap();
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(&ran, tmp.path());
-    let Response::NeedsApproval { id, summary, .. } = svc.handle(invoke("apps.install")).await else {
+    let Response::NeedsApproval { id, summary, .. } = svc.handle(invoke("apps.install")).await
+    else {
         panic!("expected an approval")
     };
     assert_eq!(summary, "Run apps.install");
@@ -139,7 +167,10 @@ async fn invoke_goes_through_approval() {
     }
     assert_eq!(ran.load(SeqCst), 1);
     // A second yes can never run it again.
-    assert!(matches!(svc.handle(Request::Approve { id }).await, Response::Error { .. }));
+    assert!(matches!(
+        svc.handle(Request::Approve { id }).await,
+        Response::Error { .. }
+    ));
     assert_eq!(ran.load(SeqCst), 1);
     // It is in the history, like any other action.
     assert_eq!(svc.executor.history().len(), 1);
@@ -160,7 +191,11 @@ async fn invoke_of_unknown_tool_is_plain_words() {
     }
     // On the list, but this computer has no such tool.
     let empty = Service::new(
-        Executor::new(Policy::defaults(), Registry::new(), Box::new(FallbackUndo::new(tmp.path().join("s")))),
+        Executor::new(
+            Policy::defaults(),
+            Registry::new(),
+            Box::new(FallbackUndo::new(tmp.path().join("s"))),
+        ),
         ModelChooser::new(
             Arc::new(Silent),
             "http://127.0.0.1:1/v1".into(),
@@ -180,7 +215,9 @@ async fn invoke_of_unknown_tool_is_plain_words() {
 
 async fn serve(svc: Arc<Service>, listener: UnixListener) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else { return };
+        let Ok((stream, _)) = listener.accept().await else {
+            return;
+        };
         let svc = svc.clone();
         tokio::spawn(async move {
             let (read, mut write) = stream.into_split();
@@ -188,7 +225,9 @@ async fn serve(svc: Arc<Service>, listener: UnixListener) {
             while let Ok(Some(line)) = lines.next_line().await {
                 let resp = match serde_json::from_str::<Request>(&line) {
                     Ok(req) => svc.handle(req).await,
-                    Err(_) => Response::Error { message: "I didn't understand that request.".into() },
+                    Err(_) => Response::Error {
+                        message: "I didn't understand that request.".into(),
+                    },
                 };
                 let mut out = serde_json::to_string(&resp).unwrap();
                 out.push('\n');
@@ -216,7 +255,10 @@ impl Client {
     }
 }
 
-async fn two_connections(tmp: &std::path::Path, ran: &Arc<AtomicUsize>) -> (Arc<Service>, Client, Client) {
+async fn two_connections(
+    tmp: &std::path::Path,
+    ran: &Arc<AtomicUsize>,
+) -> (Arc<Service>, Client, Client) {
     let svc = Arc::new(service(ran, tmp));
     let sock = tmp.join("agentd.sock");
     let listener = UnixListener::bind(&sock).unwrap();
@@ -232,7 +274,9 @@ async fn approval_raised_on_one_connection_is_approved_on_another() {
     let ran = Arc::new(AtomicUsize::new(0));
     let (_svc, mut a, mut b) = two_connections(tmp.path(), &ran).await;
     // The app (A) asks; the shell (B) answers.
-    let Response::NeedsApproval { id, .. } = a.call(&invoke("apps.install")).await else { panic!("expected an approval") };
+    let Response::NeedsApproval { id, .. } = a.call(&invoke("apps.install")).await else {
+        panic!("expected an approval")
+    };
     assert_eq!(ran.load(SeqCst), 0);
     match b.call(&Request::Approve { id }).await {
         Response::Done { result, .. } => assert_eq!(result.unwrap()["ran"], "apps.install"),
@@ -240,8 +284,14 @@ async fn approval_raised_on_one_connection_is_approved_on_another() {
     }
     assert_eq!(ran.load(SeqCst), 1, "the tool ran once");
     // Neither connection can run it a second time.
-    assert!(matches!(a.call(&Request::Approve { id }).await, Response::Error { .. }));
-    assert!(matches!(b.call(&Request::Approve { id }).await, Response::Error { .. }));
+    assert!(matches!(
+        a.call(&Request::Approve { id }).await,
+        Response::Error { .. }
+    ));
+    assert!(matches!(
+        b.call(&Request::Approve { id }).await,
+        Response::Error { .. }
+    ));
     assert_eq!(ran.load(SeqCst), 1);
 }
 
@@ -250,12 +300,20 @@ async fn decline_on_another_connection_clears_it() {
     let tmp = tempfile::tempdir().unwrap();
     let ran = Arc::new(AtomicUsize::new(0));
     let (svc, mut a, mut b) = two_connections(tmp.path(), &ran).await;
-    let Response::NeedsApproval { id, .. } = a.call(&invoke("apps.uninstall")).await else { panic!("expected an approval") };
+    let Response::NeedsApproval { id, .. } = a.call(&invoke("apps.uninstall")).await else {
+        panic!("expected an approval")
+    };
     assert_eq!(svc.executor.pending_count(), 1);
-    assert!(matches!(b.call(&Request::Decline { id }).await, Response::Done { .. }));
+    assert!(matches!(
+        b.call(&Request::Decline { id }).await,
+        Response::Done { .. }
+    ));
     assert_eq!(svc.executor.pending_count(), 0);
     // Nothing is left to approve, from either connection.
-    assert!(matches!(a.call(&Request::Approve { id }).await, Response::Error { .. }));
+    assert!(matches!(
+        a.call(&Request::Approve { id }).await,
+        Response::Error { .. }
+    ));
     assert_eq!(ran.load(SeqCst), 0);
     let _ = Uuid::nil();
 }

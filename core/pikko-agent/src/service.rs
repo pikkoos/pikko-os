@@ -9,19 +9,20 @@ use tokio::sync::broadcast;
 
 use crate::computer::service::ComputerService;
 use crate::events::{CloudUse, EventHub};
-use crate::guard::{Turn, has_untrusted_content, mask_secrets, wrap_untrusted};
 use crate::executor::{Executor, Submit};
+use crate::guard::{Turn, has_untrusted_content, mask_secrets, wrap_untrusted};
 use crate::ipc::{
-    AiPref, CloudLogItem, NOTES_CLOUD_CONSENT_NEEDED, NotesCloud, FileHit, HistoryItem, Job, PROTOCOL_VERSION, Request, Response, SecretString, SpendView,
-    StatusInfo, SuggestionPart, TierItem, WindowBrief, Where,
+    AiPref, CloudLogItem, FileHit, HistoryItem, Job, NOTES_CLOUD_CONSENT_NEEDED, NotesCloud,
+    PROTOCOL_VERSION, Request, Response, SecretString, SpendView, StatusInfo, SuggestionPart,
+    TierItem, Where, WindowBrief,
 };
 use crate::lock::{LOCKED_REFUSAL, LOCKED_SAFE_TOOLS, LockWatch};
 use crate::model::{ChatClient, KeySave, ModelChooser, Msg, Reply, Used};
 use crate::prefs::{self, Prefs};
-use crate::spend_log::CloudLog;
-use crate::window_group;
 use crate::router::{Route, SUMMARISE_NOTE_MARKER, route};
+use crate::spend_log::CloudLog;
 use crate::tool::{Outcome, ToolCall, ToolContext};
+use crate::window_group;
 
 const SYSTEM_PROMPT: &str = "You are the assistant built into Pikko OS. \
 Help the person with their computer in plain, friendly words. \
@@ -116,7 +117,10 @@ fn locked_gate(req: &Request) -> LockedGate {
 }
 
 fn locked_refusal() -> Response {
-    Response::Refused { message: LOCKED_REFUSAL.into(), place: None }
+    Response::Refused {
+        message: LOCKED_REFUSAL.into(),
+        place: None,
+    }
 }
 
 /// Reads the saved "This device only" switch. Privacy fails closed: only a
@@ -127,12 +131,16 @@ pub fn load_device_only(path: &std::path::Path) -> bool {
         Ok(text) if text.trim() == "off" => false,
         Ok(text) if text.trim() == "on" => true,
         Ok(_) => {
-            eprintln!("The device-only setting file was unclear, so everything stays on this device.");
+            eprintln!(
+                "The device-only setting file was unclear, so everything stays on this device."
+            );
             true
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => {
-            eprintln!("I couldn't read the device-only setting ({e}), so everything stays on this device.");
+            eprintln!(
+                "I couldn't read the device-only setting ({e}), so everything stays on this device."
+            );
             true
         }
     }
@@ -162,40 +170,64 @@ fn outcome_response(o: Outcome, change_id: Option<uuid::Uuid>) -> Response {
     match o {
         Outcome::Done { message, result } => {
             // A generated result says where it was made; the reply carries the same tag.
-            let place = result.as_ref().and_then(|r| r.get("where")).and_then(|w| match w.as_str() {
-                Some("cloud") => Some(Where::Cloud),
-                Some("device") => Some(Where::Device),
-                _ => None,
-            });
-            Response::Done { message, place, change_id, result }
+            let place =
+                result
+                    .as_ref()
+                    .and_then(|r| r.get("where"))
+                    .and_then(|w| match w.as_str() {
+                        Some("cloud") => Some(Where::Cloud),
+                        Some("device") => Some(Where::Device),
+                        _ => None,
+                    });
+            Response::Done {
+                message,
+                place,
+                change_id,
+                result,
+            }
         }
-        Outcome::Refused { message } => Response::Refused { message, place: None },
+        Outcome::Refused { message } => Response::Refused {
+            message,
+            place: None,
+        },
     }
 }
 
 fn submit_response(s: Submit) -> Response {
     match s {
         Submit::Done { outcome, change_id } => outcome_response(outcome, change_id),
-        Submit::NeedsApproval { id, plan } => {
-            Response::NeedsApproval {
-                id,
-                summary: plan.summary,
-                details: plan.details,
-                not_run: vec![],
-                approve_label: plan.approve_label,
-                place: None,
-            }
-        }
-        Submit::Refused(message) => Response::Refused { message, place: None },
+        Submit::NeedsApproval { id, plan } => Response::NeedsApproval {
+            id,
+            summary: plan.summary,
+            details: plan.details,
+            not_run: vec![],
+            approve_label: plan.approve_label,
+            place: None,
+        },
+        Submit::Refused(message) => Response::Refused {
+            message,
+            place: None,
+        },
     }
 }
 
 /// Adds the "Show me how" line to a finished action's message.
 fn with_how(resp: Response, how: Option<String>) -> Response {
     match (resp, how) {
-        (Response::Done { message, place, change_id, result }, Some(how)) => {
-            Response::Done { message: format!("{message}{how}"), place, change_id, result }
-        }
+        (
+            Response::Done {
+                message,
+                place,
+                change_id,
+                result,
+            },
+            Some(how),
+        ) => Response::Done {
+            message: format!("{message}{how}"),
+            place,
+            change_id,
+            result,
+        },
         (other, _) => other,
     }
 }
@@ -210,11 +242,33 @@ fn where_of(used: Used) -> Where {
 /// Says where the work behind a reply ran.
 fn placed(resp: Response, at: Where) -> Response {
     match resp {
-        Response::Done { message, change_id, .. } => Response::Done { message, place: Some(at), change_id, result: None },
-        Response::Refused { message, .. } => Response::Refused { message, place: Some(at) },
-        Response::NeedsApproval { id, summary, details, not_run, approve_label, .. } => {
-            Response::NeedsApproval { id, summary, details, not_run, approve_label, place: Some(at) }
-        }
+        Response::Done {
+            message, change_id, ..
+        } => Response::Done {
+            message,
+            place: Some(at),
+            change_id,
+            result: None,
+        },
+        Response::Refused { message, .. } => Response::Refused {
+            message,
+            place: Some(at),
+        },
+        Response::NeedsApproval {
+            id,
+            summary,
+            details,
+            not_run,
+            approve_label,
+            ..
+        } => Response::NeedsApproval {
+            id,
+            summary,
+            details,
+            not_run,
+            approve_label,
+            place: Some(at),
+        },
         other => other,
     }
 }
@@ -277,7 +331,10 @@ impl Service {
 
     /// The recent cloud calls, newest first.
     pub fn cloud_log_items(&self) -> Vec<CloudLogItem> {
-        self.cloud_log.lock().unwrap_or_else(|e| e.into_inner()).items()
+        self.cloud_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .items()
     }
 
     fn prefs_now(&self) -> Prefs {
@@ -298,7 +355,9 @@ impl Service {
 
     /// Changes the model chooser while setting up (before it is shared).
     pub fn edit_chooser(mut self, f: impl FnOnce(ModelChooser) -> ModelChooser) -> Service {
-        let chooser = Arc::try_unwrap(self.chooser).ok().expect("the chooser isn't shared yet");
+        let chooser = Arc::try_unwrap(self.chooser)
+            .ok()
+            .expect("the chooser isn't shared yet");
         self.chooser = Arc::new(f(chooser));
         self
     }
@@ -308,7 +367,9 @@ impl Service {
     /// the model, as before there were any.
     fn route_for(&self, text: &str, device_only: bool) -> Route {
         match route(text, device_only) {
-            Route::Direct(call) if call.tool.starts_with("media.") && !self.executor.has_tool(&call.tool) => {
+            Route::Direct(call)
+                if call.tool.starts_with("media.") && !self.executor.has_tool(&call.tool) =>
+            {
                 Route::Local
             }
             Route::Local if self.executor.has_tool("files.find") => {
@@ -329,11 +390,15 @@ impl Service {
             version: env!("CARGO_PKG_VERSION").into(),
             device_only: self.chooser.is_device_only(),
             cloud_configured: self.chooser.cloud_configured().await,
-            safe_mode: self.executor.is_safe_mode().then(|| SAFE_MODE_REASON.to_string()),
+            safe_mode: self
+                .executor
+                .is_safe_mode()
+                .then(|| SAFE_MODE_REASON.to_string()),
             locked: self.lock.locked(),
             cloud_in_use: self.events.cloud_in_use(),
             features: self.features(),
-            cap_usd_per_month: Some(self.chooser.spend().cap()).filter(|c| c.is_finite() && *c > 0.0),
+            cap_usd_per_month: Some(self.chooser.spend().cap())
+                .filter(|c| c.is_finite() && *c > 0.0),
         }
     }
 
@@ -341,8 +406,15 @@ impl Service {
     /// `local_model` is listed only while an on-device model is set up and
     /// answered last time it was asked (none exists in this release).
     fn features(&self) -> Vec<String> {
-        let mut f: Vec<String> =
-            ["prefs", "spend", "window_groups", "suggest", ACCEPT_FILE_RESULTS].map(String::from).into();
+        let mut f: Vec<String> = [
+            "prefs",
+            "spend",
+            "window_groups",
+            "suggest",
+            ACCEPT_FILE_RESULTS,
+        ]
+        .map(String::from)
+        .into();
         if self.group_model.is_some() && self.group_model_ok.load(Ordering::SeqCst) {
             f.push("local_model".into());
         }
@@ -358,10 +430,15 @@ impl Service {
     }
 
     /// What to send a subscriber for what its receiver gave (see [`next_event`](Self::next_event)).
-    pub async fn event_line(&self, next: Result<Response, broadcast::error::RecvError>) -> Option<Response> {
+    pub async fn event_line(
+        &self,
+        next: Result<Response, broadcast::error::RecvError>,
+    ) -> Option<Response> {
         match next {
             Ok(r) => Some(r),
-            Err(broadcast::error::RecvError::Lagged(_)) => Some(Response::Status(self.status().await)),
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                Some(Response::Status(self.status().await))
+            }
             Err(broadcast::error::RecvError::Closed) => None,
         }
     }
@@ -374,27 +451,43 @@ impl Service {
     /// progress through `progress` before the reply: `Working` with no place
     /// as soon as work starts, then `Working` with the place of each model
     /// request as it is made. Nothing else ever reports progress.
-    pub async fn handle_with(&self, req: Request, progress: &(dyn Fn(Response) + Send + Sync)) -> Response {
+    pub async fn handle_with(
+        &self,
+        req: Request,
+        progress: &(dyn Fn(Response) + Send + Sync),
+    ) -> Response {
         if self.lock.locked() {
             match locked_gate(&req) {
                 LockedGate::Allow => {}
                 LockedGate::Refuse => return locked_refusal(),
                 LockedGate::SafeAskOnly => {
-                    let Request::Ask { text, stream, .. } = req else { return locked_refusal() };
+                    let Request::Ask { text, stream, .. } = req else {
+                        return locked_refusal();
+                    };
                     let silent = |_: Response| {};
-                    return self.ask_locked(&text, if stream { progress } else { &silent }).await;
+                    return self
+                        .ask_locked(&text, if stream { progress } else { &silent })
+                        .await;
                 }
             }
         }
         match req {
-            Request::Ask { text, stream, accept } => {
+            Request::Ask {
+                text,
+                stream,
+                accept,
+            } => {
                 let silent = |_: Response| {};
                 let files = accept.iter().any(|a| a == ACCEPT_FILE_RESULTS);
-                self.ask(&text, files, if stream { progress } else { &silent }).await
+                self.ask(&text, files, if stream { progress } else { &silent })
+                    .await
             }
             Request::SuggestCommand { text } => self.suggest(&text).await,
             Request::Approve { id } => {
-                let how = self.executor.pending_call(id).and_then(|c| self.how_line(&c));
+                let how = self
+                    .executor
+                    .pending_call(id)
+                    .and_then(|c| self.how_line(&c));
                 if let Some(computer) = &self.computer
                     && let Some(answer) = computer.approve(id).await
                 {
@@ -402,7 +495,9 @@ impl Service {
                 }
                 match self.executor.approve(id).await {
                     Ok((o, change_id)) => with_how(outcome_response(o, change_id), how),
-                    Err(e) => Response::Error { message: e.to_string() },
+                    Err(e) => Response::Error {
+                        message: e.to_string(),
+                    },
                 }
             }
             Request::Decline { id } => {
@@ -412,22 +507,47 @@ impl Service {
                     return answer;
                 }
                 self.executor.decline(id).await;
-                Response::Done { message: "Okay, I won't do that.".into(), place: None, change_id: None, result: None }
+                Response::Done {
+                    message: "Okay, I won't do that.".into(),
+                    place: None,
+                    change_id: None,
+                    result: None,
+                }
             }
-            Request::Undo { change_id: Some(change_id) } => match self.executor.undo_change(change_id).await {
-                Ok(message) => Response::Done { message, place: None, change_id: None, result: None },
-                Err(e) => Response::Error { message: e.to_string() },
+            Request::Undo {
+                change_id: Some(change_id),
+            } => match self.executor.undo_change(change_id).await {
+                Ok(message) => Response::Done {
+                    message,
+                    place: None,
+                    change_id: None,
+                    result: None,
+                },
+                Err(e) => Response::Error {
+                    message: e.to_string(),
+                },
             },
             Request::Undo { change_id: None } => match self.executor.undo_last().await {
-                Ok(message) => Response::Done { message, place: None, change_id: None, result: None },
-                Err(e) => Response::Error { message: e.to_string() },
+                Ok(message) => Response::Done {
+                    message,
+                    place: None,
+                    change_id: None,
+                    result: None,
+                },
+                Err(e) => Response::Error {
+                    message: e.to_string(),
+                },
             },
             Request::History => Response::History(
                 self.executor
                     .history_with_state()
                     .into_iter()
                     .map(|(h, undoable)| HistoryItem {
-                        at_unix: h.at.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+                        at_unix: h
+                            .at
+                            .duration_since(UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0),
                         // A change already put back keeps its id for reference.
                         undoable,
                         change_id: h.undo_id(),
@@ -437,7 +557,10 @@ impl Service {
                     .collect(),
             ),
             Request::EmptyStaging => {
-                let call = ToolCall { tool: "storage.empty_staging".into(), args: serde_json::json!({}) };
+                let call = ToolCall {
+                    tool: "storage.empty_staging".into(),
+                    args: serde_json::json!({}),
+                };
                 submit_response(self.executor.submit(call, false).await)
             }
             Request::SetDeviceOnly { on } => {
@@ -471,7 +594,10 @@ impl Service {
             ),
             Request::SetTier { action, tier } => match self.executor.set_tier(&action, tier) {
                 Ok(toml) => self.save_settings(&toml, "Saved."),
-                Err(e) => Response::Refused { message: e.to_string(), place: None },
+                Err(e) => Response::Refused {
+                    message: e.to_string(),
+                    place: None,
+                },
             },
             Request::ClearSafeMode => {
                 let toml = self.executor.clear_safe_mode();
@@ -487,16 +613,33 @@ impl Service {
             Request::GroupWindows { windows } => self.group_windows(windows).await,
             Request::Look { window } => match &self.computer {
                 Some(c) => c.look(window).await,
-                None => Response::Refused { message: NO_SCREEN.into(), place: None },
+                None => Response::Refused {
+                    message: NO_SCREEN.into(),
+                    place: None,
+                },
             },
-            Request::Pending => Response::Pending(self.computer.as_ref().map(|c| c.pending()).unwrap_or_default()),
-            Request::Do { goal, allow_while_shared } => match &self.computer {
+            Request::Pending => Response::Pending(
+                self.computer
+                    .as_ref()
+                    .map(|c| c.pending())
+                    .unwrap_or_default(),
+            ),
+            Request::Do {
+                goal,
+                allow_while_shared,
+            } => match &self.computer {
                 Some(c) => c.start(goal, allow_while_shared).await,
-                None => Response::Refused { message: NO_SESSIONS.into(), place: None },
+                None => Response::Refused {
+                    message: NO_SESSIONS.into(),
+                    place: None,
+                },
             },
             Request::Stop => match &self.computer {
                 Some(c) => c.stop().await,
-                None => Response::Refused { message: NO_SESSIONS.into(), place: None },
+                None => Response::Refused {
+                    message: NO_SESSIONS.into(),
+                    place: None,
+                },
             },
             Request::SetCloudCap { usd_per_month } => self.set_cloud_cap(usd_per_month),
             Request::Invoke { tool, args } => self.invoke(tool, args).await,
@@ -504,7 +647,11 @@ impl Service {
             Request::MadeApps => match &self.made_apps {
                 Some(store) => {
                     let store = store.clone();
-                    Response::MadeApps(tokio::task::spawn_blocking(move || store.list()).await.unwrap_or_default())
+                    Response::MadeApps(
+                        tokio::task::spawn_blocking(move || store.list())
+                            .await
+                            .unwrap_or_default(),
+                    )
                 }
                 None => Response::MadeApps(Vec::new()),
             },
@@ -515,7 +662,10 @@ impl Service {
     /// Changes the monthly cloud spending limit and remembers it.
     fn set_cloud_cap(&self, usd: u32) -> Response {
         if !CAP_RANGE.contains(&usd) {
-            return Response::Refused { message: "That limit isn't allowed.".into(), place: None };
+            return Response::Refused {
+                message: "That limit isn't allowed.".into(),
+                place: None,
+            };
         }
         self.chooser.spend().set_cap(f64::from(usd));
         // Keep the saved choices in step, so the settings page shows the same limit.
@@ -528,12 +678,16 @@ impl Service {
             }
         };
         if !prefs_saved {
-            return Response::Error { message: "I changed that, but couldn't save it for next time.".into() };
+            return Response::Error {
+                message: "I changed that, but couldn't save it for next time.".into(),
+            };
         }
         if let Some(path) = &self.cap_path
             && save_cap(path, usd).is_err()
         {
-            return Response::Error { message: "I changed that, but couldn't save it for next time.".into() };
+            return Response::Error {
+                message: "I changed that, but couldn't save it for next time.".into(),
+            };
         }
         Response::Done {
             message: format!("Okay, the monthly cloud limit is now ${usd}."),
@@ -549,10 +703,19 @@ impl Service {
     /// raises is the executor's, so any connection may answer it.
     async fn invoke(&self, tool: String, args: serde_json::Value) -> Response {
         if !INVOCABLE.contains(&tool.as_str()) {
-            return Response::Refused { message: "That isn't something an app can ask for.".into(), place: None };
+            return Response::Refused {
+                message: "That isn't something an app can ask for.".into(),
+                place: None,
+            };
         }
-        let ctx = ToolContext { will_use_cloud: self.chooser.will_use_cloud().await };
-        submit_response(self.executor.submit_with(ToolCall { tool, args }, false, &ctx).await)
+        let ctx = ToolContext {
+            will_use_cloud: self.chooser.will_use_cloud().await,
+        };
+        submit_response(
+            self.executor
+                .submit_with(ToolCall { tool, args }, false, &ctx)
+                .await,
+        )
     }
 
     fn set_job_model(&self, job: Job, model: &str) -> Response {
@@ -563,10 +726,15 @@ impl Service {
                 change_id: None,
                 result: None,
             },
-            Err(e @ (crate::model::JobModelError::BadName | crate::model::JobModelError::ChatJob)) => {
-                Response::Refused { message: e.to_string(), place: None }
-            }
-            Err(e) => Response::Error { message: e.to_string() },
+            Err(
+                e @ (crate::model::JobModelError::BadName | crate::model::JobModelError::ChatJob),
+            ) => Response::Refused {
+                message: e.to_string(),
+                place: None,
+            },
+            Err(e) => Response::Error {
+                message: e.to_string(),
+            },
         }
     }
 
@@ -575,7 +743,10 @@ impl Service {
         let mut current = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = current.clone();
         if let Err(e) = prefs::apply(&mut next, pref.clone()) {
-            return Response::Refused { message: e.to_string(), place: None };
+            return Response::Refused {
+                message: e.to_string(),
+                place: None,
+            };
         }
         *current = next.clone();
         // The choices that change how the daemon behaves take effect now.
@@ -587,7 +758,9 @@ impl Service {
         if let Some(path) = &self.prefs_path
             && next.save(path).is_err()
         {
-            return Response::Error { message: "I changed that, but couldn't save it for next time.".into() };
+            return Response::Error {
+                message: "I changed that, but couldn't save it for next time.".into(),
+            };
         }
         Response::Prefs(next.to_view())
     }
@@ -597,18 +770,33 @@ impl Service {
         let (month_usd, cap_usd) = self.chooser.spend_snapshot();
         let mut recent = self.cloud_log_items();
         recent.truncate(RECENT_CLOUD_CALLS);
-        Response::Spend(SpendView { month_usd, cap_usd, recent })
+        Response::Spend(SpendView {
+            month_usd,
+            cap_usd,
+            recent,
+        })
     }
 
     /// Sorts windows into groups with the on-device model only: this never
     /// goes through the router or the cloud, and announces no cloud use.
     async fn group_windows(&self, windows: Vec<WindowBrief>) -> Response {
         if !self.prefs_now().window_sort {
-            return Response::Refused { message: SORTING_OFF.into(), place: None };
+            return Response::Refused {
+                message: SORTING_OFF.into(),
+                place: None,
+            };
         }
-        let no_model = || Response::Refused { message: NO_LOCAL_MODEL.into(), place: None };
-        let Some(model) = &self.group_model else { return no_model() };
-        let ids: Vec<u64> = window_group::capped(&windows).iter().map(|w| w.id).collect();
+        let no_model = || Response::Refused {
+            message: NO_LOCAL_MODEL.into(),
+            place: None,
+        };
+        let Some(model) = &self.group_model else {
+            return no_model();
+        };
+        let ids: Vec<u64> = window_group::capped(&windows)
+            .iter()
+            .map(|w| w.id)
+            .collect();
         let msgs = [Msg::user(&window_group::prompt(&windows))];
         match model.chat(&msgs, &[]).await {
             Ok(Reply::Text(raw)) => {
@@ -626,32 +814,48 @@ impl Service {
     /// Notes a cloud call in the log. `before` is the month's spend when it started.
     fn log_cloud_call(&self, before: f64) {
         let (after, _) = self.chooser.spend_snapshot();
-        let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         let model = self.chooser.cloud_model();
-        self.cloud_log.lock().unwrap_or_else(|e| e.into_inner()).record(at, &model, (after - before).max(0.0));
+        self.cloud_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record(at, &model, (after - before).max(0.0));
     }
 
     /// "Show me how": the tool and its arguments, after what was done.
     fn how_line(&self, call: &ToolCall) -> Option<String> {
-        self.prefs_now().show_me_how.then(|| format!("\nHow: {} {}", call.tool, call.args))
+        self.prefs_now()
+            .show_me_how
+            .then(|| format!("\nHow: {} {}", call.tool, call.args))
     }
 
     /// Stores the cloud key. The reply only says whether it was saved; the
     /// key is never logged, echoed or put into an error.
     async fn set_cloud_key(&self, key: SecretString) -> Response {
         if key.expose().trim().is_empty() {
-            return Response::Refused { message: "That key is empty.".into(), place: None };
+            return Response::Refused {
+                message: "That key is empty.".into(),
+                place: None,
+            };
         }
         match self.chooser.store_cloud_key(key).await {
-            KeySave::Saved => {
-                Response::Done { message: "Saved your OpenRouter key.".into(), place: None, change_id: None, result: None }
-            }
+            KeySave::Saved => Response::Done {
+                message: "Saved your OpenRouter key.".into(),
+                place: None,
+                change_id: None,
+                result: None,
+            },
             KeySave::Failed => Response::Error {
-                message: "I couldn't save your OpenRouter key in the keyring. Please try again.".into(),
+                message: "I couldn't save your OpenRouter key in the keyring. Please try again."
+                    .into(),
             },
             // The keyring may still finish saving after this reply.
             KeySave::Unconfirmed => Response::Error {
-                message: "I couldn't confirm the key was saved. Check Settings, or try again.".into(),
+                message: "I couldn't confirm the key was saved. Check Settings, or try again."
+                    .into(),
             },
         }
     }
@@ -659,8 +863,14 @@ impl Service {
     /// An ask while the screen is locked: only a fixed pattern for one of the
     /// safe tools runs, on this device, and only if it needs no yes. Never
     /// the model, never the cloud.
-    async fn ask_locked(&self, text: &str, progress: &(dyn Fn(Response) + Send + Sync)) -> Response {
-        let Route::Direct(call) = self.route_for(text, true) else { return locked_refusal() };
+    async fn ask_locked(
+        &self,
+        text: &str,
+        progress: &(dyn Fn(Response) + Send + Sync),
+    ) -> Response {
+        let Route::Direct(call) = self.route_for(text, true) else {
+            return locked_refusal();
+        };
         if !LOCKED_SAFE_TOOLS.contains(&call.tool.as_str()) {
             return locked_refusal();
         }
@@ -683,7 +893,12 @@ impl Service {
                 message: "I changed that, but couldn't save it for next time.".into(),
             };
         }
-        Response::Done { message: ok.into(), place: None, change_id: None, result: None }
+        Response::Done {
+            message: ok.into(),
+            place: None,
+            change_id: None,
+            result: None,
+        }
     }
 
     /// One model request, where the route says. The cloud is marked in use
@@ -705,9 +920,14 @@ impl Service {
                 Used::Local => None,
             };
             drop(c);
-            progress(Response::Working { place: Some(where_of(used)) })
+            progress(Response::Working {
+                place: Some(where_of(used)),
+            })
         };
-        let routed = self.chooser.chat_routed_observed(route, msgs, tools, &on_route).await;
+        let routed = self
+            .chooser
+            .chat_routed_observed(route, msgs, tools, &on_route)
+            .await;
         drop(cloud.lock().unwrap_or_else(|e| e.into_inner()).take());
         routed
     }
@@ -723,7 +943,11 @@ impl Service {
         let routed = self.chat_marked(Route::Cloud, &msgs, &[], &silent).await;
         let (reply, used, _notice) = match routed {
             Ok(r) => r,
-            Err(e) => return Response::Error { message: e.to_string() },
+            Err(e) => {
+                return Response::Error {
+                    message: e.to_string(),
+                };
+            }
         };
         if used == Used::Cloud {
             self.log_cloud_call(spent_before);
@@ -734,25 +958,47 @@ impl Service {
         let place = Some(where_of(used));
         let Reply::Text(raw) = reply else {
             // A tool call is never acted on.
-            return Response::Refused { message: SUGGEST_REFUSAL.into(), place };
+            return Response::Refused {
+                message: SUGGEST_REFUSAL.into(),
+                place,
+            };
         };
         match parse_suggestion(&raw) {
-            Some((command, parts)) => Response::Suggestion { command, parts, place },
-            None => Response::Refused { message: SUGGEST_REFUSAL.into(), place },
+            Some((command, parts)) => Response::Suggestion {
+                command,
+                parts,
+                place,
+            },
+            None => Response::Refused {
+                message: SUGGEST_REFUSAL.into(),
+                place,
+            },
         }
     }
 
     /// Answers a read-only file search. When the client accepts
     /// `file_results` the answer is the structured list; otherwise (or when
     /// there is no home to read) it is the plain text, as before.
-    async fn find_response(&self, call: ToolCall, at: Where, prefix: &str, structured: bool) -> Response {
+    async fn find_response(
+        &self,
+        call: ToolCall,
+        at: Where,
+        prefix: &str,
+        structured: bool,
+    ) -> Response {
         let args = call.args.clone();
         let text = placed(submit_response(self.executor.submit(call, false).await), at);
-        let (true, Some(home), Response::Done { .. }) = (structured, self.files_home.clone(), &text) else {
+        let (true, Some(home), Response::Done { .. }) =
+            (structured, self.files_home.clone(), &text)
+        else {
             return text;
         };
-        let Ok(find_args) = crate::tools::files::FindArgs::from_json(&args) else { return text };
-        let Ok(hits) = tokio::task::spawn_blocking(move || crate::tools::files::find(&home, &find_args)).await else {
+        let Ok(find_args) = crate::tools::files::FindArgs::from_json(&args) else {
+            return text;
+        };
+        let Ok(hits) =
+            tokio::task::spawn_blocking(move || crate::tools::files::find(&home, &find_args)).await
+        else {
             return text;
         };
         let files: Vec<FileHit> = hits;
@@ -763,13 +1009,20 @@ impl Service {
         }
     }
 
-    async fn ask(&self, text: &str, structured: bool, progress: &(dyn Fn(Response) + Send + Sync)) -> Response {
+    async fn ask(
+        &self,
+        text: &str,
+        structured: bool,
+        progress: &(dyn Fn(Response) + Send + Sync),
+    ) -> Response {
         progress(Response::Working { place: None });
         let route = self.route_for(text, false);
         if let Route::Direct(call) = route {
             // Fixed patterns: no model, and the action runs on this device.
             if call.tool == "files.find" {
-                return self.find_response(call, Where::Device, "", structured).await;
+                return self
+                    .find_response(call, Where::Device, "", structured)
+                    .await;
             }
             let how = self.how_line(&call);
             let resp = submit_response(self.executor.submit(call, false).await);
@@ -788,7 +1041,11 @@ impl Service {
         let routed = self.chat_marked(route, &msgs, &tools, progress).await;
         let (reply, used, notice) = match routed {
             Ok(r) => r,
-            Err(e) => return Response::Error { message: e.to_string() },
+            Err(e) => {
+                return Response::Error {
+                    message: e.to_string(),
+                };
+            }
         };
         // The model that answered decides the place: when the cloud chose
         // actions that then ran here, the reply used both and says cloud.
@@ -798,14 +1055,24 @@ impl Service {
         }
         let prefix = notice.map(|n| format!("{n}\n")).unwrap_or_default();
         let resp = match reply {
-            Reply::Text(t) => Response::Done { message: format!("{prefix}{t}"), place: None, change_id: None, result: None },
+            Reply::Text(t) => Response::Done {
+                message: format!("{prefix}{t}"),
+                place: None,
+                change_id: None,
+                result: None,
+            },
             // The screen was locked while the model worked: nothing it chose runs.
             Reply::ToolCalls(_) if self.lock.locked() => locked_refusal(),
-            Reply::ToolCalls(mut calls) if structured && calls.len() == 1 && calls[0].tool == "files.find" => {
+            Reply::ToolCalls(mut calls)
+                if structured && calls.len() == 1 && calls[0].tool == "files.find" =>
+            {
                 let call = calls.remove(0);
                 return self.find_response(call, place, &prefix, true).await;
             }
-            Reply::ToolCalls(calls) => self.run_calls(calls, &prefix, has_untrusted_content(text)).await,
+            Reply::ToolCalls(calls) => {
+                self.run_calls(calls, &prefix, has_untrusted_content(text))
+                    .await
+            }
         };
         placed(resp, place)
     }
@@ -825,7 +1092,10 @@ impl Service {
             // Never, or not yet chosen: keep the note on this device.
             (Route::Cloud, NotesCloud::Never) => Route::Local,
             (Route::Cloud, NotesCloud::Ask) => {
-                return Response::Refused { message: NOTES_CLOUD_CONSENT_NEEDED.into(), place: None };
+                return Response::Refused {
+                    message: NOTES_CLOUD_CONSENT_NEEDED.into(),
+                    place: None,
+                };
             }
             (other, _) => other,
         };
@@ -839,7 +1109,11 @@ impl Service {
         let routed = self.chat_marked(route, &msgs, &[], progress).await;
         let (reply, used, notice) = match routed {
             Ok(r) => r,
-            Err(e) => return Response::Error { message: e.to_string() },
+            Err(e) => {
+                return Response::Error {
+                    message: e.to_string(),
+                };
+            }
         };
         if used == Used::Cloud {
             self.log_cloud_call(spent_before);
@@ -848,10 +1122,18 @@ impl Service {
         match reply {
             Reply::Text(t) if !self.lock.locked() => {
                 let prefix = notice.map(|n| format!("{n}\n")).unwrap_or_default();
-                Response::Done { message: format!("{prefix}{}", t.trim()), place, change_id: None, result: None }
+                Response::Done {
+                    message: format!("{prefix}{}", t.trim()),
+                    place,
+                    change_id: None,
+                    result: None,
+                }
             }
             // Tool calls are never run from a note summary.
-            _ => Response::Refused { message: "I couldn't make a summary of that note.".into(), place },
+            _ => Response::Refused {
+                message: "I couldn't make a summary of that note.".into(),
+                place,
+            },
         }
     }
 
@@ -861,14 +1143,25 @@ impl Service {
     /// `untrusted_input` is true when the request holds content the person did
     /// not type (a note, page, email or file). The turn is then tainted from
     /// the start, so even Just-does-it tools ask first.
-    async fn run_calls(&self, mut calls: Vec<ToolCall>, prefix: &str, untrusted_input: bool) -> Response {
+    async fn run_calls(
+        &self,
+        mut calls: Vec<ToolCall>,
+        prefix: &str,
+        untrusted_input: bool,
+    ) -> Response {
         // A model reply may not trigger an unbounded number of actions.
         let over_cap: Vec<String> = if calls.len() > MAX_CALLS_PER_REPLY {
-            calls.split_off(MAX_CALLS_PER_REPLY).into_iter().map(|c| c.tool).collect()
+            calls
+                .split_off(MAX_CALLS_PER_REPLY)
+                .into_iter()
+                .map(|c| c.tool)
+                .collect()
         } else {
             Vec::new()
         };
-        let ctx = ToolContext { will_use_cloud: self.chooser.will_use_cloud().await };
+        let ctx = ToolContext {
+            will_use_cloud: self.chooser.will_use_cloud().await,
+        };
         let mut turn = Turn::default();
         if untrusted_input {
             turn.observe_untrusted();
@@ -881,7 +1174,9 @@ impl Service {
             let reads = self.executor.reads_untrusted(&call.tool);
             let how = self.how_line(&call);
             match submit_response(self.executor.submit_with(call, turn.tainted, &ctx).await) {
-                Response::Done { message, change_id, .. } => {
+                Response::Done {
+                    message, change_id, ..
+                } => {
                     if reads {
                         turn.observe_untrusted();
                     }
@@ -890,10 +1185,23 @@ impl Service {
                     change_ids.extend(change_id);
                 }
                 Response::Refused { message, .. } => messages.push(message),
-                Response::NeedsApproval { id, summary, details, approve_label, .. } => {
+                Response::NeedsApproval {
+                    id,
+                    summary,
+                    details,
+                    approve_label,
+                    ..
+                } => {
                     let mut not_run: Vec<String> = rest.map(|c| c.tool).collect();
                     not_run.extend(over_cap);
-                    return Response::NeedsApproval { id, summary, details, not_run, approve_label, place: None };
+                    return Response::NeedsApproval {
+                        id,
+                        summary,
+                        details,
+                        not_run,
+                        approve_label,
+                        place: None,
+                    };
                 }
                 Response::Error { message } => {
                     let tail = if over_cap.is_empty() {
@@ -901,7 +1209,9 @@ impl Service {
                     } else {
                         format!(" Not run: {}.", over_cap.join(", "))
                     };
-                    return Response::Error { message: format!("{message}{tail}") };
+                    return Response::Error {
+                        message: format!("{message}{tail}"),
+                    };
                 }
                 other => return other,
             }
@@ -915,8 +1225,17 @@ impl Service {
         }
         // One Undo button can only stand for one change, and only when that
         // change is everything this reply did.
-        let change_id = if changes == 1 && change_ids.len() == 1 { change_ids.pop() } else { None };
-        Response::Done { message: format!("{prefix}{}", messages.join("\n")), place: None, change_id, result: None }
+        let change_id = if changes == 1 && change_ids.len() == 1 {
+            change_ids.pop()
+        } else {
+            None
+        };
+        Response::Done {
+            message: format!("{prefix}{}", messages.join("\n")),
+            place: None,
+            change_id,
+            result: None,
+        }
     }
 }
 
@@ -928,7 +1247,10 @@ mod place_tests {
 
     #[test]
     fn a_generated_result_sets_the_reply_place() {
-        let done = |w: &str| Outcome::Done { message: "m".into(), result: Some(json!({"path": "p", "where": w})) };
+        let done = |w: &str| Outcome::Done {
+            message: "m".into(),
+            result: Some(json!({"path": "p", "where": w})),
+        };
         let place = |o| match outcome_response(o, None) {
             Response::Done { place, .. } => place,
             other => panic!("{other:?}"),
@@ -936,7 +1258,13 @@ mod place_tests {
         assert_eq!(place(done("cloud")), Some(Where::Cloud));
         assert_eq!(place(done("device")), Some(Where::Device));
         assert_eq!(place(done("elsewhere")), None);
-        assert_eq!(place(Outcome::Done { message: "m".into(), result: None }), None);
+        assert_eq!(
+            place(Outcome::Done {
+                message: "m".into(),
+                result: None
+            }),
+            None
+        );
     }
 }
 
@@ -948,7 +1276,10 @@ fn parse_suggestion(raw: &str) -> Option<(String, Vec<SuggestionPart>)> {
         s.chars().count() <= max && !s.chars().any(char::is_control)
     }
     let raw = raw.trim();
-    let raw = raw.strip_prefix("```json").or_else(|| raw.strip_prefix("```")).unwrap_or(raw);
+    let raw = raw
+        .strip_prefix("```json")
+        .or_else(|| raw.strip_prefix("```"))
+        .unwrap_or(raw);
     let raw = raw.strip_suffix("```").unwrap_or(raw).trim();
     let v: serde_json::Value = serde_json::from_str(raw).ok()?;
     let command = v.get("command")?.as_str()?;
@@ -967,7 +1298,10 @@ fn parse_suggestion(raw: &str) -> Option<(String, Vec<SuggestionPart>)> {
             if !clean(bit, MAX_PART_CHARS) || !clean(means, MAX_PART_CHARS) {
                 return None;
             }
-            parts.push(SuggestionPart { bit: bit.into(), means: means.into() });
+            parts.push(SuggestionPart {
+                bit: bit.into(),
+                means: means.into(),
+            });
         }
     }
     Some((command.to_string(), parts))

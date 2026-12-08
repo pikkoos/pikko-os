@@ -1,5 +1,5 @@
 //! pikko-scan <in.jpg>... --out <file.pdf> [--mode colour|grey|bw]
-use pikko_camera_core::{pages_to_pdf, scan_images, Enhance};
+use pikko_camera_core::{Enhance, pages_to_pdf, scan_images};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -23,13 +23,18 @@ fn run() -> Result<(), String> {
             _ => inputs.push(a.into()),
         }
     }
-    let out = out.ok_or("usage: pikko-scan <in.jpg>... --out <file.pdf> [--mode colour|grey|bw]")?;
+    let out =
+        out.ok_or("usage: pikko-scan <in.jpg>... --out <file.pdf> [--mode colour|grey|bw]")?;
     if inputs.is_empty() {
         return Err("no input photos".into());
     }
     let photos = inputs
         .iter()
-        .map(|p| image::open(p).map(|i| i.to_rgb8()).map_err(|e| format!("{}: {e}", p.display())))
+        .map(|p| {
+            image::open(p)
+                .map(|i| i.to_rgb8())
+                .map_err(|e| format!("{}: {e}", p.display()))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let pages = scan_images(&photos, mode).map_err(|e| e.to_string())?;
     pages_to_pdf(&pages, &out).map_err(|e| e.to_string())

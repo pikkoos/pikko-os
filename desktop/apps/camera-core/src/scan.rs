@@ -1,13 +1,13 @@
-use image::{imageops, GrayImage, Luma, Rgb, RgbImage};
+use image::{GrayImage, Luma, Rgb, RgbImage, imageops};
 use imageproc::{
     contours::find_contours,
+    distance_transform::Norm,
     edges::canny,
     filter::gaussian_blur_f32,
-    geometric_transformations::{warp_into, Interpolation, Projection},
+    geometric_transformations::{Interpolation, Projection, warp_into},
     geometry::{approximate_polygon_dp, convex_hull},
     integral_image::{integral_image, sum_image_pixels},
     morphology::dilate,
-    distance_transform::Norm,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,7 +73,10 @@ pub fn find_page(img: &RgbImage) -> Option<[Point; 4]> {
         return None;
     }
     let scale = (WORK_EDGE / w.max(h) as f32).min(1.0);
-    let (sw, sh) = (((w as f32 * scale) as u32).max(1), ((h as f32 * scale) as u32).max(1));
+    let (sw, sh) = (
+        ((w as f32 * scale) as u32).max(1),
+        ((h as f32 * scale) as u32).max(1),
+    );
     let small = if scale < 1.0 {
         imageops::resize(img, sw, sh, imageops::FilterType::Triangle)
     } else {
@@ -109,7 +112,10 @@ pub fn find_page(img: &RgbImage) -> Option<[Point; 4]> {
         }
         if best.as_ref().is_none_or(|(ba, _)| qa > *ba) {
             let inv = 1.0 / scale;
-            let pts = [0, 1, 2, 3].map(|i| Point { x: q[i].x as f32 * inv, y: q[i].y as f32 * inv });
+            let pts = [0, 1, 2, 3].map(|i| Point {
+                x: q[i].x as f32 * inv,
+                y: q[i].y as f32 * inv,
+            });
             best = Some((qa, order(pts)));
         }
     }
@@ -128,12 +134,22 @@ pub fn flatten(img: &RgbImage, quad: [Point; 4]) -> RgbImage {
     let short = (long / A4_RATIO).round();
     let long = long.round();
     // Portrait unless the page is clearly landscape (perspective shortens a portrait page).
-    let (ow, oh) = if width > height * 1.2 { (long, short) } else { (short, long) };
+    let (ow, oh) = if width > height * 1.2 {
+        (long, short)
+    } else {
+        (short, long)
+    };
     let from = quad.map(|p| (p.x, p.y));
     let to = [(0.0, 0.0), (ow, 0.0), (ow, oh), (0.0, oh)];
     let mut out = RgbImage::from_pixel(ow as u32, oh as u32, Rgb([255, 255, 255]));
     if let Some(proj) = Projection::from_control_points(from, to) {
-        warp_into(img, &proj, Interpolation::Bilinear, Rgb([255, 255, 255]), &mut out);
+        warp_into(
+            img,
+            &proj,
+            Interpolation::Bilinear,
+            Rgb([255, 255, 255]),
+            &mut out,
+        );
     }
     out
 }
@@ -163,6 +179,10 @@ fn adaptive_bw(g: &GrayImage) -> GrayImage {
         let (x1, y1) = ((x + r).min(w - 1), (y + r).min(h - 1));
         let n = (x1 - x0 + 1) * (y1 - y0 + 1);
         let mean = sum_image_pixels(&integral, x0, y0, x1, y1)[0] / n;
-        if g.get_pixel(x, y)[0] as u32 + 14 >= mean { Luma([255]) } else { Luma([0]) }
+        if g.get_pixel(x, y)[0] as u32 + 14 >= mean {
+            Luma([255])
+        } else {
+            Luma([0])
+        }
     })
 }

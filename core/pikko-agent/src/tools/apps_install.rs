@@ -17,7 +17,9 @@ use crate::text::strip_control;
 use crate::tool::{ActionPlan, Outcome, Registry, Tool, ToolError};
 
 pub fn register(reg: &mut Registry, runner: Arc<dyn AppSourceRunner>) {
-    reg.register(Box::new(AppsInstall { runner: runner.clone() }));
+    reg.register(Box::new(AppsInstall {
+        runner: runner.clone(),
+    }));
     reg.register(Box::new(AppsUninstall { runner }));
 }
 
@@ -29,13 +31,18 @@ struct Args {
 }
 
 fn parse(args: &Value) -> Result<AppRef, ToolError> {
-    let a: Args = serde_json::from_value(args.clone())
-        .map_err(|_| ToolError::BadArgs("I need to know which app, and where it comes from.".into()))?;
+    let a: Args = serde_json::from_value(args.clone()).map_err(|_| {
+        ToolError::BadArgs("I need to know which app, and where it comes from.".into())
+    })?;
     let source = match a.source.as_str() {
         "apt" => Source::Apt,
         "snap" => Source::Snap,
         "flatpak" => Source::Flatpak,
-        _ => return Err(ToolError::BadArgs("I can get apps from Ubuntu, the Snap Store or Flathub.".into())),
+        _ => {
+            return Err(ToolError::BadArgs(
+                "I can get apps from Ubuntu, the Snap Store or Flathub.".into(),
+            ));
+        }
     };
     AppRef::parse(source, &a.id).map_err(|_| ToolError::BadArgs("I can't find that app.".into()))
 }
@@ -62,13 +69,25 @@ fn schema() -> Value {
 
 /// Plain words for a failure. `installing` picks the wording that fits.
 pub(crate) fn words(e: &SourceError, installing: bool) -> String {
-    let nothing = if installing { "nothing was installed" } else { "nothing was removed" };
+    let nothing = if installing {
+        "nothing was installed"
+    } else {
+        "nothing was removed"
+    };
     match e {
-        SourceError::Offline => format!("You're offline, so {nothing}. Connect to the internet and try again."),
+        SourceError::Offline => {
+            format!("You're offline, so {nothing}. Connect to the internet and try again.")
+        }
         SourceError::Denied => format!("The password window was closed, so {nothing}."),
-        SourceError::Busy => "Another update is running. Please wait for it to finish, then try again.".into(),
-        SourceError::DiskFull => format!("There isn't enough space on this computer, so {nothing}. Free some space and try again."),
-        SourceError::Interrupted if installing => "The download stopped, so nothing was installed. Please try again.".into(),
+        SourceError::Busy => {
+            "Another update is running. Please wait for it to finish, then try again.".into()
+        }
+        SourceError::DiskFull => format!(
+            "There isn't enough space on this computer, so {nothing}. Free some space and try again."
+        ),
+        SourceError::Interrupted if installing => {
+            "The download stopped, so nothing was installed. Please try again.".into()
+        }
         SourceError::Interrupted => "That stopped part way. Please try again.".into(),
         SourceError::NotFound => "I can't find that app.".into(),
         other => other.to_string(),
@@ -90,7 +109,9 @@ fn from_line(s: Source) -> String {
     format!("From: {}", s.label())
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ToolError> {
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ToolError> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|_| ToolError::Failed("The work was interrupted.".into()))
@@ -98,7 +119,10 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 /// The name shown on the card, which the plan put after `prefix`.
 fn name_in<'a>(plan: &'a ActionPlan, prefix: &str, id: &'a str) -> &'a str {
-    plan.summary.strip_prefix(prefix).filter(|n| !n.is_empty()).unwrap_or(id)
+    plan.summary
+        .strip_prefix(prefix)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(id)
 }
 
 fn level_rank(l: Level) -> u8 {
@@ -147,11 +171,16 @@ impl Tool for AppsInstall {
             {
                 return Err(Early::Installed(have.name));
             }
-            let plan = runner.plan(&asked).map_err(|e| Early::Failed(words(&e, true)))?;
+            let plan = runner
+                .plan(&asked)
+                .map_err(|e| Early::Failed(words(&e, true)))?;
             // The Snap service's own size, so the card can name it.
             let snapd = if plan.needs_snapd {
                 runner
-                    .plan(&AppRef { source: Source::Apt, id: "snapd".into() })
+                    .plan(&AppRef {
+                        source: Source::Apt,
+                        id: "snapd".into(),
+                    })
                     .ok()
                     .map(|p| p.download_size)
             } else {
@@ -164,14 +193,20 @@ impl Tool for AppsInstall {
             Ok(r) => r,
             Err(Early::Failed(m)) => return Err(ToolError::Failed(m)),
             Err(Early::Installed(name)) => {
-                return Err(ToolError::Failed(format!("{} is already installed.", strip_control(&name, false))));
+                return Err(ToolError::Failed(format!(
+                    "{} is already installed.",
+                    strip_control(&name, false)
+                )));
             }
         };
         let name = strip_control(&plan.name, false);
         let mut details = vec![from_line(app.source)];
         if plan.needs_snapd {
             details.push(match snapd {
-                Some(n) => format!("First this installs the Snap service (about {})", size_words(n)),
+                Some(n) => format!(
+                    "First this installs the Snap service (about {})",
+                    size_words(n)
+                ),
                 None => "First this installs the Snap service".into(),
             });
         }
@@ -197,9 +232,13 @@ impl Tool for AppsInstall {
         match res {
             Ok(()) => Ok(Outcome::Done {
                 message: format!("Installed {name}."),
-                result: Some(json!({"source": source_word(app.source), "id": app.id, "name": name})),
+                result: Some(
+                    json!({"source": source_word(app.source), "id": app.id, "name": name}),
+                ),
             }),
-            Err(e) => Ok(Outcome::Refused { message: words(&e, true) }),
+            Err(e) => Ok(Outcome::Refused {
+                message: words(&e, true),
+            }),
         }
     }
 }
@@ -240,8 +279,12 @@ impl Tool for AppsUninstall {
         details.push(
             match app.source {
                 Source::Apt => "Programs it needed are kept. Your settings files are kept too",
-                Source::Snap => "Your data is saved as a snapshot first. Programs it needed are kept",
-                Source::Flatpak => "Your data for this app stays in your home folder. Programs it needed are kept",
+                Source::Snap => {
+                    "Your data is saved as a snapshot first. Programs it needed are kept"
+                }
+                Source::Flatpak => {
+                    "Your data for this app stays in your home folder. Programs it needed are kept"
+                }
             }
             .into(),
         );
@@ -263,9 +306,13 @@ impl Tool for AppsUninstall {
         match res {
             Ok(()) => Ok(Outcome::Done {
                 message: format!("Removed {name}."),
-                result: Some(json!({"source": source_word(app.source), "id": app.id, "name": name})),
+                result: Some(
+                    json!({"source": source_word(app.source), "id": app.id, "name": name}),
+                ),
             }),
-            Err(e) => Ok(Outcome::Refused { message: words(&e, false) }),
+            Err(e) => Ok(Outcome::Refused {
+                message: words(&e, false),
+            }),
         }
     }
 }

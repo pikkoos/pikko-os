@@ -8,17 +8,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
 use pikko_agent::Tier;
-use pikko_agent::text::strip_control;
 use pikko_agent::computer::consent::{GsettingsAccess, ScreenAccess};
 use pikko_agent::ipc::{Request, Response, Where};
 use pikko_agent::paths::{SocketPathError, default_socket};
+use pikko_agent::text::strip_control;
 use uuid::Uuid;
 
 mod models_cli;
 mod updates_cmd;
 
 #[derive(Parser)]
-#[command(name = "pikko", about = "Ask your computer to do things in plain words")]
+#[command(
+    name = "pikko",
+    about = "Ask your computer to do things in plain words"
+)]
 struct Cli {
     /// Where the assistant is listening (normally found automatically).
     #[arg(long, global = true, env = "PIKKO_SOCKET")]
@@ -138,7 +141,10 @@ fn tier_words(t: Tier) -> &'static str {
 }
 
 fn ago(unix: u64) -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let secs = now.saturating_sub(unix);
     match secs {
         0..=59 => "just now".into(),
@@ -153,9 +159,13 @@ fn send(socket: &PathBuf, req: &Request) -> Result<Response, String> {
     let mut stream = UnixStream::connect(socket).map_err(|_| unreachable())?;
     let mut line = serde_json::to_string(req).map_err(|e| e.to_string())?;
     line.push('\n');
-    stream.write_all(line.as_bytes()).map_err(|_| unreachable())?;
+    stream
+        .write_all(line.as_bytes())
+        .map_err(|_| unreachable())?;
     let mut reply = String::new();
-    BufReader::new(stream).read_line(&mut reply).map_err(|_| unreachable())?;
+    BufReader::new(stream)
+        .read_line(&mut reply)
+        .map_err(|_| unreachable())?;
     serde_json::from_str(&reply).map_err(|_| "I got an answer I couldn't understand.".to_string())
 }
 
@@ -168,7 +178,13 @@ fn show(resp: Response) -> u8 {
             println!("{}", block(&message));
             0
         }
-        Response::NeedsApproval { id, summary, details, not_run, .. } => {
+        Response::NeedsApproval {
+            id,
+            summary,
+            details,
+            not_run,
+            ..
+        } => {
             println!("{}", line(&summary));
             for d in details.iter().take(8) {
                 println!("  {}", line(d));
@@ -259,7 +275,12 @@ fn show_look(resp: Response) -> u8 {
             }
             0
         }
-        Response::NeedsApproval { id, summary, details, .. } => {
+        Response::NeedsApproval {
+            id,
+            summary,
+            details,
+            ..
+        } => {
             println!("{}", strip_control(&summary, false));
             for d in details.iter().take(8) {
                 println!("  {}", strip_control(d, false));
@@ -309,7 +330,10 @@ fn screen_access(state: Option<ScreenState>) -> u8 {
             }
         }
     }
-    println!("Screen access is {}.", if access.allowed() { "on" } else { "off" });
+    println!(
+        "Screen access is {}.",
+        if access.allowed() { "on" } else { "off" }
+    );
     0
 }
 
@@ -353,27 +377,43 @@ fn main() -> ExitCode {
             is_look = true;
             Request::Look { window }
         }
-        Cmd::Do { even_while_sharing, goal } => {
+        Cmd::Do {
+            even_while_sharing,
+            goal,
+        } => {
             // The approval is shown the same way as for `look`: exit 3.
             is_look = true;
-            Request::Do { goal: goal.join(" "), allow_while_shared: even_while_sharing }
+            Request::Do {
+                goal: goal.join(" "),
+                allow_while_shared: even_while_sharing,
+            }
         }
         Cmd::Stop => Request::Stop,
         Cmd::Pending { ids } => {
             ids_only = ids;
             Request::Pending
         }
-        Cmd::Ask { text } => Request::Ask { text: text.join(" "), stream: false, accept: vec![] },
+        Cmd::Ask { text } => Request::Ask {
+            text: text.join(" "),
+            stream: false,
+            accept: vec![],
+        },
         Cmd::Approve { id } => Request::Approve { id },
         Cmd::Decline { id } => Request::Decline { id },
         Cmd::Undo => Request::Undo { change_id: None },
         Cmd::EmptyStaging => Request::EmptyStaging,
-        Cmd::DeviceOnly { state } => Request::SetDeviceOnly { on: matches!(state, OnOff::On) },
+        Cmd::DeviceOnly { state } => Request::SetDeviceOnly {
+            on: matches!(state, OnOff::On),
+        },
         Cmd::History => Request::History,
         Cmd::Tiers { action: None } => Request::Tiers,
-        Cmd::Tiers { action: Some(TierCmd::Ok) } => Request::ClearSafeMode,
+        Cmd::Tiers {
+            action: Some(TierCmd::Ok),
+        } => Request::ClearSafeMode,
         Cmd::Updates { .. } | Cmd::Models { .. } => unreachable!("handled above"),
-        Cmd::Tiers { action: Some(TierCmd::Set { action, tier }) } => {
+        Cmd::Tiers {
+            action: Some(TierCmd::Set { action, tier }),
+        } => {
             let Some(tier) = parse_tier(&tier) else {
                 eprintln!("Pick one of: just_does_it, asks_first, off.");
                 return ExitCode::from(1);

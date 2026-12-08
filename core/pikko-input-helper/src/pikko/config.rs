@@ -23,13 +23,20 @@ pub struct PikkoConfig {
 
 impl PikkoConfig {
     /// `env` answers environment lookups (`std::env::var_os` in the binary).
-    pub fn from_env(env: impl Fn(&str) -> Option<OsString>, never_show: NeverShow) -> Result<Self, String> {
+    pub fn from_env(
+        env: impl Fn(&str) -> Option<OsString>,
+        never_show: NeverShow,
+    ) -> Result<Self, String> {
         let wayland = env("XDG_SESSION_TYPE").is_some_and(|t| t == "wayland");
-        let display = env("WAYLAND_DISPLAY").filter(|d| !d.is_empty()).map(PathBuf::from);
+        let display = env("WAYLAND_DISPLAY")
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from);
         match display {
-            Some(display) if wayland && display.is_absolute() => {
-                Ok(Self { never_show, display, force_screencopy: force_screencopy(&env) })
-            }
+            Some(display) if wayland && display.is_absolute() => Ok(Self {
+                never_show,
+                display,
+                force_screencopy: force_screencopy(&env),
+            }),
             _ => Err(NEED_SESSION.into()),
         }
     }
@@ -50,17 +57,28 @@ mod tests {
     use super::*;
 
     fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
-        move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v))
+        move |k| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| OsString::from(v))
+        }
     }
 
     #[test]
     fn an_absolute_display_in_a_wayland_session_is_accepted() {
         let c = PikkoConfig::from_env(
-            env(&[("XDG_SESSION_TYPE", "wayland"), ("WAYLAND_DISPLAY", "/run/user/1000/pikko-wl/wayland-0")]),
+            env(&[
+                ("XDG_SESSION_TYPE", "wayland"),
+                ("WAYLAND_DISPLAY", "/run/user/1000/pikko-wl/wayland-0"),
+            ]),
             NeverShow::default(),
         )
         .unwrap();
-        assert_eq!(c.display, PathBuf::from("/run/user/1000/pikko-wl/wayland-0"));
+        assert_eq!(
+            c.display,
+            PathBuf::from("/run/user/1000/pikko-wl/wayland-0")
+        );
         assert!(!c.force_screencopy);
     }
 
@@ -70,8 +88,14 @@ mod tests {
             &[],
             &[("XDG_SESSION_TYPE", "wayland")],
             &[("XDG_SESSION_TYPE", "wayland"), ("WAYLAND_DISPLAY", "")],
-            &[("XDG_SESSION_TYPE", "wayland"), ("WAYLAND_DISPLAY", "wayland-0")],
-            &[("XDG_SESSION_TYPE", "x11"), ("WAYLAND_DISPLAY", "/run/x/wayland-0")],
+            &[
+                ("XDG_SESSION_TYPE", "wayland"),
+                ("WAYLAND_DISPLAY", "wayland-0"),
+            ],
+            &[
+                ("XDG_SESSION_TYPE", "x11"),
+                ("WAYLAND_DISPLAY", "/run/x/wayland-0"),
+            ],
             &[("WAYLAND_DISPLAY", "/run/x/wayland-0")],
         ];
         for pairs in cases {

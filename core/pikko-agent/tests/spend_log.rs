@@ -25,10 +25,16 @@ fn log_holds_no_prompt_text() {
     let file = dir.path().join("cloud-log.json");
     let mut log = CloudLog::load(&file);
     log.record(1, "openrouter/auto", 0.002);
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     let rows = v.as_array().expect("a list of rows");
     assert_eq!(rows.len(), 1);
-    let mut keys: Vec<&str> = rows[0].as_object().unwrap().keys().map(|k| k.as_str()).collect();
+    let mut keys: Vec<&str> = rows[0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|k| k.as_str())
+        .collect();
     keys.sort();
     assert_eq!(keys, ["at_unix", "cost_usd", "model"]);
 }
@@ -58,5 +64,8 @@ fn set_cap_takes_effect_for_next_reservation() {
     assert!((spent - 0.5).abs() < 1e-9);
     assert_eq!(cap, 5.0);
     t.set_cap(0.25);
-    assert!(t.reserve(0.01).is_none(), "lowering the cap stops new requests");
+    assert!(
+        t.reserve(0.01).is_none(),
+        "lowering the cap stops new requests"
+    );
 }

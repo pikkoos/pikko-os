@@ -50,7 +50,11 @@ pub struct PauseLatch {
 
 impl PauseLatch {
     pub fn new(breaks: BreakFlag) -> Self {
-        Self { inner: Mutex::new(Inner::default()), breaks, latency_ms: AtomicU64::new(u64::MAX) }
+        Self {
+            inner: Mutex::new(Inner::default()),
+            breaks,
+            latency_ms: AtomicU64::new(u64::MAX),
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -110,11 +114,20 @@ impl PauseLatch {
             BarState::Paused | BarState::NeedsYou(_) => i.shown = Some(Shown::Session),
             BarState::Hidden | BarState::Looking => {
                 i.latched = false;
-                let kept: Vec<HelperEvent> = i.queue.drain().into_iter().filter(|e| *e != HelperEvent::Pause).collect();
+                let kept: Vec<HelperEvent> = i
+                    .queue
+                    .drain()
+                    .into_iter()
+                    .filter(|e| *e != HelperEvent::Pause)
+                    .collect();
                 for e in kept {
                     i.queue.push(e);
                 }
-                i.shown = Some(if *state == BarState::Looking { Shown::Looking } else { Shown::Hidden });
+                i.shown = Some(if *state == BarState::Looking {
+                    Shown::Looking
+                } else {
+                    Shown::Hidden
+                });
             }
         }
     }
@@ -163,8 +176,12 @@ mod watcher {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    use pikko_wl_protocols::input_activity::client::pikko_input_activity_manager_v1::{self, PikkoInputActivityManagerV1};
-    use pikko_wl_protocols::input_activity::client::pikko_input_activity_v1::{self, PikkoInputActivityV1};
+    use pikko_wl_protocols::input_activity::client::pikko_input_activity_manager_v1::{
+        self, PikkoInputActivityManagerV1,
+    };
+    use pikko_wl_protocols::input_activity::client::pikko_input_activity_v1::{
+        self, PikkoInputActivityV1,
+    };
     use wayland_client::backend::WaylandError;
     use wayland_client::globals::{GlobalListContents, registry_queue_init};
     use wayland_client::protocol::wl_registry;
@@ -195,22 +212,28 @@ mod watcher {
             let qh = queue.handle();
             let manager: PikkoInputActivityManagerV1 = globals.bind(&qh, 1..=1, ()).ok()?;
             let activity = manager.get_activity(&qh, ());
-            let mut state = State { latch: latch.clone(), shell, rt };
+            let mut state = State {
+                latch: latch.clone(),
+                shell,
+                rt,
+            };
             activity.get_last();
             queue.roundtrip(&mut state).ok()?;
             latch.set_watching(true);
             let alive = Arc::new(AtomicBool::new(true));
             let stop = Arc::new(AtomicBool::new(false));
             let (a2, s2) = (alive.clone(), stop.clone());
-            let spawned = std::thread::Builder::new().name("pikko-activity".into()).spawn(move || {
-                while !s2.load(Ordering::SeqCst) {
-                    if pump(&conn, &mut queue, &mut state).is_err() {
-                        break;
+            let spawned = std::thread::Builder::new()
+                .name("pikko-activity".into())
+                .spawn(move || {
+                    while !s2.load(Ordering::SeqCst) {
+                        if pump(&conn, &mut queue, &mut state).is_err() {
+                            break;
+                        }
                     }
-                }
-                state.latch.set_watching(false);
-                a2.store(false, Ordering::SeqCst);
-            });
+                    state.latch.set_watching(false);
+                    a2.store(false, Ordering::SeqCst);
+                });
             if spawned.is_err() {
                 latch.set_watching(false);
                 return None;
@@ -236,15 +259,25 @@ mod watcher {
     }
 
     /// Waits up to 200 ms for events (so a drop is noticed) and handles them.
-    fn pump(conn: &Connection, queue: &mut wayland_client::EventQueue<State>, state: &mut State) -> Result<(), String> {
+    fn pump(
+        conn: &Connection,
+        queue: &mut wayland_client::EventQueue<State>,
+        state: &mut State,
+    ) -> Result<(), String> {
         queue.dispatch_pending(state).map_err(|e| e.to_string())?;
         match conn.flush() {
             Ok(()) => {}
             Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(e) => return Err(e.to_string()),
         }
-        let Some(guard) = conn.prepare_read() else { return Ok(()) };
-        let mut fd = libc::pollfd { fd: guard.connection_fd().as_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let Some(guard) = conn.prepare_read() else {
+            return Ok(());
+        };
+        let mut fd = libc::pollfd {
+            fd: guard.connection_fd().as_fd().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
         // SAFETY: one live pollfd.
         let n = unsafe { libc::poll(&mut fd, 1, 200) };
         if n > 0 && fd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
@@ -265,20 +298,50 @@ mod watcher {
     }
 
     impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
-        fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
     }
 
     impl Dispatch<PikkoInputActivityManagerV1, ()> for State {
-        fn event(_: &mut Self, _: &PikkoInputActivityManagerV1, _: pikko_input_activity_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+        fn event(
+            _: &mut Self,
+            _: &PikkoInputActivityManagerV1,
+            _: pikko_input_activity_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
     }
 
     impl Dispatch<PikkoInputActivityV1, ()> for State {
-        fn event(state: &mut Self, _: &PikkoInputActivityV1, event: pikko_input_activity_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        fn event(
+            state: &mut Self,
+            _: &PikkoInputActivityV1,
+            event: pikko_input_activity_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
             match event {
-                pikko_input_activity_v1::Event::Last { time_hi, time_lo, now_hi, now_lo } => {
+                pikko_input_activity_v1::Event::Last {
+                    time_hi,
+                    time_lo,
+                    now_hi,
+                    now_lo,
+                } => {
                     let (time, now) = (join_ms(time_hi, time_lo), join_ms(now_hi, now_lo));
                     if time != 0 && now >= time {
-                        state.latch.seed_last(Instant::now(), Some(Duration::from_millis(now - time)));
+                        state
+                            .latch
+                            .seed_last(Instant::now(), Some(Duration::from_millis(now - time)));
                     }
                 }
                 pikko_input_activity_v1::Event::HardwareInput { .. } => {
@@ -287,7 +350,9 @@ mod watcher {
                     // this thread; only the call to the shell is async.
                     if state.latch.note(received) {
                         let (latch, shell) = (state.latch.clone(), state.shell.clone());
-                        state.rt.spawn(async move { latch.tell_shell(received, &*shell).await });
+                        state
+                            .rt
+                            .spawn(async move { latch.tell_shell(received, &*shell).await });
                     }
                 }
                 _ => {}
@@ -304,7 +369,10 @@ mod tests {
     use crate::pikko::elements::FakeGuard;
 
     fn rt() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
     }
 
     fn latch() -> (PauseLatch, BreakFlag) {
@@ -388,7 +456,10 @@ mod tests {
             assert!(l.latched());
             l.bar_sent(&clear);
             assert!(!l.latched(), "{clear:?}");
-            assert!(l.take_events().is_empty(), "{clear:?}: the queued Pause is gone");
+            assert!(
+                l.take_events().is_empty(),
+                "{clear:?}: the queued Pause is gone"
+            );
         }
     }
 
@@ -412,7 +483,11 @@ mod tests {
             hw(&l, &g);
         }
         assert_eq!(l.take_events(), vec![HelperEvent::Pause]);
-        assert_eq!(g.bars(), vec![BarState::Paused], "one Bar call for the burst");
+        assert_eq!(
+            g.bars(),
+            vec![BarState::Paused],
+            "one Bar call for the burst"
+        );
     }
 
     #[test]
@@ -433,7 +508,11 @@ mod tests {
         assert_eq!(l.since(Instant::now()), None);
         l.set_watching(true);
         l.set_watching(false);
-        assert_eq!(l.since(Instant::now()), None, "a lost feed is unknown again");
+        assert_eq!(
+            l.since(Instant::now()),
+            None,
+            "a lost feed is unknown again"
+        );
     }
 
     #[test]
@@ -448,7 +527,11 @@ mod tests {
         assert_eq!(l.since(t0), Some(true), "an event after t0");
         assert_eq!(l.since(t1), Some(true));
         std::thread::sleep(Duration::from_millis(5));
-        assert_eq!(l.since(Instant::now()), Some(false), "the event was before this t");
+        assert_eq!(
+            l.since(Instant::now()),
+            Some(false),
+            "the event was before this t"
+        );
     }
 
     #[test]

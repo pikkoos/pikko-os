@@ -1,8 +1,12 @@
-use pikko_ipc::WindowBrief;
 use pikko_agent::window_group::{capped, prompt, validate};
+use pikko_ipc::WindowBrief;
 
 fn win(id: u64, title: &str) -> WindowBrief {
-    WindowBrief { id, app: "app".into(), title: title.into() }
+    WindowBrief {
+        id,
+        app: "app".into(),
+        title: title.into(),
+    }
 }
 
 fn wins(n: u64) -> Vec<WindowBrief> {
@@ -29,7 +33,9 @@ fn window_groups_output_is_validated() {
     assert_eq!(other.ids, (4..=12).collect::<Vec<u64>>());
 
     // Nine groups are cut to six; the extra ids land in Other.
-    let nine: Vec<String> = (1..=9).map(|i| format!(r#"{{"name":"G{i}","ids":[{i}]}}"#)).collect();
+    let nine: Vec<String> = (1..=9)
+        .map(|i| format!(r#"{{"name":"G{i}","ids":[{i}]}}"#))
+        .collect();
     let raw = format!(r#"[{}]"#, nine.join(","));
     let ids: Vec<u64> = (1..=9).collect();
     let g = validate(&ids, &raw);
@@ -38,7 +44,10 @@ fn window_groups_output_is_validated() {
     assert_eq!(g.last().unwrap().ids, vec![6, 7, 8, 9]);
 
     // A 5,000-character name is cut.
-    let raw = format!(r#"{{"groups":[{{"name":"{}","ids":[1]}}]}}"#, "n".repeat(5000));
+    let raw = format!(
+        r#"{{"groups":[{{"name":"{}","ids":[1]}}]}}"#,
+        "n".repeat(5000)
+    );
     let g = validate(&[1], &raw);
     assert!(g[0].name.chars().count() <= 24);
     assert!(!g[0].name.is_empty());
@@ -65,10 +74,16 @@ fn injected_title_cannot_add_ids_or_actions() {
     let g = validate(&[1, 2], raw);
     assert_eq!(
         names_ids(&g),
-        vec![("Files".to_string(), vec![1]), ("Other".to_string(), vec![2])]
+        vec![
+            ("Files".to_string(), vec![1]),
+            ("Other".to_string(), vec![2])
+        ]
     );
     let raw = r#"{"action":"delete"}"#;
-    assert_eq!(names_ids(&validate(&[1, 2], raw)), vec![("Other".to_string(), vec![1, 2])]);
+    assert_eq!(
+        names_ids(&validate(&[1, 2], raw)),
+        vec![("Other".to_string(), vec![1, 2])]
+    );
 }
 
 #[test]
@@ -87,8 +102,14 @@ fn every_input_id_appears_exactly_once() {
         all.sort();
         assert_eq!(all, input, "{raw}");
         assert!(g.len() <= 6);
-        assert!(g.iter().all(|g| !g.ids.is_empty() && g.name.chars().count() <= 24));
-        assert_eq!(g.iter().filter(|g| g.name == "Other").count().min(1), g.iter().filter(|g| g.name == "Other").count());
+        assert!(
+            g.iter()
+                .all(|g| !g.ids.is_empty() && g.name.chars().count() <= 24)
+        );
+        assert_eq!(
+            g.iter().filter(|g| g.name == "Other").count().min(1),
+            g.iter().filter(|g| g.name == "Other").count()
+        );
     }
     assert!(validate(&[], r#"{"groups":[{"name":"A","ids":[1]}]}"#).is_empty());
 }
@@ -103,7 +124,11 @@ fn input_capped_at_60_windows() {
     assert!(p.contains("Title 60"));
     assert!(!p.contains("Title 61"));
     // Each field is cut at 120 characters.
-    let long = capped(&[WindowBrief { id: 1, app: "a".repeat(500), title: "t".repeat(500) }]);
+    let long = capped(&[WindowBrief {
+        id: 1,
+        app: "a".repeat(500),
+        title: "t".repeat(500),
+    }]);
     assert_eq!(long[0].app.chars().count(), 120);
     assert_eq!(long[0].title.chars().count(), 120);
 }

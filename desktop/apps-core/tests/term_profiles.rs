@@ -1,4 +1,4 @@
-use pikko_apps_core::term::profiles::{available_shells, Config, ConfigError, Scheme};
+use pikko_apps_core::term::profiles::{Config, ConfigError, Scheme, available_shells};
 
 #[test]
 fn etc_shells_filters_comments_and_missing() {

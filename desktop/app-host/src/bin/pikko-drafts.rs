@@ -57,16 +57,7 @@ async fn notify_async(n: usize) -> zbus::Result<()> {
         "/org/freedesktop/Notifications",
         Some("org.freedesktop.Notifications"),
         "Notify",
-        &(
-            "Notes",
-            0u32,
-            "",
-            TITLE,
-            body(n),
-            actions,
-            hints,
-            -1i32,
-        ),
+        &("Notes", 0u32, "", TITLE, body(n), actions, hints, -1i32),
     )
     .await?;
     Ok(())

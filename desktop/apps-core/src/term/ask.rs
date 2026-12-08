@@ -38,7 +38,9 @@ impl SuggestionRefusal {
             Self::ControlChars => {
                 "That suggestion has hidden control characters, so I haven't put it at your prompt. Here it is to read."
             }
-            Self::Empty => "There was no command in that suggestion, so there is nothing to put at your prompt.",
+            Self::Empty => {
+                "There was no command in that suggestion, so there is nothing to put at your prompt."
+            }
         }
     }
 }

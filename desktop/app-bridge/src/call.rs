@@ -6,24 +6,24 @@
 //! `namespace()` maps it; integers only (no f32/f64); a u64 (a file offset)
 //! is a plain number on the wire, never `bigint` (ruling P10).
 
-use pikko_bridge::{AgentCard, WhereTs};
 use pikko_appsrc::Source;
+use pikko_bridge::{AgentCard, WhereTs};
 use pikko_ipc::Where;
 pub use pikko_syscore::prefs::PrefKey;
 use pikko_syscore::prefs::PrefValue as SysValue;
 
+use crate::ai::{AiEvent, AiPrefChoice, AiTierChoice};
 use crate::apps::{DefaultKind, PermTable};
 use crate::bluetooth::BtPromptView;
-use crate::ai::{AiEvent, AiPrefChoice, AiTierChoice};
 use crate::displays::DisplayHeadView;
-use crate::language::LangSource;
 use crate::files::SmartFolder;
+use crate::language::LangSource;
 use crate::net::{HiddenSecurity, ProxyMode};
 use crate::notify::NotifyRule;
-use crate::updates::UpdateMode;
-use pikko_syscore::shortcuts::ShortcutId;
 use crate::power::Profile;
 use crate::sound::AlertSound;
+use crate::updates::UpdateMode;
+use pikko_syscore::shortcuts::ShortcutId;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -1154,7 +1154,9 @@ pub enum AppCall {
     /// `AccountsListReply`).
     AccountsList,
     /// Changes the signed-in person's own full name (an `AccountsListReply`).
-    AccountsSetName { name: String },
+    AccountsSetName {
+        name: String,
+    },
     /// Opens the host's file chooser for a picture and sets it as the
     /// signed-in person's picture (an `AccountsListReply`; `null` if the
     /// person cancelled). The page never names a path.
@@ -1335,7 +1337,6 @@ pub struct SheetEdit {
     pub input: String,
 }
 
-
 /// A setting's value on the wire. Numbers with a fraction travel as whole
 /// thousandths (`Milli(1250)` is 1.25), because a call carries integers only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1378,7 +1379,10 @@ impl PrefValue {
 #[ts(export, export_to = "../../ui/src/gen/apps/")]
 pub enum SettingsEvent {
     /// A setting changed somewhere other than this page.
-    Pref { key: PrefKey, value: PrefValue },
+    Pref {
+        key: PrefKey,
+        value: PrefValue,
+    },
     /// agentd told the AI & privacy page something: list again.
     Ai(AiEvent),
     /// Networks appeared, went, or Wi-Fi changed: list again.
@@ -1391,14 +1395,18 @@ pub enum SettingsEvent {
     /// A device wants to pair: show the prompt.
     BtPrompt(BtPromptView),
     /// That prompt is over (answered elsewhere, or timed out): close it.
-    BtPromptEnd { id: u32 },
+    BtPromptEnd {
+        id: u32,
+    },
     /// The screens or their layout changed: the new list.
     Displays {
         heads: Vec<DisplayHeadView>,
         main: Option<String>,
     },
     /// How loud the microphone is now, 0 to 100 (while the mic test is on).
-    MicLevel { percent: u8 },
+    MicLevel {
+        percent: u8,
+    },
 }
 
 /// One line of Notes' list.

@@ -160,7 +160,14 @@ fn report_text_has_no_home_path_or_username() {
                  #1 /run/user/1000/x and (/var/lib/foo) and /usr/lib/libc.so.6 and /opt/app/bin\n\
                  #2 ~ stays";
     let out = scrub(trace, "/home/kavin", "kavin", "kavin-laptop");
-    for bad in ["/home/kavin", "kavin", "laptop", "tax.pdf", "/run/user", "/var/lib"] {
+    for bad in [
+        "/home/kavin",
+        "kavin",
+        "laptop",
+        "tax.pdf",
+        "/run/user",
+        "/var/lib",
+    ] {
         assert!(!out.contains(bad), "{bad} in {out}");
     }
     assert!(out.contains("<path>"));

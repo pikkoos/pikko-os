@@ -259,9 +259,11 @@ impl SuggestCard {
 
         // A warning on the command is shown with it (only for a command that
         // could be put at the prompt).
-        let warning = checked.as_ref().ok().and_then(|c| classify(c)).map(|w| {
-            format!("{} {}", readable(&w.title), readable(&w.plain))
-        });
+        let warning = checked
+            .as_ref()
+            .ok()
+            .and_then(|c| classify(c))
+            .map(|w| format!("{} {}", readable(&w.title), readable(&w.plain)));
         if let Some(w) = &warning {
             self.warning.set_text(w);
             self.warning.set_visible(true);

@@ -10,26 +10,30 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 use pikko_agent::computer::consent::GsettingsAccess;
-use pikko_agent::computer::service::{ChooserVision, ComputerService, DEFAULT_IDLE_CLOSE, RemoteHelperFactory, VisionSource};
+use pikko_agent::computer::service::{
+    ChooserVision, ComputerService, DEFAULT_IDLE_CLOSE, RemoteHelperFactory, VisionSource,
+};
 use pikko_agent::computer::{ChildLauncher, SystemClock};
+use pikko_agent::genapp::Store;
+use pikko_agent::generate::{LateChooser, ModelAppGenerator, ModelGenerator};
 use pikko_agent::ipc::{Request, Response, wipe};
 use pikko_agent::lock::{FileLock, LockWatch};
-use pikko_agent::paths::{SocketPathError, default_socket};
 use pikko_agent::model::{
     DEFAULT_CLOUD_URL, DEFAULT_LOCAL_URL, ModelChooser, OpenAiCompatClient, SpendTracker,
 };
+use pikko_agent::paths::{SocketPathError, default_socket};
+use pikko_agent::platform::Platform;
 use pikko_agent::prefs::Prefs;
 use pikko_agent::secrets::{MemoryStore, SecretStore};
-use pikko_agent::spend_log::CloudLog;
-use pikko_agent::service::{Service, load_device_only};
-use pikko_agent::tools::storage::{STAGING_KEEP_DAYS, purge_staging};
-use pikko_agent::platform::Platform;
 use pikko_agent::selfrestart::{self, ExeWatch, InFlight, should_restart};
-use pikko_agent::updates::{self, GithubLatest, ProcessRunner, Updater, Version};
-use pikko_agent::generate::{LateChooser, ModelAppGenerator, ModelGenerator};
-use pikko_agent::genapp::Store;
+use pikko_agent::service::{Service, load_device_only};
+use pikko_agent::spend_log::CloudLog;
+use pikko_agent::tools::storage::{STAGING_KEEP_DAYS, purge_staging};
 use pikko_agent::tools::{default_registry, registry_for};
-use pikko_agent::undo::{load_file_snapshots, CommandRunner, FallbackUndo, SystemRunner, detect_undo_store};
+use pikko_agent::undo::{
+    CommandRunner, FallbackUndo, SystemRunner, detect_undo_store, load_file_snapshots,
+};
+use pikko_agent::updates::{self, GithubLatest, ProcessRunner, Updater, Version};
 use pikko_agent::{Executor, Policy};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader, ReadBuf};
 use tokio::net::{UnixListener, UnixStream};
@@ -83,18 +87,27 @@ struct Args {
 
 /// Settings that could redirect where requests go are honoured in debug builds only.
 fn debug_env_or(name: &str, default: &str) -> String {
-    if cfg!(debug_assertions) { env_or(name, default) } else { default.to_string() }
+    if cfg!(debug_assertions) {
+        env_or(name, default)
+    } else {
+        default.to_string()
+    }
 }
 
 fn env_or(name: &str, default: &str) -> String {
-    std::env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.to_string())
 }
 
 fn base_dir(var: &str, fallback: &str) -> PathBuf {
     if let Some(d) = std::env::var_os(var).filter(|d| !d.is_empty()) {
         return PathBuf::from(d).join("pikko");
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     home.join(fallback).join("pikko")
 }
 
@@ -130,15 +143,21 @@ fn system_lock() -> Arc<dyn LockWatch> {
 /// agentd, started with the trusted display from `trusted.env` (R8).
 fn with_computer(service: Service, args: &Args) -> std::io::Result<Service> {
     let _ = args;
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/nonexistent"));
     #[allow(unused_mut)]
     let mut idle = DEFAULT_IDLE_CLOSE;
     #[cfg(feature = "test-hooks")]
-    if let Some(ms) = std::env::var("PIKKO_CC_IDLE_CLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+    if let Some(ms) = std::env::var("PIKKO_CC_IDLE_CLOSE_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
         idle = Duration::from_millis(ms);
     }
     #[allow(unused_mut)]
-    let mut vision: Arc<dyn VisionSource> = Arc::new(ChooserVision(service.chooser.vision_handle()));
+    let mut vision: Arc<dyn VisionSource> =
+        Arc::new(ChooserVision(service.chooser.vision_handle()));
     #[cfg(feature = "test-hooks")]
     {
         #[cfg(debug_assertions)]
@@ -152,18 +171,26 @@ fn with_computer(service: Service, args: &Args) -> std::io::Result<Service> {
         {
             let looks = fake::FakeVision {
                 dump: args.fake_vision_dump.clone(),
-                text: args.fake_vision_text.clone().unwrap_or_else(|| "(pretend screen description)".into()),
+                text: args
+                    .fake_vision_text
+                    .clone()
+                    .unwrap_or_else(|| "(pretend screen description)".into()),
                 delay: Duration::from_millis(args.fake_vision_delay_ms.unwrap_or(0)),
             };
             let model: Arc<dyn pikko_agent::computer::VisionModel> = match script {
                 #[cfg(debug_assertions)]
                 Some(file) => match fake::ScriptedVision::load(&file, looks) {
-                    Ok(m) => Arc::new(m.with_step_delay(Duration::from_millis(args.fake_vision_step_delay_ms.unwrap_or(0)))),
+                    Ok(m) => Arc::new(m.with_step_delay(Duration::from_millis(
+                        args.fake_vision_step_delay_ms.unwrap_or(0),
+                    ))),
                     Err(words) => return Err(std::io::Error::other(words)),
                 },
                 _ => Arc::new(looks),
             };
-            vision = Arc::new(fake::FakeVisionSource { handle: service.chooser.vision_handle(), model });
+            vision = Arc::new(fake::FakeVisionSource {
+                handle: service.chooser.vision_handle(),
+                model,
+            });
         }
     }
     let computer = ComputerService::new(
@@ -171,7 +198,10 @@ fn with_computer(service: Service, args: &Args) -> std::io::Result<Service> {
         service.lock.clone(),
         service.events.clone(),
         vision,
-        Arc::new(RemoteHelperFactory::new(ChildLauncher::beside_this_program()?, runtime)),
+        Arc::new(RemoteHelperFactory::new(
+            ChildLauncher::beside_this_program()?,
+            runtime,
+        )),
         Arc::new(SystemClock),
         idle,
     );
@@ -192,14 +222,22 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         .unwrap_or(pikko_agent::model::DEFAULT_FALLBACK_USD_PER_TOKEN);
 
     if args.fake_system {
-        let base = socket.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+        let base = socket
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
         let home = base.join("fake-home");
         let staging = base.join("staging");
         fake::seed_home(&home)?;
         let runner: Arc<dyn CommandRunner> = Arc::new(fake::FakeSystem);
         let fake_home = home.clone();
         let home_for_files = home.clone();
-        let mut registry = registry_for(Platform::Linux, runner.clone(), staging.clone(), Some(home.clone()));
+        let mut registry = registry_for(
+            Platform::Linux,
+            runner.clone(),
+            staging.clone(),
+            Some(home.clone()),
+        );
         let late = LateChooser::new();
         pikko_agent::tools::docs::register(
             &mut registry,
@@ -224,7 +262,9 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             .with_platform(Platform::Linux)
             .with_runner(runner)
             .with_made_apps(made.clone())
-            .with_file_roots_fn(Arc::new(move || pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &fake_home)));
+            .with_file_roots_fn(Arc::new(move || {
+                pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &fake_home)
+            }));
         let prefs_path = base.join("prefs.toml");
         let (saved, _) = Prefs::load(&prefs_path);
         let chooser = ModelChooser::new(
@@ -251,8 +291,14 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             .with_cloud_log(CloudLog::load(&base.join("cloud-log.json")));
         service.files_home = Some(home_for_files);
         late.set(service.chooser.clone());
-        if let Some(file) = args.fake_local_groups.as_ref().filter(|_| cfg!(debug_assertions)) {
-            service = service.with_group_model(Arc::new(fake::ScriptedLocal(std::fs::read_to_string(file)?)));
+        if let Some(file) = args
+            .fake_local_groups
+            .as_ref()
+            .filter(|_| cfg!(debug_assertions))
+        {
+            service = service.with_group_model(Arc::new(fake::ScriptedLocal(
+                std::fs::read_to_string(file)?,
+            )));
         }
         return Ok((with_computer(service, args)?, None));
     }
@@ -271,7 +317,9 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     // ~/.local/share/pikko/apps, with launchers in ~/.local/share/applications.
     let made = Arc::new(
         Store::new(data.join("apps")).with_launchers(
-            data.parent().map(|d| d.join("applications")).unwrap_or_else(|| data.join("applications")),
+            data.parent()
+                .map(|d| d.join("applications"))
+                .unwrap_or_else(|| data.join("applications")),
         ),
     );
     pikko_agent::tools::apps_made::register(
@@ -293,9 +341,17 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         );
     }
     let roots: pikko_agent::undo::RootsFn = Arc::new(move || {
-        home_dir.as_deref().map(pikko_agent::tools::storage::cleanup_roots).unwrap_or_default()
+        home_dir
+            .as_deref()
+            .map(pikko_agent::tools::storage::cleanup_roots)
+            .unwrap_or_default()
     });
-    let undo = detect_undo_store(staging.clone(), roots, Some(made.clone()), Some(app_sources));
+    let undo = detect_undo_store(
+        staging.clone(),
+        roots,
+        Some(made.clone()),
+        Some(app_sources),
+    );
     // The saved choices win. Before any are saved, the environment's cap and
     // model (or the usual ones) are what the daemon starts with.
     let prefs_path = config.join("prefs.toml");
@@ -312,9 +368,14 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         cloud_url,
         prefs.cloud_model.clone(),
         secret_store(),
-        Arc::new(SpendTracker::with_file(prefs.spend_cap_usd, data.join("spend.json"))),
+        Arc::new(SpendTracker::with_file(
+            prefs.spend_cap_usd,
+            data.join("spend.json"),
+        )),
     );
-    let chooser = chooser.with_fallback_price(fallback_price).with_config_file(config.join("config.toml"));
+    let chooser = chooser
+        .with_fallback_price(fallback_price)
+        .with_config_file(config.join("config.toml"));
     // A saved cap beats the PIKKO_MONTHLY_CAP_USD default.
     let cap_path = data.join("cap_usd");
     if !prefs_path.exists()
@@ -329,7 +390,9 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     let service = Service {
         policy_path: Some(policy_path),
         device_only_path: Some(device_only_path),
-        files_home: std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from),
+        files_home: std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from),
         cap_path: Some(cap_path),
         ..Service::new(executor, chooser, system_lock()).with_made_apps(made)
     }
@@ -393,7 +456,11 @@ async fn wipe_buffered<R: AsyncRead + Unpin>(reader: &mut BufReader<Wipeable<R>>
 
 async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, stream: UnixStream) {
     let (read, mut write) = stream.into_split();
-    let mut reader = BufReader::new(Wipeable { inner: read.take(LINE_LIMIT as u64), zeros: false, replay: Vec::new() });
+    let mut reader = BufReader::new(Wipeable {
+        inner: read.take(LINE_LIMIT as u64),
+        zeros: false,
+        replay: Vec::new(),
+    });
     loop {
         // Room for the longest line up front, so the line is never moved
         // (a move would leave a copy of a cloud key behind, unwiped).
@@ -429,7 +496,9 @@ async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, st
                 }
             }
             Ok(req) => service.handle(req).await,
-            Err(_) => Response::Error { message: "I didn't understand that request.".into() },
+            Err(_) => Response::Error {
+                message: "I didn't understand that request.".into(),
+            },
         };
         if write_line(&mut write, &response).await.is_err() {
             return;
@@ -465,14 +534,19 @@ where
                 Ok(_) => continue,
             },
         };
-        let Some(line) = service.event_line(next).await else { return };
+        let Some(line) = service.event_line(next).await else {
+            return;
+        };
         if write_line(write, &line).await.is_err() {
             return;
         }
     }
 }
 
-async fn write_line<W: AsyncWriteExt + Unpin>(write: &mut W, resp: &Response) -> std::io::Result<()> {
+async fn write_line<W: AsyncWriteExt + Unpin>(
+    write: &mut W,
+    resp: &Response,
+) -> std::io::Result<()> {
     let mut out = serde_json::to_string(resp).map_err(std::io::Error::other)?;
     out.push('\n');
     write.write_all(out.as_bytes()).await
@@ -526,7 +600,9 @@ fn bind(socket: &Path) -> std::io::Result<UnixListener> {
     if let Ok(meta) = std::fs::symlink_metadata(socket) {
         // Only clear out an old socket, never some other kind of file.
         if !meta.file_type().is_socket() {
-            return Err(std::io::Error::other("something else is already at the socket path"));
+            return Err(std::io::Error::other(
+                "something else is already at the socket path",
+            ));
         }
         if std::os::unix::net::UnixStream::connect(socket).is_ok() {
             return Err(std::io::Error::other(
@@ -658,8 +734,14 @@ fn start_mac_updater(upgrading: Arc<AtomicBool>) {
     // Homebrew that installed it (a Mac can have both /opt/homebrew and
     // /usr/local): the canonical path (Cellar) first, then the path as run.
     let exe = std::env::current_exe().ok();
-    let candidates = exe.iter().flat_map(|e| [std::fs::canonicalize(e).ok(), Some(e.clone())]).flatten();
-    let Some(brew) = candidates.filter_map(|e| updates::brew_for_exe(&e)).find(|b| b.exists()) else {
+    let candidates = exe
+        .iter()
+        .flat_map(|e| [std::fs::canonicalize(e).ok(), Some(e.clone())])
+        .flatten();
+    let Some(brew) = candidates
+        .filter_map(|e| updates::brew_for_exe(&e))
+        .find(|b| b.exists())
+    else {
         eprintln!("Automatic updates are off: this agentd wasn't installed by Homebrew.");
         return;
     };
@@ -696,7 +778,11 @@ mod tests {
         let (a, mut b) = tokio::io::duplex(4096);
         let mut reader = BufReader::with_capacity(
             256,
-            Wipeable { inner: a.take(LINE_LIMIT as u64), zeros: false, replay: Vec::new() },
+            Wipeable {
+                inner: a.take(LINE_LIMIT as u64),
+                zeros: false,
+                replay: Vec::new(),
+            },
         );
         b.write_all(b"{\"type\":\"set_cloud_key\",\"key\":\"sk-secret\"}\n{\"type\":\"status\"}\n")
             .await
@@ -720,7 +806,11 @@ mod tests {
         let (a, mut b) = tokio::io::duplex(4096);
         let mut reader = BufReader::with_capacity(
             64,
-            Wipeable { inner: a.take(LINE_LIMIT as u64), zeros: false, replay: Vec::new() },
+            Wipeable {
+                inner: a.take(LINE_LIMIT as u64),
+                zeros: false,
+                replay: Vec::new(),
+            },
         );
         b.write_all(b"secret\n").await.unwrap();
         let mut line = String::new();

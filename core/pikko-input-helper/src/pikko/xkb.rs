@@ -50,10 +50,24 @@ impl XkbLookup {
     }
 
     /// Empty names mean the `XKB_DEFAULT_*` value, else the system default.
-    pub fn new(rules: &str, model: &str, layout: &str, variant: &str, options: Option<String>) -> Result<Self, HelperError> {
+    pub fn new(
+        rules: &str,
+        model: &str,
+        layout: &str,
+        variant: &str,
+        options: Option<String>,
+    ) -> Result<Self, HelperError> {
         let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
-        let keymap = xkb::Keymap::new_from_names(&context, rules, model, layout, variant, options, xkb::KEYMAP_COMPILE_NO_FLAGS)
-            .ok_or_else(|| HelperError::Failed("I can't read the keyboard layout.".into()))?;
+        let keymap = xkb::Keymap::new_from_names(
+            &context,
+            rules,
+            model,
+            layout,
+            variant,
+            options,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .ok_or_else(|| HelperError::Failed("I can't read the keyboard layout.".into()))?;
         let mut chars: HashMap<char, (u32, Mods)> = HashMap::new();
         for evdev in 1..=LAST_EVDEV {
             // The keypad makes the same characters as the main block, but its
@@ -64,9 +78,14 @@ impl XkbLookup {
             let key = xkb::Keycode::new(evdev + EVDEV_OFFSET);
             let levels = keymap.num_levels_for_key(key, 0);
             for level in 0..levels.min(4) {
-                let mods = Mods { shift: level & 1 == 1, altgr: level & 2 == 2 };
+                let mods = Mods {
+                    shift: level & 1 == 1,
+                    altgr: level & 2 == 2,
+                };
                 for sym in keymap.key_get_syms_by_level(key, 0, level) {
-                    let Some(c) = char::from_u32(xkb::keysym_to_utf32(*sym)) else { continue };
+                    let Some(c) = char::from_u32(xkb::keysym_to_utf32(*sym)) else {
+                        continue;
+                    };
                     if c == '\0' || c.is_control() {
                         continue;
                     }
@@ -85,7 +104,11 @@ impl XkbLookup {
             ctrl: mask_of(&keymap, xkb::MOD_NAME_CTRL),
             altgr: mask_of(&keymap, xkb::MOD_NAME_ISO_LEVEL3_SHIFT),
         };
-        Ok(Self { chars, keymap_text: keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1), masks })
+        Ok(Self {
+            chars,
+            keymap_text: keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1),
+            masks,
+        })
     }
 
     /// The keymap as text, for the virtual keyboard.
@@ -123,10 +146,18 @@ mod tests {
     #[test]
     fn xkb_lookup_matches_the_fixture_layouts() {
         let us = XkbLookup::new("evdev", "pc105", "us", "", None).unwrap();
-        matches(&us, &qwerty(), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890-=!@#$%^&*()_+[]{};:'\",>./? ");
+        matches(
+            &us,
+            &qwerty(),
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890-=!@#$%^&*()_+[]{};:'\",>./? ",
+        );
         // '<' is not compared: a 105-key board has a second key for it (evdev 86), which the lookup may pick.
         let fr = XkbLookup::new("evdev", "pc105", "fr", "", None).unwrap();
-        matches(&fr, &azerty(), "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ &é\"'(-è_çà)=,;:!?./§°+$£");
+        matches(
+            &fr,
+            &azerty(),
+            "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ &é\"'(-è_çà)=,;:!?./§°+$£",
+        );
         assert_ne!(us.key_for('a'), fr.key_for('a'), "AZERTY a is not QWERTY a");
         // The same keymap text goes to the compositor, and the masks are real bits.
         assert!(fr.keymap_text().contains("xkb_keymap"));

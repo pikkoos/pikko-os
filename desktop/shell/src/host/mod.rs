@@ -3026,11 +3026,21 @@ impl Host {
     /// seen either way) and takes the keyboard at once, since a key asked
     /// for it. Closing it (Esc) changes nothing.
     fn open_project_card(self: &Rc<Self>) {
-        let target = self.screens.borrow().as_ref().and_then(Screens::project_target);
+        let target = self
+            .screens
+            .borrow()
+            .as_ref()
+            .and_then(Screens::project_target);
         let (Some(head), Some(main)) = (target, self.main_monitor()) else {
             return;
         };
-        if self.screens.borrow().as_ref().and_then(|s| s.view(&head)).is_none() {
+        if self
+            .screens
+            .borrow()
+            .as_ref()
+            .and_then(|s| s.view(&head))
+            .is_none()
+        {
             return;
         }
         *self.card_head.borrow_mut() = Some(head);

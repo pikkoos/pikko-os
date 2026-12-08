@@ -25,8 +25,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pikko_app_bridge::{ExportFormat, HandoffStep};
 use pikko_app_bridge::roots::Roots;
+use pikko_app_bridge::{ExportFormat, HandoffStep};
 use pikko_apps_common::approval::{self, Events};
 use pikko_apps_common::chunks::{Assembler, ChunkError, UploadId};
 use pikko_apps_common::invoker::{DocKind, InvokeReply, Invoker, docs_rewrite_args};
@@ -67,7 +67,8 @@ const SAVE_FAILED: &str = "I couldn't save, so nothing was changed.";
 pub(crate) const SAVE_FIRST: &str = "Save the document first.";
 pub(crate) const CHOOSE_FIRST: &str = "Choose where to save first.";
 const TOO_BIG_TO_SAVE: &str = "This document is too big to save. The limit is 5 MB of text, so remove some of it or split it into two documents.";
-pub(crate) const NOT_UNDERSTOOD: &str = "That document couldn't be understood, so nothing was saved.";
+pub(crate) const NOT_UNDERSTOOD: &str =
+    "That document couldn't be understood, so nothing was saved.";
 pub(crate) const GENERIC: &str = "Something went wrong. Please try again.";
 const HANDOFF: &str =
     "Docs opens its own documents. Word and other Office files can be edited in OnlyOffice.";
@@ -610,7 +611,8 @@ impl DocsModule {
     /// Puts back this window's own unsaved text. The session (file, Save As
     /// choice, pictures) is kept, and so is the draft until a save clears it.
     fn resume_own(&self, win: u32, text: &str) -> Result<Value, String> {
-        let unreadable = || "Your unsaved text couldn't be read, so I left it where it is.".to_owned();
+        let unreadable =
+            || "Your unsaved text couldn't be read, so I left it where it is.".to_owned();
         let mut doc: Document = serde_json::from_str(text).map_err(|_| unreadable())?;
         self.with(win, |s| {
             let lost = drop_missing_pictures(&mut doc, &s.assets);

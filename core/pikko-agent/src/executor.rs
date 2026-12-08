@@ -20,8 +20,14 @@ const RESULT_LIMIT: usize = 4096;
 #[derive(Debug, Clone)]
 pub enum Submit {
     /// Ran straight away. `change_id` is set when the change can be put back.
-    Done { outcome: Outcome, change_id: Option<Uuid> },
-    NeedsApproval { id: Uuid, plan: ActionPlan },
+    Done {
+        outcome: Outcome,
+        change_id: Option<Uuid>,
+    },
+    NeedsApproval {
+        id: Uuid,
+        plan: ActionPlan,
+    },
     Refused(String),
 }
 
@@ -47,7 +53,9 @@ pub enum ExecError {
     UnknownChange,
     #[error("I'm already putting that back.")]
     UndoInProgress,
-    #[error("That change can't be put back on its own, because newer system changes were made after it. Put those back first.")]
+    #[error(
+        "That change can't be put back on its own, because newer system changes were made after it. Put those back first."
+    )]
     NewerSystemChanges,
 }
 
@@ -88,10 +96,17 @@ fn system_restore_running(history: &[HistoryEntry], restoring: &HashSet<String>)
 
 /// True when `snap` is a remembered setting and a restore point of the same
 /// setting is being restored right now.
-fn same_setting_restoring(history: &[HistoryEntry], restoring: &HashSet<String>, snap: &Snapshot) -> bool {
-    let SnapshotKind::Setting { key, .. } = &snap.kind else { return false };
+fn same_setting_restoring(
+    history: &[HistoryEntry],
+    restoring: &HashSet<String>,
+    snap: &Snapshot,
+) -> bool {
+    let SnapshotKind::Setting { key, .. } = &snap.kind else {
+        return false;
+    };
     history.iter().filter_map(|h| h.snapshot.as_ref()).any(|s| {
-        restoring.contains(&s.id) && matches!(&s.kind, SnapshotKind::Setting { key: k, .. } if k == key)
+        restoring.contains(&s.id)
+            && matches!(&s.kind, SnapshotKind::Setting { key: k, .. } if k == key)
     })
 }
 
@@ -99,11 +114,17 @@ fn same_setting_restoring(history: &[HistoryEntry], restoring: &HashSet<String>,
 /// otherwise the action does (files moved by cleanup, settings, or else the system).
 fn change_kind(action: &str, snapshot: Option<&Snapshot>) -> ChangeKind {
     match snapshot.map(|s| &s.kind) {
-        Some(SnapshotKind::Files { .. } | SnapshotKind::Created { .. } | SnapshotKind::MadeApp { .. }) => ChangeKind::Files,
+        Some(
+            SnapshotKind::Files { .. }
+            | SnapshotKind::Created { .. }
+            | SnapshotKind::MadeApp { .. },
+        ) => ChangeKind::Files,
         Some(SnapshotKind::Setting { .. }) => ChangeKind::Setting,
         Some(SnapshotKind::System | SnapshotKind::SourceApp { .. }) => ChangeKind::System,
         None if action == "storage.delete" => ChangeKind::Files,
-        None if action.starts_with("display.") || action.starts_with("audio.") => ChangeKind::Setting,
+        None if action.starts_with("display.") || action.starts_with("audio.") => {
+            ChangeKind::Setting
+        }
         None => ChangeKind::System,
     }
 }
@@ -120,13 +141,19 @@ impl<'a> Claim<'a> {
     /// Call with the `restoring` lock held, as `held`.
     fn take(restoring: &'a Mutex<HashSet<String>>, held: &mut HashSet<String>, id: &str) -> Self {
         held.insert(id.to_string());
-        Claim { restoring, id: id.to_string() }
+        Claim {
+            restoring,
+            id: id.to_string(),
+        }
     }
 }
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
-        self.restoring.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
+        self.restoring
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
     }
 }
 
@@ -202,8 +229,21 @@ impl Executor {
         (self.clock)()
     }
 
-    fn settled(&self, id: Uuid, how: Settled, message: String, result: Option<Value>, change_id: Option<Uuid>) {
-        self.events.publish(Response::ApprovalSettled { id, how, message, result, change_id });
+    fn settled(
+        &self,
+        id: Uuid,
+        how: Settled,
+        message: String,
+        result: Option<Value>,
+        change_id: Option<Uuid>,
+    ) {
+        self.events.publish(Response::ApprovalSettled {
+            id,
+            how,
+            message,
+            result,
+            change_id,
+        });
     }
 
     pub fn tool_schemas(&self) -> Vec<Value> {
@@ -270,14 +310,24 @@ impl Executor {
             ids
         };
         for id in gone {
-            self.settled(id, Settled::Expired, ExecError::Expired.to_string(), None, None);
+            self.settled(
+                id,
+                Settled::Expired,
+                ExecError::Expired.to_string(),
+                None,
+                None,
+            );
         }
     }
 
     /// True when a tool with this name is registered.
     /// The tool call waiting for a yes under this id, if it is still waiting.
     pub fn pending_call(&self, id: Uuid) -> Option<ToolCall> {
-        self.pending.lock().unwrap().get(&id).map(|p| p.call.clone())
+        self.pending
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|p| p.call.clone())
     }
 
     pub fn has_tool(&self, tool: &str) -> bool {
@@ -285,7 +335,10 @@ impl Executor {
     }
 
     pub fn reads_untrusted(&self, tool: &str) -> bool {
-        self.registry.get(tool).map(|t| t.reads_untrusted()).unwrap_or(false)
+        self.registry
+            .get(tool)
+            .map(|t| t.reads_untrusted())
+            .unwrap_or(false)
     }
 
     pub fn tiers(&self) -> Vec<(String, Tier)> {
@@ -305,7 +358,8 @@ impl Executor {
     }
 
     pub async fn submit(&self, call: ToolCall, tainted: bool) -> Submit {
-        self.submit_with(call, tainted, &ToolContext::default()).await
+        self.submit_with(call, tainted, &ToolContext::default())
+            .await
     }
 
     /// Like [`submit`](Self::submit), telling the tool what it may need to know
@@ -339,7 +393,10 @@ impl Executor {
         // A read-only tool changes nothing: no yes, no snapshot, no change record.
         if tool.read_only() {
             return match tool.apply(&plan, &call.args).await {
-                Ok(outcome) => Submit::Done { outcome, change_id: None },
+                Ok(outcome) => Submit::Done {
+                    outcome,
+                    change_id: None,
+                },
                 Err(e) => Submit::Refused(e.to_string()),
             };
         }
@@ -351,7 +408,8 @@ impl Executor {
             // A simple setting remembers its previous value first when it can,
             // so it can be put back. If that can't be read the change still
             // happens, just without an undo.
-            let snapshot = if is_simple_setting(tool.action()) && self.undo.can_undo(tool.action()) {
+            let snapshot = if is_simple_setting(tool.action()) && self.undo.can_undo(tool.action())
+            {
                 // Only a short wait: a quick change is never held up for long.
                 tokio::time::timeout(SETTING_READ_TIMEOUT, self.undo.before(&plan))
                     .await
@@ -382,7 +440,12 @@ impl Executor {
         let id = Uuid::new_v4();
         self.pending.lock().unwrap().insert(
             id,
-            Pending { call, raised, plan: plan.clone(), created: self.now() },
+            Pending {
+                call,
+                raised,
+                plan: plan.clone(),
+                created: self.now(),
+            },
         );
         Submit::NeedsApproval { id, plan }
     }
@@ -405,24 +468,37 @@ impl Executor {
         };
         match &res {
             Ok((Outcome::Done { message, result }, change_id)) => {
-                let result = result.clone().filter(|v| serde_json::to_vec(v).is_ok_and(|b| b.len() <= RESULT_LIMIT));
+                let result = result
+                    .clone()
+                    .filter(|v| serde_json::to_vec(v).is_ok_and(|b| b.len() <= RESULT_LIMIT));
                 self.settled(id, Settled::Approved, message.clone(), result, *change_id);
             }
             Ok((Outcome::Refused { message }, change_id)) => {
                 self.settled(id, Settled::Failed, message.clone(), None, *change_id)
             }
-            Err(ExecError::Expired) => self.settled(id, Settled::Expired, ExecError::Expired.to_string(), None, None),
+            Err(ExecError::Expired) => self.settled(
+                id,
+                Settled::Expired,
+                ExecError::Expired.to_string(),
+                None,
+                None,
+            ),
             Err(e) => self.settled(id, Settled::Failed, e.to_string(), None, None),
         }
         res
     }
 
     async fn run_approved(&self, pending: Pending) -> Result<(Outcome, Option<Uuid>), ExecError> {
-        let tool = self.registry.get(&pending.call.tool).ok_or(ExecError::UnknownApproval)?;
+        let tool = self
+            .registry
+            .get(&pending.call.tool)
+            .ok_or(ExecError::UnknownApproval)?;
         let tier = {
             let policy = self.policy.lock().unwrap();
             let base = policy.tier_for(tool.action());
-            pending.raised.map_or(base, |r| stricter(base, policy.tier_for(r)))
+            pending
+                .raised
+                .map_or(base, |r| stricter(base, policy.tier_for(r)))
         };
         if matches!(tier, Tier::Off | Tier::UserOnly) {
             return Err(ExecError::NotAllowed);
@@ -437,14 +513,10 @@ impl Executor {
             self.mark_gone_snapshots();
             return Ok((outcome, change_id));
         }
-        let snapshot = self
-            .undo
-            .before(&pending.plan)
-            .await
-            .map_err(|e| match e {
-                crate::undo::UndoError::PartiallyChanged(m) => ExecError::Tool(m),
-                other => ExecError::UndoUnavailable(other.to_string()),
-            })?;
+        let snapshot = self.undo.before(&pending.plan).await.map_err(|e| match e {
+            crate::undo::UndoError::PartiallyChanged(m) => ExecError::Tool(m),
+            other => ExecError::UndoUnavailable(other.to_string()),
+        })?;
         match tool.apply(&pending.plan, &pending.call.args).await {
             Ok(Outcome::Refused { message }) if matches!(snapshot.kind, SnapshotKind::System) => {
                 // A system snapshot rolls back everything since it was taken, so it
@@ -469,7 +541,9 @@ impl Executor {
                 }
             }
             Ok(outcome) => {
-                let snapshot = self.snapshot_after(&pending.plan, &outcome, Some(snapshot)).await;
+                let snapshot = self
+                    .snapshot_after(&pending.plan, &outcome, Some(snapshot))
+                    .await;
                 let change_id = self.record(&pending.plan, snapshot);
                 Ok((outcome, change_id))
             }
@@ -488,7 +562,13 @@ impl Executor {
     pub async fn decline(&self, id: Uuid) {
         let was_waiting = self.pending.lock().unwrap().remove(&id).is_some();
         if was_waiting {
-            self.settled(id, Settled::Declined, "You said no, so nothing was changed.".into(), None, None);
+            self.settled(
+                id,
+                Settled::Declined,
+                "You said no, so nothing was changed.".into(),
+                None,
+                None,
+            );
         }
     }
 
@@ -556,7 +636,9 @@ impl Executor {
             }
             // A system restore point rolls back everything made after it, so an
             // older one is only used once the newer system changes are put back.
-            if matches!(snapshot.kind, SnapshotKind::System) && system_restore_running(&history, &restoring) {
+            if matches!(snapshot.kind, SnapshotKind::System)
+                && system_restore_running(&history, &restoring)
+            {
                 return Err(ExecError::UndoInProgress);
             }
             // One setting is only ever restored once at a time.
@@ -564,11 +646,14 @@ impl Executor {
                 return Err(ExecError::UndoInProgress);
             }
             if matches!(snapshot.kind, SnapshotKind::System) {
-                let newer = history[pos + 1..].iter().filter_map(|h| h.snapshot.as_ref()).any(|s| {
-                    matches!(s.kind, SnapshotKind::System)
-                        && !undone.contains(&s.id)
-                        && !unusable.contains(&s.id)
-                });
+                let newer = history[pos + 1..]
+                    .iter()
+                    .filter_map(|h| h.snapshot.as_ref())
+                    .any(|s| {
+                        matches!(s.kind, SnapshotKind::System)
+                            && !undone.contains(&s.id)
+                            && !unusable.contains(&s.id)
+                    });
                 if newer {
                     return Err(ExecError::NewerSystemChanges);
                 }
@@ -581,7 +666,12 @@ impl Executor {
 
     /// Restores a restore point already claimed in `restoring`, records how it
     /// went, then lets go of the claim (also if this is dropped half way).
-    async fn restore_claimed(&self, summary: String, snapshot: Snapshot, claim: Claim<'_>) -> Result<String, ExecError> {
+    async fn restore_claimed(
+        &self,
+        summary: String,
+        snapshot: Snapshot,
+        claim: Claim<'_>,
+    ) -> Result<String, ExecError> {
         let result = self.undo.restore(&snapshot).await;
         let message = format!("Put back: {summary}");
         // Record the outcome before letting go of the claim.
@@ -607,7 +697,9 @@ impl Executor {
                         && let Some(pos) = pos
                     {
                         for h in &history[pos + 1..] {
-                            let Some(s) = h.snapshot.as_ref() else { continue };
+                            let Some(s) = h.snapshot.as_ref() else {
+                                continue;
+                            };
                             if matches!(&s.kind, SnapshotKind::Setting { key: k, .. } if k == key)
                                 && undone.insert(s.id.clone())
                             {
@@ -617,13 +709,19 @@ impl Executor {
                     }
                 }
                 for (change_id, summary) in put_back {
-                    self.events.publish(Response::Changed { change_id: Some(change_id), summary });
+                    self.events.publish(Response::Changed {
+                        change_id: Some(change_id),
+                        summary,
+                    });
                 }
                 Ok(())
             }
             Err(e) => {
                 if matches!(e, crate::undo::UndoError::Unrecoverable(_)) {
-                    self.unrecoverable.lock().unwrap().insert(snapshot.id.clone());
+                    self.unrecoverable
+                        .lock()
+                        .unwrap()
+                        .insert(snapshot.id.clone());
                 }
                 Err(ExecError::UndoFailed(e.to_string()))
             }
@@ -657,14 +755,20 @@ impl Executor {
     /// Adds a change to the history. Returns its change id when it can be put back.
     /// The restore point to keep once a change has run. A change that made
     /// new files gets one naming them; a placeholder that names nothing is dropped.
-    async fn snapshot_after(&self, plan: &ActionPlan, outcome: &Outcome, before: Option<Snapshot>) -> Option<Snapshot> {
+    async fn snapshot_after(
+        &self,
+        plan: &ActionPlan,
+        outcome: &Outcome,
+        before: Option<Snapshot>,
+    ) -> Option<Snapshot> {
         if before.is_none() && !self.undo.can_undo(&plan.action) {
             return None;
         }
         if let Some(s) = self.undo.after(plan, outcome).await {
             return Some(s);
         }
-        before.filter(|s| !matches!(&s.kind, SnapshotKind::Created { created } if created.is_empty()))
+        before
+            .filter(|s| !matches!(&s.kind, SnapshotKind::Created { created } if created.is_empty()))
     }
 
     fn record(&self, plan: &ActionPlan, snapshot: Option<Snapshot>) -> Option<Uuid> {
@@ -680,7 +784,10 @@ impl Executor {
         self.history.lock().unwrap().push(entry);
         // The summary is the plan's short fixed sentence, never its details
         // (which can hold file names).
-        self.events.publish(Response::Changed { change_id: undo_id, summary });
+        self.events.publish(Response::Changed {
+            change_id: undo_id,
+            summary,
+        });
         undo_id
     }
 }

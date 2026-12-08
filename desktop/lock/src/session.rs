@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gtk4::prelude::*;
 use gtk4::gdk;
+use gtk4::prelude::*;
 use gtk4_session_lock::Instance;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,22 +86,24 @@ impl MonitorSource for GdkMonitors {
             return;
         };
         let known = self.known.clone();
-        display.monitors().connect_items_changed(move |list, _, _, _| {
-            let now: Vec<String> = (0..list.n_items())
-                .filter_map(|i| list.item(i).and_downcast::<gdk::Monitor>())
-                .map(|m| name_of(&m))
-                .collect();
-            let gone: Vec<String> = known
-                .borrow()
-                .keys()
-                .filter(|k| !now.contains(k))
-                .cloned()
-                .collect();
-            for name in gone {
-                known.borrow_mut().remove(&name);
-                sink(MonitorEvent::Remove(name));
-            }
-        });
+        display
+            .monitors()
+            .connect_items_changed(move |list, _, _, _| {
+                let now: Vec<String> = (0..list.n_items())
+                    .filter_map(|i| list.item(i).and_downcast::<gdk::Monitor>())
+                    .map(|m| name_of(&m))
+                    .collect();
+                let gone: Vec<String> = known
+                    .borrow()
+                    .keys()
+                    .filter(|k| !now.contains(k))
+                    .cloned()
+                    .collect();
+                for name in gone {
+                    known.borrow_mut().remove(&name);
+                    sink(MonitorEvent::Remove(name));
+                }
+            });
     }
 }
 
@@ -139,7 +141,6 @@ impl MonitorSource for FakeMonitors {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,20 +156,32 @@ mod tests {
             reconcile(&mut have, &MonitorEvent::Add("A".into())),
             Action::Create("A".into())
         );
-        assert_eq!(reconcile(&mut have, &MonitorEvent::Add("A".into())), Action::Nothing);
+        assert_eq!(
+            reconcile(&mut have, &MonitorEvent::Add("A".into())),
+            Action::Nothing
+        );
         assert_eq!(have, ["A", "B"]);
         assert_eq!(
             reconcile(&mut have, &MonitorEvent::Remove("A".into())),
             Action::Destroy("A".into())
         );
-        assert_eq!(reconcile(&mut have, &MonitorEvent::Remove("A".into())), Action::Nothing);
+        assert_eq!(
+            reconcile(&mut have, &MonitorEvent::Remove("A".into())),
+            Action::Nothing
+        );
         assert_eq!(have, ["B"]);
     }
 
     #[test]
     fn fake_lines() {
-        assert_eq!(parse_fake("add X-1\n"), Some(MonitorEvent::Add("X-1".into())));
-        assert_eq!(parse_fake("remove X-1"), Some(MonitorEvent::Remove("X-1".into())));
+        assert_eq!(
+            parse_fake("add X-1\n"),
+            Some(MonitorEvent::Add("X-1".into()))
+        );
+        assert_eq!(
+            parse_fake("remove X-1"),
+            Some(MonitorEvent::Remove("X-1".into()))
+        );
         assert_eq!(parse_fake("add"), None);
         assert_eq!(parse_fake("add a b"), None);
         assert_eq!(parse_fake("move a"), None);

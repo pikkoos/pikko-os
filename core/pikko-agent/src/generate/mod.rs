@@ -74,7 +74,12 @@ fn invalid() -> GenError {
 
 #[async_trait]
 pub trait DocGenerator: Send + Sync {
-    async fn generate(&self, kind: Kind, prompt: &str, source: &[SourceText]) -> Result<(Container, Where), GenError>;
+    async fn generate(
+        &self,
+        kind: Kind,
+        prompt: &str,
+        source: &[SourceText],
+    ) -> Result<(Container, Where), GenError>;
 
     /// Like [`generate`](Self::generate); the last value is true when a simple
     /// template was used because no model could be asked.
@@ -88,7 +93,12 @@ pub trait DocGenerator: Send + Sync {
         Ok((c, w, false))
     }
 
-    async fn rewrite(&self, kind: Kind, selection: &str, instruction: &str) -> Result<(Rewrite, Where), GenError>;
+    async fn rewrite(
+        &self,
+        kind: Kind,
+        selection: &str,
+        instruction: &str,
+    ) -> Result<(Rewrite, Where), GenError>;
 }
 
 /// Which job's model makes this kind of document.
@@ -166,8 +176,15 @@ fn echo(text: &str) -> String {
 
 #[async_trait]
 impl DocGenerator for ModelGenerator {
-    async fn generate(&self, kind: Kind, prompt: &str, source: &[SourceText]) -> Result<(Container, Where), GenError> {
-        self.generate_noted(kind, prompt, source).await.map(|(c, w, _)| (c, w))
+    async fn generate(
+        &self,
+        kind: Kind,
+        prompt: &str,
+        source: &[SourceText],
+    ) -> Result<(Container, Where), GenError> {
+        self.generate_noted(kind, prompt, source)
+            .await
+            .map(|(c, w, _)| (c, w))
     }
 
     async fn generate_noted(
@@ -202,7 +219,12 @@ impl DocGenerator for ModelGenerator {
         Err(invalid())
     }
 
-    async fn rewrite(&self, kind: Kind, selection: &str, instruction: &str) -> Result<(Rewrite, Where), GenError> {
+    async fn rewrite(
+        &self,
+        kind: Kind,
+        selection: &str,
+        instruction: &str,
+    ) -> Result<(Rewrite, Where), GenError> {
         let Some(client) = self.source.client(Job::Rewrite).await else {
             return Err(GenError::Refused(REWRITE_NEEDS_CLOUD.into()));
         };

@@ -9,14 +9,21 @@ fn e(name: &str, dir: bool, size: u64, modified: i64) -> EntryMeta {
         is_dir: dir,
         size,
         modified,
-        kind: if dir { Kind::Folder } else { kind_of(name, None) },
+        kind: if dir {
+            Kind::Folder
+        } else {
+            kind_of(name, None)
+        },
         hidden: name.starts_with('.'),
     }
 }
 fn names(v: &[EntryMeta]) -> Vec<&str> {
     v.iter().map(|x| x.name.as_str()).collect()
 }
-const NAME_ASC: SortSpec = SortSpec { key: SortKey::Name, descending: false };
+const NAME_ASC: SortSpec = SortSpec {
+    key: SortKey::Name,
+    descending: false,
+};
 
 #[test]
 fn natural_sort_and_folders_first() {
@@ -28,18 +35,47 @@ fn natural_sort_and_folders_first() {
         e("File1.txt", false, 1, 0),
     ];
     sort_entries(&mut v, NAME_ASC);
-    assert_eq!(names(&v), ["alpha", "Zeta", "File1.txt", "file2.txt", "file10.txt"]);
+    assert_eq!(
+        names(&v),
+        ["alpha", "Zeta", "File1.txt", "file2.txt", "file10.txt"]
+    );
     // folders stay first when descending too
-    sort_entries(&mut v, SortSpec { key: SortKey::Name, descending: true });
-    assert_eq!(names(&v), ["Zeta", "alpha", "file10.txt", "file2.txt", "File1.txt"]);
+    sort_entries(
+        &mut v,
+        SortSpec {
+            key: SortKey::Name,
+            descending: true,
+        },
+    );
+    assert_eq!(
+        names(&v),
+        ["Zeta", "alpha", "file10.txt", "file2.txt", "File1.txt"]
+    );
 }
 
 #[test]
 fn sort_by_modified_descending() {
-    let mut v = vec![e("a", false, 1, 10), e("d", true, 0, 1), e("b", false, 1, 30), e("c", false, 1, 20)];
-    sort_entries(&mut v, SortSpec { key: SortKey::Modified, descending: true });
+    let mut v = vec![
+        e("a", false, 1, 10),
+        e("d", true, 0, 1),
+        e("b", false, 1, 30),
+        e("c", false, 1, 20),
+    ];
+    sort_entries(
+        &mut v,
+        SortSpec {
+            key: SortKey::Modified,
+            descending: true,
+        },
+    );
     assert_eq!(names(&v), ["d", "b", "c", "a"]);
-    sort_entries(&mut v, SortSpec { key: SortKey::Size, descending: false });
+    sort_entries(
+        &mut v,
+        SortSpec {
+            key: SortKey::Size,
+            descending: false,
+        },
+    );
     assert_eq!(names(&v), ["d", "a", "b", "c"]);
 }
 
@@ -50,7 +86,10 @@ fn display_name_strips_bidi_and_controls() {
     assert_eq!(s, "Tax \u{fffd}gpj.exe");
     let s = display_name(OsStr::new("a\u{0007}b"));
     assert_eq!(s, "a\u{fffd}b");
-    for c in ['\u{202a}', '\u{202d}', '\u{2066}', '\u{2069}', '\u{7f}', '\u{85}', '\u{9f}', '\n', '\u{1b}'] {
+    for c in [
+        '\u{202a}', '\u{202d}', '\u{2066}', '\u{2069}', '\u{7f}', '\u{85}', '\u{9f}', '\n',
+        '\u{1b}',
+    ] {
         let s = display_name(OsStr::new(&format!("x{c}y")));
         assert_eq!(s, "x\u{fffd}y", "{:?}", c);
     }
@@ -58,8 +97,14 @@ fn display_name_strips_bidi_and_controls() {
     assert_eq!(tamil.len(), 255);
     assert_eq!(display_name(OsStr::new(&tamil)), tamil);
     // invalid UTF-8: one U+FFFD per bad byte
-    assert_eq!(display_name(OsStr::from_bytes(b"a\xff\xfeb")), "a\u{fffd}\u{fffd}b");
-    assert_eq!(display_name(OsStr::from_bytes(b"a\xe2\x82")), "a\u{fffd}\u{fffd}");
+    assert_eq!(
+        display_name(OsStr::from_bytes(b"a\xff\xfeb")),
+        "a\u{fffd}\u{fffd}b"
+    );
+    assert_eq!(
+        display_name(OsStr::from_bytes(b"a\xe2\x82")),
+        "a\u{fffd}\u{fffd}"
+    );
 }
 
 #[test]
@@ -77,7 +122,13 @@ fn valid_new_name_rules() {
     assert_eq!(valid_new_name("a\0b"), Err(NameError::HasNul));
     assert!(valid_new_name(&"a".repeat(255)).is_ok());
     assert!(valid_new_name("-rf").is_ok());
-    for er in [NameError::Empty, NameError::Dot, NameError::HasSlash, NameError::TooLong, NameError::HasNul] {
+    for er in [
+        NameError::Empty,
+        NameError::Dot,
+        NameError::HasSlash,
+        NameError::TooLong,
+        NameError::HasNul,
+    ] {
         assert!(!er.words().is_empty());
     }
 }
@@ -87,10 +138,19 @@ fn unique_name_cases() {
     let taken = |t: &'static [&'static str]| move |n: &str| t.contains(&n);
     assert_eq!(unique_name("new.txt", &taken(&[])), "new.txt");
     assert_eq!(unique_name("a.txt", &taken(&["a.txt"])), "a (2).txt");
-    assert_eq!(unique_name("a.tar.gz", &taken(&["a.tar.gz"])), "a (2).tar.gz");
+    assert_eq!(
+        unique_name("a.tar.gz", &taken(&["a.tar.gz"])),
+        "a (2).tar.gz"
+    );
     assert_eq!(unique_name(".bashrc", &taken(&[".bashrc"])), ".bashrc (2)");
-    assert_eq!(unique_name("a.txt", &taken(&["a.txt", "a (2).txt"])), "a (3).txt");
-    assert_eq!(unique_name("a (2).txt", &taken(&["a (2).txt"])), "a (3).txt");
+    assert_eq!(
+        unique_name("a.txt", &taken(&["a.txt", "a (2).txt"])),
+        "a (3).txt"
+    );
+    assert_eq!(
+        unique_name("a (2).txt", &taken(&["a (2).txt"])),
+        "a (3).txt"
+    );
     assert_eq!(unique_name("Notes", &taken(&["Notes"])), "Notes (2)");
 }
 
@@ -103,14 +163,46 @@ fn smart_folders() {
     f.modified = now - week - 1;
     assert!(!smart_matches(SmartFolder::Recent, &f, now));
     let mb100 = 100 * 1024 * 1024;
-    assert!(!smart_matches(SmartFolder::LargeFiles, &e("v.mp4", false, mb100, 0), now));
-    assert!(smart_matches(SmartFolder::LargeFiles, &e("v.mp4", false, mb100 + 1, 0), now));
-    assert!(smart_matches(SmartFolder::Pictures, &e("p.jpg", false, 1, 0), now));
-    assert!(!smart_matches(SmartFolder::Pictures, &e("p.pdf", false, 1, 0), now));
-    assert!(smart_matches(SmartFolder::Documents, &e("p.pdf", false, 1, 0), now));
-    assert!(smart_matches(SmartFolder::Documents, &e("p.docx", false, 1, 0), now));
-    assert!(!smart_matches(SmartFolder::Documents, &e("p.jpg", false, 1, 0), now));
-    assert!(!smart_matches(SmartFolder::Recent, &e("dir", true, 0, now), now));
+    assert!(!smart_matches(
+        SmartFolder::LargeFiles,
+        &e("v.mp4", false, mb100, 0),
+        now
+    ));
+    assert!(smart_matches(
+        SmartFolder::LargeFiles,
+        &e("v.mp4", false, mb100 + 1, 0),
+        now
+    ));
+    assert!(smart_matches(
+        SmartFolder::Pictures,
+        &e("p.jpg", false, 1, 0),
+        now
+    ));
+    assert!(!smart_matches(
+        SmartFolder::Pictures,
+        &e("p.pdf", false, 1, 0),
+        now
+    ));
+    assert!(smart_matches(
+        SmartFolder::Documents,
+        &e("p.pdf", false, 1, 0),
+        now
+    ));
+    assert!(smart_matches(
+        SmartFolder::Documents,
+        &e("p.docx", false, 1, 0),
+        now
+    ));
+    assert!(!smart_matches(
+        SmartFolder::Documents,
+        &e("p.jpg", false, 1, 0),
+        now
+    ));
+    assert!(!smart_matches(
+        SmartFolder::Recent,
+        &e("dir", true, 0, now),
+        now
+    ));
     assert_eq!(SMART_BUDGET.max_depth, 6);
     assert_eq!(SMART_BUDGET.max_entries, 20_000);
     assert_eq!(SMART_BUDGET.max_time, std::time::Duration::from_millis(800));
@@ -120,7 +212,9 @@ fn smart_folders() {
 fn undo_stack_caps_at_20() {
     let mut s = UndoStack::default();
     for i in 0..25 {
-        s.push(UndoStep::RemoveEmptyFolder { path: PathBuf::from(format!("/h/{i}")) });
+        s.push(UndoStep::RemoveEmptyFolder {
+            path: PathBuf::from(format!("/h/{i}")),
+        });
     }
     assert_eq!(s.len(), 20);
     match s.pop() {

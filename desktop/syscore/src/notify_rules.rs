@@ -93,8 +93,8 @@ impl Rules {
         if text.len() > MAX_JSON_BYTES {
             return Err("The notification rules are too big.");
         }
-        let rules: Rules =
-            serde_json::from_str(text).map_err(|_| "The notification rules aren't written correctly.")?;
+        let rules: Rules = serde_json::from_str(text)
+            .map_err(|_| "The notification rules aren't written correctly.")?;
         if rules.apps.len() > MAX_APPS || rules.apps.keys().any(|k| !is_plain_id(k)) {
             return Err("The notification rules aren't written correctly.");
         }

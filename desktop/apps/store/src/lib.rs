@@ -13,7 +13,11 @@
 //!   and shown as text, and never trigger anything.
 //! - Pinned websites only write or delete a launcher file carrying
 //!   `X-Pikko-WebApp`, so they need no approval and never touch other files.
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
+#![allow(
+    clippy::collapsible_if,
+    clippy::needless_range_loop,
+    clippy::type_complexity
+)]
 
 pub mod helper;
 pub mod icons;
@@ -25,7 +29,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pikko_app_bridge::AppCall;
 use pikko_apps_common::approval::{self, Events};
-use pikko_apps_common::invoker::{Invoker, InvokeReply, app_ref_args, remove_made_args};
+use pikko_apps_common::invoker::{InvokeReply, Invoker, app_ref_args, remove_made_args};
 use pikko_appsrc::model::clean;
 use pikko_appsrc::{AppEntry, AppRef, Level, Source, merge};
 use pikko_genapp::Store as MadeStore;
@@ -148,7 +152,9 @@ pub fn source_word(s: Source) -> &'static str {
 }
 
 fn now_unix() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 /// "12 MB", "1.4 GB"; empty when the size is not known.
@@ -186,7 +192,11 @@ pub fn web_words(e: &WebAppError) -> &'static str {
 }
 
 impl StoreModule {
-    pub fn new(helper: Helper, paths: StorePaths, events: UnboundedSender<String>) -> Arc<StoreModule> {
+    pub fn new(
+        helper: Helper,
+        paths: StorePaths,
+        events: UnboundedSender<String>,
+    ) -> Arc<StoreModule> {
         Arc::new(StoreModule {
             helper,
             paths,
@@ -206,7 +216,11 @@ impl StoreModule {
 
     /// One call from the page. Every other call is refused. The id of an app
     /// is checked with `AppRef::parse` before anything else happens.
-    pub async fn handle(self: &Arc<Self>, call: AppCall, agent: &AgentClient) -> Result<Value, String> {
+    pub async fn handle(
+        self: &Arc<Self>,
+        call: AppCall,
+        agent: &AgentClient,
+    ) -> Result<Value, String> {
         match call {
             AppCall::StoreRefresh => self.refresh().await,
             AppCall::StoreSearch { query } => self.search(&query).await,
@@ -260,7 +274,10 @@ impl StoreModule {
     /// `refresh all`: gets the app list ready. Sources that can't be reached
     /// are reported, not fatal.
     async fn refresh(&self) -> Result<Value, String> {
-        let out = self.helper.run(&["refresh", "all"], REFRESH_TIMEOUT).await?;
+        let out = self
+            .helper
+            .run(&["refresh", "all"], REFRESH_TIMEOUT)
+            .await?;
         Ok(reach(&out))
     }
 
@@ -271,13 +288,20 @@ impl StoreModule {
         }
         let out = self
             .helper
-            .run(&["search", q, "--limit", &MAX_ROWS.to_string()], SEARCH_TIMEOUT)
+            .run(
+                &["search", q, "--limit", &MAX_ROWS.to_string()],
+                SEARCH_TIMEOUT,
+            )
             .await?;
         let mut entries: Vec<AppEntry> = out
             .ok
             .as_ref()
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|v| serde_json::from_value::<AppEntry>(v.clone()).ok()).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| serde_json::from_value::<AppEntry>(v.clone()).ok())
+                    .collect()
+            })
             .unwrap_or_default();
         // The helper checked these already; a row with a bad id is dropped here too.
         entries.retain(|e| AppRef::parse(e.app.source, &e.app.id).is_ok());
@@ -296,7 +320,11 @@ impl StoreModule {
         reply["rows"] = json!(rows);
         if let Some((_, message)) = &out.error {
             // Every source failed: only made apps and websites could answer.
-            reply["message"] = json!(if message.is_empty() { SNAP_DOWN_LINE } else { message.as_str() });
+            reply["message"] = json!(if message.is_empty() {
+                SNAP_DOWN_LINE
+            } else {
+                message.as_str()
+            });
         }
         Ok(reply)
     }
@@ -321,7 +349,13 @@ impl StoreModule {
                 break;
             }
             if hit(&a.name) {
-                rows.push(row("made", "Made for you", &a.id, &a.name, "An app Pikko made for you."));
+                rows.push(row(
+                    "made",
+                    "Made for you",
+                    &a.id,
+                    &a.name,
+                    "An app Pikko made for you.",
+                ));
             }
         }
         for w in pikko_webapps::list(&self.paths.launchers) {
@@ -329,7 +363,13 @@ impl StoreModule {
                 break;
             }
             if hit(&w.name) {
-                rows.push(row("web", "Websites", &w.id, &w.name, "A website you added as an app."));
+                rows.push(row(
+                    "web",
+                    "Websites",
+                    &w.id,
+                    &w.name,
+                    "A website you added as an app.",
+                ));
             }
         }
         rows
@@ -390,9 +430,16 @@ impl StoreModule {
         let mut failed: Vec<String> = Vec::new();
         match self.helper.run(&["installed"], LIST_TIMEOUT).await {
             Ok(out) => {
-                for v in out.ok.as_ref().and_then(Value::as_array).into_iter().flatten() {
-                    let Ok(app) = serde_json::from_value::<AppRef>(v.get("app").cloned().unwrap_or(Value::Null))
-                    else {
+                for v in out
+                    .ok
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let Ok(app) = serde_json::from_value::<AppRef>(
+                        v.get("app").cloned().unwrap_or(Value::Null),
+                    ) else {
                         continue;
                     };
                     if AppRef::parse(app.source, &app.id).is_err() {
@@ -445,9 +492,10 @@ impl StoreModule {
             .or_else(pikko_webapps::find_browser)
             .ok_or("Firefox isn't installed, so a website can't be added yet.")?;
         let dir = self.paths.launchers.clone();
-        let written = tokio::task::spawn_blocking(move || pikko_webapps::write(&dir, &app, &browser))
-            .await
-            .map_err(|_| "The work was interrupted.".to_owned())?;
+        let written =
+            tokio::task::spawn_blocking(move || pikko_webapps::write(&dir, &app, &browser))
+                .await
+                .map_err(|_| "The work was interrupted.".to_owned())?;
         match written {
             Ok(_) => Ok(json!({ "web_apps": self.web_list() })),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -477,7 +525,10 @@ impl StoreModule {
     // ------------------------------------------------- install and remove
 
     fn take_waiting(self: &Arc<Self>) -> Result<Waiting, String> {
-        let mut w = self.waiting.lock().map_err(|_| "Something went wrong. Please try again.".to_owned())?;
+        let mut w = self
+            .waiting
+            .lock()
+            .map_err(|_| "Something went wrong. Please try again.".to_owned())?;
         if *w {
             return Err("Another question is waiting in your dock. Answer it first.".into());
         }
@@ -489,7 +540,11 @@ impl StoreModule {
     /// dock, and returns at once with `{state: "waiting"}`; the outcome comes
     /// later as a `settled` event. Nothing is sent to agentd for a bad id
     /// (the caller has parsed it) or while another question is waiting.
-    async fn approve(self: &Arc<Self>, agent: &AgentClient, action: Action) -> Result<Value, String> {
+    async fn approve(
+        self: &Arc<Self>,
+        agent: &AgentClient,
+        action: Action,
+    ) -> Result<Value, String> {
         let args = match &action {
             Action::Install(a) | Action::Remove(a) => app_ref_args(a),
             Action::RemoveMade(id) => remove_made_args(id)?,
@@ -527,8 +582,15 @@ impl StoreModule {
     }
 
     /// Waits for how the approval ended and says so in plain words.
-    async fn settle(&self, agent: &AgentClient, events: &mut Events, id: uuid::Uuid, action: &Action) -> Value {
-        let mut data = json!({ "action": action.word(), "source": action.source(), "id": action.id() });
+    async fn settle(
+        &self,
+        agent: &AgentClient,
+        events: &mut Events,
+        id: uuid::Uuid,
+        action: &Action,
+    ) -> Value {
+        let mut data =
+            json!({ "action": action.word(), "source": action.source(), "id": action.id() });
         let waited = tokio::time::timeout(SETTLE_MAX, approval::wait_settled(events, id)).await;
         let (how, message) = match waited {
             Ok(Ok(s)) => match s.how {
@@ -537,16 +599,24 @@ impl StoreModule {
                 Settled::Expired => (
                     "expired",
                     match action {
-                        Action::Install(_) => "That wasn't answered in time, so nothing was installed.".to_owned(),
+                        Action::Install(_) => {
+                            "That wasn't answered in time, so nothing was installed.".to_owned()
+                        }
                         _ => "That wasn't answered in time, so nothing was removed.".to_owned(),
                     },
                 ),
-                Settled::Failed => ("failed", plain_or("Something went wrong, so nothing was changed.", &s.message)),
+                Settled::Failed => (
+                    "failed",
+                    plain_or("Something went wrong, so nothing was changed.", &s.message),
+                ),
             },
             Ok(Err(e)) => ("failed", e.words().to_owned()),
             Err(_) => {
                 let _ = agent.call(Request::Decline { id }).await;
-                ("failed", "That took too long, so I stopped waiting.".to_owned())
+                (
+                    "failed",
+                    "That took too long, so I stopped waiting.".to_owned(),
+                )
             }
         };
         data["how"] = json!(how);
@@ -562,7 +632,9 @@ impl StoreModule {
     }
 
     fn push(&self, event: &str, data: Value) {
-        let _ = self.events.send(json!({ "event": event, "data": data }).to_string());
+        let _ = self
+            .events
+            .send(json!({ "event": event, "data": data }).to_string());
     }
 }
 
@@ -577,7 +649,11 @@ fn plain(s: &str) -> String {
 
 fn plain_or(fallback: &str, s: &str) -> String {
     let c = clean(s, 300);
-    if c.trim().is_empty() { fallback.to_owned() } else { c }
+    if c.trim().is_empty() {
+        fallback.to_owned()
+    } else {
+        c
+    }
 }
 
 /// Which sources could not be reached, in the words the page shows.

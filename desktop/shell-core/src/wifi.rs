@@ -28,7 +28,8 @@ const AP_KEY_MGMT_PSK: u32 = 0x100;
 const AP_KEY_MGMT_SAE: u32 = 0x400;
 
 /// What joining says for a network that needs a work or school sign-in.
-pub const ENTERPRISE: &str = "This network needs a work or school sign-in. Pikko can't join those yet.";
+pub const ENTERPRISE: &str =
+    "This network needs a work or school sign-in. Pikko can't join those yet.";
 
 /// Whether an access point can only be joined with a work or school
 /// sign-in (802.1X): it offers that and no shared password.

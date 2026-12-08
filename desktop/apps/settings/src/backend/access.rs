@@ -143,7 +143,11 @@ pub(crate) fn compose_and_reload(
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
-    if ok { Ok(()) } else { Err(NOT_APPLIED.to_string()) }
+    if ok {
+        Ok(())
+    } else {
+        Err(NOT_APPLIED.to_string())
+    }
 }
 
 pub struct Access {
@@ -202,9 +206,9 @@ impl Access {
                         eprintln!("pikko-settings: can't write {OVERRIDE_FILE}: {e}");
                         NOT_APPLIED.to_string()
                     })?,
-                    None => eprintln!(
-                        "pikko-settings: {OVERRIDE_FILE} is not well-formed; left alone"
-                    ),
+                    None => {
+                        eprintln!("pikko-settings: {OVERRIDE_FILE} is not well-formed; left alone")
+                    }
                 }
             }
             compose_and_reload(&package, &user, &runtime)

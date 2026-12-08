@@ -101,7 +101,12 @@ fn gsettings_get(schema: &str, key: &str, deadline: Instant) -> Option<String> {
         return None;
     }
     let mut out = String::new();
-    child.stdout.take()?.take(4096).read_to_string(&mut out).ok()?;
+    child
+        .stdout
+        .take()?
+        .take(4096)
+        .read_to_string(&mut out)
+        .ok()?;
     Some(out.trim().to_string())
 }
 
@@ -257,7 +262,9 @@ pub fn labwc_config_for_session(pkg_dir: &Path, runtime: &Path) -> PathBuf {
     match compose_user_config(pkg_dir, &user, runtime) {
         Ok(dir) => dir,
         Err(e) => {
-            eprintln!("pikko-session: can't compose the labwc config ({e}); using the package config");
+            eprintln!(
+                "pikko-session: can't compose the labwc config ({e}); using the package config"
+            );
             pkg_dir.to_path_buf()
         }
     }

@@ -78,10 +78,15 @@ fn map_err(e: glib::Error) -> SourceError {
 }
 
 fn is_network_text(m: &str) -> bool {
-    ["Unable to load summary", "Could not resolve", "Failed to connect", "Network is unreachable",
-        "Temporary failure in name resolution"]
-        .iter()
-        .any(|p| m.contains(p))
+    [
+        "Unable to load summary",
+        "Could not resolve",
+        "Failed to connect",
+        "Network is unreachable",
+        "Temporary failure in name resolution",
+    ]
+    .iter()
+    .any(|p| m.contains(p))
 }
 
 fn installation() -> Result<Installation, SourceError> {
@@ -89,7 +94,9 @@ fn installation() -> Result<Installation, SourceError> {
 }
 
 fn arch() -> String {
-    libflatpak::default_arch().map(|a| a.to_string()).unwrap_or_else(|| "x86_64".into())
+    libflatpak::default_arch()
+        .map(|a| a.to_string())
+        .unwrap_or_else(|| "x86_64".into())
 }
 
 fn ref_string(id: &str) -> String {
@@ -106,8 +113,10 @@ fn ensure_remote(inst: &Installation) -> Result<Remote, SourceError> {
     let remote = Remote::from_file(REMOTE, &bytes).map_err(map_err)?;
     #[cfg(feature = "test-hooks")]
     remote.set_gpg_verify(false);
-    inst.add_remote(&remote, true, gio::Cancellable::NONE).map_err(map_err)?;
-    inst.remote_by_name(REMOTE, gio::Cancellable::NONE).map_err(map_err)
+    inst.add_remote(&remote, true, gio::Cancellable::NONE)
+        .map_err(map_err)?;
+    inst.remote_by_name(REMOTE, gio::Cancellable::NONE)
+        .map_err(map_err)
 }
 
 struct Catalogue {
@@ -120,7 +129,10 @@ fn catalogue(inst: &Installation) -> Option<Catalogue> {
     let a = arch();
     let dir = remote.appstream_dir(Some(&a))?.path()?;
     let xml_gz = dir.join("appstream.xml.gz");
-    xml_gz.is_file().then(|| Catalogue { icon_dir: dir.join("icons").join("128x128"), xml_gz })
+    xml_gz.is_file().then(|| Catalogue {
+        icon_dir: dir.join("icons").join("128x128"),
+        xml_gz,
+    })
 }
 
 /// Calls `f` with each `<component>…</component>` chunk, so the catalogue is never held whole.
@@ -133,7 +145,10 @@ fn each_component(mut r: impl Read, mut f: impl FnMut(&str)) -> std::io::Result<
             return Ok(());
         }
         pending.extend_from_slice(&block[..n]);
-        while let Some(pos) = pending.windows(COMPONENT_END.len()).position(|w| w == COMPONENT_END) {
+        while let Some(pos) = pending
+            .windows(COMPONENT_END.len())
+            .position(|w| w == COMPONENT_END)
+        {
             let end = pos + COMPONENT_END.len();
             f(&String::from_utf8_lossy(&pending[..end]));
             pending.drain(..end);
@@ -142,11 +157,13 @@ fn each_component(mut r: impl Read, mut f: impl FnMut(&str)) -> std::io::Result<
 }
 
 fn read_catalogue(c: &Catalogue, mut each: impl FnMut(Vec<AppEntry>)) -> Result<(), SourceError> {
-    let file = std::fs::File::open(&c.xml_gz)
-        .map_err(|_| SourceError::Unavailable(Source::Flatpak))?;
+    let file =
+        std::fs::File::open(&c.xml_gz).map_err(|_| SourceError::Unavailable(Source::Flatpak))?;
     let gz = flate2::read::GzDecoder::new(std::io::BufReader::new(file));
-    each_component(gz, |chunk| each(parse_appstream(chunk, &c.icon_dir, Source::Flatpak)))
-        .map_err(|_| SourceError::Unavailable(Source::Flatpak))
+    each_component(gz, |chunk| {
+        each(parse_appstream(chunk, &c.icon_dir, Source::Flatpak))
+    })
+    .map_err(|_| SourceError::Unavailable(Source::Flatpak))
 }
 
 fn app_name(inst: &Installation, id: &str) -> String {
@@ -181,7 +198,8 @@ impl SourceBackend for FlatpakBackend {
         let inst = installation()?;
         ensure_remote(&inst)?;
         let a = arch();
-        inst.update_appstream_sync(REMOTE, Some(&a), gio::Cancellable::NONE).map_err(map_err)
+        inst.update_appstream_sync(REMOTE, Some(&a), gio::Cancellable::NONE)
+            .map_err(map_err)
     }
 
     fn search(&self, query: &str, limit: usize) -> Result<Vec<AppEntry>, SourceError> {
@@ -239,7 +257,10 @@ impl SourceBackend for FlatpakBackend {
                 false // stop here: nothing is downloaded
             });
         }
-        let mut steps = vec!["Download the app".to_string(), "Add it to your apps".to_string()];
+        let mut steps = vec![
+            "Download the app".to_string(),
+            "Add it to your apps".to_string(),
+        ];
         let (download_size, installed_size) = match t.run(gio::Cancellable::NONE) {
             Ok(()) => sums.get(),
             Err(_) if resolved.get() => sums.get(),
@@ -293,9 +314,11 @@ impl SourceBackend for FlatpakBackend {
         for p in rx {
             progress(p);
         }
-        worker
-            .join()
-            .unwrap_or_else(|_| Err(SourceError::Other("Something went wrong with Flathub.".into())))
+        worker.join().unwrap_or_else(|_| {
+            Err(SourceError::Other(
+                "Something went wrong with Flathub.".into(),
+            ))
+        })
     }
 
     fn uninstall(&self, app: &AppRef) -> Result<(), SourceError> {
@@ -321,8 +344,13 @@ impl SourceBackend for FlatpakBackend {
         let mut out = Vec::new();
         for r in refs {
             let Some(id) = r.name() else { continue };
-            let Ok(app) = AppRef::parse(Source::Flatpak, &id) else { continue };
-            let name = r.appdata_name().map(|n| n.to_string()).unwrap_or_else(|| id.to_string());
+            let Ok(app) = AppRef::parse(Source::Flatpak, &id) else {
+                continue;
+            };
+            let name = r
+                .appdata_name()
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| id.to_string());
             out.push(InstalledApp { app, name });
         }
         Ok(out)

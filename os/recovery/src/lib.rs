@@ -28,7 +28,10 @@ impl Runner for SystemRunner {
         let Some((prog, rest)) = argv.split_first() else {
             return Err(io::Error::other("empty command"));
         };
-        Ok(std::process::Command::new(prog).args(rest).status()?.success())
+        Ok(std::process::Command::new(prog)
+            .args(rest)
+            .status()?
+            .success())
     }
 }
 
@@ -80,10 +83,16 @@ pub fn users_from_passwd(passwd: &str) -> Vec<User> {
             }
             let uid: u32 = f[2].parse().ok()?;
             let shell = f[6];
-            if !(1000..60000).contains(&uid) || shell.ends_with("nologin") || shell.ends_with("/false") {
+            if !(1000..60000).contains(&uid)
+                || shell.ends_with("nologin")
+                || shell.ends_with("/false")
+            {
                 return None;
             }
-            Some(User { name: f[0].to_string(), home: PathBuf::from(f[5]) })
+            Some(User {
+                name: f[0].to_string(),
+                home: PathBuf::from(f[5]),
+            })
         })
         .collect()
 }
@@ -146,7 +155,12 @@ pub fn reset_user(user: &User, date: &str, r: &dyn Runner) -> String {
     let moved = match move_settings_aside(&user.home, date) {
         Ok(Some(p)) => format!("kept the old settings as {}", p.display()),
         Ok(None) => "had no saved settings to move".to_string(),
-        Err(e) => return format!("{}: could not move the settings ({e}); nothing was changed.", user.name),
+        Err(e) => {
+            return format!(
+                "{}: could not move the settings ({e}); nothing was changed.",
+                user.name
+            );
+        }
     };
     let keys = match r.run(&dconf_reset_argv(user)) {
         Ok(true) => "reset the desktop options",

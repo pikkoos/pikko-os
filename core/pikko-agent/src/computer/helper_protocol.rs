@@ -29,23 +29,37 @@ const TOO_BIG: &str = "That request was too big.";
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     Screens,
-    Capture { window: Option<String> },
+    Capture {
+        window: Option<String>,
+    },
     Elements,
-    ElementAt { at: Point },
+    ElementAt {
+        at: Point,
+    },
     Focused,
-    Perform { action: ComputerAction },
+    Perform {
+        action: ComputerAction,
+    },
     /// "Was there hardware input in the last `window_ms` milliseconds?"
-    UserActiveSince { window_ms: u64 },
-    Bar { state: BarState },
+    UserActiveSince {
+        window_ms: u64,
+    },
+    Bar {
+        state: BarState,
+    },
     Events,
     /// Opens the System Settings pane for one permission. Sent only when the
     /// person asks for it; the helper never does this on its own.
-    OpenSettings { which: Permission },
+    OpenSettings {
+        which: Permission,
+    },
     /// "Is the screen being shared with someone else?"
     Shared,
     /// `do --even-while-sharing`: for the session that starts (`true`) or
     /// ends (`false`), a shared screen is not a reason to refuse.
-    AllowShared { allow: bool },
+    AllowShared {
+        allow: bool,
+    },
 }
 
 /// Every request and answer line carries a number. The answer echoes its
@@ -78,7 +92,10 @@ struct WithoutId<A> {
 impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for WithoutId<A> {
     type Error = A::Error;
 
-    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, A::Error> {
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, A::Error> {
         use serde::de::{Error, IntoDeserializer};
         while let Some(key) = self.map.next_key::<String>()? {
             if key == "id" {
@@ -87,12 +104,17 @@ impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for WithoutId<
                 }
                 continue;
             }
-            return seed.deserialize(IntoDeserializer::<A::Error>::into_deserializer(key)).map(Some);
+            return seed
+                .deserialize(IntoDeserializer::<A::Error>::into_deserializer(key))
+                .map(Some);
         }
         Ok(None)
     }
 
-    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, A::Error> {
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, A::Error> {
         self.map.next_value_seed(seed)
     }
 }
@@ -108,8 +130,14 @@ impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for EnvelopeVisitor<T> {
         let mut rest = WithoutId { map, id: None };
         let body = T::deserialize(serde::de::value::MapAccessDeserializer::new(&mut rest))?;
         // Entries the body didn't ask for are still to be read: `id` may come last.
-        while serde::de::MapAccess::next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>(&mut rest)?.is_some() {}
-        let id = rest.id.ok_or_else(|| <A::Error as serde::de::Error>::missing_field("id"))?;
+        while serde::de::MapAccess::next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>(
+            &mut rest,
+        )?
+        .is_some()
+        {}
+        let id = rest
+            .id
+            .ok_or_else(|| <A::Error as serde::de::Error>::missing_field("id"))?;
         Ok(Envelope { id, body })
     }
 }
@@ -153,13 +181,21 @@ mod base64_bytes {
 impl From<Capture> for WireCapture {
     /// Takes the image as it is: no copy.
     fn from(c: Capture) -> Self {
-        Self { png: c.png, origin: c.origin, scale: c.scale }
+        Self {
+            png: c.png,
+            origin: c.origin,
+            scale: c.scale,
+        }
     }
 }
 
 impl WireCapture {
     pub fn into_capture(self) -> Capture {
-        Capture { png: self.png, origin: self.origin, scale: self.scale }
+        Capture {
+            png: self.png,
+            origin: self.origin,
+            scale: self.scale,
+        }
     }
 }
 
@@ -205,7 +241,9 @@ pub async fn handle(helper: &dyn InputHelper, req: Request) -> Response {
         }
         Request::Bar { state } => helper.bar(state).await.map(|()| Response::Done),
         Request::Events => helper.events().await.map(Response::Events),
-        Request::OpenSettings { which } => helper.open_settings(which).await.map(|()| Response::Done),
+        Request::OpenSettings { which } => {
+            helper.open_settings(which).await.map(|()| Response::Done)
+        }
         Request::Shared => helper.shared().await.map(Response::Shared),
         Request::AllowShared { allow } => helper.allow_shared(allow).await.map(|()| Response::Done),
     };
@@ -225,7 +263,10 @@ pub fn write_envelope(out: &mut Vec<u8>, response: &Envelope<Response>) -> serde
     Ok(())
 }
 
-async fn write_line(write: &mut (impl AsyncWriteExt + Unpin), response: &Envelope<Response>) -> bool {
+async fn write_line(
+    write: &mut (impl AsyncWriteExt + Unpin),
+    response: &Envelope<Response>,
+) -> bool {
     let mut out = Vec::new();
     if write_envelope(&mut out, response).is_err() {
         return false;
@@ -246,19 +287,28 @@ pub async fn serve_connection(helper: &dyn InputHelper, stream: UnixStream) {
             Ok(_) => {}
         }
         if !line.ends_with(b"\n") && reader.get_ref().limit() == 0 {
-            let refused = Envelope { id: 0, body: Response::Error(HelperError::Failed(TOO_BIG.into())) };
+            let refused = Envelope {
+                id: 0,
+                body: Response::Error(HelperError::Failed(TOO_BIG.into())),
+            };
             write_line(&mut write, &refused).await;
             return;
         }
         let response = match serde_json::from_slice::<Envelope<Request>>(line.trim_ascii()) {
-            Ok(req) => Envelope { id: req.id, body: handle(helper, req.body).await },
+            Ok(req) => Envelope {
+                id: req.id,
+                body: handle(helper, req.body).await,
+            },
             Err(_) => {
                 // Echo the number if the line has one, so the caller can tell.
                 let id = serde_json::from_slice::<serde_json::Value>(line.trim_ascii())
                     .ok()
                     .and_then(|v| v.get("id").and_then(serde_json::Value::as_u64))
                     .unwrap_or(0);
-                Envelope { id, body: Response::Error(HelperError::Failed(BAD_REQUEST.into())) }
+                Envelope {
+                    id,
+                    body: Response::Error(HelperError::Failed(BAD_REQUEST.into())),
+                }
             }
         };
         if !write_line(&mut write, &response).await {

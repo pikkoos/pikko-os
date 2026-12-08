@@ -233,7 +233,11 @@ fn start_menu(ctx: &Rc<Ctx>, app: &gtk4::Application) {
                 open_window(&ctx, &app, &Args::default(), None);
                 continue;
             }
-            let target = ctx.last_active.borrow().upgrade().or_else(|| ctx.active_window());
+            let target = ctx
+                .last_active
+                .borrow()
+                .upgrade()
+                .or_else(|| ctx.active_window());
             if let Some(w) = target {
                 w.menu_item(&item);
             }

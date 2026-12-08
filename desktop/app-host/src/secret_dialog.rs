@@ -339,9 +339,7 @@ pub async fn ask_password_change(parent: &gtk4::Window) -> Option<PasswordFields
     body.set_margin_bottom(20);
     body.set_margin_start(20);
     body.set_margin_end(20);
-    let intro = gtk4::Label::new(Some(
-        "Type your current password, then the new one twice.",
-    ));
+    let intro = gtk4::Label::new(Some("Type your current password, then the new one twice."));
     intro.set_wrap(true);
     intro.set_xalign(0.0);
     body.append(&intro);

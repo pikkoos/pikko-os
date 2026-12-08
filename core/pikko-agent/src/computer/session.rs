@@ -10,7 +10,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::action::{Button, ComputerAction, Dir, Element, Point, Rect, Target, parse_action};
-use super::helper::{BarState, HELPER_STOPPED, HelperError, HelperEvent, INPUT_CUT_SHORT, InputHelper};
+use super::helper::{
+    BarState, HELPER_STOPPED, HelperError, HelperEvent, INPUT_CUT_SHORT, InputHelper,
+};
 use super::redact::{is_notification_owner, redact};
 use super::rules::{NeverShow, Verdict, judge};
 use crate::model::ModelError;
@@ -102,7 +104,10 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { max_steps: 40, max_time: Duration::from_secs(10 * 60) }
+        Self {
+            max_steps: 40,
+            max_time: Duration::from_secs(10 * 60),
+        }
     }
 }
 
@@ -235,7 +240,8 @@ impl Session {
 
     /// Says yes to the question with this id. Any other id does nothing.
     pub fn approve(&mut self, id: u64) {
-        if !matches!(&self.state, SessionState::WaitingApproval { id: waiting, .. } if *waiting == id) {
+        if !matches!(&self.state, SessionState::WaitingApproval { id: waiting, .. } if *waiting == id)
+        {
             return;
         }
         self.approved = self.pending.take();
@@ -246,7 +252,8 @@ impl Session {
     /// Says no to the question with this id: the action is skipped and the
     /// session carries on. Any other id does nothing.
     pub fn decline(&mut self, id: u64) {
-        if !matches!(&self.state, SessionState::WaitingApproval { id: waiting, .. } if *waiting == id) {
+        if !matches!(&self.state, SessionState::WaitingApproval { id: waiting, .. } if *waiting == id)
+        {
             return;
         }
         self.pending = None;
@@ -273,9 +280,14 @@ impl Session {
     /// Carries on after a pause or a hand-over. It looks again before acting.
     /// A Pause that came in during the hand-over is honoured here.
     pub fn resume(&mut self) {
-        if matches!(self.state, SessionState::Paused { .. } | SessionState::HandedOver { .. }) {
+        if matches!(
+            self.state,
+            SessionState::Paused { .. } | SessionState::HandedOver { .. }
+        ) {
             if std::mem::take(&mut self.pause_held) {
-                self.state = SessionState::Paused { why: PAUSED_BY_YOU.into() };
+                self.state = SessionState::Paused {
+                    why: PAUSED_BY_YOU.into(),
+                };
             } else {
                 self.state = SessionState::Running;
             }
@@ -296,14 +308,19 @@ impl Session {
     /// Where the session is, in plain words, including how far it got.
     pub fn report(&self) -> String {
         let far = match self.steps.last() {
-            Some(last) => format!(" I took {} steps. The last one: {}", self.decisions, last.text),
+            Some(last) => format!(
+                " I took {} steps. The last one: {}",
+                self.decisions, last.text
+            ),
             None => " I hadn't done anything yet.".to_string(),
         };
         match &self.state {
             SessionState::Running => "I'm working on it.".into(),
             SessionState::Paused { why } => format!("{why} Press Resume to carry on."),
             SessionState::WaitingApproval { preview, .. } => format!("Is this OK? {preview}"),
-            SessionState::HandedOver { reason } => format!("{reason} Press Resume when you're done."),
+            SessionState::HandedOver { reason } => {
+                format!("{reason} Press Resume when you're done.")
+            }
             SessionState::Done { summary } => summary.clone(),
             SessionState::GaveUp { reason } => format!("{reason}{far}"),
             SessionState::Stopped => format!("Stopped. I won't do anything more.{far}"),
@@ -352,14 +369,18 @@ impl Session {
             let elements = deps.helper.elements().await?;
             let mut agreed = yes.agreed;
             agreed.push(yes.preview);
-            self.check_and_act(deps, yes.action, &elements, &agreed, now).await?;
+            self.check_and_act(deps, yes.action, &elements, &agreed, now)
+                .await?;
             self.since = Some(deps.clock.now());
             return Ok(());
         }
 
         if self.decisions >= deps.limits.max_steps {
             let n = deps.limits.max_steps;
-            return self.limit(Limit::Steps, format!("I stopped after {n} steps, the most I take for one job."));
+            return self.limit(
+                Limit::Steps,
+                format!("I stopped after {n} steps, the most I take for one job."),
+            );
         }
         if now.duration_since(self.started) >= deps.limits.max_time {
             let mins = deps.limits.max_time.as_secs() / 60;
@@ -377,7 +398,9 @@ impl Session {
         let png = redact(&capture, &elements, &deps.never_show);
         drop(capture);
         if png.is_empty() {
-            self.end(SessionState::GaveUp { reason: CANT_HIDE.into() });
+            self.end(SessionState::GaveUp {
+                reason: CANT_HIDE.into(),
+            });
             return Ok(());
         }
         let outline = outline(&elements, &deps.never_show);
@@ -391,7 +414,10 @@ impl Session {
 
         // Decide.
         self.decisions += 1;
-        let reply = deps.model.next_action(&self.goal, &png, &outline, &history).await;
+        let reply = deps
+            .model
+            .next_action(&self.goal, &png, &outline, &history)
+            .await;
         drop(png);
         drop(hold);
         if reply.is_ok() {
@@ -405,7 +431,9 @@ impl Session {
             Ok(r) => r,
             Err(ModelError::CapReached) => return self.limit(Limit::Spending, SPENT.into()),
             Err(e) => {
-                self.end(SessionState::GaveUp { reason: e.to_string() });
+                self.end(SessionState::GaveUp {
+                    reason: e.to_string(),
+                });
                 return Ok(());
             }
         };
@@ -419,7 +447,10 @@ impl Session {
             return Ok(());
         }
         match parse_action(&name, &args) {
-            Ok(action) => self.check_and_act(deps, action, &elements, &[], now).await?,
+            Ok(action) => {
+                self.check_and_act(deps, action, &elements, &[], now)
+                    .await?
+            }
             Err(reason) => self.log(format!("Skipped: {reason}")),
         }
         self.since = Some(deps.clock.now());
@@ -440,17 +471,23 @@ impl Session {
         match &action {
             ComputerAction::Done { summary } => {
                 self.log(format!("Finished: {}", capped(summary)));
-                self.end(SessionState::Done { summary: summary.clone() });
+                self.end(SessionState::Done {
+                    summary: summary.clone(),
+                });
                 return Ok(());
             }
             ComputerAction::GiveUp { reason } => {
                 self.log(format!("Gave up: {}", capped(reason)));
-                self.end(SessionState::GaveUp { reason: reason.clone() });
+                self.end(SessionState::GaveUp {
+                    reason: reason.clone(),
+                });
                 return Ok(());
             }
             ComputerAction::AskUser { question } => {
                 self.log(format!("Asked you: {}", capped(question)));
-                self.state = SessionState::Paused { why: question.clone() };
+                self.state = SessionState::Paused {
+                    why: question.clone(),
+                };
                 return Ok(());
             }
             ComputerAction::Look { window } => {
@@ -468,10 +505,16 @@ impl Session {
         // Extra answers that join the fold (unknown focus, the drop point of a drag).
         let mut extra: Vec<Verdict> = Vec::new();
         match &action {
-            ComputerAction::Click { target: Target::Point(p), .. } => {
+            ComputerAction::Click {
+                target: Target::Point(p),
+                ..
+            } => {
                 target = h.element_at(*p).await?;
             }
-            ComputerAction::Click { target: Target::Element(id), .. } => {
+            ComputerAction::Click {
+                target: Target::Element(id),
+                ..
+            } => {
                 if let Some(meant) = elements.iter().find(|e| &e.id == id) {
                     // Hit-test right before clicking: if something else is there now, look again.
                     let there = h.element_at(centre(&meant.frame)).await?;
@@ -482,7 +525,9 @@ impl Session {
                     target = there;
                 }
             }
-            ComputerAction::Scroll { element: Some(id), .. } => {
+            ComputerAction::Scroll {
+                element: Some(id), ..
+            } => {
                 // Read live: the area may have changed since the look.
                 target = h.elements().await?.into_iter().find(|e| &e.id == id);
             }
@@ -491,15 +536,29 @@ impl Session {
                 // spot, or letting go on one that deletes or sends, asks first.
                 let screens = h.screens().await?;
                 target = h.element_at(*from).await?;
-                extra.push(judge_spot(*from, target.as_ref(), &screens, &deps.never_show, false));
+                extra.push(judge_spot(
+                    *from,
+                    target.as_ref(),
+                    &screens,
+                    &deps.never_show,
+                    false,
+                ));
                 let drop = h.element_at(*to).await?;
-                extra.push(judge_spot(*to, drop.as_ref(), &screens, &deps.never_show, true));
+                extra.push(judge_spot(
+                    *to,
+                    drop.as_ref(),
+                    &screens,
+                    &deps.never_show,
+                    true,
+                ));
             }
             ComputerAction::Type { .. } => {
                 // Focus can jump to a password box while the model thinks.
                 let now_focused = h.focused().await?;
                 if now_focused.is_none() {
-                    extra.push(Verdict::AskFirst { preview: UNKNOWN_FIELD.into() });
+                    extra.push(Verdict::AskFirst {
+                        preview: UNKNOWN_FIELD.into(),
+                    });
                 }
                 focused = vec![now_focused];
             }
@@ -509,7 +568,9 @@ impl Session {
                 // Enter presses the window's default button even when another button
                 // has focus; space presses the focused button.
                 // Delete, backspace and select-all act on whatever has focus.
-                if now_focused.is_none() && matches!(combo.as_str(), "delete" | "backspace" | "cmd+a") {
+                if now_focused.is_none()
+                    && matches!(combo.as_str(), "delete" | "backspace" | "cmd+a")
+                {
                     extra.push(Verdict::AskFirst {
                         preview: format!("I can't tell what pressing {combo} will do."),
                     });
@@ -536,11 +597,21 @@ impl Session {
         let screens = h.screens().await?;
         let verdict = focused
             .iter()
-            .map(|f| judge(&action, target.as_ref(), f.as_ref(), &screens, &deps.never_show))
+            .map(|f| {
+                judge(
+                    &action,
+                    target.as_ref(),
+                    f.as_ref(),
+                    &screens,
+                    &deps.never_show,
+                )
+            })
             .chain(extra)
             // Questions already answered yes are set aside; every other one is asked.
             .filter(|v| !matches!(v, Verdict::AskFirst { preview } if approved.contains(preview)))
-            .fold(Verdict::Allow, |worst, v| if rank(&v) > rank(&worst) { v } else { worst });
+            .fold(Verdict::Allow, |worst, v| {
+                if rank(&v) > rank(&worst) { v } else { worst }
+            });
 
         match verdict {
             Verdict::Allow => {}
@@ -548,7 +619,11 @@ impl Session {
                 let id = self.next_id;
                 self.next_id += 1;
                 self.log(format!("Asked you first: {preview}"));
-                self.pending = Some(Pending { action, preview: preview.clone(), agreed: approved.to_vec() });
+                self.pending = Some(Pending {
+                    action,
+                    preview: preview.clone(),
+                    agreed: approved.to_vec(),
+                });
                 self.state = SessionState::WaitingApproval { id, preview };
                 return Ok(());
             }
@@ -576,7 +651,9 @@ impl Session {
             Ok(()) => {}
             // The person's own key or mouse cut a long type or drag short: that
             // is a pause (a Stop that came with it still wins), not a failure.
-            Err(HelperError::Failed(why)) if why == INPUT_CUT_SHORT => return self.pause_for_activity(deps).await,
+            Err(HelperError::Failed(why)) if why == INPUT_CUT_SHORT => {
+                return self.pause_for_activity(deps).await;
+            }
             Err(e) => return Err(e),
         }
         // For typing, the log names the field it went into (never the text).
@@ -595,7 +672,11 @@ impl Session {
     /// Handles Stop, Pause and Resume from the bar or keyboard, in the order
     /// they came. With `stop_only`, only a Stop counts. A Pause that arrives
     /// while a question or hand-over is open is kept, not dropped.
-    async fn drain_events(&mut self, deps: &SessionDeps, stop_only: bool) -> Result<(), HelperError> {
+    async fn drain_events(
+        &mut self,
+        deps: &SessionDeps,
+        stop_only: bool,
+    ) -> Result<(), HelperError> {
         for event in deps.helper.events().await? {
             match event {
                 HelperEvent::Stop => {
@@ -648,7 +729,10 @@ impl Session {
     }
 
     fn log(&mut self, text: String) {
-        self.steps.push(StepLog { number: self.decisions, text });
+        self.steps.push(StepLog {
+            number: self.decisions,
+            text,
+        });
     }
 
     async fn show_bar(&mut self, deps: &SessionDeps) {
@@ -697,18 +781,35 @@ fn rank(v: &Verdict) -> u8 {
 
 /// Judges one end of a drag as if it were a click there. Letting go on the
 /// Trash (or Bin) deletes, so a drop there asks first too.
-fn judge_spot(at: Point, el: Option<&Element>, screens: &[Rect], never_show: &NeverShow, drop: bool) -> Verdict {
-    let as_click = ComputerAction::Click { target: Target::Point(at), button: Button::Left, count: 1 };
+fn judge_spot(
+    at: Point,
+    el: Option<&Element>,
+    screens: &[Rect],
+    never_show: &NeverShow,
+    drop: bool,
+) -> Verdict {
+    let as_click = ComputerAction::Click {
+        target: Target::Point(at),
+        button: Button::Left,
+        count: 1,
+    };
     let named = el.filter(|e| !e.name.is_empty());
     let ask = |e: &Element| {
-        let preview = if drop { format!("Drop onto \"{}\"", e.name) } else { format!("Drag \"{}\"", e.name) };
+        let preview = if drop {
+            format!("Drop onto \"{}\"", e.name)
+        } else {
+            format!("Drag \"{}\"", e.name)
+        };
         Verdict::AskFirst { preview }
     };
     match judge(&as_click, el, None, screens, never_show) {
         Verdict::AskFirst { preview } => match (named, el) {
             (Some(e), _) => ask(e),
             (None, None) if drop => Verdict::AskFirst {
-                preview: format!("Drop at ({:.0}, {:.0}), I can't tell what is there.", at.x, at.y),
+                preview: format!(
+                    "Drop at ({:.0}, {:.0}), I can't tell what is there.",
+                    at.x, at.y
+                ),
             },
             _ => Verdict::AskFirst { preview },
         },
@@ -743,7 +844,10 @@ fn capped(text: &str) -> String {
 }
 
 fn centre(r: &Rect) -> Point {
-    Point { x: r.x + r.width / 2.0, y: r.y + r.height / 2.0 }
+    Point {
+        x: r.x + r.width / 2.0,
+        y: r.y + r.height / 2.0,
+    }
 }
 
 fn is_button(e: &Element) -> bool {
@@ -757,7 +861,9 @@ fn default_unknown(elements: &[Element], focused: Option<&Element>) -> bool {
         Some(f) => {
             f.default_button_unknown
                 || elements.iter().any(|e| {
-                    e.default_button_unknown && e.app_bundle == f.app_bundle && e.window_title == f.window_title
+                    e.default_button_unknown
+                        && e.app_bundle == f.app_bundle
+                        && e.window_title == f.window_title
                 })
         }
         None => elements.iter().any(|e| e.default_button_unknown),
@@ -776,13 +882,19 @@ fn default_buttons(elements: &[Element], focused: Option<&Element>) -> Vec<Eleme
             .collect(),
         None => vec![],
     };
-    let pick = if same_window.is_empty() { all } else { same_window };
+    let pick = if same_window.is_empty() {
+        all
+    } else {
+        same_window
+    };
     pick.into_iter().cloned().collect()
 }
 
 /// Screen text as one line, so it can't pose as another outline entry.
 fn one_line(s: &str) -> String {
-    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 /// The element list for the model: at most 400 entries, never-show windows
@@ -825,7 +937,11 @@ fn describe(action: &ComputerAction, target: Option<&Element>) -> String {
         _ => fallback,
     };
     match action {
-        ComputerAction::Click { target: t, button, count } => {
+        ComputerAction::Click {
+            target: t,
+            button,
+            count,
+        } => {
             let verb = match (button, count) {
                 (Button::Right, _) => "Right-clicked",
                 (_, 2) => "Double-clicked",
@@ -838,7 +954,10 @@ fn describe(action: &ComputerAction, target: Option<&Element>) -> String {
             format!("{verb} {}", what(fallback))
         }
         ComputerAction::Drag { from, to } => {
-            format!("Dragged from ({:.0}, {:.0}) to ({:.0}, {:.0})", from.x, from.y, to.x, to.y)
+            format!(
+                "Dragged from ({:.0}, {:.0}) to ({:.0}, {:.0})",
+                from.x, from.y, to.x, to.y
+            )
         }
         ComputerAction::Scroll { dir, amount, .. } => {
             let d = match dir {
@@ -877,7 +996,9 @@ pub struct FakeClock {
 
 impl Default for FakeClock {
     fn default() -> Self {
-        Self { now: Mutex::new(Instant::now()) }
+        Self {
+            now: Mutex::new(Instant::now()),
+        }
     }
 }
 
@@ -925,26 +1046,44 @@ impl FakeVisionModel {
         Self::default()
     }
     pub fn push(&self, tool: &str, args: Value) {
-        self.replies.lock().unwrap_or_else(|e| e.into_inner()).push_back(Ok((tool.into(), args)));
+        self.replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(Ok((tool.into(), args)));
     }
     /// Queues an answer for the next `describe`.
     pub fn push_text(&self, text: &str) {
-        self.texts.lock().unwrap_or_else(|e| e.into_inner()).push_back(Ok(text.into()));
+        self.texts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(Ok(text.into()));
     }
     pub fn push_text_error(&self, e: ModelError) {
-        self.texts.lock().unwrap_or_else(|e| e.into_inner()).push_back(Err(e));
+        self.texts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(Err(e));
     }
     /// Like `push`, and says the answer also carried `extra` unused tool calls.
     pub fn push_with_extras(&self, tool: &str, args: Value, extra: usize) {
         self.push(tool, args);
-        self.extras.lock().unwrap_or_else(|e| e.into_inner()).push_back(extra);
+        self.extras
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(extra);
     }
     /// What each `describe` was shown (the goal is empty).
     pub fn describe_calls(&self) -> Vec<ModelCall> {
-        self.described.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.described
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
     pub fn push_error(&self, e: ModelError) {
-        self.replies.lock().unwrap_or_else(|e| e.into_inner()).push_back(Err(e));
+        self.replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(Err(e));
     }
     /// Runs `f(call_number)` (from 0) while the model "thinks", before it answers,
     /// so a test can change the screen between the look and the action.
@@ -978,19 +1117,34 @@ impl VisionModel for FakeVisionModel {
         if let Some(hook) = self.hook.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             hook(n);
         }
-        *self.last_extra.lock().unwrap_or_else(|e| e.into_inner()) =
-            self.extras.lock().unwrap_or_else(|e| e.into_inner()).pop_front().unwrap_or(0);
-        self.replies.lock().unwrap_or_else(|e| e.into_inner()).pop_front().unwrap_or(Err(ModelError::BadReply))
+        *self.last_extra.lock().unwrap_or_else(|e| e.into_inner()) = self
+            .extras
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap_or(0);
+        self.replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap_or(Err(ModelError::BadReply))
     }
 
     async fn describe(&self, screenshot_png: &[u8], outline: &str) -> Result<String, ModelError> {
-        self.described.lock().unwrap_or_else(|e| e.into_inner()).push(ModelCall {
-            goal: String::new(),
-            png: screenshot_png.to_vec(),
-            outline: outline.into(),
-            history: Vec::new(),
-        });
-        self.texts.lock().unwrap_or_else(|e| e.into_inner()).pop_front().unwrap_or(Err(ModelError::BadReply))
+        self.described
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(ModelCall {
+                goal: String::new(),
+                png: screenshot_png.to_vec(),
+                outline: outline.into(),
+                history: Vec::new(),
+            });
+        self.texts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap_or(Err(ModelError::BadReply))
     }
 
     fn ignored_extra_actions(&self) -> usize {

@@ -72,7 +72,10 @@ pub trait MediaControl: Send + Sync {
 /// Adds `media.play`, `media.pause` and `media.next`, controlled by `control`.
 pub fn register(reg: &mut Registry, control: Arc<dyn MediaControl>) {
     for cmd in [MediaCmd::Play, MediaCmd::Pause, MediaCmd::Next] {
-        reg.register(Box::new(MediaTool { cmd, control: control.clone() }));
+        reg.register(Box::new(MediaTool {
+            cmd,
+            control: control.clone(),
+        }));
     }
 }
 
@@ -106,7 +109,10 @@ impl Tool for MediaTool {
     }
     async fn apply(&self, _plan: &ActionPlan, _args: &Value) -> Result<Outcome, ToolError> {
         let message = self.control.send(self.cmd).await?;
-        Ok(Outcome::Done { message, result: None })
+        Ok(Outcome::Done {
+            message,
+            result: None,
+        })
     }
 }
 
@@ -170,8 +176,13 @@ mod mpris {
             };
             players.push((name, status));
         }
-        let Some(name) = pick_player(&players) else { return Ok(false) };
-        player(&conn, name.to_string()).await?.call_method(cmd.method(), &()).await?;
+        let Some(name) = pick_player(&players) else {
+            return Ok(false);
+        };
+        player(&conn, name.to_string())
+            .await?
+            .call_method(cmd.method(), &())
+            .await?;
         Ok(true)
     }
 }
@@ -183,7 +194,9 @@ impl MediaControl for MprisControl {
         match tokio::time::timeout(mpris::TIMEOUT, mpris::send(cmd)).await {
             Ok(Ok(true)) => Ok(cmd.done_message().into()),
             Ok(Ok(false)) => Err(ToolError::Failed(NO_PLAYER.into())),
-            Ok(Err(_)) | Err(_) => Err(ToolError::Failed("I couldn't reach the music player.".into())),
+            Ok(Err(_)) | Err(_) => Err(ToolError::Failed(
+                "I couldn't reach the music player.".into(),
+            )),
         }
     }
 }

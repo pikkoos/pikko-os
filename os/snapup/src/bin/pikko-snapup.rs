@@ -168,10 +168,14 @@ fn snap_verb(verb: &str, rest: &[&str]) -> ExitCode {
         ("emergency", []) => {
             // The boot area may be missing or read-only here; try to get it writable first.
             let _ = Command::new("mount").arg("/boot").status();
-            let _ = Command::new("mount").args(["-o", "remount,rw", "/boot"]).status();
+            let _ = Command::new("mount")
+                .args(["-o", "remount,rw", "/boot"])
+                .status();
             match backend::fail_pending_try(&ctx, &r) {
                 Ok(true) => {
-                    println!("This start of the update did not work; going back to the last good version.");
+                    println!(
+                        "This start of the update did not work; going back to the last good version."
+                    );
                     Command::new("systemctl")
                         .arg("reboot")
                         .status()
@@ -441,7 +445,9 @@ fn sched_verb(verb: &str, rest: &[&str]) -> ExitCode {
                     modes::clear_tonight(&var);
                     ExitCode::SUCCESS
                 }
-                Ok(s) => fail(format!("systemctl reboot failed ({s}); I'll try the next night")),
+                Ok(s) => fail(format!(
+                    "systemctl reboot failed ({s}); I'll try the next night"
+                )),
                 Err(e) => fail(e),
             }
         }

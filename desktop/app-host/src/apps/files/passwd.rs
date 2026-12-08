@@ -43,7 +43,11 @@ impl SecretPrompt for NativePrompt {
 /// The server's question, as plain text of a sane length (a server picks the
 /// words; they are never treated as markup).
 fn shown_message(m: &str) -> String {
-    let clean: String = m.chars().filter(|c| !c.is_control() || *c == '\n').take(300).collect();
+    let clean: String = m
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .take(300)
+        .collect();
     if clean.trim().is_empty() {
         "This folder needs a password.".to_owned()
     } else {

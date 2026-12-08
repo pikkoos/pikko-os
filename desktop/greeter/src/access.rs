@@ -131,7 +131,14 @@ mod tests {
         let d = temp("orca");
         let log = d.join("argc");
         let stub = d.join("orca");
-        fs::write(&stub, format!("#!/bin/sh\necho \"argc=$#\" >> {}\nexec sleep 30\n", log.display())).unwrap();
+        fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\necho \"argc=$#\" >> {}\nexec sleep 30\n",
+                log.display()
+            ),
+        )
+        .unwrap();
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
         let mut o = Orca::new(&stub);
         o.set(true).unwrap();

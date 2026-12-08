@@ -52,11 +52,17 @@ fn live_reads_the_mock_sessions() {
         set_prop(&c, "52", "State", Variant::from("closing")).await;
         let all = live(&c).await.unwrap();
         let rig = all.iter().find(|x| x.id == "3").expect("rig session");
-        assert_eq!((rig.uid, rig.name.as_str(), rig.class.as_str()), (1000, "ubuntu", "user"));
+        assert_eq!(
+            (rig.uid, rig.name.as_str(), rig.class.as_str()),
+            (1000, "ubuntu", "user")
+        );
         assert_eq!(rig.seat.as_deref(), Some("seat0"));
         assert!(rig.active);
         assert_eq!(all.iter().find(|x| x.id == "51").unwrap().class, "greeter");
-        assert!(all.iter().all(|x| x.id != "52"), "closing sessions are left out");
+        assert!(
+            all.iter().all(|x| x.id != "52"),
+            "closing sessions are left out"
+        );
         let uids = live_uids(&all);
         assert!(uids.contains(&1000) && !uids.contains(&3000) && !uids.contains(&3001));
     });

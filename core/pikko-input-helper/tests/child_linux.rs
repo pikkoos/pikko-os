@@ -23,14 +23,19 @@ fn scratch_home(name: &str) -> PathBuf {
 
 fn helper_cmd(home: &Path, display: Option<&str>) -> Command {
     let mut cmd = Command::new(HELPER);
-    cmd.env_clear().env("HOME", home).env("XDG_SESSION_TYPE", "wayland");
+    cmd.env_clear()
+        .env("HOME", home)
+        .env("XDG_SESSION_TYPE", "wayland");
     if let Some(d) = display {
         cmd.env("WAYLAND_DISPLAY", d);
     }
     cmd
 }
 
-fn wait_for_exit(child: &mut std::process::Child, within: Duration) -> Option<std::process::ExitStatus> {
+fn wait_for_exit(
+    child: &mut std::process::Child,
+    within: Duration,
+) -> Option<std::process::ExitStatus> {
     let start = Instant::now();
     while start.elapsed() < within {
         if let Ok(Some(status)) = child.try_wait() {
@@ -42,12 +47,19 @@ fn wait_for_exit(child: &mut std::process::Child, within: Duration) -> Option<st
 }
 
 fn text(out: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
 }
 
 /// Launches the helper like agentd, with the trusted display and session set
 /// through this test process's environment (the launcher passes it on).
-fn launch_with_env(home: &Path, display: &str) -> (std::os::unix::net::UnixStream, std::process::Child) {
+fn launch_with_env(
+    home: &Path,
+    display: &str,
+) -> (std::os::unix::net::UnixStream, std::process::Child) {
     // SAFETY: only this file's tests that call this set these; they set the
     // same values, so concurrent test threads never see a conflicting one.
     unsafe {
@@ -63,18 +75,29 @@ fn launch_with_env(home: &Path, display: &str) -> (std::os::unix::net::UnixStrea
 fn helper_starts_on_linux_and_answers_over_fd3() {
     let home = scratch_home("fd3");
     let (mut ours, mut child) = launch_with_env(&home, "/nonexistent/pikko-wl/wayland-0");
-    ours.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    ours.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     ours.write_all(b"{\"id\":7,\"op\":\"screens\"}\n").unwrap();
     let mut answer = String::new();
-    BufReader::new(ours.try_clone().unwrap()).read_line(&mut answer).unwrap();
-    assert_eq!(answer, "{\"id\":7,\"kind\":\"error\",\"value\":{\"error\":\"unreachable\"}}\n");
+    BufReader::new(ours.try_clone().unwrap())
+        .read_line(&mut answer)
+        .unwrap();
+    assert_eq!(
+        answer,
+        "{\"id\":7,\"kind\":\"error\",\"value\":{\"error\":\"unreachable\"}}\n"
+    );
 
     // Events come from the shell (Task 22); with no shell on the bus the
     // helper says so in plain words.
     ours.write_all(b"{\"id\":8,\"op\":\"events\"}\n").unwrap();
     let mut answer = String::new();
-    BufReader::new(ours.try_clone().unwrap()).read_line(&mut answer).unwrap();
-    assert!(answer.contains("I can't reach the Pikko desktop's guard, so I stopped."), "{answer}");
+    BufReader::new(ours.try_clone().unwrap())
+        .read_line(&mut answer)
+        .unwrap();
+    assert!(
+        answer.contains("I can't reach the Pikko desktop's guard, so I stopped."),
+        "{answer}"
+    );
 
     drop(ours);
     if wait_for_exit(&mut child, Duration::from_secs(5)).is_none() {
@@ -92,7 +115,10 @@ fn helper_exits_when_the_pair_closes() {
     if status.is_none() {
         let _ = child.kill();
     }
-    assert!(status.is_some_and(|s| s.success()), "exits cleanly once agentd's end closes: {status:?}");
+    assert!(
+        status.is_some_and(|s| s.success()),
+        "exits cleanly once agentd's end closes: {status:?}"
+    );
 }
 
 #[test]
@@ -129,9 +155,16 @@ fn selftest_without_display_says_why_in_plain_words() {
 #[test]
 fn selftest_reports_an_unreachable_display_as_a_problem() {
     let home = scratch_home("unreachable");
-    let out = helper_cmd(&home, Some("/nonexistent/wayland-0")).arg("--selftest").output().unwrap();
+    let out = helper_cmd(&home, Some("/nonexistent/wayland-0"))
+        .arg("--selftest")
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    assert!(text(&out).contains("permissions:") && !text(&out).contains("permissions: ok"), "{}", text(&out));
+    assert!(
+        text(&out).contains("permissions:") && !text(&out).contains("permissions: ok"),
+        "{}",
+        text(&out)
+    );
 }
 
 #[test]
@@ -139,9 +172,17 @@ fn relative_display_name_is_refused() {
     let home = scratch_home("relative");
     // A bare name would be the apps' socket (or nothing): refused for both modes.
     for args in [vec!["--selftest"], vec!["--fd", "3"]] {
-        let out = helper_cmd(&home, Some("wayland-0")).args(&args).stdin(Stdio::null()).output().unwrap();
+        let out = helper_cmd(&home, Some("wayland-0"))
+            .args(&args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
         assert_eq!(out.status.code(), Some(1), "{args:?}: {}", text(&out));
-        assert!(text(&out).contains(NEED_SESSION), "{args:?}: {}", text(&out));
+        assert!(
+            text(&out).contains(NEED_SESSION),
+            "{args:?}: {}",
+            text(&out)
+        );
     }
 }
 
@@ -178,5 +219,9 @@ fn drive_prints_one_json_line_per_request() {
         assert_eq!(v["kind"], "error", "{line}");
     }
     assert!(lines[0].contains("unreachable"), "{}", lines[0]);
-    assert!(lines[1].contains("I can't reach the Pikko desktop's guard, so I stopped."), "{}", lines[1]);
+    assert!(
+        lines[1].contains("I can't reach the Pikko desktop's guard, so I stopped."),
+        "{}",
+        lines[1]
+    );
 }

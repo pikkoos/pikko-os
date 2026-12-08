@@ -25,10 +25,18 @@ pub struct CompWindow {
 }
 
 impl CompWindow {
-    pub fn focused(&self) -> bool { self.state & STATE_FOCUSED != 0 }
-    pub fn minimised(&self) -> bool { self.state & STATE_MINIMISED != 0 }
-    pub fn maximised(&self) -> bool { self.state & STATE_MAXIMISED != 0 }
-    pub fn fullscreen(&self) -> bool { self.state & STATE_FULLSCREEN != 0 }
+    pub fn focused(&self) -> bool {
+        self.state & STATE_FOCUSED != 0
+    }
+    pub fn minimised(&self) -> bool {
+        self.state & STATE_MINIMISED != 0
+    }
+    pub fn maximised(&self) -> bool {
+        self.state & STATE_MAXIMISED != 0
+    }
+    pub fn fullscreen(&self) -> bool {
+        self.state & STATE_FULLSCREEN != 0
+    }
 }
 
 /// The app id a systemd scope or Snap scope names, from the text of
@@ -75,7 +83,9 @@ fn unescape_unit(s: &str) -> String {
     let mut rest = s;
     while let Some(i) = rest.find("\\x") {
         out.push_str(&rest[..i]);
-        let hex = rest.get(i + 2..i + 4).and_then(|h| u8::from_str_radix(h, 16).ok());
+        let hex = rest
+            .get(i + 2..i + 4)
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
         match hex {
             Some(b) if b.is_ascii() => {
                 out.push(char::from(b));
@@ -122,21 +132,27 @@ pub fn match_windows(
     let mut matched = Vec::new();
     let mut unmatched = Vec::new();
     for w in windows {
-        let by_pid: Vec<usize> = (0..apps.len()).filter(|&i| w.pid != 0 && apps[i].pid == Some(w.pid)).collect();
+        let by_pid: Vec<usize> = (0..apps.len())
+            .filter(|&i| w.pid != 0 && apps[i].pid == Some(w.pid))
+            .collect();
         let candidates = if by_pid.is_empty() {
             let short = w.app_id.split('_').next().unwrap_or("");
             (0..apps.len())
                 .filter(|&i| {
-                    apps[i].pid.and_then(app_scope).is_some_and(|id| {
-                        !id.is_empty() && (id == w.app_id || id == short)
-                    })
+                    apps[i]
+                        .pid
+                        .and_then(app_scope)
+                        .is_some_and(|id| !id.is_empty() && (id == w.app_id || id == short))
                 })
                 .collect()
         } else {
             by_pid
         };
         match candidates.as_slice() {
-            [one] => matched.push(Match { window: w.id, app: *one }),
+            [one] => matched.push(Match {
+                window: w.id,
+                app: *one,
+            }),
             _ => unmatched.push(w.id),
         }
     }
@@ -164,9 +180,19 @@ mod tests {
 
     fn w(state: u32) -> CompWindow {
         CompWindow {
-            id: 1, pid: 2, app_id: "a".into(), title: "t".into(),
-            rect: Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
-            output: "o".into(), stacking: 0, state,
+            id: 1,
+            pid: 2,
+            app_id: "a".into(),
+            title: "t".into(),
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            },
+            output: "o".into(),
+            stacking: 0,
+            state,
         }
     }
 
@@ -184,16 +210,40 @@ mod tests {
 
     #[test]
     fn scope_app_id_parses_flatpak_snap_and_app_scopes_and_rejects_others() {
-        let at = |leaf: &str| format!("0::/user.slice/user-1000.slice/user@1000.service/app.slice/{leaf}");
-        assert_eq!(scope_app_id(&at("app-flatpak-org.gnome.TextEditor-4242.scope")).as_deref(), Some("org.gnome.TextEditor"));
-        assert_eq!(scope_app_id(&at("app-gnome-org.gnome.Nautilus-1177.scope")).as_deref(), Some("org.gnome.Nautilus"));
-        assert_eq!(scope_app_id(&at("app-org.gnome.Terminal-9.scope")).as_deref(), Some("org.gnome.Terminal"));
-        assert_eq!(scope_app_id(&at(r"app-flatpak-org.onlyoffice.desktopeditors\x2dbeta-31.scope")).as_deref(), Some("org.onlyoffice.desktopeditors-beta"));
+        let at = |leaf: &str| {
+            format!("0::/user.slice/user-1000.slice/user@1000.service/app.slice/{leaf}")
+        };
+        assert_eq!(
+            scope_app_id(&at("app-flatpak-org.gnome.TextEditor-4242.scope")).as_deref(),
+            Some("org.gnome.TextEditor")
+        );
+        assert_eq!(
+            scope_app_id(&at("app-gnome-org.gnome.Nautilus-1177.scope")).as_deref(),
+            Some("org.gnome.Nautilus")
+        );
+        assert_eq!(
+            scope_app_id(&at("app-org.gnome.Terminal-9.scope")).as_deref(),
+            Some("org.gnome.Terminal")
+        );
+        assert_eq!(
+            scope_app_id(&at(
+                r"app-flatpak-org.onlyoffice.desktopeditors\x2dbeta-31.scope"
+            ))
+            .as_deref(),
+            Some("org.onlyoffice.desktopeditors-beta")
+        );
         let uuid = "0f6c1c1e-5d2b-4c53-9a53-2b4f3c8d7e11";
-        assert_eq!(scope_app_id(&at(&format!("snap.firefox.firefox-{uuid}.scope"))).as_deref(), Some("firefox"));
-        assert_eq!(scope_app_id(&at(&format!("snap.my-snap.daemon-{uuid}.scope"))).as_deref(), Some("my-snap"));
+        assert_eq!(
+            scope_app_id(&at(&format!("snap.firefox.firefox-{uuid}.scope"))).as_deref(),
+            Some("firefox")
+        );
+        assert_eq!(
+            scope_app_id(&at(&format!("snap.my-snap.daemon-{uuid}.scope"))).as_deref(),
+            Some("my-snap")
+        );
         // The first line with an app scope wins.
-        let two = "1:name=systemd:/a/app-flatpak-one.app-1.scope\n0::/a/app-flatpak-two.app-2.scope";
+        let two =
+            "1:name=systemd:/a/app-flatpak-one.app-1.scope\n0::/a/app-flatpak-two.app-2.scope";
         assert_eq!(scope_app_id(two).as_deref(), Some("one.app"));
         for other in [
             "",

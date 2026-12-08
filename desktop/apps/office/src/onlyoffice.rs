@@ -77,7 +77,11 @@ pub fn handoff_argv(app_id: &str, dir: &Path, file: &Path) -> Vec<String> {
 
 /// The fixed argument list that opens the store on OnlyOffice's page.
 pub fn store_argv() -> Vec<String> {
-    vec!["store".to_owned(), "--detail".to_owned(), STORE_DETAIL.to_owned()]
+    vec![
+        "store".to_owned(),
+        "--detail".to_owned(),
+        STORE_DETAIL.to_owned(),
+    ]
 }
 
 /// A file name that is safe on its own: letters, digits, space, dash, dot and
@@ -85,11 +89,21 @@ pub fn store_argv() -> Vec<String> {
 fn safe_stem(s: &str) -> String {
     let t: String = s
         .chars()
-        .map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || " -_".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
         .take(80)
         .collect();
     let t = t.trim().to_owned();
-    if t.is_empty() { "document".to_owned() } else { t }
+    if t.is_empty() {
+        "document".to_owned()
+    } else {
+        t
+    }
 }
 
 /// What a hand-off needs. The programs are fixed paths in production.
@@ -156,7 +170,9 @@ impl Handoff {
             }
             found
         };
-        let found = tokio::time::timeout(LIST_TIMEOUT, read).await.unwrap_or(false);
+        let found = tokio::time::timeout(LIST_TIMEOUT, read)
+            .await
+            .unwrap_or(false);
         let _ = child.wait().await;
         found
     }
@@ -191,10 +207,19 @@ impl Handoff {
             .ok_or_else(|| "OnlyOffice can't be opened right now.".to_owned())?;
         let dir = handoff_dir(&runtime);
         make_private_dir(&dir)?;
-        let base = safe_stem(&input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+        let base = safe_stem(
+            &input
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        );
         let mut out = None;
         for n in 1..=MAX_NAMES {
-            let name = if n == 1 { format!("{base}.{word}") } else { format!("{base} ({n}).{word}") };
+            let name = if n == 1 {
+                format!("{base}.{word}")
+            } else {
+                format!("{base} ({n}).{word}")
+            };
             let candidate = dir.join(&name);
             if std::fs::symlink_metadata(&candidate).is_err() {
                 out = Some((candidate, name));
@@ -202,7 +227,9 @@ impl Handoff {
             }
         }
         let Some((out, name)) = out else {
-            return Err("There are too many copies open already. Close some and try again.".to_owned());
+            return Err(
+                "There are too many copies open already. Close some and try again.".to_owned(),
+            );
         };
         // Fixed command line: input, format word, output. No `--replace`.
         let mut child = tokio::process::Command::new(&self.export_program)

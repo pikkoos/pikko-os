@@ -107,7 +107,12 @@ enum Next {
 /// Follows greetd's steps until it wants the password, the sign-in ends or
 /// the session starts. `retry_for` begins a new session for that person once
 /// after an error (a wrong password).
-fn drive<G: Greetd>(g: &mut G, mut step: GreetdStep, retry_for: Option<&str>, out: &dyn Fn(Out)) -> Next {
+fn drive<G: Greetd>(
+    g: &mut G,
+    mut step: GreetdStep,
+    retry_for: Option<&str>,
+    out: &dyn Fn(Out),
+) -> Next {
     let mut infos = 0;
     let mut retried = false;
     loop {
@@ -299,7 +304,9 @@ mod tests {
         }
         drop(tx);
         let outs = RefCell::new(Vec::new());
-        run(Handle(fake.clone()), rx, timeout, |o| outs.borrow_mut().push(o));
+        run(Handle(fake.clone()), rx, timeout, |o| {
+            outs.borrow_mut().push(o)
+        });
         (fake, outs.into_inner())
     }
 
@@ -316,7 +323,13 @@ mod tests {
         );
         assert_eq!(outs, [Out::Ready, Out::Started]);
         let f = fake.borrow();
-        assert_eq!(f.started, [(vec!["/usr/bin/pikko-session".to_owned()], Vec::<String>::new())]);
+        assert_eq!(
+            f.started,
+            [(
+                vec!["/usr/bin/pikko-session".to_owned()],
+                Vec::<String>::new()
+            )]
+        );
         assert_eq!(f.answers, [Some("pw".to_owned())]);
     }
 
@@ -373,7 +386,11 @@ mod tests {
             TIMEOUT,
         );
         assert_eq!(outs, [Out::Ready]);
-        assert_eq!(fake.borrow().cancels, 1, "only the open session is cancelled");
+        assert_eq!(
+            fake.borrow().cancels,
+            1,
+            "only the open session is cancelled"
+        );
     }
 
     #[test]
@@ -413,10 +430,7 @@ mod tests {
     #[test]
     fn info_messages_are_acknowledged_with_nothing() {
         let (fake, outs) = run_script(
-            vec![
-                Ok(GreetdStep::Info("hello".into())),
-                Ok(ask()),
-            ],
+            vec![Ok(GreetdStep::Info("hello".into())), Ok(ask())],
             vec![Cmd::Select("asha".into())],
             TIMEOUT,
         );

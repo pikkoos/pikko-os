@@ -14,12 +14,14 @@ use tokio::sync::{Notify, mpsc, watch};
 use uuid::Uuid;
 
 use super::consent::{PendingStore, QUESTION_TTL, ScreenAccess};
-use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
 pub use super::helper::HELPER_STOPPED;
+use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
 use super::redact::redact;
 use super::remote::{ChildLauncher, RemoteHelper, trusted_launcher};
 use super::rules::NeverShow;
-use super::session::{CANT_HIDE, Clock, Session, SessionDeps, SessionState, StepLog, outline, start_preview};
+use super::session::{
+    CANT_HIDE, Clock, Session, SessionDeps, SessionState, StepLog, outline, start_preview,
+};
 use super::{ComputerAction, Element, Point, Rect};
 use crate::events::EventHub;
 use crate::ipc::{PendingQuestion, Response, SessionPhase, SessionView, Where};
@@ -27,10 +29,12 @@ use crate::lock::{LOCKED_REFUSAL, LockWatch};
 use crate::model::{Used, VisionHandle, VisionRoute, VisionSetupError};
 
 /// The sentence every look asks with (R11).
-pub const CLOUD_LOOK_SENTENCE: &str = "This uses a cloud model. It will see your screen (with passwords hidden).";
+pub const CLOUD_LOOK_SENTENCE: &str =
+    "This uses a cloud model. It will see your screen (with passwords hidden).";
 /// The reply with "This device only" on (R11).
 pub const DEVICE_ONLY_WORDS: &str = "This computer is set to keep everything on the device, and the on-device model arrives in an update. Turn off \"This device only\" to let me use a cloud model for this.";
-const NO_TRUSTED_DISPLAY: &str = "I can't reach the screen yet because the desktop isn't ready. Try again in a moment.";
+const NO_TRUSTED_DISPLAY: &str =
+    "I can't reach the screen yet because the desktop isn't ready. Try again in a moment.";
 const SPENT_WORDS: &str = "You've reached your monthly limit for cloud AI.";
 /// What a second `do` is told while one is running.
 pub const BUSY_WORDS: &str = "I'm already using your computer for another job.";
@@ -53,9 +57,17 @@ const DEFAULT_SYMBOL: &str = "\u{20b9}";
 /// "about ₹4–8 for this task" (R17).
 pub fn estimate_text(low: f64, high: f64, symbol: &str) -> String {
     fn amount(v: f64) -> String {
-        if v >= 1.0 { format!("{v:.0}") } else { format!("{v:.2}") }
+        if v >= 1.0 {
+            format!("{v:.0}")
+        } else {
+            format!("{v:.2}")
+        }
     }
-    format!("about {symbol}{}\u{2013}{} for this task", amount(low), amount(high))
+    format!(
+        "about {symbol}{}\u{2013}{} for this task",
+        amount(low),
+        amount(high)
+    )
 }
 
 /// The helper is dropped this long after its last use (R13).
@@ -101,17 +113,29 @@ impl RemoteHelperFactory {
 
 impl HelperFactory for RemoteHelperFactory {
     fn start(&self) -> Result<Arc<dyn InputHelper>, String> {
-        let launcher = trusted_launcher(self.base.clone(), &self.runtime_dir).map_err(|_| NO_TRUSTED_DISPLAY.to_string())?;
+        let launcher = trusted_launcher(self.base.clone(), &self.runtime_dir)
+            .map_err(|_| NO_TRUSTED_DISPLAY.to_string())?;
         Ok(Arc::new(RemoteHelper::new(Box::new(launcher))))
     }
 }
 
 enum Question {
-    Look { window: Option<String>, route: VisionRoute },
+    Look {
+        window: Option<String>,
+        route: VisionRoute,
+    },
     /// The start of a `do`; a yes spawns the session.
-    Start { goal: String, route: VisionRoute, estimate: Option<String>, allow_shared: bool },
+    Start {
+        goal: String,
+        route: VisionRoute,
+        estimate: Option<String>,
+        allow_shared: bool,
+    },
     /// A risky click inside the running session `sid`; the driver waits on `answers`.
-    Click { sid: u64, answers: mpsc::UnboundedSender<Answer> },
+    Click {
+        sid: u64,
+        answers: mpsc::UnboundedSender<Answer>,
+    },
 }
 
 enum Answer {
@@ -186,7 +210,11 @@ impl ComputerService {
 
     /// True while a helper process exists.
     pub fn helper_running(&self) -> bool {
-        self.slot.lock().unwrap_or_else(|e| e.into_inner()).helper.is_some()
+        self.slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .helper
+            .is_some()
     }
 
     /// The questions waiting for an answer.
@@ -195,13 +223,18 @@ impl ComputerService {
     }
 
     fn refused(message: impl Into<String>) -> Response {
-        Response::Refused { message: message.into(), place: None }
+        Response::Refused {
+            message: message.into(),
+            place: None,
+        }
     }
 
     /// The refusals every look goes through, in order, before anything starts.
     fn gate(&self) -> Option<Response> {
         if !self.access.allowed() {
-            return Some(Self::refused(Permission::PikkoScreenAccess.how_to_turn_on()));
+            return Some(Self::refused(
+                Permission::PikkoScreenAccess.how_to_turn_on(),
+            ));
         }
         if self.lock.locked() {
             return Some(Self::refused(LOCKED_REFUSAL));
@@ -229,7 +262,11 @@ impl ComputerService {
             approve_label: Some("Look".into()),
             place: Some(Where::Cloud),
         };
-        self.questions.add(question.clone(), Question::Look { window, route }, self.clock.now());
+        self.questions.add(
+            question.clone(),
+            Question::Look { window, route },
+            self.clock.now(),
+        );
         self.events.publish(Self::needs_approval(&question));
         Self::needs_approval(&question)
     }
@@ -280,14 +317,26 @@ impl ComputerService {
             approve_label: Some("Start".into()),
             place: Some(Where::Cloud),
         };
-        self.questions.add(question.clone(), Question::Start { goal, route, estimate, allow_shared: allow_while_shared }, self.clock.now());
+        self.questions.add(
+            question.clone(),
+            Question::Start {
+                goal,
+                route,
+                estimate,
+                allow_shared: allow_while_shared,
+            },
+            self.clock.now(),
+        );
         self.events.publish(Self::needs_approval(&question));
         Self::needs_approval(&question)
     }
 
     /// True while a session is running or waiting for an answer.
     pub fn session_active(&self) -> bool {
-        self.active.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+        self.active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
     }
 
     /// A yes to the start question: the session's driver task starts.
@@ -313,7 +362,11 @@ impl ComputerService {
                 return Self::refused(BUSY_WORDS);
             }
             let sid = self.next_session.fetch_add(1, Ordering::SeqCst);
-            *active = Some(Active { sid, stop: stop.clone(), finished: done_rx });
+            *active = Some(Active {
+                sid,
+                stop: stop.clone(),
+                finished: done_rx,
+            });
             sid
         };
         let started = SessionView {
@@ -324,7 +377,8 @@ impl ComputerService {
             estimate: estimate.clone(),
         };
         tokio::spawn(async move {
-            me.drive(sid, goal, route, helper, estimate, allow_shared, stop).await;
+            me.drive(sid, goal, route, helper, estimate, allow_shared, stop)
+                .await;
             let _ = done_tx.send(true);
         });
         Response::Session(started)
@@ -334,24 +388,42 @@ impl ComputerService {
     pub async fn stop(&self) -> Response {
         let found = {
             let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
-            active.as_ref().map(|a| (a.stop.clone(), a.finished.clone()))
+            active
+                .as_ref()
+                .map(|a| (a.stop.clone(), a.finished.clone()))
         };
         let Some((stop, mut finished)) = found else {
-            return Response::Done { message: NOTHING_RUNNING.into(), place: None, change_id: None, result: None };
+            return Response::Done {
+                message: NOTHING_RUNNING.into(),
+                place: None,
+                change_id: None,
+                result: None,
+            };
         };
         stop.notify_one();
-        let _ = tokio::time::timeout(Duration::from_secs(10), finished.wait_for(|done| *done)).await;
-        Response::Done { message: STOPPED_WORDS.into(), place: None, change_id: None, result: None }
+        let _ =
+            tokio::time::timeout(Duration::from_secs(10), finished.wait_for(|done| *done)).await;
+        Response::Done {
+            message: STOPPED_WORDS.into(),
+            place: None,
+            change_id: None,
+            result: None,
+        }
     }
 
     /// The step log of the last session, while it is still within `LOG_KEEP`.
     pub fn last_session_log(&self) -> Vec<StepLog> {
         let now = self.clock.now();
         let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
-        if log.as_ref().is_some_and(|(at, _)| now.saturating_duration_since(*at) >= LOG_KEEP) {
+        if log
+            .as_ref()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= LOG_KEEP)
+        {
             *log = None;
         }
-        log.as_ref().map(|(_, steps)| steps.clone()).unwrap_or_default()
+        log.as_ref()
+            .map(|(_, steps)| steps.clone())
+            .unwrap_or_default()
     }
 
     /// The session's driver: steps until it is over, asks risky questions
@@ -399,7 +471,11 @@ impl ComputerService {
                     approve_label: Some("Click".into()),
                     place: Some(Where::Cloud),
                 };
-                self.questions.add(question.clone(), Question::Click { sid, answers: tx }, self.clock.now());
+                self.questions.add(
+                    question.clone(),
+                    Question::Click { sid, answers: tx },
+                    self.clock.now(),
+                );
                 self.events.publish(Self::needs_approval(&question));
                 self.publish_view(&mut last, &session, &estimate);
                 loop {
@@ -418,7 +494,8 @@ impl ComputerService {
                         }
                     }
                 }
-                self.questions.remove_where(|q| matches!(q, Question::Click { sid: s, .. } if *s == sid));
+                self.questions
+                    .remove_where(|q| matches!(q, Question::Click { sid: s, .. } if *s == sid));
             } else {
                 let running = session.state() == &SessionState::Running;
                 {
@@ -464,8 +541,10 @@ impl ComputerService {
         if last.as_ref() != Some(&view) {
             self.events.publish(Response::Session(view));
         }
-        self.questions.remove_where(|q| matches!(q, Question::Click { sid: s, .. } if *s == sid));
-        *self.log.lock().unwrap_or_else(|e| e.into_inner()) = Some((self.clock.now(), session.steps().to_vec()));
+        self.questions
+            .remove_where(|q| matches!(q, Question::Click { sid: s, .. } if *s == sid));
+        *self.log.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((self.clock.now(), session.steps().to_vec()));
         drop(deps);
         drop(tee);
         drop(helper);
@@ -481,7 +560,12 @@ impl ComputerService {
     }
 
     /// Publishes the session's view when it differs from the last one.
-    fn publish_view(&self, last: &mut Option<SessionView>, session: &Session, estimate: &Option<String>) {
+    fn publish_view(
+        &self,
+        last: &mut Option<SessionView>,
+        session: &Session,
+        estimate: &Option<String>,
+    ) {
         let view = view_of(session, estimate);
         if last.as_ref() != Some(&view) {
             *last = Some(view.clone());
@@ -507,7 +591,12 @@ impl ComputerService {
         // A risky click inside the running session: the driver carries on.
         if let Question::Click { answers, .. } = &what {
             let _ = answers.send(Answer::Yes);
-            return Some(Response::Done { message: "Okay, I'll go ahead.".into(), place: None, change_id: None, result: None });
+            return Some(Response::Done {
+                message: "Okay, I'll go ahead.".into(),
+                place: None,
+                change_id: None,
+                result: None,
+            });
         }
         // The switch, the lock and "This device only" are read again: they may have changed while it waited.
         if let Some(refusal) = self.gate() {
@@ -519,9 +608,12 @@ impl ComputerService {
         }
         Some(match what {
             Question::Look { window, route } => self.do_look(window, route).await,
-            Question::Start { goal, route, estimate, allow_shared } => {
-                self.begin(goal, route, estimate, allow_shared).await
-            }
+            Question::Start {
+                goal,
+                route,
+                estimate,
+                allow_shared,
+            } => self.begin(goal, route, estimate, allow_shared).await,
             Question::Click { .. } => unreachable!("answered above"),
         })
     }
@@ -530,9 +622,19 @@ impl ComputerService {
         let (_, what) = self.questions.take(id, self.clock.now())?;
         if let Question::Click { answers, .. } = &what {
             let _ = answers.send(Answer::No);
-            return Some(Response::Done { message: "Okay, I'll skip that.".into(), place: None, change_id: None, result: None });
+            return Some(Response::Done {
+                message: "Okay, I'll skip that.".into(),
+                place: None,
+                change_id: None,
+                result: None,
+            });
         }
-        Some(Response::Done { message: "Okay, I won't do that.".into(), place: None, change_id: None, result: None })
+        Some(Response::Done {
+            message: "Okay, I won't do that.".into(),
+            place: None,
+            change_id: None,
+            result: None,
+        })
     }
 
     fn helper(&self) -> Result<Arc<dyn InputHelper>, String> {
@@ -574,7 +676,12 @@ impl ComputerService {
         result
     }
 
-    async fn look_with(&self, helper: &dyn InputHelper, window: Option<&str>, route: &VisionRoute) -> Response {
+    async fn look_with(
+        &self,
+        helper: &dyn InputHelper,
+        window: Option<&str>,
+        route: &VisionRoute,
+    ) -> Response {
         if let Err(e) = helper.bar(BarState::Looking).await {
             return helper_failure(e);
         }
@@ -597,16 +704,25 @@ impl ComputerService {
         };
         let _cloud = self.events.cloud_use();
         match route.model.describe(&png, &outline).await {
-            Ok(description) => Response::Looked { description, place: Some(Where::Cloud) },
-            Err(e) => Response::Error { message: e.to_string() },
+            Ok(description) => Response::Looked {
+                description,
+                place: Some(Where::Cloud),
+            },
+            Err(e) => Response::Error {
+                message: e.to_string(),
+            },
         }
     }
 }
 
 fn helper_failure(e: HelperError) -> Response {
     match e {
-        HelperError::PermissionMissing { which } => ComputerService::refused(which.how_to_turn_on()),
-        other => Response::Error { message: other.to_string() },
+        HelperError::PermissionMissing { which } => {
+            ComputerService::refused(which.how_to_turn_on())
+        }
+        other => Response::Error {
+            message: other.to_string(),
+        },
     }
 }
 
@@ -617,13 +733,22 @@ fn view_of(session: &Session, estimate: &Option<String>) -> SessionView {
         // A question is open: the bar and the pending list ask; the phase stays Running.
         SessionState::WaitingApproval { .. } => (SessionPhase::Running, session.report()),
         SessionState::Paused { .. } => (SessionPhase::Paused, session.report()),
-        SessionState::HandedOver { reason } => (SessionPhase::HandedOver, format!("This needs you: {reason}")),
+        SessionState::HandedOver { reason } => (
+            SessionPhase::HandedOver,
+            format!("This needs you: {reason}"),
+        ),
         SessionState::Done { .. } => (SessionPhase::Done, session.report()),
         SessionState::GaveUp { .. } => (SessionPhase::GaveUp, session.report()),
         SessionState::Stopped => (SessionPhase::Stopped, session.report()),
         SessionState::LimitReached { .. } => (SessionPhase::LimitReached, session.report()),
     };
-    SessionView { phase, text, step: session.step_count(), place: Some(Where::Cloud), estimate: estimate.clone() }
+    SessionView {
+        phase,
+        text,
+        step: session.step_count(),
+        place: Some(Where::Cloud),
+        estimate: estimate.clone(),
+    }
 }
 
 /// Wraps the helper so the driver can read the bar's Pause and Stop between
@@ -660,7 +785,12 @@ impl Drop for InCall<'_> {
 
 impl Tee {
     fn new(inner: Arc<dyn InputHelper>) -> Self {
-        Self { inner, held: Mutex::new(Vec::new()), in_call: AtomicUsize::new(0), gone: AtomicBool::new(false) }
+        Self {
+            inner,
+            held: Mutex::new(Vec::new()),
+            in_call: AtomicUsize::new(0),
+            gone: AtomicBool::new(false),
+        }
     }
 
     /// The helper hung up or was killed during this session.
@@ -687,7 +817,9 @@ impl Tee {
         if self.in_call.load(Ordering::SeqCst) > 0 {
             return false;
         }
-        let Ok(events) = self.note(self.inner.events().await) else { return false };
+        let Ok(events) = self.note(self.inner.events().await) else {
+            return false;
+        };
         let mut stop = false;
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         for e in events {

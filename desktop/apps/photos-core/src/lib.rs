@@ -1,6 +1,10 @@
 //! Pikko Photos core: scan `~/Pictures`, read EXIF, keep a SQLite index and make thumbnails.
 //! GTK-free. Never writes to the photo folder.
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
+#![allow(
+    clippy::collapsible_if,
+    clippy::needless_range_loop,
+    clippy::type_complexity
+)]
 
 pub mod edits;
 pub mod exif;
@@ -10,7 +14,9 @@ mod scan;
 mod thumb;
 
 pub use index::{Index, NewPhoto, Order, Photo};
-pub use places::{Group, GroupBy, GroupKind, Place, PlaceIndex, groups, month_group, place_key, place_title};
+pub use places::{
+    Group, GroupBy, GroupKind, Place, PlaceIndex, groups, month_group, place_key, place_title,
+};
 pub use scan::{ScanProgress, ScanReport, scan, scan_with_threads};
 pub use thumb::thumbnail;
 

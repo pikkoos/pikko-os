@@ -49,7 +49,12 @@ impl PlaceIndex {
         let mut data = b"PKPL".to_vec();
         data.extend_from_slice(&1u32.to_le_bytes());
         data.resize(HEADER, 0);
-        PlaceIndex { data, n_cells: 0, n_records: 0, strings: HEADER }
+        PlaceIndex {
+            data,
+            n_cells: 0,
+            n_records: 0,
+            strings: HEADER,
+        }
     }
 
     pub fn load(path: &Path) -> Result<PlaceIndex> {
@@ -149,7 +154,10 @@ impl PlaceIndex {
                 };
                 for i in a..b {
                     let o = self.rec_off(i);
-                    let d = haversine_km((lat, lon), (f32_at(&self.data, o), f32_at(&self.data, o + 4)));
+                    let d = haversine_km(
+                        (lat, lon),
+                        (f32_at(&self.data, o), f32_at(&self.data, o + 4)),
+                    );
                     if d <= MAX_KM && best.is_none_or(|(bd, _)| d < bd) {
                         best = Some((d, i));
                     }
@@ -189,8 +197,18 @@ pub struct Group {
 }
 
 const MONTHS: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September",
-    "October", "November", "December",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
 
 /// (year, month 1-12) of a Unix time, UTC.
@@ -212,7 +230,11 @@ pub fn month_group(taken: Option<i64>) -> (String, String, i64) {
     match taken {
         Some(t) => {
             let (y, m) = year_month(t);
-            (format!("{y:04}-{m:02}"), format!("{} {y}", MONTHS[m - 1]), y * 12 + m as i64)
+            (
+                format!("{y:04}-{m:02}"),
+                format!("{} {y}", MONTHS[m - 1]),
+                y * 12 + m as i64,
+            )
         }
         None => ("undated".into(), "Undated".into(), i64::MIN),
     }
@@ -256,7 +278,9 @@ pub fn groups(index: &Index, places: &PlaceIndex, by: GroupBy) -> Vec<Group> {
             let (key, title, sort) = match by {
                 GroupBy::Month => month_group(p.taken_unix),
                 GroupBy::Place => {
-                    let Some((lat, lon)) = p.lat_lon else { continue };
+                    let Some((lat, lon)) = p.lat_lon else {
+                        continue;
+                    };
                     // ~1 km buckets so a burst of photos costs one lookup
                     let bucket = ((lat * 100.0).round() as i32, (lon * 100.0).round() as i32);
                     let place = cache
@@ -285,6 +309,11 @@ pub fn groups(index: &Index, places: &PlaceIndex, by: GroupBy) -> Vec<Group> {
         GroupBy::Place => v.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0))),
     }
     v.into_iter()
-        .map(|(title, _, count, cover, _)| Group { title, kind, count, cover })
+        .map(|(title, _, count, cover, _)| Group {
+            title,
+            kind,
+            count,
+            cover,
+        })
         .collect()
 }

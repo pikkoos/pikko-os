@@ -693,7 +693,11 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
         // Fix round 1: Super+P, the keyboard's way into the first-plug card.
         (Verb::FocusCard, "focus-card", Shell1::FocusCard),
         // Task 30: Super+Tab, the overview.
-        (Verb::ToggleOverview, "toggle-overview", Shell1::ToggleOverview),
+        (
+            Verb::ToggleOverview,
+            "toggle-overview",
+            Shell1::ToggleOverview,
+        ),
         // Task 32: Shift+Print, the screenshot bar.
         (Verb::ScreenshotBar, "screenshot-bar", Shell1::ScreenshotBar),
     ];
@@ -708,7 +712,13 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
     }
     // Called by other Pikko programs (agentd's approvals, presenting mode, canned asks, the
     // display tools), never by a `pikko-shellctl` verb.
-    let not_verbs = ["ShowApproval", "SetPresenting", "CannedAsk", "Heads", "ReapplyDisplays"];
+    let not_verbs = [
+        "ShowApproval",
+        "SetPresenting",
+        "CannedAsk",
+        "Heads",
+        "ReapplyDisplays",
+    ];
     for m in methods.iter().filter(|m| !not_verbs.contains(m)) {
         assert!(
             Verb::ALL.iter().any(|v| v.call().method() == *m),

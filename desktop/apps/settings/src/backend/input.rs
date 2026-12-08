@@ -175,7 +175,11 @@ impl Input {
                 Some(rt) => compose_and_reload(&package, &user, &rt).is_ok(),
                 None => false,
             };
-            if applied { reply(&next) } else { Err(NOT_APPLIED.to_string()) }
+            if applied {
+                reply(&next)
+            } else {
+                Err(NOT_APPLIED.to_string())
+            }
         })
         .await
         .map_err(|_| FAILED.to_string())?

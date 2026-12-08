@@ -16,13 +16,22 @@ pub fn window_origin_ok(compositor: Rect, atspi_size: (f64, f64)) -> bool {
 
 /// A window-relative rectangle moved by the window's screen origin.
 pub fn to_screen(origin: Point, rel: Rect) -> Rect {
-    Rect { x: origin.x + rel.x, y: origin.y + rel.y, width: rel.width, height: rel.height }
+    Rect {
+        x: origin.x + rel.x,
+        y: origin.y + rel.y,
+        width: rel.width,
+        height: rel.height,
+    }
 }
 
 /// `to_screen`, or no frame at all when any number is NaN or infinite.
 pub fn screen_frame(origin: Point, rel: Rect) -> Option<Rect> {
     let all = [origin.x, origin.y, rel.x, rel.y, rel.width, rel.height];
-    if all.iter().all(|v| v.is_finite()) { Some(to_screen(origin, rel)) } else { None }
+    if all.iter().all(|v| v.is_finite()) {
+        Some(to_screen(origin, rel))
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -30,12 +39,20 @@ mod tests {
     use super::*;
 
     fn r(x: f64, y: f64, w: f64, h: f64) -> Rect {
-        Rect { x, y, width: w, height: h }
+        Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+        }
     }
 
     #[test]
     fn size_within_2px_is_ok() {
-        assert!(window_origin_ok(r(10.0, 10.0, 800.0, 600.0), (802.0, 598.0)));
+        assert!(window_origin_ok(
+            r(10.0, 10.0, 800.0, 600.0),
+            (802.0, 598.0)
+        ));
         assert!(window_origin_ok(r(0.0, 0.0, 800.0, 600.0), (800.0, 600.0)));
     }
 
@@ -51,8 +68,14 @@ mod tests {
 
     #[test]
     fn non_finite_sizes_are_not_ok() {
-        assert!(!window_origin_ok(r(0.0, 0.0, 800.0, 600.0), (f64::NAN, 600.0)));
-        assert!(!window_origin_ok(r(0.0, 0.0, 800.0, 600.0), (800.0, f64::INFINITY)));
+        assert!(!window_origin_ok(
+            r(0.0, 0.0, 800.0, 600.0),
+            (f64::NAN, 600.0)
+        ));
+        assert!(!window_origin_ok(
+            r(0.0, 0.0, 800.0, 600.0),
+            (800.0, f64::INFINITY)
+        ));
     }
 
     #[test]
@@ -66,7 +89,19 @@ mod tests {
         let o = Point { x: 100.0, y: 50.0 };
         assert!(screen_frame(o, r(f64::NAN, 0.0, 1.0, 1.0)).is_none());
         assert!(screen_frame(o, r(0.0, 0.0, f64::INFINITY, 1.0)).is_none());
-        assert!(screen_frame(Point { x: f64::NAN, y: 0.0 }, r(0.0, 0.0, 1.0, 1.0)).is_none());
-        assert_eq!(screen_frame(o, r(1.0, 2.0, 3.0, 4.0)), Some(r(101.0, 52.0, 3.0, 4.0)));
+        assert!(
+            screen_frame(
+                Point {
+                    x: f64::NAN,
+                    y: 0.0
+                },
+                r(0.0, 0.0, 1.0, 1.0)
+            )
+            .is_none()
+        );
+        assert_eq!(
+            screen_frame(o, r(1.0, 2.0, 3.0, 4.0)),
+            Some(r(101.0, 52.0, 3.0, 4.0))
+        );
     }
 }

@@ -105,16 +105,14 @@ impl PasswordChanger for PamChanger {
             next: 0,
             said: said.clone(),
         };
-        let mut ctx = Context::new(SERVICE, Some(&self.user), conv)
-            .map_err(|_| ChangeError::Unavailable)?;
+        let mut ctx =
+            Context::new(SERVICE, Some(&self.user), conv).map_err(|_| ChangeError::Unavailable)?;
         match ctx.chauthtok(Flag::NONE) {
             Ok(()) => Ok(()),
             Err(e) => Err(match e.code() {
                 ErrorCode::AUTH_ERR | ErrorCode::AUTHTOK_RECOVERY_ERR => ChangeError::WrongCurrent,
                 ErrorCode::MAXTRIES => ChangeError::TooManyTries,
-                ErrorCode::AUTHTOK_ERR => {
-                    ChangeError::Refused(said.borrow().clone())
-                }
+                ErrorCode::AUTHTOK_ERR => ChangeError::Refused(said.borrow().clone()),
                 // A conversation that was cut off after PAM said something
                 // about the new password is a refusal too.
                 ErrorCode::CONV_ERR if !said.borrow().is_empty() => {

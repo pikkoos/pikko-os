@@ -757,7 +757,10 @@ pub enum Event {
     /// Stop), `window` (Window mode is offered: only once the shell knows
     /// window geometry). Sent when the page is ready and when a recording
     /// starts or ends.
-    ShotBar { recording: bool, window: bool },
+    ShotBar {
+        recording: bool,
+        window: bool,
+    },
 }
 
 /// What an app in the Apps grid is.

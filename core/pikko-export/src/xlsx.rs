@@ -173,7 +173,8 @@ fn file_formula(input: &str) -> String {
             }
             continue;
         }
-        let start_ok = i == 0 || !(f[i - 1].is_alphanumeric() || f[i - 1] == '_' || f[i - 1] == '.');
+        let start_ok =
+            i == 0 || !(f[i - 1].is_alphanumeric() || f[i - 1] == '_' || f[i - 1] == '.');
         if start_ok && c.is_ascii_alphabetic() {
             let mut j = i;
             while j < f.len() && (f[j].is_alphanumeric() || f[j] == '_' || f[j] == '.') {
@@ -217,10 +218,7 @@ struct Styles {
 
 impl Styles {
     fn of(&self, c: &CellEntry) -> usize {
-        self.map
-            .get(&(fmt_id(c.fmt), c.bold))
-            .copied()
-            .unwrap_or(0)
+        self.map.get(&(fmt_id(c.fmt), c.bold)).copied().unwrap_or(0)
     }
 }
 
@@ -252,10 +250,7 @@ fn formula_cell(r: &str, s: usize, formula: &str, v: &Value) -> String {
         Value::Number(n) if !n.is_finite() => "<v>#NUM!</v>".to_string(),
         other => value_cached(other),
     };
-    format!(
-        "<c r=\"{r}\"{st}{t}><f>{}</f>{cached}</c>",
-        esc(formula)
-    )
+    format!("<c r=\"{r}\"{st}{t}><f>{}</f>{cached}</c>", esc(formula))
 }
 
 fn sheet_xml(
@@ -388,7 +383,11 @@ fn chart_xml(ch: &Chart, home: usize, names: &[&str], engine: &Engine) -> String
         if ch.kind == ChartKind::Line {
             s.push_str("<c:marker><c:symbol val=\"circle\"/><c:size val=\"5\"/></c:marker>");
         }
-        if let Some(l) = se.labels.as_deref().and_then(|l| parse_area(l, home, names)) {
+        if let Some(l) = se
+            .labels
+            .as_deref()
+            .and_then(|l| parse_area(l, home, names))
+        {
             s.push_str(&format!(
                 "<c:cat><c:strRef><c:f>{}</c:f>{}</c:strRef></c:cat>",
                 esc(&abs_ref(&l, names)),
@@ -618,7 +617,10 @@ pub(crate) fn write(w: &Workbook, today_days: i32) -> Result<Vec<u8>, ExportErro
         strings.list.len()
     );
     for t in &strings.list {
-        sst.push_str(&format!("<si><t xml:space=\"preserve\">{}</t></si>", esc(t)));
+        sst.push_str(&format!(
+            "<si><t xml:space=\"preserve\">{}</t></si>",
+            esc(t)
+        ));
     }
     sst.push_str("</sst>");
 

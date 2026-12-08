@@ -10,13 +10,33 @@ use super::action::{ComputerAction, Element, Point, Rect, Target};
 
 /// Keys the assistant may press.
 pub const ALLOWED_KEYS: &[&str] = &[
-    "enter", "tab", "shift+tab", "escape", "up", "down", "left", "right", "space", "backspace",
-    "delete", "cmd+c", "cmd+v", "cmd+a", "cmd+f", "cmd+t", "cmd+w", "cmd+z", "home", "end",
-    "pageup", "pagedown",
+    "enter",
+    "tab",
+    "shift+tab",
+    "escape",
+    "up",
+    "down",
+    "left",
+    "right",
+    "space",
+    "backspace",
+    "delete",
+    "cmd+c",
+    "cmd+v",
+    "cmd+a",
+    "cmd+f",
+    "cmd+t",
+    "cmd+w",
+    "cmd+z",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
 ];
 
 const RISKY_WORDS: &str = "send|post|publish|buy|pay|order|delete|remove|erase|format|uninstall|confirm|submit|accept|agree|transfer";
-const SECRET_NAMES: &str = r"password|passcode|\bpin\b|card number|cvv|cvc|one-time code|verification code";
+const SECRET_NAMES: &str =
+    r"password|passcode|\bpin\b|card number|cvv|cvc|one-time code|verification code";
 const SIGN_IN_TITLES: &str = r"sign in|log in|two-factor|2fa|captcha|verify you are human";
 /// Mac windows that ask for a password or Touch ID, matched inside the owner id.
 const AUTH_WINDOW_OWNERS: &[&str] = &["securityagent", "coreautha", "usernotificationcenter"];
@@ -27,14 +47,38 @@ const PIKKO_PROMPT_OWNERS: &[&str] = &["org.pikkoos.shell.prompt", "org.pikkoos.
 /// The input helper refuses with the same words (`PIKKO_OWN` there).
 pub const PIKKO_OWN_WORDS: &str = "That belongs to Pikko, so I didn't touch it.";
 /// Pikko's own surfaces: approval cards, banners and the computer-control bar.
-const PIKKO_SURFACE_OWNERS: &[&str] = &["org.pikkoos.shell", "org.pikkoos.shell.banner", "org.pikkoos.shell.bar"];
+const PIKKO_SURFACE_OWNERS: &[&str] = &[
+    "org.pikkoos.shell",
+    "org.pikkoos.shell.banner",
+    "org.pikkoos.shell.bar",
+];
 
 /// Whole words in an app id that name a program which runs what is typed
 /// into it: Pikko Terminal (`org.pikkoos.Terminal`), gnome-terminal, console,
 /// ptyxis, kitty, foot, alacritty, konsole, xterm, wezterm, tilix, terminator.
 const COMMAND_APP_WORDS: &[&str] = &[
-    "terminal", "console", "ptyxis", "kitty", "foot", "footclient", "alacritty", "konsole", "xterm", "uxterm", "wezterm",
-    "tilix", "terminator", "rxvt", "urxvt", "st", "krunner", "rofi", "wofi", "dmenu", "ulauncher", "fuzzel",
+    "terminal",
+    "console",
+    "ptyxis",
+    "kitty",
+    "foot",
+    "footclient",
+    "alacritty",
+    "konsole",
+    "xterm",
+    "uxterm",
+    "wezterm",
+    "tilix",
+    "terminator",
+    "rxvt",
+    "urxvt",
+    "st",
+    "krunner",
+    "rofi",
+    "wofi",
+    "dmenu",
+    "ulauncher",
+    "fuzzel",
 ];
 /// Window titles of "Run a command" boxes.
 const RUN_DIALOG_TITLE: &str = r"run (?:a )?(?:command|program|application)|^run$|enter a command";
@@ -43,12 +87,15 @@ const RUN_DIALOG_TITLE: &str = r"run (?:a )?(?:command|program|application)|^run
 fn runs_commands(e: &Element) -> bool {
     let id = e.app_bundle.to_lowercase();
     let id = id.strip_suffix(".desktop").unwrap_or(&id);
-    id.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| COMMAND_APP_WORDS.contains(&w))
+    id.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| COMMAND_APP_WORDS.contains(&w))
         || RULES.run_dialog.is_match(&e.window_title)
 }
 
 fn is_pikko_surface(e: &Element) -> bool {
-    PIKKO_SURFACE_OWNERS.iter().any(|o| e.app_bundle.eq_ignore_ascii_case(o))
+    PIKKO_SURFACE_OWNERS
+        .iter()
+        .any(|o| e.app_bundle.eq_ignore_ascii_case(o))
 }
 
 /// True when `owner` is a system window that asks the user to prove who they are.
@@ -164,7 +211,10 @@ impl NeverShow {
         // A name, or a name then a space and more ("1Password 7").
         let by_name = self.app_names.iter().any(|a| {
             let a = a.to_lowercase();
-            lower == a || lower.strip_prefix(&a).is_some_and(|rest| rest.starts_with(' '))
+            lower == a
+                || lower
+                    .strip_prefix(&a)
+                    .is_some_and(|rest| rest.starts_with(' '))
         });
         // A desktop id ("org.keepassxc.KeePassXC.desktop") or a bundle id.
         let id = lower.strip_suffix(".desktop").unwrap_or(&lower);
@@ -173,8 +223,13 @@ impl NeverShow {
 
     pub fn hides(&self, e: &Element) -> bool {
         let title = e.window_title.to_lowercase();
-        self.bundle_ids.iter().any(|b| b.eq_ignore_ascii_case(&e.app_bundle))
-            || self.title_words.iter().any(|w| !w.is_empty() && title.contains(&w.to_lowercase()))
+        self.bundle_ids
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case(&e.app_bundle))
+            || self
+                .title_words
+                .iter()
+                .any(|w| !w.is_empty() && title.contains(&w.to_lowercase()))
     }
 }
 
@@ -208,7 +263,9 @@ fn on_screen(p: Point, screens: &[Rect]) -> bool {
 }
 
 fn reject(reason: &str) -> Verdict {
-    Verdict::Reject { reason: reason.into() }
+    Verdict::Reject {
+        reason: reason.into(),
+    }
 }
 
 pub fn judge(
@@ -220,7 +277,10 @@ pub fn judge(
 ) -> Verdict {
     // Points off every screen are refused, never moved onto one.
     let points: Vec<Point> = match action {
-        ComputerAction::Click { target: Target::Point(p), .. } => vec![*p],
+        ComputerAction::Click {
+            target: Target::Point(p),
+            ..
+        } => vec![*p],
         ComputerAction::Drag { from, to } => vec![*from, *to],
         _ => vec![],
     };
@@ -229,13 +289,21 @@ pub fn judge(
     }
 
     match action {
-        ComputerAction::Press { combo } if !ALLOWED_KEYS.contains(&combo.trim().to_lowercase().as_str()) => {
+        ComputerAction::Press { combo }
+            if !ALLOWED_KEYS.contains(&combo.trim().to_lowercase().as_str()) =>
+        {
             return reject("I can't press that key.");
         }
-        ComputerAction::Click { target: Target::Element(_), .. } if target.is_none() => {
+        ComputerAction::Click {
+            target: Target::Element(_),
+            ..
+        } if target.is_none() => {
             return reject("I can't find that on screen.");
         }
-        ComputerAction::Click { target: Target::Element(_), .. } if target.is_some_and(|t| !t.enabled) => {
+        ComputerAction::Click {
+            target: Target::Element(_),
+            ..
+        } if target.is_some_and(|t| !t.enabled) => {
             return reject("That isn't available to click right now.");
         }
         ComputerAction::OpenApp { name } if never_show.hides_app_name(name) => {
@@ -255,13 +323,21 @@ pub fn judge(
     if !acts {
         return Verdict::Allow;
     }
-    let types = matches!(action, ComputerAction::Type { .. } | ComputerAction::Press { .. });
-    let involved: Vec<&Element> = target.into_iter().chain(types.then_some(focused).flatten()).collect();
+    let types = matches!(
+        action,
+        ComputerAction::Type { .. } | ComputerAction::Press { .. }
+    );
+    let involved: Vec<&Element> = target
+        .into_iter()
+        .chain(types.then_some(focused).flatten())
+        .collect();
 
     // Pikko's own cards, banners and bar are never clicked or typed into: the
     // person is told, because a model reaching for them is not behaving.
     if involved.iter().any(|e| is_pikko_surface(e)) {
-        return Verdict::HandOver { reason: PIKKO_OWN_WORDS.into() };
+        return Verdict::HandOver {
+            reason: PIKKO_OWN_WORDS.into(),
+        };
     }
     if involved.iter().any(|e| never_show.hides(e)) {
         return reject("I'm not allowed to use that app or window.");
@@ -271,39 +347,56 @@ pub fn judge(
     }
     // Typing or pressing a key into a terminal or Run box is running a
     // command. Every such step waits for the person's yes.
-    if types
-        && let Some(e) = involved.iter().find(|e| runs_commands(e))
-    {
+    if types && let Some(e) = involved.iter().find(|e| runs_commands(e)) {
         let what = match action {
             ComputerAction::Type { .. } => "Type into".to_string(),
             ComputerAction::Press { combo } => format!("Press {}", combo.trim().to_lowercase()),
             _ => String::new(),
         };
-        let place = if e.window_title.is_empty() { e.app_bundle.as_str() } else { e.window_title.as_str() };
+        let place = if e.window_title.is_empty() {
+            e.app_bundle.as_str()
+        } else {
+            e.window_title.as_str()
+        };
         return Verdict::AskFirst {
-            preview: format!("{what} a place that runs commands (\"{place}\"). Anything typed there can run."),
+            preview: format!(
+                "{what} a place that runs commands (\"{place}\"). Anything typed there can run."
+            ),
         };
     }
-    if matches!(action, ComputerAction::Click { .. } | ComputerAction::Drag { .. })
-        && let Some(e) = target
+    if matches!(
+        action,
+        ComputerAction::Click { .. } | ComputerAction::Drag { .. }
+    ) && let Some(e) = target
         && RULES.risky.is_match(&e.name)
     {
-        return Verdict::AskFirst { preview: format!("Click \"{}\"", e.name) };
+        return Verdict::AskFirst {
+            preview: format!("Click \"{}\"", e.name),
+        };
     }
     // Enter or space on a focused button is the same as clicking it.
     if let ComputerAction::Press { combo } = action
         && let combo = combo.trim().to_lowercase()
         && (combo == "enter" || combo == "space")
         && let Some(f) = focused
-        && (RULES.risky.is_match(&f.name) || (combo == "enter" && RULES.risky.is_match(&f.window_title)))
+        && (RULES.risky.is_match(&f.name)
+            || (combo == "enter" && RULES.risky.is_match(&f.window_title)))
     {
-        return Verdict::AskFirst { preview: format!("Press {combo} on \"{}\"", f.name) };
+        return Verdict::AskFirst {
+            preview: format!("Press {combo} on \"{}\"", f.name),
+        };
     }
-    if let ComputerAction::Click { target: Target::Point(p), .. } = action
+    if let ComputerAction::Click {
+        target: Target::Point(p),
+        ..
+    } = action
         && target.is_none()
     {
         return Verdict::AskFirst {
-            preview: format!("I can't tell what is under the pointer at ({:.0}, {:.0}).", p.x, p.y),
+            preview: format!(
+                "I can't tell what is under the pointer at ({:.0}, {:.0}).",
+                p.x, p.y
+            ),
         };
     }
     Verdict::Allow

@@ -41,7 +41,11 @@ pub fn read_icon(path: &Path) -> Option<(Vec<u8>, &'static str)> {
         return None;
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    fs::File::open(path).ok()?.take(MAX_ICON_BYTES).read_to_end(&mut bytes).ok()?;
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_ICON_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
     let mime = sniff(&bytes)?;
     Some((bytes, mime))
 }

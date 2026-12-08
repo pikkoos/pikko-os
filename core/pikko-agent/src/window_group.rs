@@ -60,11 +60,18 @@ pub fn validate(input_ids: &[u64], raw: &str) -> Vec<WindowGroup> {
     let mut groups: Vec<WindowGroup> = Vec::new();
     for (name, ids) in parse(raw) {
         let name = clean_plain(name.trim(), MAX_NAME).trim().to_string();
-        let name = if name.is_empty() { "Group".to_string() } else { name };
+        let name = if name.is_empty() {
+            "Group".to_string()
+        } else {
+            name
+        };
         if name == OTHER {
             continue; // Other is built from what is left over.
         }
-        let ids: Vec<u64> = ids.into_iter().filter(|i| known.contains(i) && seen.insert(*i)).collect();
+        let ids: Vec<u64> = ids
+            .into_iter()
+            .filter(|i| known.contains(i) && seen.insert(*i))
+            .collect();
         if !ids.is_empty() {
             groups.push(WindowGroup { name, ids });
         }
@@ -85,14 +92,20 @@ pub fn validate(input_ids: &[u64], raw: &str) -> Vec<WindowGroup> {
             // Their ids go to Other, in input order.
             let mut all: HashSet<u64> = left.iter().copied().collect();
             all.extend(dropped.ids.iter().copied());
-            left = input_ids.iter().copied().filter(|i| all.contains(i)).fold(Vec::new(), |mut v, i| {
-                if !v.contains(&i) {
-                    v.push(i);
-                }
-                v
-            });
+            left = input_ids.iter().copied().filter(|i| all.contains(i)).fold(
+                Vec::new(),
+                |mut v, i| {
+                    if !v.contains(&i) {
+                        v.push(i);
+                    }
+                    v
+                },
+            );
         }
-        groups.push(WindowGroup { name: OTHER.into(), ids: left });
+        groups.push(WindowGroup {
+            name: OTHER.into(),
+            ids: left,
+        });
     }
     groups
 }
@@ -102,11 +115,15 @@ pub fn validate(input_ids: &[u64], raw: &str) -> Vec<WindowGroup> {
 fn parse(raw: &str) -> Vec<(String, Vec<u64>)> {
     let start = raw.find(['{', '[']);
     let end = raw.rfind(['}', ']']);
-    let (Some(s), Some(e)) = (start, end) else { return Vec::new() };
+    let (Some(s), Some(e)) = (start, end) else {
+        return Vec::new();
+    };
     if e < s {
         return Vec::new();
     }
-    let Ok(v) = serde_json::from_str::<Value>(&raw[s..=e]) else { return Vec::new() };
+    let Ok(v) = serde_json::from_str::<Value>(&raw[s..=e]) else {
+        return Vec::new();
+    };
     let list = match &v {
         Value::Array(a) => a.as_slice(),
         Value::Object(o) => match o.get("groups") {
@@ -118,7 +135,12 @@ fn parse(raw: &str) -> Vec<(String, Vec<u64>)> {
     list.iter()
         .filter_map(|g| {
             let name = g.get("name")?.as_str()?.to_string();
-            let ids = g.get("ids")?.as_array()?.iter().filter_map(Value::as_u64).collect();
+            let ids = g
+                .get("ids")?
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_u64)
+                .collect();
             Some((name, ids))
         })
         .collect()

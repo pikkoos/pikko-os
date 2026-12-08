@@ -135,17 +135,15 @@ impl Tab {
 
         // While broadcast is on, a key typed here is typed in every other pane.
         let (t, p) = (Rc::downgrade(self), Rc::downgrade(pane));
-        *pane.peers.borrow_mut() = Some(Box::new(move || {
-            match (t.upgrade(), p.upgrade()) {
-                (Some(t), Some(p)) if t.broadcast.get() => t
-                    .panes
-                    .borrow()
-                    .iter()
-                    .filter(|q| !Rc::ptr_eq(q, &p))
-                    .cloned()
-                    .collect(),
-                _ => Vec::new(),
-            }
+        *pane.peers.borrow_mut() = Some(Box::new(move || match (t.upgrade(), p.upgrade()) {
+            (Some(t), Some(p)) if t.broadcast.get() => t
+                .panes
+                .borrow()
+                .iter()
+                .filter(|q| !Rc::ptr_eq(q, &p))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
         }));
 
         let (t, p) = (Rc::downgrade(self), Rc::downgrade(pane));

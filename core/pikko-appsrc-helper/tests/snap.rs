@@ -11,7 +11,7 @@ mod snap;
 use pikko_appsrc::{
     AppEntry, AppRef, InstallPlan, InstalledApp, Progress, Source, SourceBackend, SourceError,
 };
-use snap::{sha_hex, AptSide, Config, Fetch, FetchError, SnapBackend};
+use snap::{AptSide, Config, Fetch, FetchError, SnapBackend, sha_hex};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,7 +34,11 @@ struct Dir(PathBuf);
 impl Dir {
     fn new() -> Dir {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let p = std::env::temp_dir().join(format!("pks{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let p = std::env::temp_dir().join(format!(
+            "pks{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
         std::fs::create_dir_all(&p).unwrap();
         Dir(p)
     }
@@ -68,13 +72,18 @@ fn start_fake(sock: &Path, log: &Path, mode: &str) -> Fake {
         .expect("python3 to run the fake snapd");
     let t = Instant::now();
     while !sock.exists() {
-        assert!(t.elapsed() < Duration::from_secs(10), "fake snapd did not come up");
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "fake snapd did not come up"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     Fake(child)
 }
 fn log_lines(log: &Path) -> Vec<String> {
-    std::fs::read_to_string(log).map(|s| s.lines().map(String::from).collect()).unwrap_or_default()
+    std::fs::read_to_string(log)
+        .map(|s| s.lines().map(String::from).collect())
+        .unwrap_or_default()
 }
 
 // ---- the apt side: a stub that records what it was asked to install ----
@@ -94,7 +103,10 @@ impl AptSide for StubApt {
         if let Some(e) = &self.fail {
             return Err(e.clone());
         }
-        progress(Progress { step: "apt".into(), percent: Some(100) });
+        progress(Progress {
+            step: "apt".into(),
+            percent: Some(100),
+        });
         if let Some(f) = &self.on_install {
             f();
         }
@@ -118,7 +130,10 @@ impl Net {
     fn fetcher(&self) -> snap::Fetcher {
         let me = self.clone();
         Arc::new(move |r: &Fetch| {
-            me.seen.lock().unwrap().push((r.url.to_string(), r.store_header, r.max_bytes));
+            me.seen
+                .lock()
+                .unwrap()
+                .push((r.url.to_string(), r.store_header, r.max_bytes));
             for (pre, a) in me.answers.lock().unwrap().iter() {
                 if r.url.starts_with(pre) {
                     return a.clone();
@@ -128,7 +143,12 @@ impl Net {
         })
     }
     fn urls(&self) -> Vec<String> {
-        self.seen.lock().unwrap().iter().map(|s| s.0.clone()).collect()
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.0.clone())
+            .collect()
     }
 }
 
@@ -156,7 +176,14 @@ impl Rig {
         let dir = Dir::new();
         let net = Net::default();
         net.on(VLC_ICON, Ok(png()));
-        Rig { sock: dir.p("s"), log: dir.p("log"), icons: dir.p("icons"), _dir: dir, net, apt: StubApt::default() }
+        Rig {
+            sock: dir.p("s"),
+            log: dir.p("log"),
+            icons: dir.p("icons"),
+            _dir: dir,
+            net,
+            apt: StubApt::default(),
+        }
     }
     fn config(&self) -> Config {
         Config {
@@ -180,12 +207,18 @@ impl Rig {
     }
 }
 fn snap_ref(id: &str) -> AppRef {
-    AppRef { source: Source::Snap, id: id.to_string() }
+    AppRef {
+        source: Source::Snap,
+        id: id.to_string(),
+    }
 }
 fn by_id<'a>(v: &'a [AppEntry], id: &str) -> &'a AppEntry {
-    v.iter()
-        .find(|e| e.app.id == id)
-        .unwrap_or_else(|| panic!("no {id} in {:?}", v.iter().map(|e| &e.app.id).collect::<Vec<_>>()))
+    v.iter().find(|e| e.app.id == id).unwrap_or_else(|| {
+        panic!(
+            "no {id} in {:?}",
+            v.iter().map(|e| &e.app.id).collect::<Vec<_>>()
+        )
+    })
 }
 
 #[test]
@@ -205,7 +238,11 @@ fn find_parses_confinement_publisher_and_sizes() {
     assert_eq!(v.version, "3.0.24-rc1");
     assert_eq!(v.download_size, 277_643_264);
     assert_eq!(v.installed_size, 620_756_992);
-    assert_eq!(v.updated_unix, Some(1_772_446_530), "stable channel release time");
+    assert_eq!(
+        v.updated_unix,
+        Some(1_772_446_530),
+        "stable channel release time"
+    );
     assert_eq!(v.categories, vec!["photo-and-video".to_string()]);
     let f = by_id(&found, "fancy-editor");
     assert!(!f.verified);
@@ -213,19 +250,32 @@ fn find_parses_confinement_publisher_and_sizes() {
     assert_eq!(f.installed_size, 0);
     assert_eq!(f.updated_unix, None);
     // snapd was asked, the store was not
-    assert!(log_lines(&r.log).iter().any(|l| l.starts_with("GET /v2/find?q=vlc")));
+    assert!(
+        log_lines(&r.log)
+            .iter()
+            .any(|l| l.starts_with("GET /v2/find?q=vlc"))
+    );
     assert!(r.net.urls().iter().all(|u| !u.starts_with(STORE)));
     // confinement shows in the permissions of a plan
     let strict = b.plan(&snap_ref("vlc")).unwrap();
     assert!(!strict.needs_snapd);
     assert_eq!(strict.download_size, 277_643_264);
     assert_eq!(strict.installed_size, 620_756_992);
-    assert!(strict.permissions.iter().all(|p| p.level != pikko_appsrc::Level::Strong));
+    assert!(
+        strict
+            .permissions
+            .iter()
+            .all(|p| p.level != pikko_appsrc::Level::Strong)
+    );
     assert!(!strict.permissions.is_empty());
     let classic = b.plan(&snap_ref("fancy-editor")).unwrap();
     assert!(classic.permissions[0].words.starts_with("Not sandboxed"));
     assert_eq!(classic.permissions[0].level, pikko_appsrc::Level::Strong);
-    assert!(log_lines(&r.log).iter().any(|l| l.starts_with("GET /v2/find?name=fancy-editor")));
+    assert!(
+        log_lines(&r.log)
+            .iter()
+            .any(|l| l.starts_with("GET /v2/find?name=fancy-editor"))
+    );
     // a plan changes nothing
     assert!(!log_lines(&r.log).iter().any(|l| l.starts_with("POST")));
 }
@@ -245,8 +295,14 @@ fn store_find_fixture_parses_without_snapd() {
     assert_eq!(v.download_size, 277_643_264);
     assert_eq!(v.version, "3.0.24-rc1");
     assert_eq!(v.categories, vec!["photo-and-video".to_string()]);
-    assert_eq!(v.updated_unix, None, "the public endpoint carries no release time");
-    assert!(!by_id(&found, "mjpg-streamer").verified, "starred is not verified");
+    assert_eq!(
+        v.updated_unix, None,
+        "the public endpoint carries no release time"
+    );
+    assert!(
+        !by_id(&found, "mjpg-streamer").verified,
+        "starred is not verified"
+    );
     // the request: the public endpoint, the series header, the fields we read, nothing installed
     let seen = r.net.seen.lock().unwrap().clone();
     let (url, header, _) = &seen[0];
@@ -263,7 +319,13 @@ fn plan_without_snapd_lists_the_snapd_step_and_both_sizes() {
     r.net.on(STORE, Ok(fixture("store-find.json")));
     let p = r.backend().plan(&snap_ref("vlc")).unwrap();
     assert!(p.needs_snapd);
-    assert_eq!(p.steps, vec!["Install the Snap service".to_string(), "Install VLC".to_string()]);
+    assert_eq!(
+        p.steps,
+        vec![
+            "Install the Snap service".to_string(),
+            "Install VLC".to_string()
+        ]
+    );
     assert_eq!(p.download_size, 12_345_678 + 277_643_264);
     assert_eq!(p.name, "VLC");
     assert!(r.installs().is_empty(), "a plan installs nothing");
@@ -278,13 +340,25 @@ fn install_polls_the_change_until_done() {
     let mut steps: Vec<Progress> = Vec::new();
     b.install(&snap_ref("vlc"), &mut |p| steps.push(p)).unwrap();
     let log = log_lines(&r.log);
-    assert!(log.contains(&"POST /v2/snaps/vlc {\"action\":\"install\"}".to_string()), "{log:?}");
-    assert!(log.iter().filter(|l| l.starts_with("GET /v2/changes/42")).count() >= 2, "{log:?}");
+    assert!(
+        log.contains(&"POST /v2/snaps/vlc {\"action\":\"install\"}".to_string()),
+        "{log:?}"
+    );
+    assert!(
+        log.iter()
+            .filter(|l| l.starts_with("GET /v2/changes/42"))
+            .count()
+            >= 2,
+        "{log:?}"
+    );
     assert!(!steps.is_empty());
     assert!(steps.iter().any(|p| p.percent == Some(50)), "{steps:?}");
     assert!(r.installs().is_empty(), "snapd was already there");
     let listed: Vec<InstalledApp> = b.installed().unwrap();
-    assert_eq!(listed.iter().map(|a| a.app.id.as_str()).collect::<Vec<_>>(), vec!["vlc"]);
+    assert_eq!(
+        listed.iter().map(|a| a.app.id.as_str()).collect::<Vec<_>>(),
+        vec!["vlc"]
+    );
     b.uninstall(&snap_ref("vlc")).unwrap();
     assert!(log_lines(&r.log).contains(&"POST /v2/snaps/vlc {\"action\":\"remove\"}".to_string()));
     assert!(b.installed().unwrap().is_empty());
@@ -294,13 +368,19 @@ fn install_polls_the_change_until_done() {
 fn change_error_maps_to_plain_words() {
     let r = Rig::new();
     let f = r.fake("error");
-    let e = r.backend().install(&snap_ref("vlc"), &mut |_| {}).unwrap_err();
+    let e = r
+        .backend()
+        .install(&snap_ref("vlc"), &mut |_| {})
+        .unwrap_err();
     assert_eq!(e, SourceError::Offline);
     assert!(!e.to_string().contains("dial tcp"));
     drop(f);
     let r = Rig::new();
     let _f = r.fake("nospace");
-    let e = r.backend().install(&snap_ref("vlc"), &mut |_| {}).unwrap_err();
+    let e = r
+        .backend()
+        .install(&snap_ref("vlc"), &mut |_| {})
+        .unwrap_err();
     assert_eq!(e, SourceError::DiskFull);
     assert_eq!(e.to_string(), "There isn't enough space.");
 }
@@ -320,7 +400,10 @@ fn a_change_that_never_ends_is_interrupted_at_the_timeout() {
 fn install_after_snapd_step_failure_installs_nothing_else() {
     let mut r = Rig::new();
     r.apt.fail = Some(SourceError::Denied);
-    let e = r.backend().install(&snap_ref("vlc"), &mut |_| {}).unwrap_err();
+    let e = r
+        .backend()
+        .install(&snap_ref("vlc"), &mut |_| {})
+        .unwrap_err();
     assert_eq!(e, SourceError::Denied);
     assert_eq!(r.installs(), vec!["snapd".to_string()]);
     assert!(!r.log.exists(), "no snapd request was made");
@@ -330,7 +413,10 @@ fn install_after_snapd_step_failure_installs_nothing_else() {
 #[test]
 fn snapd_socket_that_never_appears_installs_no_app() {
     let r = Rig::new();
-    let e = r.backend().install(&snap_ref("vlc"), &mut |_| {}).unwrap_err();
+    let e = r
+        .backend()
+        .install(&snap_ref("vlc"), &mut |_| {})
+        .unwrap_err();
     assert!(matches!(e, SourceError::Other(_)), "{e:?}");
     assert!(e.to_string().contains("Snap service"), "{e}");
     assert_eq!(r.installs(), vec!["snapd".to_string()]);
@@ -348,10 +434,15 @@ fn first_snap_install_installs_snapd_then_the_app() {
         *h2.lock().unwrap() = Some(start_fake(&sock, &log, "done"));
     }));
     let mut steps = Vec::new();
-    r.backend().install(&snap_ref("vlc"), &mut |p| steps.push(p.step)).unwrap();
+    r.backend()
+        .install(&snap_ref("vlc"), &mut |p| steps.push(p.step))
+        .unwrap();
     assert_eq!(r.installs(), vec!["snapd".to_string()]);
     assert!(log_lines(&r.log).contains(&"POST /v2/snaps/vlc {\"action\":\"install\"}".to_string()));
-    assert!(steps.iter().any(|s| s.contains("Snap service")), "{steps:?}");
+    assert!(
+        steps.iter().any(|s| s.contains("Snap service")),
+        "{steps:?}"
+    );
 }
 
 #[test]
@@ -363,9 +454,15 @@ fn snapd_installed_but_app_failed_says_so() {
     r.apt.on_install = Some(Arc::new(move || {
         *h2.lock().unwrap() = Some(start_fake(&sock, &log, "error"));
     }));
-    let e = r.backend().install(&snap_ref("vlc"), &mut |_| {}).unwrap_err();
+    let e = r
+        .backend()
+        .install(&snap_ref("vlc"), &mut |_| {})
+        .unwrap_err();
     assert_eq!(e, SourceError::SnapdReadyAppFailed);
-    assert_eq!(e.to_string(), "The Snap service is installed. The app isn't yet. Please try again.");
+    assert_eq!(
+        e.to_string(),
+        "The Snap service is installed. The app isn't yet. Please try again."
+    );
     assert_eq!(e.kind(), "snapd_ready_app_failed");
     assert_eq!(r.installs(), vec!["snapd".to_string()]);
 }
@@ -379,7 +476,14 @@ impl SourceBackend for Rest {
         Ok(())
     }
     fn search(&self, _q: &str, _l: usize) -> Result<Vec<AppEntry>, SourceError> {
-        Ok(vec![AppEntry::new(AppRef { source: Source::Apt, id: "vlc".into() }, "VLC media player", "From Ubuntu")])
+        Ok(vec![AppEntry::new(
+            AppRef {
+                source: Source::Apt,
+                id: "vlc".into(),
+            },
+            "VLC media player",
+            "From Ubuntu",
+        )])
     }
     fn plan(&self, _a: &AppRef) -> Result<InstallPlan, SourceError> {
         Err(SourceError::NotFound)
@@ -402,10 +506,16 @@ fn search_with_no_snapd_and_no_network_marks_snap_unavailable_and_the_rest_still
     let mut out: Vec<u8> = Vec::new();
     let code = protocol::run(&["search".into(), "vlc".into()], &backends, &mut out);
     let text = String::from_utf8(out).unwrap();
-    let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
     assert_eq!(code, 0, "{text}");
     assert!(
-        lines.iter().any(|l| l["source_error"]["source"] == "snap" && l["source_error"]["kind"] == "unavailable"),
+        lines
+            .iter()
+            .any(|l| l["source_error"]["source"] == "snap"
+                && l["source_error"]["kind"] == "unavailable"),
         "{text}"
     );
     let last = lines.last().unwrap();
@@ -470,17 +580,32 @@ fn oversized_icon_dropped() {
 fn http_icon_url_ignored() {
     let (r, found) = icon_rig(Ok(png()));
     assert!(by_id(&found, "fancy-editor").icon.is_none());
-    assert!(!r.net.urls().iter().any(|u| u == HTTP_ICON), "an http url is never requested");
+    assert!(
+        !r.net.urls().iter().any(|u| u == HTTP_ICON),
+        "an http url is never requested"
+    );
 }
 
 #[test]
 fn snap_name_validated_before_any_request() {
     let r = Rig::new();
     let b = r.backend();
-    let wrong_source = AppRef { source: Source::Apt, id: "vlc".into() };
-    for bad in [snap_ref("a/b"), snap_ref("a b"), snap_ref("../x"), snap_ref(""), wrong_source] {
+    let wrong_source = AppRef {
+        source: Source::Apt,
+        id: "vlc".into(),
+    };
+    for bad in [
+        snap_ref("a/b"),
+        snap_ref("a b"),
+        snap_ref("../x"),
+        snap_ref(""),
+        wrong_source,
+    ] {
         assert_eq!(b.plan(&bad).unwrap_err(), SourceError::NotFound, "{bad:?}");
-        assert_eq!(b.install(&bad, &mut |_| {}).unwrap_err(), SourceError::NotFound);
+        assert_eq!(
+            b.install(&bad, &mut |_| {}).unwrap_err(),
+            SourceError::NotFound
+        );
         assert_eq!(b.uninstall(&bad).unwrap_err(), SourceError::NotFound);
     }
     assert!(!r.log.exists());
@@ -496,7 +621,10 @@ fn helper_never_installs_snapd_for_search() {
     b.search("vlc", 5).unwrap();
     b.refresh().unwrap();
     assert!(b.installed().unwrap().is_empty(), "no snapd means no snaps");
-    assert_eq!(b.uninstall(&snap_ref("vlc")).unwrap_err(), SourceError::Unavailable(Source::Snap));
+    assert_eq!(
+        b.uninstall(&snap_ref("vlc")).unwrap_err(),
+        SourceError::Unavailable(Source::Snap)
+    );
     assert!(b.plan(&snap_ref("vlc")).is_ok());
     assert!(r.installs().is_empty());
     assert!(!r.sock.exists());
@@ -507,6 +635,11 @@ fn a_query_is_percent_encoded() {
     let r = Rig::new();
     r.net.on(STORE, Ok(fixture("store-find.json")));
     r.backend().search("a&b c/é", 5).unwrap();
-    let url = r.net.urls().into_iter().find(|u| u.starts_with(STORE)).unwrap();
+    let url = r
+        .net
+        .urls()
+        .into_iter()
+        .find(|u| u.starts_with(STORE))
+        .unwrap();
     assert!(url.contains("q=a%26b%20c%2F%C3%A9"), "{url}");
 }

@@ -16,7 +16,11 @@ impl snap::AptSide for packagekit::PackageKitBackend {
     fn download_size(&self, package: &str) -> Result<u64, SourceError> {
         self.download_size_of(package)
     }
-    fn install(&self, package: &str, progress: &mut dyn FnMut(Progress)) -> Result<(), SourceError> {
+    fn install(
+        &self,
+        package: &str,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), SourceError> {
         let app = AppRef::parse(Source::Apt, package).map_err(|_| SourceError::NotFound)?;
         SourceBackend::install(self, &app, progress)
     }

@@ -60,7 +60,9 @@ fn blocking_failed() -> HelperError {
 async fn off_thread<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, HelperError> + Send + 'static,
 ) -> Result<T, HelperError> {
-    tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| Err(blocking_failed()))
+    tokio::task::spawn_blocking(f)
+        .await
+        .unwrap_or_else(|_| Err(blocking_failed()))
 }
 
 fn screen_rects() -> Vec<Rect> {
@@ -69,7 +71,11 @@ fn screen_rects() -> Vec<Rect> {
 
 impl MacHelper {
     pub fn new(never_show: NeverShow) -> Self {
-        Self { never_show, state: Arc::default(), acting: tokio::sync::Mutex::new(()) }
+        Self {
+            never_show,
+            state: Arc::default(),
+            acting: tokio::sync::Mutex::new(()),
+        }
     }
 
     fn st(&self) -> std::sync::MutexGuard<'_, State> {
@@ -86,7 +92,11 @@ impl MacHelper {
             Target::Point(p) => Ok(*p),
             Target::Element(id) => {
                 let st = self.st();
-                let e = st.last.iter().find(|e| &e.id == id).ok_or_else(|| HelperError::Failed(NOT_FOUND.into()))?;
+                let e = st
+                    .last
+                    .iter()
+                    .find(|e| &e.id == id)
+                    .ok_or_else(|| HelperError::Failed(NOT_FOUND.into()))?;
                 // M3: never an act on something that must be hidden, whatever was asked.
                 match refuse_hidden_target(e, &self.never_show) {
                     Some(refused) => Err(refused),
@@ -108,7 +118,9 @@ fn require_on_screen(points: &[Point]) -> Result<(), HelperError> {
 
 fn open_app(name: &str) -> Result<(), HelperError> {
     if !app_name_ok(name) {
-        return Err(HelperError::Failed("That isn't an app name I can open.".into()));
+        return Err(HelperError::Failed(
+            "That isn't an app name I can open.".into(),
+        ));
     }
     let status = std::process::Command::new("/usr/bin/open")
         .arg("-a")
@@ -118,7 +130,10 @@ fn open_app(name: &str) -> Result<(), HelperError> {
         .status();
     match status {
         Ok(s) if s.success() => Ok(()),
-        _ => Err(HelperError::Failed(format!("I couldn't find an app called \"{}\".", name.trim()))),
+        _ => Err(HelperError::Failed(format!(
+            "I couldn't find an app called \"{}\".",
+            name.trim()
+        ))),
     }
 }
 
@@ -190,16 +205,31 @@ impl InputHelper for MacHelper {
         }
         Self::check(Op::Input)?;
         let plan = match a {
-            ComputerAction::Click { target, button, count } => {
+            ComputerAction::Click {
+                target,
+                button,
+                count,
+            } => {
                 let p = self.point_for(target)?;
                 require_on_screen(&[p])?;
-                input::Plan::Click { at: p, button: *button, count: *count }
+                input::Plan::Click {
+                    at: p,
+                    button: *button,
+                    count: *count,
+                }
             }
             ComputerAction::Drag { from, to } => {
                 require_on_screen(&[*from, *to])?;
-                input::Plan::Drag { from: *from, to: *to }
+                input::Plan::Drag {
+                    from: *from,
+                    to: *to,
+                }
             }
-            ComputerAction::Scroll { dir, amount, element } => {
+            ComputerAction::Scroll {
+                dir,
+                amount,
+                element,
+            } => {
                 let at = match element {
                     Some(id) => Some(self.point_for(&Target::Element(id.clone()))?),
                     None => None,
@@ -207,17 +237,28 @@ impl InputHelper for MacHelper {
                 if let Some(p) = at {
                     require_on_screen(&[p])?;
                 }
-                input::Plan::Scroll { at, dir: *dir, amount: *amount }
+                input::Plan::Scroll {
+                    at,
+                    dir: *dir,
+                    amount: *amount,
+                }
             }
             ComputerAction::Type { text } => input::Plan::Type(type_chunks(text)?),
             ComputerAction::Press { combo } => input::Plan::Press(
-                key_stroke(combo).ok_or_else(|| HelperError::Failed("I can't press that key.".into()))?,
+                key_stroke(combo)
+                    .ok_or_else(|| HelperError::Failed("I can't press that key.".into()))?,
             ),
             _ => return Err(HelperError::Failed(NOT_ON_SCREEN.into())),
         };
         let state = self.state.clone();
         off_thread(move || {
-            let stop = || state.lock().unwrap_or_else(|e| e.into_inner()).events.stop_pending();
+            let stop = || {
+                state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .events
+                    .stop_pending()
+            };
             input::run(&plan, &stop)
         })
         .await
@@ -225,14 +266,21 @@ impl InputHelper for MacHelper {
 
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
         Self::check(Op::UserActivity)?;
-        Ok(was_active(input::seconds_since_hardware_input(), t.elapsed().as_secs_f64()))
+        Ok(was_active(
+            input::seconds_since_hardware_input(),
+            t.elapsed().as_secs_f64(),
+        ))
     }
 
     async fn bar(&self, state: BarState) -> Result<(), HelperError> {
         Self::check(Op::Bar)?;
         // Shown on screen by the session bar (Task 6); kept here until then.
         // There is no look dot on the Mac: Looking shows nothing, like Hidden.
-        let state = if state == BarState::Looking { BarState::Hidden } else { state };
+        let state = if state == BarState::Looking {
+            BarState::Hidden
+        } else {
+            state
+        };
         self.st().bar = Some(state);
         Ok(())
     }
@@ -249,6 +297,12 @@ impl InputHelper for MacHelper {
             .arg(which.settings_url())
             .status()
             .is_ok_and(|s| s.success());
-        if ok { Ok(()) } else { Err(HelperError::Failed("I couldn't open System Settings.".into())) }
+        if ok {
+            Ok(())
+        } else {
+            Err(HelperError::Failed(
+                "I couldn't open System Settings.".into(),
+            ))
+        }
     }
 }

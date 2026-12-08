@@ -70,7 +70,11 @@ impl State {
 
 enum Cmd {
     Outputs(oneshot::Sender<Vec<OutputInfo>>),
-    Capture { output: String, force_screencopy: bool, reply: oneshot::Sender<Result<RgbaFrame, HelperError>> },
+    Capture {
+        output: String,
+        force_screencopy: bool,
+        reply: oneshot::Sender<Result<RgbaFrame, HelperError>>,
+    },
 }
 
 /// The caller's side of the connection thread.
@@ -105,7 +109,11 @@ impl WlHandle {
             })
             .map_err(|_| HelperError::Unreachable)?;
         match init_rx.recv() {
-            Ok(Ok(())) => Ok(Self { tx, wake: wake_ours, alive }),
+            Ok(Ok(())) => Ok(Self {
+                tx,
+                wake: wake_ours,
+                alive,
+            }),
             _ => Err(HelperError::Unreachable),
         }
     }
@@ -129,9 +137,17 @@ impl WlHandle {
     }
 
     /// One picture of the named screen.
-    pub async fn capture(&self, output: &str, force_screencopy: bool) -> Result<RgbaFrame, HelperError> {
+    pub async fn capture(
+        &self,
+        output: &str,
+        force_screencopy: bool,
+    ) -> Result<RgbaFrame, HelperError> {
         let (reply, rx) = oneshot::channel();
-        self.send(Cmd::Capture { output: output.to_string(), force_screencopy, reply })?;
+        self.send(Cmd::Capture {
+            output: output.to_string(),
+            force_screencopy,
+            reply,
+        })?;
         rx.await.map_err(|_| HelperError::Unreachable)?
     }
 }
@@ -141,7 +157,12 @@ fn failed(words: &str) -> HelperError {
 }
 
 /// The thread's whole life.
-fn run(display: &Path, init: &mpsc::Sender<Result<(), String>>, rx: &mpsc::Receiver<Cmd>, mut wake: UnixStream) {
+fn run(
+    display: &Path,
+    init: &mpsc::Sender<Result<(), String>>,
+    rx: &mpsc::Receiver<Cmd>,
+    mut wake: UnixStream,
+) {
     let (conn, mut queue, mut state) = match setup(display) {
         Ok(v) => {
             let _ = init.send(Ok(()));
@@ -178,9 +199,11 @@ fn run(display: &Path, init: &mpsc::Sender<Result<(), String>>, rx: &mpsc::Recei
 type Wl = (Connection, EventQueue<State>, State);
 
 fn setup(display: &Path) -> Result<Wl, String> {
-    let stream = UnixStream::connect(display).map_err(|e| format!("can't connect to the trusted display: {e}"))?;
+    let stream = UnixStream::connect(display)
+        .map_err(|e| format!("can't connect to the trusted display: {e}"))?;
     let conn = Connection::from_socket(stream).map_err(|e| format!("wayland: {e}"))?;
-    let (globals, mut queue) = registry_queue_init::<State>(&conn).map_err(|e| format!("wayland registry: {e}"))?;
+    let (globals, mut queue) =
+        registry_queue_init::<State>(&conn).map_err(|e| format!("wayland registry: {e}"))?;
     let qh = queue.handle();
     // Optional globals: what is missing is found out when a capture needs it.
     let mut state = State {
@@ -193,14 +216,19 @@ fn setup(display: &Path) -> Result<Wl, String> {
     };
     let registry = globals.registry();
     let outputs: Vec<(u32, u32)> = globals.contents().with_list(|list| {
-        list.iter().filter(|g| g.interface == "wl_output").map(|g| (g.name, g.version)).collect()
+        list.iter()
+            .filter(|g| g.interface == "wl_output")
+            .map(|g| (g.name, g.version))
+            .collect()
     });
     for (name, version) in outputs {
         super::outputs::bind_output(&mut state, registry, &qh, name, version);
     }
     // The first round trip delivers the objects' events, the second what they trigger.
     for _ in 0..2 {
-        queue.roundtrip(&mut state).map_err(|e| format!("wayland: {e}"))?;
+        queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("wayland: {e}"))?;
     }
     Ok((conn, queue, state))
 }
@@ -212,8 +240,16 @@ fn handle(cmd: Cmd, conn: &Connection, queue: &mut EventQueue<State>, state: &mu
         Cmd::Outputs(reply) => {
             let _ = reply.send(if fresh { state.layout() } else { Vec::new() });
         }
-        Cmd::Capture { output, force_screencopy, reply } => {
-            let result = if fresh { capture(&output, force_screencopy, conn, queue, state) } else { Err(HelperError::Unreachable) };
+        Cmd::Capture {
+            output,
+            force_screencopy,
+            reply,
+        } => {
+            let result = if fresh {
+                capture(&output, force_screencopy, conn, queue, state)
+            } else {
+                Err(HelperError::Unreachable)
+            };
             let _ = reply.send(result);
         }
     }
@@ -226,7 +262,11 @@ fn capture(
     queue: &mut EventQueue<State>,
     state: &mut State,
 ) -> Result<RgbaFrame, HelperError> {
-    let Some(entry) = state.outputs.iter().find(|o| o.info().is_some_and(|i| i.name == name)) else {
+    let Some(entry) = state
+        .outputs
+        .iter()
+        .find(|o| o.info().is_some_and(|i| i.name == name))
+    else {
         return Err(failed(SCREEN_GONE));
     };
     let (global, wl) = (entry.global, entry.wl.clone());
@@ -243,7 +283,9 @@ fn capture(
             break Err(Fail::Other(TOO_SLOW.to_string()));
         }
         if pump(conn, queue, state, None, 100).is_err() {
-            break Err(Fail::Other("I lost the connection to the screen.".to_string()));
+            break Err(Fail::Other(
+                "I lost the connection to the screen.".to_string(),
+            ));
         }
     };
     if let Some(job) = state.job.take() {
@@ -274,9 +316,17 @@ fn pump(
     let Some(guard) = conn.prepare_read() else {
         return Ok(()); // events are already waiting; the caller comes round again
     };
-    let mut fds = vec![libc::pollfd { fd: guard.connection_fd().as_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+    let mut fds = vec![libc::pollfd {
+        fd: guard.connection_fd().as_fd().as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    }];
     if let Some(fd) = extra {
-        fds.push(libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+        fds.push(libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        });
     }
     // SAFETY: `fds` is a live array of `fds.len()` pollfd structs.
     let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };

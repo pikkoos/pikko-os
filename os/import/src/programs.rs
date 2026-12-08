@@ -17,12 +17,16 @@ fn row(p: &Program, m: &Mapping) -> Value {
 }
 
 pub fn programs_json(programs: &[Program], store_ready: bool) -> Value {
-    let rows: Vec<Value> = map_programs(programs).iter().map(|(p, m)| row(p, m)).collect();
+    let rows: Vec<Value> = map_programs(programs)
+        .iter()
+        .map(|(p, m)| row(p, m))
+        .collect();
     json!({ "install_buttons": store_ready, "rows": rows })
 }
 
 pub fn write(dir: &Path, programs: &[Program], store_ready: bool) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let text = serde_json::to_string_pretty(&programs_json(programs, store_ready)).map_err(std::io::Error::other)?;
+    let text = serde_json::to_string_pretty(&programs_json(programs, store_ready))
+        .map_err(std::io::Error::other)?;
     crate::write_atomic(&dir.join("programs.json"), text.as_bytes())
 }

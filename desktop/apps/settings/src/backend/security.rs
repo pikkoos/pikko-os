@@ -28,10 +28,8 @@ pub const FIREWALL: &str = "Firewall";
 pub const ENCRYPTION: &str = "Disk encryption";
 pub const SECURE_BOOT: &str = "Secure Boot";
 
-const FIREWALL_WHY: &str =
-    "A firewall blocks other computers on the network from reaching your computer unless you asked for it.";
-const ENCRYPTION_WHY: &str =
-    "With disk encryption on, anyone who takes your computer can't read your files without your password.";
+const FIREWALL_WHY: &str = "A firewall blocks other computers on the network from reaching your computer unless you asked for it.";
+const ENCRYPTION_WHY: &str = "With disk encryption on, anyone who takes your computer can't read your files without your password.";
 const SECURE_BOOT_WHY: &str =
     "Secure Boot checks that what starts your computer hasn't been changed by something else.";
 
@@ -92,7 +90,10 @@ impl Security {
         dirs.iter()
             .filter_map(|dir| {
                 let name = name_of(dir)?;
-                let uuid = read_text(&dir.join("dm/uuid")).unwrap_or_default().trim().to_owned();
+                let uuid = read_text(&dir.join("dm/uuid"))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
                 let slaves = std::fs::read_dir(dir.join("slaves"))
                     .map(|rd| {
                         rd.flatten()
@@ -115,7 +116,10 @@ impl Security {
     }
 
     pub fn firewall(&self) -> &'static str {
-        match read_text(&self.ufw_conf).as_deref().and_then(firewall_enabled) {
+        match read_text(&self.ufw_conf)
+            .as_deref()
+            .and_then(firewall_enabled)
+        {
             Some(true) => "on",
             Some(false) => "off",
             None => "unknown",

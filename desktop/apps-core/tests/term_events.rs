@@ -1,4 +1,4 @@
-use pikko_apps_core::term::events::{b64_encode, parse_line, ShellEvent};
+use pikko_apps_core::term::events::{ShellEvent, b64_encode, parse_line};
 
 #[test]
 fn accepts_good_lines() {

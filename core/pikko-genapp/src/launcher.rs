@@ -35,7 +35,9 @@ pub fn desktop_entry(m: &Manifest) -> String {
 
 /// True when the file is a regular file (not a link) that carries the key.
 pub fn is_ours(path: &Path) -> bool {
-    let Ok(meta) = fs::symlink_metadata(path) else { return false };
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
     meta.is_file() && fs::read_to_string(path).is_ok_and(|t| t.lines().any(|l| l.trim() == KEY))
 }
 

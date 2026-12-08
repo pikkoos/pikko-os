@@ -129,20 +129,32 @@ mod tests {
     #[test]
     fn the_notice_shows_once_per_marker() {
         let state = temp("state");
-        let marker = [Marker { uid: 1000, mtime: 500 }];
+        let marker = [Marker {
+            uid: 1000,
+            mtime: 500,
+        }];
         assert_eq!(notice(&marker, &[], &state).as_deref(), Some(CRASH_NOTICE));
         assert_eq!(notice(&marker, &[], &state), None, "already shown");
         // A newer marker (another crash) shows again.
-        let newer = [Marker { uid: 1000, mtime: 900 }];
+        let newer = [Marker {
+            uid: 1000,
+            mtime: 900,
+        }];
         assert_eq!(notice(&newer, &[], &state).as_deref(), Some(CRASH_NOTICE));
     }
 
     #[test]
     fn a_live_session_means_no_notice() {
         let state = temp("live");
-        let marker = [Marker { uid: 1000, mtime: 500 }];
+        let marker = [Marker {
+            uid: 1000,
+            mtime: 500,
+        }];
         assert_eq!(notice(&marker, &[1000], &state), None);
-        assert!(load_acked(&state).is_empty(), "nothing was shown, nothing recorded");
+        assert!(
+            load_acked(&state).is_empty(),
+            "nothing was shown, nothing recorded"
+        );
     }
 
     #[test]

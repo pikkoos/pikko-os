@@ -50,7 +50,11 @@ pub enum PrefError {
 }
 
 fn model_ok(id: &str) -> bool {
-    !crate::model::is_router_alias(id) && (1..=80).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
+    !crate::model::is_router_alias(id)
+        && (1..=80).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
 }
 
 fn name_ok(name: &str) -> bool {
@@ -98,7 +102,8 @@ impl Prefs {
     }
 }
 
-const CORRUPT_NOTE: &str = "I couldn't read your saved assistant choices, so I'm using the usual ones.";
+const CORRUPT_NOTE: &str =
+    "I couldn't read your saved assistant choices, so I'm using the usual ones.";
 
 /// `~/.config/pikko/prefs.toml` under the given home folder.
 pub fn default_path(home: &Path) -> PathBuf {
@@ -156,7 +161,10 @@ pub fn style_line(p: &Prefs) -> String {
         Formality::Friendly => "Be friendly and plain.",
         Formality::Formal => "Be polite and formal.",
     };
-    format!("{tone} {form} Your name is {}.", clean_plain(&p.assistant_name, 24))
+    format!(
+        "{tone} {form} Your name is {}.",
+        clean_plain(&p.assistant_name, 24)
+    )
 }
 
 /// True only for a path inside a folder the user listed. Paths are resolved
@@ -166,6 +174,12 @@ pub fn cloud_may_read(p: &Prefs, path: &Path) -> bool {
     if !path.is_absolute() {
         return false;
     }
-    let Ok(real) = path.canonicalize() else { return false };
-    p.cloud_folders.iter().any(|f| Path::new(f).canonicalize().is_ok_and(|root| real.starts_with(root)))
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+    p.cloud_folders.iter().any(|f| {
+        Path::new(f)
+            .canonicalize()
+            .is_ok_and(|root| real.starts_with(root))
+    })
 }

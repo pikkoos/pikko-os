@@ -48,9 +48,13 @@ impl Helper {
     pub fn new() -> Helper {
         #[cfg(feature = "test-hooks")]
         if let Some(p) = std::env::var_os("PIKKO_APPSRC_HELPER").filter(|p| !p.is_empty()) {
-            return Helper { program: PathBuf::from(p) };
+            return Helper {
+                program: PathBuf::from(p),
+            };
         }
-        Helper { program: PathBuf::from(HELPER_PATH) }
+        Helper {
+            program: PathBuf::from(HELPER_PATH),
+        }
     }
 
     pub fn with_program(program: PathBuf) -> Helper {
@@ -73,7 +77,9 @@ impl Helper {
             let mut out = Output::default();
             let mut lines = BufReader::new(stdout.take(OUTPUT_LIMIT)).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
                 if let Some(e) = v.get("error") {
                     let kind = e.get("kind").and_then(Value::as_str).unwrap_or("other");
                     let msg = e.get("message").and_then(Value::as_str).unwrap_or("");

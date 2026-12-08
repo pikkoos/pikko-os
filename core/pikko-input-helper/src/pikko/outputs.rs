@@ -2,11 +2,13 @@
 //! `wl_output` and `zxdg_output_v1` events (hotplug included). Everything here
 //! runs on the connection thread in `wl.rs`.
 
+use wayland_client::globals::GlobalListContents;
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
-use wayland_client::globals::GlobalListContents;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
-use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::{self, ZxdgOutputManagerV1};
+use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::{
+    self, ZxdgOutputManagerV1,
+};
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, ZxdgOutputV1};
 
 use super::layout::OutputInfo;
@@ -28,14 +30,26 @@ pub struct OutputEntry {
 
 impl OutputEntry {
     pub fn new(global: u32, wl: WlOutput, xdg: Option<ZxdgOutputV1>) -> Self {
-        Self { global, wl, xdg, name: None, geo_pos: None, mode: None, factor: 1, logical_pos: None, logical_size: None }
+        Self {
+            global,
+            wl,
+            xdg,
+            name: None,
+            geo_pos: None,
+            mode: None,
+            factor: 1,
+            logical_pos: None,
+            logical_size: None,
+        }
     }
 
     /// The layout entry, once the name and a size are known.
     pub fn info(&self) -> Option<OutputInfo> {
         let name = self.name.clone()?;
         let factor = self.factor.max(1);
-        let (lw, lh) = self.logical_size.or_else(|| self.mode.map(|(w, h)| (w / factor, h / factor)))?;
+        let (lw, lh) = self
+            .logical_size
+            .or_else(|| self.mode.map(|(w, h)| (w / factor, h / factor)))?;
         if lw <= 0 || lh <= 0 {
             return None;
         }
@@ -44,7 +58,14 @@ impl OutputEntry {
             Some((w, _)) => f64::from(w) / f64::from(lw),
             None => f64::from(factor),
         };
-        Some(OutputInfo { name, x, y, logical_w: lw, logical_h: lh, scale })
+        Some(OutputInfo {
+            name,
+            x,
+            y,
+            logical_w: lw,
+            logical_h: lh,
+            scale,
+        })
     }
 
     /// Gives the objects back to the compositor.
@@ -59,12 +80,21 @@ impl OutputEntry {
 }
 
 /// Binds one `wl_output` global (and its logical-layout object).
-pub fn bind_output(state: &mut State, registry: &WlRegistry, qh: &QueueHandle<State>, name: u32, version: u32) {
+pub fn bind_output(
+    state: &mut State,
+    registry: &WlRegistry,
+    qh: &QueueHandle<State>,
+    name: u32,
+    version: u32,
+) {
     if state.outputs.iter().any(|o| o.global == name) {
         return;
     }
     let wl: WlOutput = registry.bind(name, version.min(4), qh, name);
-    let xdg = state.xdg_manager.as_ref().map(|m| m.get_xdg_output(&wl, qh, name));
+    let xdg = state
+        .xdg_manager
+        .as_ref()
+        .map(|m| m.get_xdg_output(&wl, qh, name));
     state.outputs.push(OutputEntry::new(name, wl, xdg));
 }
 
@@ -78,7 +108,11 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
         qh: &QueueHandle<Self>,
     ) {
         match event {
-            wl_registry::Event::Global { name, interface, version } if interface == "wl_output" => {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } if interface == "wl_output" => {
                 bind_output(state, registry, qh, name, version);
             }
             wl_registry::Event::GlobalRemove { name } => {
@@ -93,11 +127,25 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
 }
 
 impl Dispatch<WlOutput, u32> for State {
-    fn event(state: &mut Self, _: &WlOutput, event: wl_output::Event, global: &u32, _: &Connection, _: &QueueHandle<Self>) {
-        let Some(o) = state.outputs.iter_mut().find(|o| o.global == *global) else { return };
+    fn event(
+        state: &mut Self,
+        _: &WlOutput,
+        event: wl_output::Event,
+        global: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(o) = state.outputs.iter_mut().find(|o| o.global == *global) else {
+            return;
+        };
         match event {
             wl_output::Event::Geometry { x, y, .. } => o.geo_pos = Some((x, y)),
-            wl_output::Event::Mode { flags, width, height, .. } => {
+            wl_output::Event::Mode {
+                flags,
+                width,
+                height,
+                ..
+            } => {
                 if let WEnum::Value(f) = flags
                     && f.contains(wl_output::Mode::Current)
                 {
@@ -112,15 +160,34 @@ impl Dispatch<WlOutput, u32> for State {
 }
 
 impl Dispatch<ZxdgOutputManagerV1, ()> for State {
-    fn event(_: &mut Self, _: &ZxdgOutputManagerV1, _: zxdg_output_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ZxdgOutputManagerV1,
+        _: zxdg_output_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<ZxdgOutputV1, u32> for State {
-    fn event(state: &mut Self, _: &ZxdgOutputV1, event: zxdg_output_v1::Event, global: &u32, _: &Connection, _: &QueueHandle<Self>) {
-        let Some(o) = state.outputs.iter_mut().find(|o| o.global == *global) else { return };
+    fn event(
+        state: &mut Self,
+        _: &ZxdgOutputV1,
+        event: zxdg_output_v1::Event,
+        global: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(o) = state.outputs.iter_mut().find(|o| o.global == *global) else {
+            return;
+        };
         match event {
             zxdg_output_v1::Event::LogicalPosition { x, y } => o.logical_pos = Some((x, y)),
-            zxdg_output_v1::Event::LogicalSize { width, height } => o.logical_size = Some((width, height)),
+            zxdg_output_v1::Event::LogicalSize { width, height } => {
+                o.logical_size = Some((width, height))
+            }
             zxdg_output_v1::Event::Name { name } => o.name = Some(name),
             _ => {}
         }

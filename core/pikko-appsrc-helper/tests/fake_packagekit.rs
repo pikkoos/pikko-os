@@ -29,14 +29,39 @@ pub const SECRET_TEXT: &str = "SECRET-PK-DETAILS /var/lib/dpkg/lock-frontend";
 /// (name, version, installed?, is an app?, size, summary)
 pub const PACKAGES: &[(&str, &str, bool, bool, u64, &str)] = &[
     ("fakeapp", "1.2.3", false, true, 1_000_000, "A fake app"),
-    ("fakeapp-data", "1.2.3", false, false, 500_000, "Data for the fake app"),
+    (
+        "fakeapp-data",
+        "1.2.3",
+        false,
+        false,
+        500_000,
+        "Data for the fake app",
+    ),
     ("libfake1", "9.9", false, false, 70_000, "A fake library"),
-    ("installedapp", "2.0", true, true, 3_000_000, "An app already here"),
-    ("installedlib", "2.0", true, false, 40_000, "A library already here"),
+    (
+        "installedapp",
+        "2.0",
+        true,
+        true,
+        3_000_000,
+        "An app already here",
+    ),
+    (
+        "installedlib",
+        "2.0",
+        true,
+        false,
+        40_000,
+        "A library already here",
+    ),
 ];
 
 fn id_of(name: &str, version: &str, installed: bool) -> String {
-    let data = if installed { "installed:ubuntu" } else { "resolute-main" };
+    let data = if installed {
+        "installed:ubuntu"
+    } else {
+        "resolute-main"
+    };
     format!("{name};{version};amd64;{data}")
 }
 
@@ -85,12 +110,24 @@ impl Tx {
         self.0.log(format!("SetHints:{}", hints.join(",")));
     }
 
-    async fn search_names(&self, filter: u64, values: Vec<String>, #[zbus(signal_emitter)] em: SignalEmitter<'_>) {
-        self.search("SearchNames", filter, &values, false, &em).await;
+    async fn search_names(
+        &self,
+        filter: u64,
+        values: Vec<String>,
+        #[zbus(signal_emitter)] em: SignalEmitter<'_>,
+    ) {
+        self.search("SearchNames", filter, &values, false, &em)
+            .await;
     }
 
-    async fn search_details(&self, filter: u64, values: Vec<String>, #[zbus(signal_emitter)] em: SignalEmitter<'_>) {
-        self.search("SearchDetails", filter, &values, true, &em).await;
+    async fn search_details(
+        &self,
+        filter: u64,
+        values: Vec<String>,
+        #[zbus(signal_emitter)] em: SignalEmitter<'_>,
+    ) {
+        self.search("SearchDetails", filter, &values, true, &em)
+            .await;
     }
 
     async fn get_packages(&self, filter: u64, #[zbus(signal_emitter)] em: SignalEmitter<'_>) {
@@ -103,7 +140,11 @@ impl Tx {
         let _ = Tx::finished(&em, OK_EXIT, 5).await;
     }
 
-    async fn get_details(&self, package_ids: Vec<String>, #[zbus(signal_emitter)] em: SignalEmitter<'_>) {
+    async fn get_details(
+        &self,
+        package_ids: Vec<String>,
+        #[zbus(signal_emitter)] em: SignalEmitter<'_>,
+    ) {
         self.0.log(format!("GetDetails:{}", package_ids.join(",")));
         for id in &package_ids {
             let name = id.split(';').next().unwrap_or("");
@@ -118,17 +159,36 @@ impl Tx {
         let _ = Tx::finished(&em, OK_EXIT, 5).await;
     }
 
-    async fn install_packages(&self, flags: u64, package_ids: Vec<String>, #[zbus(signal_emitter)] em: SignalEmitter<'_>) {
-        self.0.log(format!("InstallPackages:flags={flags}:{}", package_ids.join(",")));
+    async fn install_packages(
+        &self,
+        flags: u64,
+        package_ids: Vec<String>,
+        #[zbus(signal_emitter)] em: SignalEmitter<'_>,
+    ) {
+        self.0.log(format!(
+            "InstallPackages:flags={flags}:{}",
+            package_ids.join(",")
+        ));
         if flags & SIMULATE != 0 {
             Tx::emit_pkg(&em, INFO_INSTALLING, "fakeapp", "1.2.3", "A fake app").await;
-            Tx::emit_pkg(&em, INFO_INSTALLING, "fakeapp-data", "1.2.3", "Data for the fake app").await;
+            Tx::emit_pkg(
+                &em,
+                INFO_INSTALLING,
+                "fakeapp-data",
+                "1.2.3",
+                "Data for the fake app",
+            )
+            .await;
             let _ = Tx::finished(&em, OK_EXIT, 5).await;
             return;
         }
         if let Some(code) = self.0.scenario.fail_with {
             let _ = Tx::error_code(&em, code, SECRET_TEXT).await;
-            let exit = if code == ERR_TRANSACTION_CANCELLED { CANCELLED_EXIT } else { FAILED_EXIT };
+            let exit = if code == ERR_TRANSACTION_CANCELLED {
+                CANCELLED_EXIT
+            } else {
+                FAILED_EXIT
+            };
             let _ = Tx::finished(&em, exit, 5).await;
             return;
         }
@@ -161,13 +221,26 @@ impl Tx {
     }
 
     #[zbus(signal)]
-    async fn package(em: &SignalEmitter<'_>, info: u32, package_id: &str, summary: &str) -> zbus::Result<()>;
+    async fn package(
+        em: &SignalEmitter<'_>,
+        info: u32,
+        package_id: &str,
+        summary: &str,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn details(em: &SignalEmitter<'_>, data: HashMap<String, Variant<'_>>) -> zbus::Result<()>;
+    async fn details(
+        em: &SignalEmitter<'_>,
+        data: HashMap<String, Variant<'_>>,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn item_progress(em: &SignalEmitter<'_>, id: &str, status: u32, percentage: u32) -> zbus::Result<()>;
+    async fn item_progress(
+        em: &SignalEmitter<'_>,
+        id: &str,
+        status: u32,
+        percentage: u32,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn error_code(em: &SignalEmitter<'_>, code: u32, details: &str) -> zbus::Result<()>;
@@ -181,13 +254,25 @@ const GUI: u64 = 1 << 6;
 const SIMULATE: u64 = 1 << 2;
 
 impl Tx {
-    async fn search(&self, which: &str, filter: u64, values: &[String], details_too: bool, em: &SignalEmitter<'_>) {
-        self.0.log(format!("{which}:filter={filter}:{}", values.join(",")));
+    async fn search(
+        &self,
+        which: &str,
+        filter: u64,
+        values: &[String],
+        details_too: bool,
+        em: &SignalEmitter<'_>,
+    ) {
+        self.0
+            .log(format!("{which}:filter={filter}:{}", values.join(",")));
         let q = values.first().map(|v| v.to_lowercase()).unwrap_or_default();
         for (name, ver, installed, app, _, summary) in PACKAGES {
             let hit = name.contains(&q) || (details_too && summary.to_lowercase().contains(&q));
             if hit && (filter & GUI == 0 || *app) {
-                let info = if *installed { INFO_INSTALLED } else { INFO_AVAILABLE };
+                let info = if *installed {
+                    INFO_INSTALLED
+                } else {
+                    INFO_AVAILABLE
+                };
                 Tx::emit_pkg(em, info, name, ver, summary).await;
             }
         }
@@ -246,20 +331,30 @@ impl Other {
     fn nothing(&self) {}
 }
 
-fn with_objects(b: zbus::connection::Builder<'static>, state: &Arc<State>) -> zbus::connection::Builder<'static> {
+fn with_objects(
+    b: zbus::connection::Builder<'static>,
+    state: &Arc<State>,
+) -> zbus::connection::Builder<'static> {
     b.serve_at("/org/freedesktop/PackageKit", Manager(state.clone()))
         .serve_at("/tx/1", Tx(state.clone()))
 }
 
 /// Starts PackageKit with the given scenario. With `serve = false` nothing answers at all.
 pub fn start(scenario: Scenario, serve: bool) -> Fake {
-    let state = Arc::new(State { scenario, calls: Mutex::new(Vec::new()) });
+    let state = Arc::new(State {
+        scenario,
+        calls: Mutex::new(Vec::new()),
+    });
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Endpoint>();
     let st = state.clone();
     let bus = real_bus();
     let dir = if bus.is_none() {
-        let d = std::env::temp_dir().join(format!("pikko-fakepk-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let d = std::env::temp_dir().join(format!(
+            "pikko-fakepk-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         let d = d.to_string_lossy().replace(['(', ')'], "");
         let d = std::path::PathBuf::from(d);
         std::fs::create_dir_all(&d).unwrap();
@@ -269,7 +364,11 @@ pub fn start(scenario: Scenario, serve: bool) -> Fake {
     };
     let dir2 = dir.clone();
     let thread = std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
         rt.block_on(async move {
             if let Some(addr) = bus {
                 let mut b = zbus::connection::Builder::address(addr.as_str());
@@ -277,14 +376,22 @@ pub fn start(scenario: Scenario, serve: bool) -> Fake {
                     b = with_objects(b, &st).name("org.freedesktop.PackageKit");
                 }
                 let _conn = b.build().await.unwrap();
-                ready_tx.send(Endpoint { address: addr, p2p: false }).unwrap();
+                ready_tx
+                    .send(Endpoint {
+                        address: addr,
+                        p2p: false,
+                    })
+                    .unwrap();
                 let _ = (&mut stop_rx).await;
             } else {
                 let path = dir2.unwrap().join("pk.sock");
                 let _ = std::fs::remove_file(&path);
                 let listener = tokio::net::UnixListener::bind(&path).unwrap();
                 ready_tx
-                    .send(Endpoint { address: format!("unix:path={}", path.display()), p2p: true })
+                    .send(Endpoint {
+                        address: format!("unix:path={}", path.display()),
+                        p2p: true,
+                    })
                     .unwrap();
                 let mut keep = Vec::new();
                 loop {
@@ -294,8 +401,14 @@ pub fn start(scenario: Scenario, serve: bool) -> Fake {
                     };
                     let Ok((stream, _)) = accepted else { break };
                     let guid = zbus::Guid::generate();
-                    let mut b = zbus::connection::Builder::unix_stream(stream.into_std().unwrap()).server(guid).p2p();
-                    b = if serve { with_objects(b, &st) } else { b.serve_at("/other", Other) };
+                    let mut b = zbus::connection::Builder::unix_stream(stream.into_std().unwrap())
+                        .server(guid)
+                        .p2p();
+                    b = if serve {
+                        with_objects(b, &st)
+                    } else {
+                        b.serve_at("/other", Other)
+                    };
                     let conn = b.build().await.unwrap();
                     keep.push(conn);
                 }
@@ -303,5 +416,11 @@ pub fn start(scenario: Scenario, serve: bool) -> Fake {
         });
     });
     let endpoint = ready_rx.recv().unwrap();
-    Fake { endpoint, state, stop: Some(stop_tx), thread: Some(thread), _dir: dir }
+    Fake {
+        endpoint,
+        state,
+        stop: Some(stop_tx),
+        thread: Some(thread),
+        _dir: dir,
+    }
 }

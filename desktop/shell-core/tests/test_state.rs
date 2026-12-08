@@ -1,4 +1,6 @@
-use pikko_shell_core::test_state::{GammaInfo, NightLightInfo, ProtectedInfo, ShellTestState, SurfaceInfo};
+use pikko_shell_core::test_state::{
+    GammaInfo, NightLightInfo, ProtectedInfo, ShellTestState, SurfaceInfo,
+};
 use pikko_shell_core::toplevel::Toplevel;
 use serde_json::{Value, json};
 
@@ -122,7 +124,13 @@ fn default_state_is_empty() {
     }
     let v = serde_json::to_value(ShellTestState::default()).unwrap();
     let fields = v.as_object().expect("an object");
-    for key in ["surfaces", "indicator", "web_process_pids", "cc_calls", "looking"] {
+    for key in [
+        "surfaces",
+        "indicator",
+        "web_process_pids",
+        "cc_calls",
+        "looking",
+    ] {
         assert!(fields.contains_key(key), "{key} is missing");
     }
     for (k, x) in fields {

@@ -29,16 +29,33 @@ struct Tool1 {
 
 #[async_trait]
 impl Tool for Tool1 {
-    fn name(&self) -> &'static str { self.name }
-    fn action(&self) -> &'static str { self.action }
-    fn schema(&self) -> Value { json!({"type":"object"}) }
-    fn reads_untrusted(&self) -> bool { self.reads }
+    fn name(&self) -> &'static str {
+        self.name
+    }
+    fn action(&self) -> &'static str {
+        self.action
+    }
+    fn schema(&self) -> Value {
+        json!({"type":"object"})
+    }
+    fn reads_untrusted(&self) -> bool {
+        self.reads
+    }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: self.action.into(), summary: format!("Run {}", self.name), details: vec![], needs_undo: false, approve_label: None })
+        Ok(ActionPlan {
+            action: self.action.into(),
+            summary: format!("Run {}", self.name),
+            details: vec![],
+            needs_undo: false,
+            approve_label: None,
+        })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.ran.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: format!("did {}", self.name), result: None })
+        Ok(Outcome::Done {
+            message: format!("did {}", self.name),
+            result: None,
+        })
     }
 }
 
@@ -49,7 +66,12 @@ fn service(calls: Vec<ToolCall>, ran: &Arc<AtomicUsize>) -> Service {
         ("audio.set_volume", "audio.volume", false),
         ("audio.mute", "audio.volume", false),
     ] {
-        reg.register(Box::new(Tool1 { name, action, reads, ran: ran.clone() }));
+        reg.register(Box::new(Tool1 {
+            name,
+            action,
+            reads,
+            ran: ran.clone(),
+        }));
     }
     let undo = FallbackUndo::new("/tmp/pikko-service-test".into());
     Service::new(
@@ -66,14 +88,23 @@ fn service(calls: Vec<ToolCall>, ran: &Arc<AtomicUsize>) -> Service {
 }
 
 fn call(tool: &str) -> ToolCall {
-    ToolCall { tool: tool.into(), args: json!({"percent": 10}) }
+    ToolCall {
+        tool: tool.into(),
+        args: json!({"percent": 10}),
+    }
 }
 
 #[tokio::test]
 async fn a_call_after_reading_untrusted_content_needs_approval() {
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(vec![call("page.read"), call("audio.set_volume")], &ran);
-    let resp = svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false, accept: vec![] }).await;
+    let resp = svc
+        .handle(Request::Ask {
+            text: "why is my laptop slow".into(),
+            stream: false,
+            accept: vec![],
+        })
+        .await;
     assert!(matches!(resp, Response::NeedsApproval { .. }), "{resp:?}");
     assert_eq!(ran.load(SeqCst), 1, "only the page read ran");
 }
@@ -82,15 +113,35 @@ async fn a_call_after_reading_untrusted_content_needs_approval() {
 async fn without_a_reading_tool_the_same_call_runs_directly() {
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(vec![call("audio.set_volume")], &ran);
-    let resp = svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false, accept: vec![] }).await;
+    let resp = svc
+        .handle(Request::Ask {
+            text: "why is my laptop slow".into(),
+            stream: false,
+            accept: vec![],
+        })
+        .await;
     assert!(matches!(resp, Response::Done { .. }), "{resp:?}");
 }
 
 #[tokio::test]
 async fn calls_after_one_that_needs_approval_are_reported_not_dropped() {
     let ran = Arc::new(AtomicUsize::new(0));
-    let svc = service(vec![call("page.read"), call("audio.set_volume"), call("audio.mute")], &ran);
-    match svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false, accept: vec![] }).await {
+    let svc = service(
+        vec![
+            call("page.read"),
+            call("audio.set_volume"),
+            call("audio.mute"),
+        ],
+        &ran,
+    );
+    match svc
+        .handle(Request::Ask {
+            text: "why is my laptop slow".into(),
+            stream: false,
+            accept: vec![],
+        })
+        .await
+    {
         Response::NeedsApproval { not_run, .. } => {
             assert_eq!(not_run, vec!["audio.mute".to_string()]);
         }
@@ -129,17 +180,43 @@ async fn safe_mode_is_only_cleared_by_the_users_confirmation() {
     let mut svc = service(vec![], &ran);
     svc.executor = {
         let mut reg = Registry::new();
-        reg.register(Box::new(Tool1 { name: "audio.set_volume", action: "audio.volume", reads: false, ran: ran.clone() }));
-        Executor::new(policy, reg, Box::new(FallbackUndo::new(dir.path().join("staging"))))
+        reg.register(Box::new(Tool1 {
+            name: "audio.set_volume",
+            action: "audio.volume",
+            reads: false,
+            ran: ran.clone(),
+        }));
+        Executor::new(
+            policy,
+            reg,
+            Box::new(FallbackUndo::new(dir.path().join("staging"))),
+        )
     };
     svc.policy_path = Some(path.clone());
-    let ask = || Request::Ask { text: "set volume to 30%".into(), stream: false, accept: vec![] };
-    assert!(matches!(svc.handle(ask()).await, Response::NeedsApproval { .. }));
+    let ask = || Request::Ask {
+        text: "set volume to 30%".into(),
+        stream: false,
+        accept: vec![],
+    };
+    assert!(matches!(
+        svc.handle(ask()).await,
+        Response::NeedsApproval { .. }
+    ));
     // Changing a setting does not end safe mode.
-    svc.handle(Request::SetTier { action: "audio.volume".into(), tier: pikko_agent::Tier::JustDoesIt }).await;
-    assert!(matches!(svc.handle(ask()).await, Response::NeedsApproval { .. }));
+    svc.handle(Request::SetTier {
+        action: "audio.volume".into(),
+        tier: pikko_agent::Tier::JustDoesIt,
+    })
+    .await;
+    assert!(matches!(
+        svc.handle(ask()).await,
+        Response::NeedsApproval { .. }
+    ));
     // Confirming does, and it is saved.
-    assert!(matches!(svc.handle(Request::ClearSafeMode).await, Response::Done { .. }));
+    assert!(matches!(
+        svc.handle(Request::ClearSafeMode).await,
+        Response::Done { .. }
+    ));
     assert!(matches!(svc.handle(ask()).await, Response::Done { .. }));
     assert!(!pikko_agent::tier::load_policy(&path).0.is_safe_mode());
 }
@@ -161,9 +238,14 @@ async fn device_only_survives_a_restart() {
 
     // A new process: everything is rebuilt from disk.
     let cloud = MockServer::start().await;
-    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200)).expect(0).mount(&cloud).await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&cloud)
+        .await;
     let store = MemoryStore::default();
-    pikko_agent::secrets::SecretStore::set(&store, pikko_agent::model::OPENROUTER_KEY, "k").unwrap();
+    pikko_agent::secrets::SecretStore::set(&store, pikko_agent::model::OPENROUTER_KEY, "k")
+        .unwrap();
     let mut reborn = service(vec![], &ran);
     reborn.chooser = ModelChooser::new(
         Arc::new(ScriptedModel(vec![])),
@@ -171,10 +253,17 @@ async fn device_only_survives_a_restart() {
         "m".into(),
         Arc::new(store),
         Arc::new(SpendTracker::new(5.0)),
-    ).into();
+    )
+    .into();
     reborn.chooser.set_device_only(load_device_only(&file));
     assert!(reborn.chooser.is_device_only());
-    let resp = reborn.handle(Request::Ask { text: "make 3 slides about my bakery".into(), stream: false, accept: vec![] }).await;
+    let resp = reborn
+        .handle(Request::Ask {
+            text: "make 3 slides about my bakery".into(),
+            stream: false,
+            accept: vec![],
+        })
+        .await;
     assert!(!matches!(resp, Response::Error { .. }), "{resp:?}");
 
     // Turning it off is remembered too.
@@ -187,7 +276,14 @@ async fn at_most_five_calls_run_per_reply_and_the_rest_are_reported() {
     let ran = Arc::new(AtomicUsize::new(0));
     let calls: Vec<ToolCall> = (0..7).map(|_| call("audio.set_volume")).collect();
     let svc = service(calls, &ran);
-    match svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false, accept: vec![] }).await {
+    match svc
+        .handle(Request::Ask {
+            text: "why is my laptop slow".into(),
+            stream: false,
+            accept: vec![],
+        })
+        .await
+    {
         Response::Done { message, .. } => {
             assert!(message.to_lowercase().contains("not run"), "{message}");
             assert!(message.contains('2'), "{message}");
@@ -217,9 +313,14 @@ async fn a_garbled_device_only_file_fails_closed() {
 
     std::fs::write(&file, b"\xff\xfe").unwrap();
     let cloud = MockServer::start().await;
-    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200)).expect(0).mount(&cloud).await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&cloud)
+        .await;
     let store = MemoryStore::default();
-    pikko_agent::secrets::SecretStore::set(&store, pikko_agent::model::OPENROUTER_KEY, "k").unwrap();
+    pikko_agent::secrets::SecretStore::set(&store, pikko_agent::model::OPENROUTER_KEY, "k")
+        .unwrap();
     let ran = Arc::new(AtomicUsize::new(0));
     let mut svc = service(vec![], &ran);
     svc.chooser = ModelChooser::new(
@@ -228,9 +329,15 @@ async fn a_garbled_device_only_file_fails_closed() {
         "m".into(),
         Arc::new(store),
         Arc::new(SpendTracker::new(5.0)),
-    ).into();
+    )
+    .into();
     svc.chooser.set_device_only(load_device_only(&file));
-    svc.handle(Request::Ask { text: "make 3 slides about my bakery".into(), stream: false, accept: vec![] }).await;
+    svc.handle(Request::Ask {
+        text: "make 3 slides about my bakery".into(),
+        stream: false,
+        accept: vec![],
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -239,7 +346,14 @@ async fn over_cap_calls_are_reported_even_when_approval_ends_the_loop() {
     let mut calls = vec![call("page.read")];
     calls.extend((0..6).map(|_| call("audio.set_volume")));
     let svc = service(calls, &ran);
-    match svc.handle(Request::Ask { text: "why is my laptop slow".into(), stream: false, accept: vec![] }).await {
+    match svc
+        .handle(Request::Ask {
+            text: "why is my laptop slow".into(),
+            stream: false,
+            accept: vec![],
+        })
+        .await
+    {
         Response::NeedsApproval { not_run, .. } => {
             // 7 calls: 5 considered, 1 asked about, 4 held back + 2 over the cap... all 5 others listed.
             assert_eq!(not_run.len(), 5, "{not_run:?}");
@@ -284,17 +398,30 @@ fn env() -> Env {
         .unwrap()
         .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400))
         .unwrap();
-    Env { _tmp: tmp, home, staging: base.join("staging"), runner: FakeRunner::new("fake,backlight,500,50%,1000") }
+    Env {
+        _tmp: tmp,
+        home,
+        staging: base.join("staging"),
+        runner: FakeRunner::new("fake,backlight,500,50%,1000"),
+    }
 }
 
 /// The real tools on a pretend system, with a model that answers `local`.
 fn real_service(e: &Env, policy: Policy, local: Arc<dyn ChatClient>) -> Service {
     let runner: Arc<dyn CommandRunner> = Arc::new(e.runner.clone());
-    let reg = pikko_agent::tools::registry_for(Platform::Linux, runner.clone(), e.staging.clone(), Some(e.home.clone()));
+    let reg = pikko_agent::tools::registry_for(
+        Platform::Linux,
+        runner.clone(),
+        e.staging.clone(),
+        Some(e.home.clone()),
+    );
     let undo = FallbackUndo::new(e.staging.clone())
         .with_platform(Platform::Linux)
         .with_runner(runner)
-        .with_file_roots(pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &e.home));
+        .with_file_roots(pikko_agent::tools::storage::cleanup_roots_for(
+            Platform::Linux,
+            &e.home,
+        ));
     Service::new(
         Executor::new(policy, reg, Box::new(undo)),
         ModelChooser::new(
@@ -319,7 +446,11 @@ async fn run(svc: &Service, req: Request) -> (Vec<Response>, Response) {
 }
 
 fn ask(text: &str, stream: bool) -> Request {
-    Request::Ask { text: text.into(), stream, accept: vec![] }
+    Request::Ask {
+        text: text.into(),
+        stream,
+        accept: vec![],
+    }
 }
 
 const CLOUD_ASK: &str = "make 3 slides about my bakery";
@@ -329,7 +460,12 @@ async fn direct_route_reply_is_on_device() {
     let e = env();
     let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
     match svc.handle(ask("brightness up", false)).await {
-        Response::Done { message, place, change_id, result: None } => {
+        Response::Done {
+            message,
+            place,
+            change_id,
+            result: None,
+        } => {
             assert!(message.contains("brightness"), "{message}");
             assert_eq!(place, Some(Where::Device));
             assert!(change_id.is_some(), "a simple setting change can be undone");
@@ -338,7 +474,11 @@ async fn direct_route_reply_is_on_device() {
     }
     // A cleanup asked for directly also says it runs here, with its button label.
     match svc.handle(ask("free up space", false)).await {
-        Response::NeedsApproval { place, approve_label, .. } => {
+        Response::NeedsApproval {
+            place,
+            approve_label,
+            ..
+        } => {
             assert_eq!(place, Some(Where::Device));
             assert!(approve_label.unwrap().starts_with("Free up "));
         }
@@ -350,11 +490,17 @@ async fn direct_route_reply_is_on_device() {
 async fn stream_emits_thinking_then_route() {
     let e = env();
     let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
-    let svc = svc.edit_chooser(|c| c.with_cloud_client(Arc::new(TextModel("(pretend cloud reply)"))));
+    let svc =
+        svc.edit_chooser(|c| c.with_cloud_client(Arc::new(TextModel("(pretend cloud reply)"))));
     let (events, resp) = run(&svc, ask(CLOUD_ASK, true)).await;
     assert_eq!(
         events,
-        vec![Response::Working { place: None }, Response::Working { place: Some(Where::Cloud) }]
+        vec![
+            Response::Working { place: None },
+            Response::Working {
+                place: Some(Where::Cloud)
+            }
+        ]
     );
     match resp {
         Response::Done { message, place, .. } => {
@@ -371,9 +517,13 @@ async fn cloud_fallback_reports_device() {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     let cloud = MockServer::start().await;
-    Mock::given(method("POST")).respond_with(ResponseTemplate::new(401)).mount(&cloud).await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&cloud)
+        .await;
     let store = MemoryStore::default();
-    pikko_agent::secrets::SecretStore::set(&store, pikko_agent::model::OPENROUTER_KEY, "k").unwrap();
+    pikko_agent::secrets::SecretStore::set(&store, pikko_agent::model::OPENROUTER_KEY, "k")
+        .unwrap();
     let e = env();
     let mut svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
     svc.chooser = ModelChooser::new(
@@ -382,14 +532,19 @@ async fn cloud_fallback_reports_device() {
         "m".into(),
         Arc::new(store),
         Arc::new(SpendTracker::new(5.0)),
-    ).into();
+    )
+    .into();
     let (events, resp) = run(&svc, ask(CLOUD_ASK, true)).await;
     assert_eq!(
         events,
         vec![
             Response::Working { place: None },
-            Response::Working { place: Some(Where::Cloud) },
-            Response::Working { place: Some(Where::Device) },
+            Response::Working {
+                place: Some(Where::Cloud)
+            },
+            Response::Working {
+                place: Some(Where::Device)
+            },
         ]
     );
     match resp {
@@ -420,9 +575,23 @@ async fn a_local_answer_is_on_device_and_streams_device() {
     let (events, resp) = run(&svc, ask("hello", true)).await;
     assert_eq!(
         events,
-        vec![Response::Working { place: None }, Response::Working { place: Some(Where::Device) }]
+        vec![
+            Response::Working { place: None },
+            Response::Working {
+                place: Some(Where::Device)
+            }
+        ]
     );
-    assert!(matches!(resp, Response::Done { place: Some(Where::Device), .. }), "{resp:?}");
+    assert!(
+        matches!(
+            resp,
+            Response::Done {
+                place: Some(Where::Device),
+                ..
+            }
+        ),
+        "{resp:?}"
+    );
 }
 
 #[tokio::test]
@@ -431,9 +600,20 @@ async fn tools_run_after_a_cloud_answer_report_cloud() {
     // so it says cloud.
     let ran = Arc::new(AtomicUsize::new(0));
     let svc = service(vec![], &ran);
-    let svc = svc.edit_chooser(|c| c.with_cloud_client(Arc::new(ScriptedModel(vec![call("audio.set_volume")]))));
+    let svc = svc.edit_chooser(|c| {
+        c.with_cloud_client(Arc::new(ScriptedModel(vec![call("audio.set_volume")])))
+    });
     let resp = svc.handle(ask(CLOUD_ASK, false)).await;
-    assert!(matches!(resp, Response::Done { place: Some(Where::Cloud), .. }), "{resp:?}");
+    assert!(
+        matches!(
+            resp,
+            Response::Done {
+                place: Some(Where::Cloud),
+                ..
+            }
+        ),
+        "{resp:?}"
+    );
     assert_eq!(ran.load(SeqCst), 1);
 }
 
@@ -451,12 +631,22 @@ async fn targeted_undo_puts_back_that_change_once() {
     };
     let old = e.home.join("Downloads/old.deb");
     assert!(!old.exists());
-    match svc.handle(Request::Undo { change_id: Some(change_id) }).await {
+    match svc
+        .handle(Request::Undo {
+            change_id: Some(change_id),
+        })
+        .await
+    {
         Response::Done { message, .. } => assert!(message.starts_with("Put back"), "{message}"),
         other => panic!("{other:?}"),
     }
     assert!(old.exists());
-    match svc.handle(Request::Undo { change_id: Some(change_id) }).await {
+    match svc
+        .handle(Request::Undo {
+            change_id: Some(change_id),
+        })
+        .await
+    {
         Response::Error { message } => assert_eq!(message, "That was already put back."),
         other => panic!("{other:?}"),
     }
@@ -466,7 +656,9 @@ async fn targeted_undo_puts_back_that_change_once() {
 async fn targeted_undo_of_an_unknown_change_undoes_nothing() {
     let e = env();
     let mut policy = Policy::defaults();
-    policy.set("display.brightness", pikko_agent::Tier::AsksFirst).unwrap();
+    policy
+        .set("display.brightness", pikko_agent::Tier::AsksFirst)
+        .unwrap();
     let svc = real_service(&e, policy, Arc::new(TextModel("local")));
     let id = match svc.handle(ask("set brightness to 80", false)).await {
         Response::NeedsApproval { id, .. } => id,
@@ -474,11 +666,22 @@ async fn targeted_undo_of_an_unknown_change_undoes_nothing() {
     };
     svc.handle(Request::Approve { id }).await;
     let before = e.runner.calls().len();
-    match svc.handle(Request::Undo { change_id: Some(uuid::Uuid::new_v4()) }).await {
-        Response::Error { message } => assert_eq!(message, "That change can't be put back any more."),
+    match svc
+        .handle(Request::Undo {
+            change_id: Some(uuid::Uuid::new_v4()),
+        })
+        .await
+    {
+        Response::Error { message } => {
+            assert_eq!(message, "That change can't be put back any more.")
+        }
         other => panic!("{other:?}"),
     }
-    assert_eq!(e.runner.calls().len(), before, "nothing was run, so nothing was put back");
+    assert_eq!(
+        e.runner.calls().len(),
+        before,
+        "nothing was run, so nothing was put back"
+    );
     // The untargeted form still undoes the latest change.
     match svc.handle(Request::Undo { change_id: None }).await {
         Response::Done { message, .. } => assert!(message.contains("brightness"), "{message}"),
@@ -490,7 +693,9 @@ async fn targeted_undo_of_an_unknown_change_undoes_nothing() {
 async fn history_items_carry_their_kind() {
     let e = env();
     let mut policy = Policy::defaults();
-    policy.set("display.brightness", pikko_agent::Tier::AsksFirst).unwrap();
+    policy
+        .set("display.brightness", pikko_agent::Tier::AsksFirst)
+        .unwrap();
     let svc = real_service(&e, policy, Arc::new(TextModel("local")));
     let approve = |text: &'static str| {
         let svc = &svc;
@@ -539,9 +744,21 @@ async fn brightness_up_is_put_back_by_its_change_id() {
         Response::Done { change_id, .. } => change_id.unwrap(),
         other => panic!("{other:?}"),
     };
-    assert_eq!(e.runner.calls().last().unwrap(), &vec!["brightnessctl", "set", "60%"]);
-    assert!(matches!(svc.handle(Request::Undo { change_id: Some(change_id) }).await, Response::Done { .. }));
-    assert_eq!(e.runner.calls().last().unwrap(), &vec!["brightnessctl", "set", "50%"]);
+    assert_eq!(
+        e.runner.calls().last().unwrap(),
+        &vec!["brightnessctl", "set", "60%"]
+    );
+    assert!(matches!(
+        svc.handle(Request::Undo {
+            change_id: Some(change_id)
+        })
+        .await,
+        Response::Done { .. }
+    ));
+    assert_eq!(
+        e.runner.calls().last().unwrap(),
+        &vec!["brightnessctl", "set", "50%"]
+    );
 }
 
 #[tokio::test]
@@ -551,19 +768,28 @@ async fn unreadable_previous_value_still_changes_without_undo() {
     let e = env();
     let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
     match svc.handle(ask("set volume to 30", false)).await {
-        Response::Done { message, change_id, .. } => {
+        Response::Done {
+            message, change_id, ..
+        } => {
             assert!(message.contains("30%"), "{message}");
             assert_eq!(change_id, None);
         }
         other => panic!("{other:?}"),
     }
     assert!(
-        e.runner.calls().iter().any(|c| c.first().map(String::as_str) == Some("wpctl") && c.get(1).map(String::as_str) == Some("set-volume")),
+        e.runner
+            .calls()
+            .iter()
+            .any(|c| c.first().map(String::as_str) == Some("wpctl")
+                && c.get(1).map(String::as_str) == Some("set-volume")),
         "the change still happened: {:?}",
         e.runner.calls()
     );
     // And plain undo doesn't pretend to put it back.
-    assert!(matches!(svc.handle(Request::Undo { change_id: None }).await, Response::Error { .. }));
+    assert!(matches!(
+        svc.handle(Request::Undo { change_id: None }).await,
+        Response::Error { .. }
+    ));
 }
 
 /// A model that asks for these tool calls.
@@ -586,8 +812,14 @@ async fn undoing_an_older_setting_change_also_puts_back_newer_ones() {
     };
     let a = change("set brightness to 60").await; // 50 -> 60
     let b = change("set brightness to 70").await; // 60 -> 70 (the fake still reads 50)
-    assert!(matches!(svc.handle(Request::Undo { change_id: Some(a) }).await, Response::Done { .. }));
-    assert_eq!(e.runner.calls().last().unwrap(), &vec!["brightnessctl", "set", "50%"]);
+    assert!(matches!(
+        svc.handle(Request::Undo { change_id: Some(a) }).await,
+        Response::Done { .. }
+    ));
+    assert_eq!(
+        e.runner.calls().last().unwrap(),
+        &vec!["brightnessctl", "set", "50%"]
+    );
     let runs = e.runner.calls().len();
     match svc.handle(Request::Undo { change_id: Some(b) }).await {
         Response::Error { message } => assert_eq!(message, "That was already put back."),
@@ -597,19 +829,45 @@ async fn undoing_an_older_setting_change_also_puts_back_newer_ones() {
         Response::Error { message } => assert_eq!(message, "There's nothing to put back."),
         other => panic!("{other:?}"),
     }
-    assert_eq!(e.runner.calls().len(), runs, "nothing ran after the first undo");
+    assert_eq!(
+        e.runner.calls().len(),
+        runs,
+        "nothing ran after the first undo"
+    );
 }
 
 #[tokio::test]
 async fn a_reply_offers_a_change_id_only_when_every_change_has_one() {
     let e = env();
-    let brightness = ToolCall { tool: "display.set_brightness".into(), args: json!({"percent": 70}) };
-    let volume = ToolCall { tool: "audio.set_volume".into(), args: json!({"percent": 30}) }; // can't be read here
-    let svc = real_service(&e, Policy::defaults(), calls_model(vec![brightness.clone()]));
-    assert!(matches!(svc.handle(ask("hello", false)).await, Response::Done { change_id: Some(_), .. }));
-    let svc = real_service(&e, Policy::defaults(), calls_model(vec![brightness, volume]));
+    let brightness = ToolCall {
+        tool: "display.set_brightness".into(),
+        args: json!({"percent": 70}),
+    };
+    let volume = ToolCall {
+        tool: "audio.set_volume".into(),
+        args: json!({"percent": 30}),
+    }; // can't be read here
+    let svc = real_service(
+        &e,
+        Policy::defaults(),
+        calls_model(vec![brightness.clone()]),
+    );
+    assert!(matches!(
+        svc.handle(ask("hello", false)).await,
+        Response::Done {
+            change_id: Some(_),
+            ..
+        }
+    ));
+    let svc = real_service(
+        &e,
+        Policy::defaults(),
+        calls_model(vec![brightness, volume]),
+    );
     match svc.handle(ask("hello", false)).await {
-        Response::Done { change_id, message, .. } => {
+        Response::Done {
+            change_id, message, ..
+        } => {
             assert_eq!(change_id, None, "{message}");
         }
         other => panic!("{other:?}"),
@@ -622,7 +880,16 @@ async fn a_direct_ask_streams_only_working_then_the_reply() {
     let svc = real_service(&e, Policy::defaults(), Arc::new(TextModel("local")));
     let (events, resp) = run(&svc, ask("brightness up", true)).await;
     assert_eq!(events, vec![Response::Working { place: None }]);
-    assert!(matches!(resp, Response::Done { place: Some(Where::Device), .. }), "{resp:?}");
+    assert!(
+        matches!(
+            resp,
+            Response::Done {
+                place: Some(Where::Device),
+                ..
+            }
+        ),
+        "{resp:?}"
+    );
 }
 
 #[tokio::test]
@@ -633,7 +900,10 @@ async fn history_keeps_the_id_of_a_change_already_put_back() {
         Response::Done { change_id, .. } => change_id.unwrap(),
         other => panic!("{other:?}"),
     };
-    svc.handle(Request::Undo { change_id: Some(id) }).await;
+    svc.handle(Request::Undo {
+        change_id: Some(id),
+    })
+    .await;
     match svc.handle(Request::History).await {
         Response::History(items) => {
             assert_eq!(items[0].change_id, Some(id));
@@ -666,9 +936,21 @@ impl ChatClient for CountingText {
 
 fn windows() -> Vec<WindowBrief> {
     vec![
-        WindowBrief { id: 1, app: "Files".into(), title: "Downloads".into() },
-        WindowBrief { id: 2, app: "Web".into(), title: "News".into() },
-        WindowBrief { id: 3, app: "Web".into(), title: "Mail".into() },
+        WindowBrief {
+            id: 1,
+            app: "Files".into(),
+            title: "Downloads".into(),
+        },
+        WindowBrief {
+            id: 2,
+            app: "Web".into(),
+            title: "News".into(),
+        },
+        WindowBrief {
+            id: 3,
+            app: "Web".into(),
+            title: "Mail".into(),
+        },
     ]
 }
 
@@ -676,7 +958,12 @@ const GROUPS_REPLY: &str = r#"{"groups":[{"name":"Browsing","ids":[2,3,999]}]}"#
 
 /// A service with the settings files in `dir`, a pretend cloud and a local
 /// answer for window grouping when `group` is given.
-fn settings_svc(dir: &std::path::Path, group: Option<Arc<dyn ChatClient>>, chooser_url: &str, store: Arc<MemoryStore>) -> Service {
+fn settings_svc(
+    dir: &std::path::Path,
+    group: Option<Arc<dyn ChatClient>>,
+    chooser_url: &str,
+    store: Arc<MemoryStore>,
+) -> Service {
     let ran = Arc::new(AtomicUsize::new(0));
     let base = service(vec![], &ran);
     let chooser = ModelChooser::new(
@@ -686,9 +973,12 @@ fn settings_svc(dir: &std::path::Path, group: Option<Arc<dyn ChatClient>>, choos
         store,
         Arc::new(SpendTracker::new(5.0)),
     );
-    let svc = Service { chooser: Arc::new(chooser), ..base }
-        .with_prefs_file(dir.join("prefs.toml"))
-        .with_cloud_log(CloudLog::load(&dir.join("cloud-log.json")));
+    let svc = Service {
+        chooser: Arc::new(chooser),
+        ..base
+    }
+    .with_prefs_file(dir.join("prefs.toml"))
+    .with_cloud_log(CloudLog::load(&dir.join("cloud-log.json")));
     match group {
         Some(g) => svc.with_group_model(g),
         None => svc,
@@ -696,33 +986,58 @@ fn settings_svc(dir: &std::path::Path, group: Option<Arc<dyn ChatClient>>, choos
 }
 
 fn plain_settings_svc(dir: &std::path::Path) -> Service {
-    settings_svc(dir, None, "http://127.0.0.1:1/v1", Arc::new(MemoryStore::default()))
+    settings_svc(
+        dir,
+        None,
+        "http://127.0.0.1:1/v1",
+        Arc::new(MemoryStore::default()),
+    )
 }
 
 #[tokio::test]
 async fn set_pref_persists_and_get_prefs_reads_it() {
     let dir = tempfile::tempdir().unwrap();
     let svc = plain_settings_svc(dir.path());
-    let Response::Prefs(p) = svc.handle(Request::GetPrefs).await else { panic!("not prefs") };
+    let Response::Prefs(p) = svc.handle(Request::GetPrefs).await else {
+        panic!("not prefs")
+    };
     assert_eq!(p.tone, Tone::Brief);
     assert!(p.window_sort);
 
-    let r = svc.handle(Request::SetPref { pref: AiPref::Tone(Tone::Chatty) }).await;
-    assert!(matches!(r, Response::Prefs(ref v) if v.tone == Tone::Chatty), "{r:?}");
-    svc.handle(Request::SetPref { pref: AiPref::SpendCapUsd(7.5) }).await;
+    let r = svc
+        .handle(Request::SetPref {
+            pref: AiPref::Tone(Tone::Chatty),
+        })
+        .await;
+    assert!(
+        matches!(r, Response::Prefs(ref v) if v.tone == Tone::Chatty),
+        "{r:?}"
+    );
+    svc.handle(Request::SetPref {
+        pref: AiPref::SpendCapUsd(7.5),
+    })
+    .await;
     // The cap reached the spend tracker, not only the file.
     assert_eq!(svc.chooser.spend_snapshot().1, 7.5);
-    let Response::Prefs(p) = svc.handle(Request::GetPrefs).await else { panic!("not prefs") };
+    let Response::Prefs(p) = svc.handle(Request::GetPrefs).await else {
+        panic!("not prefs")
+    };
     assert_eq!((p.tone, p.spend_cap_usd), (Tone::Chatty, 7.5));
 
     // A bad value is refused in plain words and changes nothing.
-    let bad = svc.handle(Request::SetPref { pref: AiPref::SpendCapUsd(-1.0) }).await;
+    let bad = svc
+        .handle(Request::SetPref {
+            pref: AiPref::SpendCapUsd(-1.0),
+        })
+        .await;
     assert!(matches!(bad, Response::Refused { .. }), "{bad:?}");
     assert_eq!(svc.chooser.spend_snapshot().1, 7.5);
 
     // A fresh daemon on the same files reads what was saved.
     let again = plain_settings_svc(dir.path());
-    let Response::Prefs(p) = again.handle(Request::GetPrefs).await else { panic!("not prefs") };
+    let Response::Prefs(p) = again.handle(Request::GetPrefs).await else {
+        panic!("not prefs")
+    };
     assert_eq!((p.tone, p.spend_cap_usd), (Tone::Chatty, 7.5));
 }
 
@@ -741,14 +1056,24 @@ async fn group_windows_never_touches_the_cloud() {
         store,
     );
     let mut events = svc.events.subscribe();
-    let resp = svc.handle(Request::GroupWindows { windows: windows() }).await;
-    let Response::WindowGroups(groups) = resp else { panic!("{resp:?}") };
+    let resp = svc
+        .handle(Request::GroupWindows { windows: windows() })
+        .await;
+    let Response::WindowGroups(groups) = resp else {
+        panic!("{resp:?}")
+    };
     assert_eq!(asked.load(SeqCst), 1, "the local model answered");
     // Unknown id dropped, the leftover window is in Other.
     assert_eq!(groups[0].ids, vec![2, 3]);
     assert_eq!(groups.last().unwrap().ids, vec![1]);
-    assert!(cloud.received_requests().await.unwrap().is_empty(), "the cloud was not called");
-    assert!(events.try_recv().is_err(), "no CloudUse (or any) event was published");
+    assert!(
+        cloud.received_requests().await.unwrap().is_empty(),
+        "the cloud was not called"
+    );
+    assert!(
+        events.try_recv().is_err(),
+        "no CloudUse (or any) event was published"
+    );
     assert!(svc.cloud_log_items().is_empty());
 }
 
@@ -756,10 +1081,22 @@ async fn group_windows_never_touches_the_cloud() {
 async fn group_windows_without_local_model_is_plain_refusal() {
     let dir = tempfile::tempdir().unwrap();
     let svc = plain_settings_svc(dir.path());
-    let resp = svc.handle(Request::GroupWindows { windows: windows() }).await;
-    assert_eq!(resp, Response::Refused { message: REFUSE_NO_MODEL.into(), place: None });
+    let resp = svc
+        .handle(Request::GroupWindows { windows: windows() })
+        .await;
+    assert_eq!(
+        resp,
+        Response::Refused {
+            message: REFUSE_NO_MODEL.into(),
+            place: None
+        }
+    );
     let s = svc.status().await;
-    assert!(!s.features.iter().any(|f| f == "local_model"), "{:?}", s.features);
+    assert!(
+        !s.features.iter().any(|f| f == "local_model"),
+        "{:?}",
+        s.features
+    );
 }
 
 #[tokio::test]
@@ -772,9 +1109,20 @@ async fn group_windows_off_by_pref_is_refused() {
         "http://127.0.0.1:1/v1",
         Arc::new(MemoryStore::default()),
     );
-    svc.handle(Request::SetPref { pref: AiPref::WindowSort(false) }).await;
-    let resp = svc.handle(Request::GroupWindows { windows: windows() }).await;
-    assert_eq!(resp, Response::Refused { message: REFUSE_OFF.into(), place: None });
+    svc.handle(Request::SetPref {
+        pref: AiPref::WindowSort(false),
+    })
+    .await;
+    let resp = svc
+        .handle(Request::GroupWindows { windows: windows() })
+        .await;
+    assert_eq!(
+        resp,
+        Response::Refused {
+            message: REFUSE_OFF.into(),
+            place: None
+        }
+    );
     assert_eq!(asked.load(SeqCst), 0, "the model was not asked");
 }
 
@@ -784,8 +1132,19 @@ async fn spend_view_shows_month_and_recent_without_prompts() {
     let svc = plain_settings_svc(dir.path());
     let svc = svc.edit_chooser(|c| c.with_cloud_client(Arc::new(TextModel("the secret reply"))));
     let resp = svc.handle(ask(CLOUD_ASK, false)).await;
-    assert!(matches!(resp, Response::Done { place: Some(Where::Cloud), .. }), "{resp:?}");
-    let Response::Spend(v) = svc.handle(Request::Spend).await else { panic!("not spend") };
+    assert!(
+        matches!(
+            resp,
+            Response::Done {
+                place: Some(Where::Cloud),
+                ..
+            }
+        ),
+        "{resp:?}"
+    );
+    let Response::Spend(v) = svc.handle(Request::Spend).await else {
+        panic!("not spend")
+    };
     assert_eq!(v.cap_usd, 5.0);
     assert!(v.month_usd >= 0.0);
     assert_eq!(v.recent.len(), 1);
@@ -794,11 +1153,16 @@ async fn spend_view_shows_month_and_recent_without_prompts() {
     let shown = serde_json::to_string(&v).unwrap();
     let saved = std::fs::read_to_string(dir.path().join("cloud-log.json")).unwrap();
     for text in [shown, saved] {
-        assert!(!text.contains("bakery") && !text.contains("secret reply"), "{text}");
+        assert!(
+            !text.contains("bakery") && !text.contains("secret reply"),
+            "{text}"
+        );
     }
     // A device-only answer adds nothing.
     svc.handle(ask("why is my laptop slow", false)).await;
-    let Response::Spend(v) = svc.handle(Request::Spend).await else { panic!("not spend") };
+    let Response::Spend(v) = svc.handle(Request::Spend).await else {
+        panic!("not spend")
+    };
     assert_eq!(v.recent.len(), 1);
 }
 
@@ -806,21 +1170,38 @@ async fn spend_view_shows_month_and_recent_without_prompts() {
 async fn show_me_how_appends_tool_line() {
     let ran = Arc::new(AtomicUsize::new(0));
     let dir = tempfile::tempdir().unwrap();
-    let svc = service(vec![call("audio.set_volume")], &ran).with_prefs_file(dir.path().join("prefs.toml"));
+    let svc = service(vec![call("audio.set_volume")], &ran)
+        .with_prefs_file(dir.path().join("prefs.toml"));
     let ask_it = || ask("why is my laptop slow", false);
-    let Response::Done { message, .. } = svc.handle(ask_it()).await else { panic!() };
+    let Response::Done { message, .. } = svc.handle(ask_it()).await else {
+        panic!()
+    };
     assert_eq!(message, "did audio.set_volume", "off by default");
-    svc.handle(Request::SetPref { pref: AiPref::ShowMeHow(true) }).await;
-    let Response::Done { message, .. } = svc.handle(ask_it()).await else { panic!() };
-    assert_eq!(message, "did audio.set_volume\nHow: audio.set_volume {\"percent\":10}");
+    svc.handle(Request::SetPref {
+        pref: AiPref::ShowMeHow(true),
+    })
+    .await;
+    let Response::Done { message, .. } = svc.handle(ask_it()).await else {
+        panic!()
+    };
+    assert_eq!(
+        message,
+        "did audio.set_volume\nHow: audio.set_volume {\"percent\":10}"
+    );
 }
 
 #[tokio::test]
 async fn status_lists_features() {
     let dir = tempfile::tempdir().unwrap();
     let svc = plain_settings_svc(dir.path());
-    assert_eq!(svc.status().await.features, vec!["prefs", "spend", "window_groups", "suggest", "file_results"]);
-    assert_eq!(svc.status().await.protocol, pikko_agent::ipc::PROTOCOL_VERSION);
+    assert_eq!(
+        svc.status().await.features,
+        vec!["prefs", "spend", "window_groups", "suggest", "file_results"]
+    );
+    assert_eq!(
+        svc.status().await.protocol,
+        pikko_agent::ipc::PROTOCOL_VERSION
+    );
 
     let with_local = settings_svc(
         dir.path(),
@@ -828,7 +1209,17 @@ async fn status_lists_features() {
         "http://127.0.0.1:1/v1",
         Arc::new(MemoryStore::default()),
     );
-    assert_eq!(with_local.status().await.features, vec!["prefs", "spend", "window_groups", "suggest", "file_results", "local_model"]);
+    assert_eq!(
+        with_local.status().await.features,
+        vec![
+            "prefs",
+            "spend",
+            "window_groups",
+            "suggest",
+            "file_results",
+            "local_model"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -841,8 +1232,27 @@ async fn a_local_model_that_stops_answering_drops_the_feature() {
         }
     }
     let dir = tempfile::tempdir().unwrap();
-    let svc = settings_svc(dir.path(), Some(Arc::new(Down)), "http://127.0.0.1:1/v1", Arc::new(MemoryStore::default()));
-    let resp = svc.handle(Request::GroupWindows { windows: windows() }).await;
-    assert_eq!(resp, Response::Refused { message: REFUSE_NO_MODEL.into(), place: None });
-    assert!(!svc.status().await.features.iter().any(|f| f == "local_model"));
+    let svc = settings_svc(
+        dir.path(),
+        Some(Arc::new(Down)),
+        "http://127.0.0.1:1/v1",
+        Arc::new(MemoryStore::default()),
+    );
+    let resp = svc
+        .handle(Request::GroupWindows { windows: windows() })
+        .await;
+    assert_eq!(
+        resp,
+        Response::Refused {
+            message: REFUSE_NO_MODEL.into(),
+            place: None
+        }
+    );
+    assert!(
+        !svc.status()
+            .await
+            .features
+            .iter()
+            .any(|f| f == "local_model")
+    );
 }

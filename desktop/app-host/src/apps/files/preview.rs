@@ -15,8 +15,8 @@ use std::rc::Rc;
 
 use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::{gio, glib};
-use pikko_apps_core::files::{Kind, display_name, kind_of};
 use pikko_app_bridge::Preview;
+use pikko_apps_core::files::{Kind, display_name, kind_of};
 use pikko_web_host::scheme::Dynamic;
 
 use super::ops::content_type;
@@ -54,7 +54,9 @@ impl Thumbs {
         self.bytes += png.len();
         self.png.insert(token.to_owned(), png);
         self.order.push_back(token.to_owned());
-        while (self.order.len() > MAX_THUMBS || self.bytes > MAX_THUMB_BYTES) && self.order.len() > 1 {
+        while (self.order.len() > MAX_THUMBS || self.bytes > MAX_THUMB_BYTES)
+            && self.order.len() > 1
+        {
             if let Some(oldest) = self.order.pop_front()
                 && let Some(old) = self.png.remove(&oldest)
             {
@@ -112,7 +114,11 @@ fn text(p: &Path) -> Preview {
         return none("I can't read that file.");
     };
     let mut buf = Vec::with_capacity(TEXT_HEAD_BYTES);
-    if file.take(TEXT_HEAD_BYTES as u64).read_to_end(&mut buf).is_err() {
+    if file
+        .take(TEXT_HEAD_BYTES as u64)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
         return none("I can't read that file.");
     }
     if buf.contains(&0) {
@@ -141,7 +147,9 @@ async fn image(files: &Files, p: &Path, len: u64, token: &str) -> Result<Preview
     }
     let longest = w.max(h);
     let (tw, th) = if longest > MAX_SIDE {
-        let scale = |side: i32| ((i64::from(side) * i64::from(MAX_SIDE)) / i64::from(longest)).max(1) as i32;
+        let scale = |side: i32| {
+            ((i64::from(side) * i64::from(MAX_SIDE)) / i64::from(longest)).max(1) as i32
+        };
         (scale(w), scale(h))
     } else {
         (w, h)

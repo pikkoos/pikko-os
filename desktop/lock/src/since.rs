@@ -14,7 +14,9 @@ pub fn state_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("XDG_STATE_HOME").filter(|d| !d.is_empty()) {
         return PathBuf::from(d);
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     home.join(".local/state")
 }
 
@@ -96,7 +98,10 @@ mod tests {
         fs::create_dir_all(d.join("pikko")).unwrap();
         fs::write(path(&d), since_file("9", at(8, 0))).unwrap();
         assert!(mark(&d, "3", at(9, 0)).unwrap());
-        assert_eq!(fs::read_to_string(path(&d)).unwrap(), since_file("3", at(9, 0)));
+        assert_eq!(
+            fs::read_to_string(path(&d)).unwrap(),
+            since_file("3", at(9, 0))
+        );
         fs::write(path(&d), "3\nnot a time\n").unwrap();
         assert!(mark(&d, "3", at(9, 1)).unwrap());
         fs::write(path(&d), "").unwrap();

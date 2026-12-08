@@ -1345,7 +1345,12 @@ impl Screens {
             .iter()
             .filter(on)
             .find(|h| !is_internal(&h.name))
-            .or_else(|| self.heads.iter().filter(on).find(|h| l.main() != Some(h.name.as_str())))
+            .or_else(|| {
+                self.heads
+                    .iter()
+                    .filter(on)
+                    .find(|h| l.main() != Some(h.name.as_str()))
+            })
             .map(|h| h.name.clone())
     }
 

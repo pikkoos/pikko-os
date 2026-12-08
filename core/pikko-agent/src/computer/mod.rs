@@ -17,12 +17,14 @@ pub use action::{
 pub use helper::{
     BarState, Capture, FakeHelper, HelperError, HelperEvent, InputHelper, Permission,
 };
-pub use remote::{ChildLauncher, Launch, RemoteHelper, helper_launcher, trusted_launcher};
 pub use helper_protocol::{Envelope, Request, Response, serve_connection};
 pub use redact::{NOTIFICATION_OWNERS, is_notification_owner, must_hide, redact};
+pub use remote::{ChildLauncher, Launch, RemoteHelper, helper_launcher, trusted_launcher};
 pub use rules::{NeverShow, Verdict, is_system_prompt_owner, judge, rule_regex_builds};
 pub use session::{
-    Budget, Clock, StepHold, FakeClock, FakeVisionModel, Limit, Limits, ModelCall, NoBudget, Session,
-    SessionDeps, SessionState, StepLog, SystemClock, VisionModel,
+    Budget, Clock, FakeClock, FakeVisionModel, Limit, Limits, ModelCall, NoBudget, Session,
+    SessionDeps, SessionState, StepHold, StepLog, SystemClock, VisionModel,
 };
-pub use vision::{OpenAiVisionModel, SpendBudget, computer_tool_schemas, platform_note, system_prompt};
+pub use vision::{
+    OpenAiVisionModel, SpendBudget, computer_tool_schemas, platform_note, system_prompt,
+};

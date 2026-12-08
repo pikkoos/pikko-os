@@ -42,11 +42,11 @@ use pikko_ipc::Request;
 use pikko_shell_core::agent::AgentClient;
 use serde_json::{Value, json};
 
-use crate::onlyoffice::Handoff;
 use crate::docs::{
     CHOOSE_FIRST, GENERIC, SAVE_FIRST, file_name, lock, now_unix, plain_or, save_words, stem,
     text_of, where_of, write_atomic,
 };
+use crate::onlyoffice::Handoff;
 
 /// The extension of Pikko's own workbook files.
 pub const EXTENSION: &str = "pikkosheet";

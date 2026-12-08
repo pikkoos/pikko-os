@@ -46,18 +46,34 @@ impl Tool for Probe {
             Some(n) => json!({"blob": "x".repeat(n as usize)}),
             None => json!({"installed": "notes"}),
         };
-        Ok(Outcome::Done { message: "Installed.".into(), result: Some(result) })
+        Ok(Outcome::Done {
+            message: "Installed.".into(),
+            result: Some(result),
+        })
     }
 }
 
 fn executor(tmp: &std::path::Path) -> Executor {
     let mut reg = Registry::new();
     reg.register(Box::new(Probe));
-    Executor::new(Policy::defaults(), reg, Box::new(FallbackUndo::new(tmp.join("staging"))))
+    Executor::new(
+        Policy::defaults(),
+        reg,
+        Box::new(FallbackUndo::new(tmp.join("staging"))),
+    )
 }
 
 async fn ask(ex: &Executor, args: Value) -> Uuid {
-    match ex.submit(ToolCall { tool: "apps.install".into(), args }, false).await {
+    match ex
+        .submit(
+            ToolCall {
+                tool: "apps.install".into(),
+                args,
+            },
+            false,
+        )
+        .await
+    {
         pikko_agent::executor::Submit::NeedsApproval { id, .. } => id,
         other => panic!("{other:?}"),
     }
@@ -81,7 +97,14 @@ async fn approve_publishes_settled_with_the_result() {
     let id = ask(&ex, json!({})).await;
     assert!(settled(&mut rx).is_none(), "nothing settled yet");
     ex.approve(id).await.unwrap();
-    let Some(Response::ApprovalSettled { id: got, how, message, result, .. }) = settled(&mut rx) else {
+    let Some(Response::ApprovalSettled {
+        id: got,
+        how,
+        message,
+        result,
+        ..
+    }) = settled(&mut rx)
+    else {
         panic!("no event")
     };
     assert_eq!(got, id);
@@ -97,7 +120,14 @@ async fn decline_publishes_declined() {
     let mut rx = ex.events().subscribe();
     let id = ask(&ex, json!({})).await;
     ex.decline(id).await;
-    let Some(Response::ApprovalSettled { id: got, how, result, change_id, .. }) = settled(&mut rx) else {
+    let Some(Response::ApprovalSettled {
+        id: got,
+        how,
+        result,
+        change_id,
+        ..
+    }) = settled(&mut rx)
+    else {
         panic!("no event")
     };
     assert_eq!((got, how), (id, Settled::Declined));
@@ -118,7 +148,9 @@ async fn expiry_publishes_expired() {
     assert!(settled(&mut rx).is_none(), "still waiting at nine minutes");
     *offset.lock().unwrap() = Duration::from_secs(10 * 60 + 1);
     ex.sweep_expired();
-    let Some(Response::ApprovalSettled { id: got, how, .. }) = settled(&mut rx) else { panic!("no event") };
+    let Some(Response::ApprovalSettled { id: got, how, .. }) = settled(&mut rx) else {
+        panic!("no event")
+    };
     assert_eq!((got, how), (id, Settled::Expired));
     ex.sweep_expired();
     assert!(settled(&mut rx).is_none(), "said once");
@@ -126,7 +158,9 @@ async fn expiry_publishes_expired() {
     let late = ask(&ex, json!({})).await;
     *offset.lock().unwrap() = Duration::from_secs(30 * 60);
     assert!(ex.approve(late).await.is_err());
-    let Some(Response::ApprovalSettled { id: got, how, .. }) = settled(&mut rx) else { panic!("no event") };
+    let Some(Response::ApprovalSettled { id: got, how, .. }) = settled(&mut rx) else {
+        panic!("no event")
+    };
     assert_eq!((got, how), (late, Settled::Expired));
 }
 
@@ -137,7 +171,14 @@ async fn tool_failure_publishes_failed_with_plain_words() {
     let mut rx = ex.events().subscribe();
     let id = ask(&ex, json!({"fail": true})).await;
     assert!(ex.approve(id).await.is_err());
-    let Some(Response::ApprovalSettled { id: got, how, message, result, .. }) = settled(&mut rx) else {
+    let Some(Response::ApprovalSettled {
+        id: got,
+        how,
+        message,
+        result,
+        ..
+    }) = settled(&mut rx)
+    else {
         panic!("no event")
     };
     assert_eq!((got, how), (id, Settled::Failed));
@@ -171,7 +212,9 @@ async fn oversized_result_is_dropped_not_truncated_mid_json() {
     let id = ask(&ex, json!({"big": 5000})).await;
     ex.approve(id).await.unwrap();
     let r = settled(&mut rx).expect("no event");
-    let Response::ApprovalSettled { how, result, .. } = &r else { panic!("no event") };
+    let Response::ApprovalSettled { how, result, .. } = &r else {
+        panic!("no event")
+    };
     assert_eq!(*how, Settled::Approved);
     assert!(result.is_none(), "dropped whole");
     // The line on the wire is still valid JSON.
@@ -179,6 +222,8 @@ async fn oversized_result_is_dropped_not_truncated_mid_json() {
     // Right at the limit still fits.
     let id = ask(&ex, json!({"big": 3000})).await;
     ex.approve(id).await.unwrap();
-    let Some(Response::ApprovalSettled { result, .. }) = settled(&mut rx) else { panic!("no event") };
+    let Some(Response::ApprovalSettled { result, .. }) = settled(&mut rx) else {
+        panic!("no event")
+    };
     assert!(result.is_some());
 }

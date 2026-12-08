@@ -61,7 +61,10 @@ impl Permission {
                 "see the screen",
                 "Screen & System Audio Recording (called Screen Recording on older Macs)",
             ),
-            Self::InputMonitoring => ("notice when you use the mouse or keyboard", "Input Monitoring"),
+            Self::InputMonitoring => (
+                "notice when you use the mouse or keyboard",
+                "Input Monitoring",
+            ),
             Self::PikkoScreenAccess => unreachable!("answered above"),
         };
         format!(
@@ -292,7 +295,12 @@ impl InputHelper for FakeHelper {
     }
     async fn elements(&self) -> Result<Vec<Element>, HelperError> {
         self.check()?;
-        Ok(self.st().current.as_ref().map(|(e, _)| e.clone()).unwrap_or_default())
+        Ok(self
+            .st()
+            .current
+            .as_ref()
+            .map(|(e, _)| e.clone())
+            .unwrap_or_default())
     }
     async fn element_at(&self, p: Point) -> Result<Option<Element>, HelperError> {
         self.check()?;

@@ -63,30 +63,50 @@ mod tests {
     #[test]
     fn every_listed_role_maps_to_its_ax_word() {
         let rows: &[(&str, &str)] = &[
-            ("frame", "AXWindow"), ("window", "AXWindow"),
-            ("dialog", "AXSheet"), ("alert", "AXSheet"), ("file chooser", "AXSheet"),
-            ("color chooser", "AXSheet"), ("font chooser", "AXSheet"),
-            ("popup menu", "AXMenu"), ("menu", "AXMenu"),
+            ("frame", "AXWindow"),
+            ("window", "AXWindow"),
+            ("dialog", "AXSheet"),
+            ("alert", "AXSheet"),
+            ("file chooser", "AXSheet"),
+            ("color chooser", "AXSheet"),
+            ("font chooser", "AXSheet"),
+            ("popup menu", "AXMenu"),
+            ("menu", "AXMenu"),
             ("menu bar", "AXMenuBar"),
-            ("menu item", "AXMenuItem"), ("check menu item", "AXMenuItem"), ("radio menu item", "AXMenuItem"),
-            ("push button", "AXButton"), ("button", "AXButton"), ("toggle button", "AXButton"),
-            ("check box", "AXCheckBox"), ("switch", "AXCheckBox"),
+            ("menu item", "AXMenuItem"),
+            ("check menu item", "AXMenuItem"),
+            ("radio menu item", "AXMenuItem"),
+            ("push button", "AXButton"),
+            ("button", "AXButton"),
+            ("toggle button", "AXButton"),
+            ("check box", "AXCheckBox"),
+            ("switch", "AXCheckBox"),
             ("radio button", "AXRadioButton"),
             ("combo box", "AXComboBox"),
             ("slider", "AXSlider"),
             ("spin button", "AXIncrementor"),
-            ("entry", "AXTextField"), ("text", "AXTextField"),
+            ("entry", "AXTextField"),
+            ("text", "AXTextField"),
             ("password text", "AXSecureTextField"),
             ("terminal", "AXTextArea"),
-            ("label", "AXStaticText"), ("static", "AXStaticText"),
+            ("label", "AXStaticText"),
+            ("static", "AXStaticText"),
             ("link", "AXLink"),
             ("heading", "AXHeading"),
-            ("image", "AXImage"), ("icon", "AXImage"),
+            ("image", "AXImage"),
+            ("icon", "AXImage"),
             ("page tab", "AXTab"),
-            ("table cell", "AXCell"), ("list item", "AXCell"),
-            ("tool bar", "AXGroup"), ("panel", "AXGroup"), ("filler", "AXGroup"), ("section", "AXGroup"),
-            ("scroll pane", "AXGroup"), ("viewport", "AXGroup"), ("list", "AXGroup"),
-            ("table", "AXGroup"), ("tree", "AXGroup"),
+            ("table cell", "AXCell"),
+            ("list item", "AXCell"),
+            ("tool bar", "AXGroup"),
+            ("panel", "AXGroup"),
+            ("filler", "AXGroup"),
+            ("section", "AXGroup"),
+            ("scroll pane", "AXGroup"),
+            ("viewport", "AXGroup"),
+            ("list", "AXGroup"),
+            ("table", "AXGroup"),
+            ("tree", "AXGroup"),
             ("document web", "AXWebArea"),
         ];
         for (role, word) in rows {
@@ -99,7 +119,10 @@ mod tests {
         assert_eq!(translate_role_with_states("text", true), "AXTextArea");
         assert_eq!(translate_role_with_states("text", false), "AXTextField");
         assert_eq!(translate_role_with_states("entry", true), "AXTextField");
-        assert_eq!(translate_role_with_states("password text", true), "AXSecureTextField");
+        assert_eq!(
+            translate_role_with_states("password text", true),
+            "AXSecureTextField"
+        );
         assert_eq!(translate_role_with_states("push button", true), "AXButton");
     }
 

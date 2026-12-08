@@ -12,7 +12,7 @@ use std::time::Duration;
 use pikko_agent::computer::{Button, Dir, HelperError, Point, Rect};
 
 use super::breakflag::BreakFlag;
-use super::keymap::{KeyEvent, KeyPlan, TypeStep, CANT_TYPE};
+use super::keymap::{CANT_TYPE, KeyEvent, KeyPlan, TypeStep};
 use crate::logic::{STOPPED, drag_path, on_a_screen, post_until_stopped, scroll_lines};
 
 pub const OFF_SCREEN: &str = "That spot isn't on any screen.";
@@ -40,7 +40,12 @@ pub trait RawDevice {
 /// The smallest box holding every screen: (x, y, width, height).
 pub fn layout_box(screens: &[Rect]) -> Option<(f64, f64, f64, f64)> {
     let first = screens.first()?;
-    let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x + first.width, first.y + first.height);
+    let (mut x0, mut y0, mut x1, mut y1) = (
+        first.x,
+        first.y,
+        first.x + first.width,
+        first.y + first.height,
+    );
     for s in &screens[1..] {
         x0 = x0.min(s.x);
         y0 = y0.min(s.y);
@@ -98,7 +103,10 @@ impl<D: RawDevice> Pad<D> {
     }
 
     /// Runs `f`; on an error, or when the flag has tripped, everything is let go.
-    fn guarded<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, HelperError>) -> Result<T, HelperError> {
+    fn guarded<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, HelperError>,
+    ) -> Result<T, HelperError> {
         let out = f(self);
         let out = match out {
             Ok(_) if self.breaks.is_tripped() => Err(HelperError::Failed(STOPPED.into())),
@@ -118,7 +126,8 @@ impl<D: RawDevice> Pad<D> {
         if !on_a_screen(p, screens) {
             return Err(HelperError::Failed(OFF_SCREEN.into()));
         }
-        let (bx, by, bw, bh) = layout_box(screens).ok_or_else(|| HelperError::Failed(OFF_SCREEN.into()))?;
+        let (bx, by, bw, bh) =
+            layout_box(screens).ok_or_else(|| HelperError::Failed(OFF_SCREEN.into()))?;
         let x = (p.x - bx).round().clamp(0.0, bw - 1.0) as u32;
         let y = (p.y - by).round().clamp(0.0, bh - 1.0) as u32;
         self.dev.motion_abs(x, y, bw as u32, bh as u32)
@@ -149,7 +158,13 @@ impl<D: RawDevice> Pad<D> {
         self.guarded(|s| s.move_to(p, screens))
     }
 
-    pub fn click(&mut self, p: Point, button: Button, count: u8, screens: &[Rect]) -> Result<(), HelperError> {
+    pub fn click(
+        &mut self,
+        p: Point,
+        button: Button,
+        count: u8,
+        screens: &[Rect],
+    ) -> Result<(), HelperError> {
         let code = match button {
             Button::Left => BTN_LEFT,
             Button::Right => BTN_RIGHT,
@@ -178,19 +193,15 @@ impl<D: RawDevice> Pad<D> {
             let mut failed: Option<HelperError> = None;
             let breaks = s.breaks.clone();
             let pause = s.drag_step;
-            let result = post_until_stopped(
-                &path,
-                &|| breaks.is_tripped(),
-                &mut |p| {
-                    if failed.is_some() {
-                        return;
-                    }
-                    std::thread::sleep(pause);
-                    if let Err(e) = s.move_to(*p, screens).and_then(|()| s.dev.sync()) {
-                        failed = Some(e);
-                    }
-                },
-            );
+            let result = post_until_stopped(&path, &|| breaks.is_tripped(), &mut |p| {
+                if failed.is_some() {
+                    return;
+                }
+                std::thread::sleep(pause);
+                if let Err(e) = s.move_to(*p, screens).and_then(|()| s.dev.sync()) {
+                    failed = Some(e);
+                }
+            });
             if let Some(e) = failed {
                 return Err(e);
             }
@@ -199,7 +210,13 @@ impl<D: RawDevice> Pad<D> {
         })
     }
 
-    pub fn scroll(&mut self, at: Option<Point>, dir: Dir, amount: u8, screens: &[Rect]) -> Result<(), HelperError> {
+    pub fn scroll(
+        &mut self,
+        at: Option<Point>,
+        dir: Dir,
+        amount: u8,
+        screens: &[Rect],
+    ) -> Result<(), HelperError> {
         let (v, h) = scroll_lines(dir, amount);
         self.guarded(|s| {
             if let Some(p) = at {
@@ -250,7 +267,9 @@ impl<D: RawDevice> Pad<D> {
                 &mut |step| {
                     let r = match step {
                         TypeStep::Keys(plan) => s.run_events(plan).and_then(|()| s.dev.sync()),
-                        TypeStep::Insert(text) => insert(text).map_err(|_| HelperError::Failed(CANT_TYPE.into())),
+                        TypeStep::Insert(text) => {
+                            insert(text).map_err(|_| HelperError::Failed(CANT_TYPE.into()))
+                        }
                     };
                     if let Err(e) = r {
                         *failed.borrow_mut() = Some(e);
@@ -317,7 +336,15 @@ mod wayland {
     }
 
     impl Dispatch<WlRegistry, GlobalListContents> for Dummy {
-        fn event(_: &mut Self, _: &WlRegistry, _: wayland_client::protocol::wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+        fn event(
+            _: &mut Self,
+            _: &WlRegistry,
+            _: wayland_client::protocol::wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
     }
 
     fn lost<E>(_: E) -> HelperError {
@@ -339,22 +366,34 @@ mod wayland {
     }
 
     impl WlInput {
-        pub fn connect(display: &Path, keymap_text: &str, masks: ModMasks) -> Result<Self, HelperError> {
-            let stream = std::os::unix::net::UnixStream::connect(display).map_err(|_| HelperError::Unreachable)?;
+        pub fn connect(
+            display: &Path,
+            keymap_text: &str,
+            masks: ModMasks,
+        ) -> Result<Self, HelperError> {
+            let stream = std::os::unix::net::UnixStream::connect(display)
+                .map_err(|_| HelperError::Unreachable)?;
             let conn = Connection::from_socket(stream).map_err(|_| HelperError::Unreachable)?;
-            let (globals, mut queue) = registry_queue_init::<Dummy>(&conn).map_err(|_| HelperError::Unreachable)?;
+            let (globals, mut queue) =
+                registry_queue_init::<Dummy>(&conn).map_err(|_| HelperError::Unreachable)?;
             let qh = queue.handle();
-            let no = |what: &str| HelperError::Failed(format!("This screen doesn't let me use the {what}."));
+            let no = |what: &str| {
+                HelperError::Failed(format!("This screen doesn't let me use the {what}."))
+            };
             let seat: WlSeat = globals.bind(&qh, 1..=1, ()).map_err(|_| no("keyboard"))?;
-            let pointer_manager: ZwlrVirtualPointerManagerV1 = globals.bind(&qh, 1..=2, ()).map_err(|_| no("mouse"))?;
-            let keyboard_manager: ZwpVirtualKeyboardManagerV1 = globals.bind(&qh, 1..=1, ()).map_err(|_| no("keyboard"))?;
+            let pointer_manager: ZwlrVirtualPointerManagerV1 =
+                globals.bind(&qh, 1..=2, ()).map_err(|_| no("mouse"))?;
+            let keyboard_manager: ZwpVirtualKeyboardManagerV1 =
+                globals.bind(&qh, 1..=1, ()).map_err(|_| no("keyboard"))?;
             let pointer = pointer_manager.create_virtual_pointer(None, &qh, ());
             let keyboard = keyboard_manager.create_virtual_keyboard(&seat, &qh, ());
             // The keymap goes in an anonymous file, NUL-terminated.
             // SAFETY: memfd_create returns a new descriptor or -1; a valid one is owned by the File.
             let fd = unsafe { libc::memfd_create(c"pikko-keymap".as_ptr(), libc::MFD_CLOEXEC) };
             if fd < 0 {
-                return Err(HelperError::Failed("I couldn't set aside memory for the keyboard.".into()));
+                return Err(HelperError::Failed(
+                    "I couldn't set aside memory for the keyboard.".into(),
+                ));
             }
             // SAFETY: `fd` is a valid descriptor nobody else owns.
             let mut file = unsafe { File::from_raw_fd(fd) };
@@ -363,7 +402,16 @@ mod wayland {
             file.write_all(&bytes).map_err(lost)?;
             keyboard.keymap(1, file.as_fd(), bytes.len() as u32);
             queue.roundtrip(&mut Dummy).map_err(lost)?;
-            Ok(Self { queue, state: Dummy, pointer, keyboard, started: Instant::now(), masks, depressed: 0, _keymap: file })
+            Ok(Self {
+                queue,
+                state: Dummy,
+                pointer,
+                keyboard,
+                started: Instant::now(),
+                masks,
+                depressed: 0,
+                _keymap: file,
+            })
         }
 
         fn ms(&self) -> u32 {
@@ -379,7 +427,11 @@ mod wayland {
         }
 
         fn button(&mut self, code: u32, down: bool) -> Result<(), HelperError> {
-            let state = if down { ButtonState::Pressed } else { ButtonState::Released };
+            let state = if down {
+                ButtonState::Pressed
+            } else {
+                ButtonState::Released
+            };
             self.pointer.button(self.ms(), code, state);
             self.pointer.frame();
             Ok(())
@@ -389,12 +441,16 @@ mod wayland {
             let t = self.ms();
             self.pointer.axis_source(AxisSource::Wheel);
             // Wayland counts down and right as positive; three lines are one wheel click.
-            for (axis, lines) in [(Axis::VerticalScroll, vertical), (Axis::HorizontalScroll, horizontal)] {
+            for (axis, lines) in [
+                (Axis::VerticalScroll, vertical),
+                (Axis::HorizontalScroll, horizontal),
+            ] {
                 if lines == 0 {
                     continue;
                 }
                 let discrete = -(lines / 3);
-                self.pointer.axis_discrete(t, axis, f64::from(-lines) * 5.0, discrete);
+                self.pointer
+                    .axis_discrete(t, axis, f64::from(-lines) * 5.0, discrete);
             }
             self.pointer.frame();
             Ok(())
@@ -418,7 +474,10 @@ mod wayland {
         }
 
         fn sync(&mut self) -> Result<(), HelperError> {
-            self.queue.roundtrip(&mut self.state).map(|_| ()).map_err(lost)
+            self.queue
+                .roundtrip(&mut self.state)
+                .map(|_| ())
+                .map_err(lost)
         }
     }
 
@@ -502,7 +561,12 @@ mod tests {
     }
 
     fn screens() -> Vec<Rect> {
-        vec![Rect { x: 0.0, y: 0.0, width: 1280.0, height: 720.0 }]
+        vec![Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 720.0,
+        }]
     }
 
     fn pad(rec: &Rec, flag: &BreakFlag) -> Pad<Rec> {
@@ -539,8 +603,15 @@ mod tests {
         assert_eq!(steps.len(), 5);
         let err = p.type_steps(&steps, &mut |_| Ok(())).unwrap_err();
         assert_eq!(err, HelperError::Failed(STOPPED.into()));
-        let downs = rec.evs().iter().filter(|e| matches!(e, Ev::Key(_, true))).count();
-        assert!(downs <= 20, "the second chunk was typed: {downs} keys went down");
+        let downs = rec
+            .evs()
+            .iter()
+            .filter(|e| matches!(e, Ev::Key(_, true)))
+            .count();
+        assert!(
+            downs <= 20,
+            "the second chunk was typed: {downs} keys went down"
+        );
         assert!(nothing_held(&rec.evs()));
     }
 
@@ -550,7 +621,13 @@ mod tests {
         let mut p = pad(&rec, &flag);
         let steps = type_plan(&"a".repeat(100), &qwerty());
         p.type_steps(&steps, &mut |_| Ok(())).unwrap();
-        assert_eq!(rec.evs().iter().filter(|e| matches!(e, Ev::Key(_, true))).count(), 100);
+        assert_eq!(
+            rec.evs()
+                .iter()
+                .filter(|e| matches!(e, Ev::Key(_, true)))
+                .count(),
+            100
+        );
     }
 
     #[test]
@@ -563,7 +640,10 @@ mod tests {
         *rec.fail_keys_from.borrow_mut() = Some(2); // Ctrl goes down, then C fails
         assert!(p.keys(&plan).is_err());
         assert!(nothing_held(&rec.evs()), "{:?}", rec.evs());
-        assert!(rec.evs().contains(&Ev::Key(29, false)), "Ctrl was not released");
+        assert!(
+            rec.evs().contains(&Ev::Key(29, false)),
+            "Ctrl was not released"
+        );
         assert_eq!(p.held(), (0, 0));
 
         // A break during a drag: the button comes up before the error returns.
@@ -571,7 +651,11 @@ mod tests {
         let mut p = pad(&rec, &flag);
         flag.trip();
         let err = p
-            .drag(Point { x: 10.0, y: 10.0 }, Point { x: 400.0, y: 300.0 }, &screens())
+            .drag(
+                Point { x: 10.0, y: 10.0 },
+                Point { x: 400.0, y: 300.0 },
+                &screens(),
+            )
             .unwrap_err();
         assert_eq!(err, HelperError::Failed(STOPPED.into()));
         assert!(nothing_held(&rec.evs()), "{:?}", rec.evs());
@@ -601,7 +685,13 @@ mod tests {
         ] {
             assert_eq!(r.unwrap_err(), HelperError::Failed(OFF_SCREEN.into()));
         }
-        assert!(!rec.evs().iter().any(|e| matches!(e, Ev::Move(..) | Ev::Button(..))), "{:?}", rec.evs());
+        assert!(
+            !rec.evs()
+                .iter()
+                .any(|e| matches!(e, Ev::Move(..) | Ev::Button(..))),
+            "{:?}",
+            rec.evs()
+        );
     }
 
     #[test]
@@ -610,10 +700,29 @@ mod tests {
         let mut p = pad(&rec, &flag);
         // Two screens side by side: positions are relative to the layout's corner.
         let two = vec![
-            Rect { x: -1280.0, y: 0.0, width: 1280.0, height: 720.0 },
-            Rect { x: 0.0, y: 0.0, width: 1280.0, height: 720.0 },
+            Rect {
+                x: -1280.0,
+                y: 0.0,
+                width: 1280.0,
+                height: 720.0,
+            },
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1280.0,
+                height: 720.0,
+            },
         ];
-        p.click(Point { x: -1180.0, y: 20.0 }, Button::Right, 2, &two).unwrap();
+        p.click(
+            Point {
+                x: -1180.0,
+                y: 20.0,
+            },
+            Button::Right,
+            2,
+            &two,
+        )
+        .unwrap();
         let evs = rec.evs();
         assert_eq!(evs[0], Ev::Move(100, 20, 2560, 720));
         let clicks: Vec<&Ev> = evs.iter().filter(|e| matches!(e, Ev::Button(..))).collect();
@@ -622,8 +731,17 @@ mod tests {
 
         let (rec, flag) = (Rec::default(), BreakFlag::new());
         let mut p = pad(&rec, &flag);
-        p.drag(Point { x: 10.0, y: 10.0 }, Point { x: 130.0, y: 10.0 }, &screens()).unwrap();
-        let moves = rec.evs().iter().filter(|e| matches!(e, Ev::Move(..))).count();
+        p.drag(
+            Point { x: 10.0, y: 10.0 },
+            Point { x: 130.0, y: 10.0 },
+            &screens(),
+        )
+        .unwrap();
+        let moves = rec
+            .evs()
+            .iter()
+            .filter(|e| matches!(e, Ev::Move(..)))
+            .count();
         assert_eq!(moves, 1 + DRAG_STEPS);
         assert!(nothing_held(&rec.evs()));
     }
@@ -633,7 +751,9 @@ mod tests {
         let (rec, flag) = (Rec::default(), BreakFlag::new());
         let mut p = pad(&rec, &flag);
         let steps = type_plan("தமிழ்", &qwerty());
-        let err = p.type_steps(&steps, &mut |_| Err("not editable".into())).unwrap_err();
+        let err = p
+            .type_steps(&steps, &mut |_| Err("not editable".into()))
+            .unwrap_err();
         assert_eq!(err, HelperError::Failed(CANT_TYPE.into()));
         let _ = qwerty().key_named("enter");
     }
@@ -642,8 +762,18 @@ mod tests {
     fn the_layout_box_spans_every_screen() {
         assert_eq!(layout_box(&[]), None);
         let two = [
-            Rect { x: -100.0, y: 0.0, width: 100.0, height: 50.0 },
-            Rect { x: 0.0, y: 10.0, width: 200.0, height: 60.0 },
+            Rect {
+                x: -100.0,
+                y: 0.0,
+                width: 100.0,
+                height: 50.0,
+            },
+            Rect {
+                x: 0.0,
+                y: 10.0,
+                width: 200.0,
+                height: 60.0,
+            },
         ];
         assert_eq!(layout_box(&two), Some((-100.0, 0.0, 300.0, 70.0)));
     }

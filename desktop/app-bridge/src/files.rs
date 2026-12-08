@@ -165,10 +165,16 @@ pub struct BinEmptyAsk {
 #[ts(export, export_to = "../../ui/src/gen/apps/")]
 pub enum Preview {
     /// The start of the file (first 4 KB).
-    Text { head: String },
+    Text {
+        head: String,
+    },
     /// A PNG of at most 512 px, at `pikko://app/files/thumb/<token>`.
-    Image { thumb: String },
-    None { reason: String },
+    Image {
+        thumb: String,
+    },
+    None {
+        reason: String,
+    },
 }
 
 /// Files' deterministic smart folders.

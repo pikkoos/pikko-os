@@ -11,7 +11,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use pikko_appsrc::model::clean;
-use pikko_appsrc::{AppRef, InstallPlan, InstalledApp, Level, PermissionLine, Progress, Source, SourceError};
+use pikko_appsrc::{
+    AppRef, InstallPlan, InstalledApp, Level, PermissionLine, Progress, Source, SourceError,
+};
 use serde_json::Value;
 
 pub const HELPER_PATH: &str = "/usr/libexec/pikko/pikko-appsrc-helper";
@@ -57,7 +59,11 @@ fn source_word(s: Source) -> &'static str {
 
 impl HelperRunner {
     pub fn new() -> Self {
-        HelperRunner { program: PathBuf::from(HELPER_PATH), plan_timeout: PLAN_TIMEOUT, install_timeout: INSTALL_TIMEOUT }
+        HelperRunner {
+            program: PathBuf::from(HELPER_PATH),
+            plan_timeout: PLAN_TIMEOUT,
+            install_timeout: INSTALL_TIMEOUT,
+        }
     }
 
     /// A different helper program (for tests with a fake helper).
@@ -87,7 +93,9 @@ impl HelperRunner {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| SourceError::Other("The app installer isn't available right now.".into()))?;
+            .map_err(|_| {
+                SourceError::Other("The app installer isn't available right now.".into())
+            })?;
         let stdout = child.stdout.take().expect("piped");
         let (tx, rx) = mpsc::channel::<String>();
         std::thread::spawn(move || {
@@ -105,11 +113,16 @@ impl HelperRunner {
             let left = deadline.saturating_duration_since(Instant::now());
             match rx.recv_timeout(left) {
                 Ok(line) => {
-                    let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                    let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
                     if let Some(p) = v.get("progress") {
                         progress(Progress {
                             step: clean(p.get("step").and_then(Value::as_str).unwrap_or(""), 200),
-                            percent: p.get("percent").and_then(Value::as_u64).map(|n| n.min(100) as u8),
+                            percent: p
+                                .get("percent")
+                                .and_then(Value::as_u64)
+                                .map(|n| n.min(100) as u8),
                         });
                     } else if let Some(e) = v.get("error") {
                         error = Some(error_of(e, source));
@@ -149,7 +162,10 @@ fn stop(child: &mut std::process::Child) -> SourceError {
 
 fn error_of(e: &Value, source: Option<Source>) -> SourceError {
     match e.get("kind").and_then(Value::as_str).unwrap_or("") {
-        "unavailable" => source.map_or_else(|| SourceError::Other(GENERIC_FAILURE.into()), SourceError::Unavailable),
+        "unavailable" => source.map_or_else(
+            || SourceError::Other(GENERIC_FAILURE.into()),
+            SourceError::Unavailable,
+        ),
         "offline" => SourceError::Offline,
         "disk_full" => SourceError::DiskFull,
         "interrupted" => SourceError::Interrupted,
@@ -159,7 +175,11 @@ fn error_of(e: &Value, source: Option<Source>) -> SourceError {
         "snapd_ready_app_failed" => SourceError::SnapdReadyAppFailed,
         _ => {
             let m = clean(e.get("message").and_then(Value::as_str).unwrap_or(""), 200);
-            SourceError::Other(if m.trim().is_empty() { GENERIC_FAILURE.into() } else { m })
+            SourceError::Other(if m.trim().is_empty() {
+                GENERIC_FAILURE.into()
+            } else {
+                m
+            })
         }
     }
 }
@@ -184,7 +204,10 @@ fn plan_of(v: &Value, asked: &AppRef) -> Option<InstallPlan> {
                 "notice" => Level::Notice,
                 _ => Level::Info,
             };
-            Some(PermissionLine { words: clean(p.get("words")?.as_str()?, 200), level })
+            Some(PermissionLine {
+                words: clean(p.get("words")?.as_str()?, 200),
+                level,
+            })
         })
         .collect();
     Some(InstallPlan {
@@ -205,18 +228,33 @@ fn plan_of(v: &Value, asked: &AppRef) -> Option<InstallPlan> {
 
 impl AppSourceRunner for HelperRunner {
     fn plan(&self, a: &AppRef) -> Result<InstallPlan, SourceError> {
-        let v = self.run(&["plan", source_word(a.source), &a.id], Some(a.source), self.plan_timeout, &mut |_| {})?;
+        let v = self.run(
+            &["plan", source_word(a.source), &a.id],
+            Some(a.source),
+            self.plan_timeout,
+            &mut |_| {},
+        )?;
         plan_of(&v, a).ok_or_else(|| SourceError::Other(GENERIC_FAILURE.into()))
     }
 
     fn install(&self, a: &AppRef, progress: &mut dyn FnMut(Progress)) -> Result<(), SourceError> {
-        self.run(&["install", source_word(a.source), &a.id], Some(a.source), self.install_timeout, progress)
-            .map(|_| ())
+        self.run(
+            &["install", source_word(a.source), &a.id],
+            Some(a.source),
+            self.install_timeout,
+            progress,
+        )
+        .map(|_| ())
     }
 
     fn uninstall(&self, a: &AppRef) -> Result<(), SourceError> {
-        self.run(&["uninstall", source_word(a.source), &a.id], Some(a.source), self.install_timeout, &mut |_| {})
-            .map(|_| ())
+        self.run(
+            &["uninstall", source_word(a.source), &a.id],
+            Some(a.source),
+            self.install_timeout,
+            &mut |_| {},
+        )
+        .map(|_| ())
     }
 
     fn installed(&self) -> Result<Vec<InstalledApp>, SourceError> {

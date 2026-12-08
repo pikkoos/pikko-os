@@ -16,7 +16,8 @@ pub const MAX_INPUT_BYTES: usize = 200 * 1024;
 pub const MAX_OUTPUT_CHARS: usize = 1_500;
 const MAX_TITLE_CHARS: usize = 300;
 
-const NO_LOCAL_MODEL: &str = "Page summaries need the on-device assistant, which arrives in an update.";
+const NO_LOCAL_MODEL: &str =
+    "Page summaries need the on-device assistant, which arrives in an update.";
 
 const SUMMARISE_PROMPT: &str = "You are the assistant built into Pikko OS. \
 Summarise the web page you are given in a few short, plain sentences. \
@@ -45,16 +46,25 @@ impl Service {
     /// Summarises one page. Never runs a tool, whatever the page says.
     pub async fn summarise(&self, title: &str, text: &str) -> Response {
         if self.lock.locked() {
-            return Response::Refused { message: crate::lock::LOCKED_REFUSAL.into(), place: None };
+            return Response::Refused {
+                message: crate::lock::LOCKED_REFUSAL.into(),
+                place: None,
+            };
         }
         // Secrets are hidden before anything is sent, as for any cloud request.
         let page = mask_secrets(truncate_bytes(text, MAX_INPUT_BYTES));
         let title = mask_secrets(&truncate_chars(title.trim(), MAX_TITLE_CHARS));
-        let msgs = [Msg::system(SUMMARISE_PROMPT), Msg::user(&wrap_untrusted(&format!("page: {title}"), &page))];
+        let msgs = [
+            Msg::system(SUMMARISE_PROMPT),
+            Msg::user(&wrap_untrusted(&format!("page: {title}"), &page)),
+        ];
 
         // Local only, with an empty tool list: page text never leaves the
         // device and the model cannot ask for any action.
-        let routed = self.chooser.chat_routed_observed(Route::Local, &msgs, &[], &|_| {}).await;
+        let routed = self
+            .chooser
+            .chat_routed_observed(Route::Local, &msgs, &[], &|_| {})
+            .await;
 
         match routed {
             Ok((Reply::Text(t), _, _)) => Response::Done {
@@ -68,10 +78,13 @@ impl Service {
                 message: "I couldn't make a summary of that page.".into(),
                 place: Some(Where::Device),
             },
-            Err(crate::model::ModelError::LocalUnavailable) => {
-                Response::Refused { message: NO_LOCAL_MODEL.into(), place: None }
-            }
-            Err(e) => Response::Error { message: e.to_string() },
+            Err(crate::model::ModelError::LocalUnavailable) => Response::Refused {
+                message: NO_LOCAL_MODEL.into(),
+                place: None,
+            },
+            Err(e) => Response::Error {
+                message: e.to_string(),
+            },
         }
     }
 }

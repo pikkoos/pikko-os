@@ -765,6 +765,12 @@ fn root_kernel_folder_has_the_files_and_links_snapup_expects() {
     let r = d.join("roots/@");
     assert!(r.join(k).is_file() && r.join(i).is_file());
     assert!(r.join("config-7.0.0-44-generic").is_file());
-    assert_eq!(std::fs::read_link(r.join("vmlinuz")).unwrap().to_str(), Some(k));
-    assert_eq!(std::fs::read_link(r.join("initrd.img")).unwrap().to_str(), Some(i));
+    assert_eq!(
+        std::fs::read_link(r.join("vmlinuz")).unwrap().to_str(),
+        Some(k)
+    );
+    assert_eq!(
+        std::fs::read_link(r.join("initrd.img")).unwrap().to_str(),
+        Some(i)
+    );
 }

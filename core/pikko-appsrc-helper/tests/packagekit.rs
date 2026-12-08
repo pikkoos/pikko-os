@@ -107,7 +107,10 @@ fn backend(f: &Fake, root: &Path) -> PackageKitBackend {
 }
 
 fn app(id: &str) -> AppRef {
-    AppRef { source: Source::Apt, id: id.to_string() }
+    AppRef {
+        source: Source::Apt,
+        id: id.to_string(),
+    }
 }
 
 fn calls_starting(f: &Fake, p: &str) -> Vec<String> {
@@ -152,12 +155,24 @@ fn search_without_any_appstream_data_falls_back_to_the_gui_filter() {
     let f = start(Scenario::default(), true);
     let found = backend(&f, empty.path()).search("fake", 10).unwrap();
     let ids: Vec<&str> = found.iter().map(|e| e.app.id.as_str()).collect();
-    assert_eq!(ids, vec!["fakeapp"], "the library is left out by the gui filter");
+    assert_eq!(
+        ids,
+        vec!["fakeapp"],
+        "the library is left out by the gui filter"
+    );
     assert!(found[0].icon.is_none(), "generic icon");
     assert_eq!(found[0].summary, "A fake app");
     let search = &calls_starting(&f, "SearchNames")[0];
     assert!(search.contains("filter="));
-    let filter: u64 = search.split("filter=").nth(1).unwrap().split(':').next().unwrap().parse().unwrap();
+    let filter: u64 = search
+        .split("filter=")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!(filter & (1 << 6) != 0, "gui bit set: {filter}");
 }
 
@@ -175,10 +190,21 @@ fn plan_sums_simulated_dependencies() {
     assert!(plan.permissions[0].words.starts_with("Not sandboxed"));
     let installs = calls_starting(&f, "InstallPackages");
     assert_eq!(installs.len(), 1);
-    assert!(installs[0].contains("flags=") && {
-        let flags: u64 = installs[0].split("flags=").nth(1).unwrap().split(':').next().unwrap().parse().unwrap();
-        flags & (1 << 2) != 0
-    }, "the simulate flag is set: {installs:?}");
+    assert!(
+        installs[0].contains("flags=") && {
+            let flags: u64 = installs[0]
+                .split("flags=")
+                .nth(1)
+                .unwrap()
+                .split(':')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            flags & (1 << 2) != 0
+        },
+        "the simulate flag is set: {installs:?}"
+    );
     assert!(calls_starting(&f, "RemovePackages").is_empty());
 }
 
@@ -187,22 +213,53 @@ fn install_maps_progress_and_finished() {
     let cat = write_catalogue(false);
     let f = start(Scenario::default(), true);
     let mut seen: Vec<Progress> = Vec::new();
-    backend(&f, cat.path()).install(&app("fakeapp"), &mut |p| seen.push(p)).unwrap();
-    assert!(seen.iter().any(|p| p.step == "Downloading" && p.percent == Some(40)), "{seen:?}");
-    assert!(seen.iter().any(|p| p.step == "Installing" && p.percent == Some(100)), "{seen:?}");
+    backend(&f, cat.path())
+        .install(&app("fakeapp"), &mut |p| seen.push(p))
+        .unwrap();
+    assert!(
+        seen.iter()
+            .any(|p| p.step == "Downloading" && p.percent == Some(40)),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .any(|p| p.step == "Installing" && p.percent == Some(100)),
+        "{seen:?}"
+    );
     let installs = calls_starting(&f, "InstallPackages");
     assert_eq!(installs.len(), 1);
-    let flags: u64 = installs[0].split("flags=").nth(1).unwrap().split(':').next().unwrap().parse().unwrap();
+    let flags: u64 = installs[0]
+        .split("flags=")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
     assert_eq!(flags & (1 << 2), 0, "a real install is not a simulation");
     assert!(flags & (1 << 1) != 0, "only trusted packages");
-    assert!(f.calls().iter().any(|c| c.starts_with("SetHints:") && c.contains("interactive=true")),
-        "polkit needs the interactive hint to show its window: {:?}", f.calls());
+    assert!(
+        f.calls()
+            .iter()
+            .any(|c| c.starts_with("SetHints:") && c.contains("interactive=true")),
+        "polkit needs the interactive hint to show its window: {:?}",
+        f.calls()
+    );
 }
 
 fn install_fails_with(code: u32) -> (SourceError, Vec<String>) {
     let cat = write_catalogue(false);
-    let f = start(Scenario { fail_with: Some(code), ..Scenario::default() }, true);
-    let e = backend(&f, cat.path()).install(&app("fakeapp"), &mut |_| {}).unwrap_err();
+    let f = start(
+        Scenario {
+            fail_with: Some(code),
+            ..Scenario::default()
+        },
+        true,
+    );
+    let e = backend(&f, cat.path())
+        .install(&app("fakeapp"), &mut |_| {})
+        .unwrap_err();
     (e, f.calls())
 }
 
@@ -213,7 +270,10 @@ fn no_network_maps_to_offline() {
 
 #[test]
 fn not_authorized_maps_to_denied() {
-    assert_eq!(install_fails_with(ERR_NOT_AUTHORIZED).0, SourceError::Denied);
+    assert_eq!(
+        install_fails_with(ERR_NOT_AUTHORIZED).0,
+        SourceError::Denied
+    );
 }
 
 #[test]
@@ -223,44 +283,78 @@ fn lock_maps_to_busy() {
 
 #[test]
 fn cancelled_maps_to_interrupted() {
-    assert_eq!(install_fails_with(ERR_TRANSACTION_CANCELLED).0, SourceError::Interrupted);
+    assert_eq!(
+        install_fails_with(ERR_TRANSACTION_CANCELLED).0,
+        SourceError::Interrupted
+    );
 }
 
 #[test]
 fn full_disk_and_missing_package_map_too() {
-    assert_eq!(install_fails_with(ERR_NO_SPACE_ON_DEVICE).0, SourceError::DiskFull);
-    assert_eq!(install_fails_with(ERR_PACKAGE_NOT_FOUND).0, SourceError::NotFound);
+    assert_eq!(
+        install_fails_with(ERR_NO_SPACE_ON_DEVICE).0,
+        SourceError::DiskFull
+    );
+    assert_eq!(
+        install_fails_with(ERR_PACKAGE_NOT_FOUND).0,
+        SourceError::NotFound
+    );
 }
 
 #[test]
 fn any_other_error_is_other_and_keeps_packagekits_text_out() {
     let (e, _) = install_fails_with(ERR_INTERNAL);
-    let SourceError::Other(msg) = &e else { panic!("{e:?}") };
-    assert!(!msg.contains("SECRET") && !msg.contains("dpkg") && !msg.contains("lock"), "{msg}");
+    let SourceError::Other(msg) = &e else {
+        panic!("{e:?}")
+    };
+    assert!(
+        !msg.contains("SECRET") && !msg.contains("dpkg") && !msg.contains("lock"),
+        "{msg}"
+    );
     assert!(!e.to_string().contains("SECRET"));
 }
 
 #[test]
 fn remove_with_dependents_refuses_in_plain_words() {
     let cat = write_catalogue(false);
-    let f = start(Scenario { has_dependents: true, ..Scenario::default() }, true);
-    let e = backend(&f, cat.path()).uninstall(&app("installedapp")).unwrap_err();
-    let SourceError::Other(msg) = &e else { panic!("{e:?}") };
+    let f = start(
+        Scenario {
+            has_dependents: true,
+            ..Scenario::default()
+        },
+        true,
+    );
+    let e = backend(&f, cat.path())
+        .uninstall(&app("installedapp"))
+        .unwrap_err();
+    let SourceError::Other(msg) = &e else {
+        panic!("{e:?}")
+    };
     assert!(msg.contains("Other apps need"), "{msg}");
     assert!(!msg.contains("SECRET"));
     let removes = calls_starting(&f, "RemovePackages");
     assert_eq!(removes.len(), 1);
-    assert!(removes[0].contains("allow_deps=false") && removes[0].contains("autoremove=false"), "{removes:?}");
-    assert!(removes[0].contains("installedapp;2.0;amd64;installed:ubuntu"), "the installed id: {removes:?}");
+    assert!(
+        removes[0].contains("allow_deps=false") && removes[0].contains("autoremove=false"),
+        "{removes:?}"
+    );
+    assert!(
+        removes[0].contains("installedapp;2.0;amd64;installed:ubuntu"),
+        "the installed id: {removes:?}"
+    );
 }
 
 #[test]
 fn remove_without_dependents_succeeds() {
     let cat = write_catalogue(false);
     let f = start(Scenario::default(), true);
-    backend(&f, cat.path()).uninstall(&app("installedapp")).unwrap();
+    backend(&f, cat.path())
+        .uninstall(&app("installedapp"))
+        .unwrap();
     // an app that is not installed is simply not found
-    let e = backend(&f, cat.path()).uninstall(&app("fakeapp")).unwrap_err();
+    let e = backend(&f, cat.path())
+        .uninstall(&app("fakeapp"))
+        .unwrap_err();
     assert_eq!(e, SourceError::NotFound);
 }
 
@@ -280,11 +374,27 @@ fn option_looking_package_name_refused() {
     let f = start(Scenario::default(), true);
     let b = backend(&f, cat.path());
     for bad in ["-oAPT::Get::Assume-Yes=true", "a b", "--help", "x;y"] {
-        assert_eq!(b.plan(&app(bad)).unwrap_err(), SourceError::NotFound, "{bad}");
-        assert_eq!(b.install(&app(bad), &mut |_| {}).unwrap_err(), SourceError::NotFound, "{bad}");
-        assert_eq!(b.uninstall(&app(bad)).unwrap_err(), SourceError::NotFound, "{bad}");
+        assert_eq!(
+            b.plan(&app(bad)).unwrap_err(),
+            SourceError::NotFound,
+            "{bad}"
+        );
+        assert_eq!(
+            b.install(&app(bad), &mut |_| {}).unwrap_err(),
+            SourceError::NotFound,
+            "{bad}"
+        );
+        assert_eq!(
+            b.uninstall(&app(bad)).unwrap_err(),
+            SourceError::NotFound,
+            "{bad}"
+        );
     }
-    assert!(f.calls().is_empty(), "nothing reached PackageKit: {:?}", f.calls());
+    assert!(
+        f.calls().is_empty(),
+        "nothing reached PackageKit: {:?}",
+        f.calls()
+    );
 }
 
 #[test]
@@ -293,9 +403,18 @@ fn no_packagekit_on_the_bus_says_unavailable() {
     // a bus (or socket) is there, but nothing answers as PackageKit
     let f = start(Scenario::default(), false);
     let b = backend(&f, cat.path());
-    assert_eq!(b.search("fake", 5).unwrap_err(), SourceError::Unavailable(Source::Apt));
-    assert_eq!(b.plan(&app("fakeapp")).unwrap_err(), SourceError::Unavailable(Source::Apt));
-    assert_eq!(b.installed().unwrap_err(), SourceError::Unavailable(Source::Apt));
+    assert_eq!(
+        b.search("fake", 5).unwrap_err(),
+        SourceError::Unavailable(Source::Apt)
+    );
+    assert_eq!(
+        b.plan(&app("fakeapp")).unwrap_err(),
+        SourceError::Unavailable(Source::Apt)
+    );
+    assert_eq!(
+        b.installed().unwrap_err(),
+        SourceError::Unavailable(Source::Apt)
+    );
     // and no bus at all
     let none = PackageKitBackend::with_config(Config {
         bus_address: "unix:path=/nonexistent/pikko-test-bus".into(),
@@ -303,5 +422,8 @@ fn no_packagekit_on_the_bus_says_unavailable() {
         catalogue_roots: vec![cat.path().to_path_buf()],
         stock_icon_roots: vec![],
     });
-    assert_eq!(none.search("fake", 5).unwrap_err(), SourceError::Unavailable(Source::Apt));
+    assert_eq!(
+        none.search("fake", 5).unwrap_err(),
+        SourceError::Unavailable(Source::Apt)
+    );
 }

@@ -155,7 +155,9 @@ pub fn decode(bytes: &[u8]) -> Decoded {
 pub fn open_codec<R: Read + Seek>(reader: &mut R, len: u64) -> io::Result<Option<Codec>> {
     reader.seek(SeekFrom::Start(0))?;
     let mut head = Vec::new();
-    reader.take(len.min(GUESS_SAMPLE as u64)).read_to_end(&mut head)?;
+    reader
+        .take(len.min(GUESS_SAMPLE as u64))
+        .read_to_end(&mut head)?;
     Ok(if head.is_empty() {
         // An empty file is empty text.
         Some(Codec { enc: UTF_8, bom: 0 })

@@ -18,7 +18,10 @@ fn helper_binary() -> Result<PathBuf, String> {
     }
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     // target/<profile>/examples/drive -> target/<profile>/pikko-input-helper
-    let beside = me.parent().and_then(|d| d.parent()).map(|d| d.join("pikko-input-helper"));
+    let beside = me
+        .parent()
+        .and_then(|d| d.parent())
+        .map(|d| d.join("pikko-input-helper"));
     match beside {
         Some(p) if p.exists() => Ok(p),
         _ => Err("Build the helper first: cargo build -p pikko-input-helper".into()),

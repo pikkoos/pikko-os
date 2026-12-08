@@ -14,9 +14,9 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use pikko_app_bridge::AppId;
+use pikko_app_bridge::roots::Roots;
 use pikko_appmenu::client::AppMenuClient;
 use pikko_apps_core::appmenu;
-use pikko_app_bridge::roots::Roots;
 use pikko_shell_core::agent::AgentClient;
 use pikko_web_host::scheme::{self, Dynamic};
 use pikko_web_host::view::ShellViews;
@@ -91,7 +91,6 @@ fn start_menu(app: &gtk4::Application, app_id: AppId, env: &Rc<AppEnv>) {
         }
     });
 }
-
 
 /// The GApplication id: `AppId::app_id()`, except that each made app is its
 /// own process and so its own id (`org.pikkoos.MadeApp.a-<id>`; the `a-` keeps

@@ -64,8 +64,7 @@ pub const CHANGED: &str = "Your password was changed.";
 pub const WRONG_CURRENT: &str = "That isn't your current password.";
 pub const TOO_MANY: &str = "Too many wrong tries. Wait a little and try again.";
 pub const PAM_UNAVAILABLE: &str = "I couldn't change the password on this computer.";
-pub const PAM_REFUSED: &str =
-    "The computer didn't accept that new password. Try a longer one, with a mix of letters and numbers.";
+pub const PAM_REFUSED: &str = "The computer didn't accept that new password. Try a longer one, with a mix of letters and numbers.";
 
 /// Why PAM did not change the password. Carries no text of its own except
 /// [`ChangeError::Refused`]'s hint, which only [`plain_refusal`] reads.
@@ -95,11 +94,15 @@ pub fn plain_refusal(hint: &str) -> String {
     let say = |s: &str| s.to_owned();
     if h.contains("too short") || h.contains("shorter than") {
         say("That password is too short for this computer. Try a longer one.")
-    } else if h.contains("dictionary") || h.contains("simplistic") || h.contains("too simple")
+    } else if h.contains("dictionary")
+        || h.contains("simplistic")
+        || h.contains("too simple")
         || h.contains("systematic")
     {
         say("That password is too easy to guess. Try mixing words, numbers and symbols.")
-    } else if h.contains("palindrome") || h.contains("case changes") || h.contains("similar")
+    } else if h.contains("palindrome")
+        || h.contains("case changes")
+        || h.contains("similar")
         || h.contains("rotated")
     {
         say("That password is too much like your old one or a common pattern. Try a different one.")
@@ -172,7 +175,11 @@ pub fn clean_name(raw: &str) -> String {
         }
         out.push_str(word);
     }
-    out.chars().take(MAX_NAME_CHARS).collect::<String>().trim().to_owned()
+    out.chars()
+        .take(MAX_NAME_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 /// One user as AccountsService says.
@@ -201,7 +208,11 @@ pub trait AccountsPort {
 pub struct ZbusAccounts;
 
 impl ZbusAccounts {
-    async fn proxy(conn: &Connection, path: &str, interface: &'static str) -> Result<Proxy<'static>, String> {
+    async fn proxy(
+        conn: &Connection,
+        path: &str,
+        interface: &'static str,
+    ) -> Result<Proxy<'static>, String> {
         zbus::proxy::Builder::new(conn)
             .destination(ACCOUNTS)
             .path(path.to_owned())
@@ -345,7 +356,10 @@ impl Accounts {
                 Path::new(&u.icon_file)
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .filter(|n| is_picture_name(n) && Path::new(&u.icon_file).parent() == Some(self.dir.as_path()))
+                    .filter(|n| {
+                        is_picture_name(n)
+                            && Path::new(&u.icon_file).parent() == Some(self.dir.as_path())
+                    })
                     .map(str::to_owned)
             })
             .flatten();
@@ -359,9 +373,19 @@ impl Accounts {
 
     /// `AccountsList`.
     pub async fn list(&self) -> Result<Value, String> {
-        let mut users: Vec<AccountView> = self.port.users().await?.iter().map(|u| self.view(u)).collect();
+        let mut users: Vec<AccountView> = self
+            .port
+            .users()
+            .await?
+            .iter()
+            .map(|u| self.view(u))
+            .collect();
         // You first, then the others by name.
-        users.sort_by(|a, b| b.you.cmp(&a.you).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        users.sort_by(|a, b| {
+            b.you
+                .cmp(&a.you)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
         serde_json::to_value(AccountsListReply {
             users,
             sign_in: SIGN_IN.to_owned(),
@@ -464,10 +488,16 @@ pub fn make_picture(dir: &Path, src: &Path) -> Result<PathBuf, String> {
     let scaled = if shorter == PICTURE_SIDE {
         flat
     } else {
-        let sw = ((i64::from(fw) * i64::from(PICTURE_SIDE) + i64::from(shorter) / 2) / i64::from(shorter)) as i32;
-        let sh = ((i64::from(fh) * i64::from(PICTURE_SIDE) + i64::from(shorter) / 2) / i64::from(shorter)) as i32;
-        flat.scale_simple(sw.max(PICTURE_SIDE), sh.max(PICTURE_SIDE), InterpType::Bilinear)
-            .ok_or_else(|| NOT_A_PICTURE.to_string())?
+        let sw = ((i64::from(fw) * i64::from(PICTURE_SIDE) + i64::from(shorter) / 2)
+            / i64::from(shorter)) as i32;
+        let sh = ((i64::from(fh) * i64::from(PICTURE_SIDE) + i64::from(shorter) / 2)
+            / i64::from(shorter)) as i32;
+        flat.scale_simple(
+            sw.max(PICTURE_SIDE),
+            sh.max(PICTURE_SIDE),
+            InterpType::Bilinear,
+        )
+        .ok_or_else(|| NOT_A_PICTURE.to_string())?
     };
     let x = (scaled.width() - PICTURE_SIDE) / 2;
     let y = (scaled.height() - PICTURE_SIDE) / 2;

@@ -5,9 +5,13 @@
 //!
 //! The page never sees a path. It names photos by index id, and every id is resolved to a file
 //! under the Pictures root again before it is read or moved to the Bin.
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
+#![allow(
+    clippy::collapsible_if,
+    clippy::needless_range_loop,
+    clippy::type_complexity
+)]
 
-use pikko_photos_core::edits::{EditStack, save_copy, preview, view_jpeg};
+use pikko_photos_core::edits::{EditStack, preview, save_copy, view_jpeg};
 use pikko_photos_core::{
     GroupBy, Index, Order, Photo, Place, PlaceIndex, ScanProgress, groups, month_group,
     place_title, scan_with_threads, thumbnail,
@@ -243,7 +247,11 @@ impl PhotosModule {
             (_, Some(p)) => groups(&index, p, by),
             (_, None) => groups(&index, &PlaceIndex::empty(), by),
         };
-        let prefix = if by == GroupBy::Place { "place" } else { "month" };
+        let prefix = if by == GroupBy::Place {
+            "place"
+        } else {
+            "month"
+        };
         let rows: Vec<Value> = list
             .into_iter()
             .map(|g| {
@@ -291,7 +299,9 @@ impl PhotosModule {
             for p in page {
                 let keep = match kind {
                     "month" => month_group(p.taken_unix).1 == title,
-                    "place" => self.place_of(&p).is_some_and(|pl| place_title(&pl) == title),
+                    "place" => self
+                        .place_of(&p)
+                        .is_some_and(|pl| place_title(&pl) == title),
                     _ => false,
                 };
                 if keep {
@@ -300,7 +310,8 @@ impl PhotosModule {
             }
         }
         let out = Arc::new(out);
-        lock(&self.inner.cache).members = Some((key.to_owned(), count, Instant::now(), out.clone()));
+        lock(&self.inner.cache).members =
+            Some((key.to_owned(), count, Instant::now(), out.clone()));
         Ok(out)
     }
 
@@ -313,7 +324,12 @@ impl PhotosModule {
         } else {
             let all = self.members(group)?;
             let total = all.len() as u64;
-            let page = all.iter().skip(offset as usize).take(limit as usize).cloned().collect();
+            let page = all
+                .iter()
+                .skip(offset as usize)
+                .take(limit as usize)
+                .cloned()
+                .collect();
             (page, total)
         };
         let mut warm = Vec::new();
@@ -339,13 +355,18 @@ impl PhotosModule {
     // ---- thumbnails ------------------------------------------------------------------------
 
     fn thumb_path(&self, p: &Photo) -> PathBuf {
-        self.inner.thumbs_dir.join(format!("{}-{}.jpg", p.id, p.size))
+        self.inner
+            .thumbs_dir
+            .join(format!("{}-{}.jpg", p.id, p.size))
     }
 
     /// Hands paths to the one low-priority thread that makes thumbnails, so the grid does not
     /// wait for them on the window's thread.
     fn warm(&self, jobs: Vec<(PathBuf, PathBuf)>) {
-        let jobs: Vec<_> = jobs.into_iter().filter(|(s, t)| !thumb_fresh(s, t)).collect();
+        let jobs: Vec<_> = jobs
+            .into_iter()
+            .filter(|(s, t)| !thumb_fresh(s, t))
+            .collect();
         if jobs.is_empty() {
             return;
         }
@@ -394,8 +415,14 @@ impl PhotosModule {
             return Err(GONE.to_owned());
         }
         let full = self.inner.root.join(rel);
-        let canon = full.canonicalize().map_err(|_| "That photo is no longer there.".to_owned())?;
-        let root = self.inner.root.canonicalize().map_err(|_| GONE.to_owned())?;
+        let canon = full
+            .canonicalize()
+            .map_err(|_| "That photo is no longer there.".to_owned())?;
+        let root = self
+            .inner
+            .root
+            .canonicalize()
+            .map_err(|_| GONE.to_owned())?;
         if !canon.starts_with(&root) {
             return Err(GONE.to_owned());
         }
@@ -431,7 +458,11 @@ impl PhotosModule {
         let (p, path) = self.photo(id)?;
         let bytes = Arc::new(
             std::panic::catch_unwind(|| view_jpeg(&path, VIEW_EDGE))
-                .unwrap_or_else(|_| Err(pikko_photos_core::edits::EditError::Invalid("decoder".into())))
+                .unwrap_or_else(|_| {
+                    Err(pikko_photos_core::edits::EditError::Invalid(
+                        "decoder".into(),
+                    ))
+                })
                 .map_err(|_| "That photo couldn't be opened.".to_owned())?,
         );
         {
@@ -490,16 +521,23 @@ impl PhotosModule {
             return Err("There's nothing to save yet. Change something first.".to_owned());
         }
         let (_, path) = self.photo(id)?;
-        let dir = path.parent().ok_or("That photo has no folder.")?.to_path_buf();
+        let dir = path
+            .parent()
+            .ok_or("That photo has no folder.")?
+            .to_path_buf();
         let out = save_copy(&path, e, &dir).map_err(|e| {
             if matches!(e, pikko_photos_core::edits::EditError::Io(_)) {
-                "The copy couldn't be saved. There may not be room, or the folder is read-only.".to_owned()
+                "The copy couldn't be saved. There may not be room, or the folder is read-only."
+                    .to_owned()
             } else {
                 edit_words(e)
             }
         })?;
         self.start_scan();
-        let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = out
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         Ok(json!({ "name": name }))
     }
 }

@@ -16,8 +16,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gtk4::gio::{self, prelude::*};
 use gtk4::glib;
-use pikko_apps_core::files::{Kind, UndoStep, display_name, kind_of, unique_name, valid_new_name};
 use pikko_app_bridge::{Entry, FilesDone, OpenReply, OpenWithApp, PasteMode};
+use pikko_apps_core::files::{Kind, UndoStep, display_name, kind_of, unique_name, valid_new_name};
 
 use super::trash::{RestoreError, TrashError};
 use super::{Files, NOT_A_FOLDER, NOT_THERE, Via, check, resolve};
@@ -60,7 +60,11 @@ fn exists(p: &Path) -> bool {
 }
 
 fn count_words(n: u32) -> String {
-    if n == 1 { "1 item".into() } else { format!("{n} items") }
+    if n == 1 {
+        "1 item".into()
+    } else {
+        format!("{n} items")
+    }
 }
 
 // -------------------------------------------------------------------- open
@@ -165,9 +169,16 @@ fn entry_at(ctx: &AppCtx, path: &Path) -> Entry {
         Err(_) => (false, 0, 0),
     };
     let name = path.file_name().map(display_name).unwrap_or_default();
-    let kind = if is_dir { Kind::Folder } else { kind_of(&name, None) };
+    let kind = if is_dir {
+        Kind::Folder
+    } else {
+        kind_of(&name, None)
+    };
     Entry {
-        token: ctx.tokens.borrow_mut().issue(TokenTarget::Path(path.to_path_buf())),
+        token: ctx
+            .tokens
+            .borrow_mut()
+            .issue(TokenTarget::Path(path.to_path_buf())),
         hidden: name.starts_with('.'),
         name,
         kind: super::list::file_kind(kind),
@@ -273,7 +284,12 @@ pub async fn paste(files: &Files, ctx: &AppCtx, dest: &str) -> Result<FilesDone,
     Ok(done)
 }
 
-pub async fn drop_on(files: &Files, ctx: &AppCtx, dest: &str, copy: bool) -> Result<FilesDone, String> {
+pub async fn drop_on(
+    files: &Files,
+    ctx: &AppCtx,
+    dest: &str,
+    copy: bool,
+) -> Result<FilesDone, String> {
     // A drop with no drag the host knows of is ignored.
     let held = ctx.shared.drag.borrow_mut().take();
     let Some(held) = held else {
@@ -349,7 +365,11 @@ async fn transfer(
         };
         files.undo.borrow_mut().push(step);
     }
-    let verb = if mode == PasteMode::Copy { "Copied" } else { "Moved" };
+    let verb = if mode == PasteMode::Copy {
+        "Copied"
+    } else {
+        "Moved"
+    };
     let mut message = if ok > 0 {
         format!("{verb} {}.", count_words(ok))
     } else {
@@ -370,7 +390,12 @@ async fn transfer(
 }
 
 /// Copies or moves one item into `dest`. The undo step, when there is one.
-async fn one(files: &Files, src: &Path, dest: &Path, mode: PasteMode) -> Result<Option<UndoStep>, String> {
+async fn one(
+    files: &Files,
+    src: &Path,
+    dest: &Path,
+    mode: PasteMode,
+) -> Result<Option<UndoStep>, String> {
     let name = src.file_name().ok_or_else(|| NOT_THERE.to_owned())?;
     let md = std::fs::symlink_metadata(src).map_err(|e| io_words(&e))?;
     if md.is_dir() && dest.starts_with(src) {
@@ -384,7 +409,9 @@ async fn one(files: &Files, src: &Path, dest: &Path, mode: PasteMode) -> Result<
     match mode {
         PasteMode::Copy => {
             copy_any(src, &target, &md).await?;
-            Ok(Some(UndoStep::TrashCopies { paths: vec![target] }))
+            Ok(Some(UndoStep::TrashCopies {
+                paths: vec![target],
+            }))
         }
         PasteMode::Move => {
             let moved = gio::File::for_path(src)
@@ -421,15 +448,25 @@ fn free_name(name: &OsStr, dest: &Path) -> OsString {
     if !exists(&dest.join(name)) {
         return name.to_os_string();
     }
-    OsString::from(unique_name(&name.to_string_lossy(), &|n| exists(&dest.join(n))))
+    OsString::from(unique_name(&name.to_string_lossy(), &|n| {
+        exists(&dest.join(n))
+    }))
 }
 
 /// Where a copy is written until it is whole.
 fn part_path(target: &Path) -> PathBuf {
-    let name = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = target
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     let mut n = 1u32;
     loop {
-        let suffix = if n == 1 { String::new() } else { format!("{n}") };
+        let suffix = if n == 1 {
+            String::new()
+        } else {
+            format!("{n}")
+        };
         let p = target.with_file_name(format!("{name}.pikko-part{suffix}"));
         if !exists(&p) {
             return p;
@@ -502,7 +539,9 @@ async fn copy_tree(src: &Path, part: &Path) -> Result<(), String> {
     let mut modes: Vec<(PathBuf, std::fs::Permissions)> = Vec::new();
     modes.push((
         part.to_path_buf(),
-        std::fs::metadata(src).map_err(|e| io_words(&e))?.permissions(),
+        std::fs::metadata(src)
+            .map_err(|e| io_words(&e))?
+            .permissions(),
     ));
     while let Some((from_dir, to_dir)) = stack.pop() {
         for entry in std::fs::read_dir(&from_dir).map_err(|e| io_words(&e))? {
@@ -668,7 +707,11 @@ async fn undo_one(files: &Files, ctx: &AppCtx, step: UndoStep) -> Result<(), Str
         UndoStep::MoveBack { from, to } => {
             // Both ends are checked again: the folders may have changed.
             let from = check(&ctx.roots, &from, Via::Link).map_err(|e| {
-                if e == NOT_THERE { ALREADY_MOVED.to_owned() } else { e }
+                if e == NOT_THERE {
+                    ALREADY_MOVED.to_owned()
+                } else {
+                    e
+                }
             })?;
             let to_parent = to.parent().ok_or_else(|| NOT_THERE.to_owned())?;
             let to_parent = std::fs::canonicalize(to_parent)

@@ -169,7 +169,10 @@ fn state(ctx: &Ctx) -> Value {
             })
         })
     };
-    let bar = focused.as_ref().and_then(|p| bar_json(p)).unwrap_or(Value::Null);
+    let bar = focused
+        .as_ref()
+        .and_then(|p| bar_json(p))
+        .unwrap_or(Value::Null);
     let bars: Vec<Value> = panes
         .iter()
         .map(|p| bar_json(p).unwrap_or(Value::Null))
@@ -182,7 +185,10 @@ fn state(ctx: &Ctx) -> Value {
             })
         })
     };
-    let card = focused.as_ref().and_then(|p| card_json(p)).unwrap_or(Value::Null);
+    let card = focused
+        .as_ref()
+        .and_then(|p| card_json(p))
+        .unwrap_or(Value::Null);
     json!({
         "card": card,
         "bars": bars,

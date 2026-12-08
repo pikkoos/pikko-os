@@ -108,7 +108,9 @@ impl LogindLock {
     /// trying again after a failure and how often the display session is
     /// re-checked while watched. Call inside a Tokio runtime.
     pub fn spawn_with(source: Arc<dyn LogindSource>, retry: Duration) -> Arc<LogindLock> {
-        let lock = Arc::new(LogindLock { locked: AtomicBool::new(true) });
+        let lock = Arc::new(LogindLock {
+            locked: AtomicBool::new(true),
+        });
         let watcher = lock.clone();
         tokio::spawn(async move { watcher.run(source.as_ref(), retry).await });
         lock
@@ -126,7 +128,9 @@ impl LogindLock {
             self.set(true);
             if last_log.is_none_or(|t| t.elapsed() >= LOG_EVERY) {
                 last_log = Some(tokio::time::Instant::now());
-                eprintln!("I couldn't read whether the screen is locked, so I'm treating it as locked.");
+                eprintln!(
+                    "I couldn't read whether the screen is locked, so I'm treating it as locked."
+                );
             }
         };
         loop {
@@ -236,9 +240,14 @@ mod system {
         }
 
         async fn read_display(&self, conn: &Connection) -> Result<Option<String>, String> {
-            let manager = Proxy::new(conn, LOGIN1, "/org/freedesktop/login1", "org.freedesktop.login1.Manager")
-                .await
-                .map_err(text)?;
+            let manager = Proxy::new(
+                conn,
+                LOGIN1,
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+            )
+            .await
+            .map_err(text)?;
             // SAFETY: getuid has no preconditions and can't fail.
             let uid = unsafe { libc::getuid() };
             let user: OwnedObjectPath = manager.call("GetUser", &(uid,)).await.map_err(text)?;
@@ -250,7 +259,8 @@ mod system {
                 .build()
                 .await
                 .map_err(text)?;
-            let (_, display): (String, OwnedObjectPath) = user.get_property("Display").await.map_err(text)?;
+            let (_, display): (String, OwnedObjectPath) =
+                user.get_property("Display").await.map_err(text)?;
             Ok((display.as_str() != "/").then(|| display.as_str().to_string()))
         }
     }
@@ -279,7 +289,10 @@ mod system {
                 .await
                 .map_err(text)?;
             let changes = Box::pin(session.receive_property_changed::<bool>("LockedHint").await);
-            Ok(Box::new(SessionWatch { _session: session, changes }))
+            Ok(Box::new(SessionWatch {
+                _session: session,
+                changes,
+            }))
         }
     }
     struct SessionWatch {

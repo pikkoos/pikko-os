@@ -9,8 +9,8 @@
 //! through `AppEntry::new`'s cleaning, icon URLs through the https and size checks below.
 
 use pikko_appsrc::{
-    AppEntry, AppRef, InstallPlan, InstalledApp, Level, Metadata, PermissionLine, Progress,
-    Source, SourceBackend, SourceError, permissions_in_words,
+    AppEntry, AppRef, InstallPlan, InstalledApp, Level, Metadata, PermissionLine, Progress, Source,
+    SourceBackend, SourceError, permissions_in_words,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -86,7 +86,10 @@ pub fn http_fetch(r: &Fetch) -> Result<Vec<u8>, FetchError> {
         if !resp.status().is_success() {
             return Err(FetchError::Other);
         }
-        if resp.content_length().is_some_and(|n| n > r.max_bytes as u64) {
+        if resp
+            .content_length()
+            .is_some_and(|n| n > r.max_bytes as u64)
+        {
             return Err(FetchError::TooBig);
         }
         let mut buf: Vec<u8> = Vec::new();
@@ -107,7 +110,8 @@ pub fn http_fetch(r: &Fetch) -> Result<Vec<u8>, FetchError> {
 /// `snapd` is the only thing this source ever asks of it.
 pub trait AptSide: Send + Sync {
     fn download_size(&self, package: &str) -> Result<u64, SourceError>;
-    fn install(&self, package: &str, progress: &mut dyn FnMut(Progress)) -> Result<(), SourceError>;
+    fn install(&self, package: &str, progress: &mut dyn FnMut(Progress))
+    -> Result<(), SourceError>;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -140,7 +144,9 @@ impl SnapBackend {
         if let Ok(s) = std::env::var("PIKKO_SNAPD_SOCKET") {
             socket = PathBuf::from(s);
         }
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/nonexistent"));
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/nonexistent"));
         Self::with_config(
             Config {
                 socket,
@@ -222,7 +228,9 @@ fn parse_reply(raw: &[u8]) -> Option<Reply> {
     let mut chunked = false;
     let mut length: Option<usize> = None;
     for l in lines {
-        let Some((k, v)) = l.split_once(':') else { continue };
+        let Some((k, v)) = l.split_once(':') else {
+            continue;
+        };
         let (k, v) = (k.trim().to_ascii_lowercase(), v.trim());
         if k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked") {
             chunked = true;
@@ -240,7 +248,10 @@ fn parse_reply(raw: &[u8]) -> Option<Reply> {
             None => body.to_vec(),
         }
     };
-    Some(Reply { status, json: serde_json::from_slice(&body).ok()? })
+    Some(Reply {
+        status,
+        json: serde_json::from_slice(&body).ok()?,
+    })
 }
 
 impl SnapBackend {
@@ -249,7 +260,9 @@ impl SnapBackend {
         let mut s = UnixStream::connect(&self.cfg.socket).map_err(|_| unavailable())?;
         let _ = s.set_read_timeout(Some(SNAPD_IO_TIMEOUT));
         let _ = s.set_write_timeout(Some(SNAPD_IO_TIMEOUT));
-        let mut req = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAccept: application/json\r\n");
+        let mut req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAccept: application/json\r\n"
+        );
         if let Some(b) = body {
             // snapd asks polkit, and polkit's own window asks the person, only with this header
             req.push_str("X-Allow-Interaction: true\r\nContent-Type: application/json\r\n");
@@ -261,7 +274,9 @@ impl SnapBackend {
         }
         s.write_all(req.as_bytes()).map_err(|_| unavailable())?;
         let mut raw = Vec::new();
-        s.take(SNAPD_REPLY_MAX as u64).read_to_end(&mut raw).map_err(|_| unavailable())?;
+        s.take(SNAPD_REPLY_MAX as u64)
+            .read_to_end(&mut raw)
+            .map_err(|_| unavailable())?;
         let reply = parse_reply(&raw).ok_or_else(unavailable)?;
         if reply.json["type"] == "error" || reply.status >= 400 {
             return Err(map_snapd_error(&reply));
@@ -273,15 +288,19 @@ impl SnapBackend {
 fn map_snapd_error(r: &Reply) -> SourceError {
     let kind = r.json["result"]["kind"].as_str().unwrap_or("");
     match kind {
-        "snap-not-found" | "snap-not-installed" | "snap-channel-not-available" | "snap-revision-not-available" => {
-            SourceError::NotFound
-        }
+        "snap-not-found"
+        | "snap-not-installed"
+        | "snap-channel-not-available"
+        | "snap-revision-not-available" => SourceError::NotFound,
         "network-timeout" | "store-offline" | "no-network" => SourceError::Offline,
         "login-required" | "auth-cancelled" | "access-denied" => SourceError::Denied,
         "snap-already-installed" => SourceError::Other("That app is already installed.".into()),
-        "snap-needs-classic" | "snap-needs-classic-system" | "snap-needs-devmode" => SourceError::Other(
-            "That app needs full access to your computer, so it can't be installed from here.".into(),
-        ),
+        "snap-needs-classic" | "snap-needs-classic-system" | "snap-needs-devmode" => {
+            SourceError::Other(
+                "That app needs full access to your computer, so it can't be installed from here."
+                    .into(),
+            )
+        }
         "snap-change-conflict" | "snap-busy" => SourceError::Busy,
         _ => match r.status {
             401 | 403 => SourceError::Denied,
@@ -296,7 +315,12 @@ fn map_change_error(change: &Value, verb: &str) -> SourceError {
     let mut text = change["err"].as_str().unwrap_or("").to_ascii_lowercase();
     if let Some(tasks) = change["tasks"].as_array() {
         for t in tasks {
-            for l in t["log"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            for l in t["log"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
                 text.push('\n');
                 text.push_str(&l.to_ascii_lowercase());
             }
@@ -331,7 +355,9 @@ fn wait_for_change(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<(), SourceError> {
     if id.is_empty() || id.len() > 20 || !id.bytes().all(|c| c.is_ascii_digit()) {
-        return Err(SourceError::Other("The Snap service gave an answer that wasn't understood.".into()));
+        return Err(SourceError::Other(
+            "The Snap service gave an answer that wasn't understood.".into(),
+        ));
     }
     let deadline = Instant::now() + b.cfg.change_timeout;
     loop {
@@ -343,11 +369,19 @@ fn wait_for_change(
             _ => {}
         }
         if let Some(t) = ch["tasks"].as_array().and_then(|ts| {
-            ts.iter().find(|t| t["status"] == "Doing" && t["progress"]["total"].as_u64().unwrap_or(0) > 1)
+            ts.iter().find(|t| {
+                t["status"] == "Doing" && t["progress"]["total"].as_u64().unwrap_or(0) > 1
+            })
         }) {
-            let (done, total) = (t["progress"]["done"].as_u64().unwrap_or(0), t["progress"]["total"].as_u64().unwrap_or(1));
+            let (done, total) = (
+                t["progress"]["done"].as_u64().unwrap_or(0),
+                t["progress"]["total"].as_u64().unwrap_or(1),
+            );
             let step = pikko_appsrc::model::clean(t["summary"].as_str().unwrap_or("Working"), 100);
-            progress(Progress { step, percent: Some((done.min(total) * 100 / total) as u8) });
+            progress(Progress {
+                step,
+                percent: Some((done.min(total) * 100 / total) as u8),
+            });
         }
         if Instant::now() >= deadline {
             return Err(SourceError::Interrupted);
@@ -380,7 +414,10 @@ fn text(v: &Value) -> String {
 }
 
 fn publisher_of(p: &Value) -> (Option<String>, bool) {
-    let name = p["display-name"].as_str().or_else(|| p["username"].as_str()).filter(|s| !s.is_empty());
+    let name = p["display-name"]
+        .as_str()
+        .or_else(|| p["username"].as_str())
+        .filter(|s| !s.is_empty());
     (name.map(String::from), p["validation"] == "verified")
 }
 
@@ -414,7 +451,11 @@ fn from_snapd(v: &Value) -> Option<Candidate> {
     let stable = &v["channels"]["latest/stable"];
     Some(Candidate {
         name: name.to_string(),
-        title: v["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(name).to_string(),
+        title: v["title"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .unwrap_or(name)
+            .to_string(),
         summary: text(&v["summary"]),
         publisher,
         verified,
@@ -423,7 +464,10 @@ fn from_snapd(v: &Value) -> Option<Candidate> {
         installed: v["installed-size"].as_u64().unwrap_or(0),
         updated: stable["released-at"].as_str().and_then(parse_rfc3339),
         categories: categories_of(&v["categories"]),
-        icon_url: v["icon"].as_str().map(String::from).or_else(|| icon_of(&v["media"])),
+        icon_url: v["icon"]
+            .as_str()
+            .map(String::from)
+            .or_else(|| icon_of(&v["media"])),
         confinement: v["confinement"].as_str().unwrap_or("strict").to_string(),
     })
 }
@@ -439,7 +483,11 @@ fn from_store(v: &Value) -> Option<Candidate> {
     let (publisher, verified) = publisher_of(&s["publisher"]);
     Some(Candidate {
         name: name.to_string(),
-        title: s["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(name).to_string(),
+        title: s["title"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .unwrap_or(name)
+            .to_string(),
         summary: text(&s["summary"]),
         publisher,
         verified,
@@ -449,18 +497,34 @@ fn from_store(v: &Value) -> Option<Candidate> {
         updated: None,
         categories: categories_of(&s["categories"]),
         icon_url: icon_of(&s["media"]),
-        confinement: v["revision"]["confinement"].as_str().unwrap_or("strict").to_string(),
+        confinement: v["revision"]["confinement"]
+            .as_str()
+            .unwrap_or("strict")
+            .to_string(),
     })
 }
 
 /// `2026-03-02T10:15:30.123456Z` (or with an offset) to Unix seconds.
 fn parse_rfc3339(s: &str) -> Option<i64> {
     let b = s.as_bytes();
-    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !(b[10] == b'T' || b[10] == b't') || b[13] != b':' || b[16] != b':' {
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !(b[10] == b'T' || b[10] == b't')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
         return None;
     }
     let num = |a: usize, z: usize| s.get(a..z)?.parse::<i64>().ok();
-    let (y, mo, d, h, mi, se) = (num(0, 4)?, num(5, 7)?, num(8, 10)?, num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let (y, mo, d, h, mi, se) = (
+        num(0, 4)?,
+        num(5, 7)?,
+        num(8, 10)?,
+        num(11, 13)?,
+        num(14, 16)?,
+        num(17, 19)?,
+    );
     if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
         return None;
     }
@@ -493,11 +557,15 @@ fn parse_rfc3339(s: &str) -> Option<i64> {
 // Icons: fetched here, never by the UI
 
 pub fn sha_hex(s: &str) -> String {
-    Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(s.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn is_png_or_jpeg(b: &[u8]) -> bool {
-    b.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) || b.starts_with(&[0xff, 0xd8, 0xff])
+    b.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a])
+        || b.starts_with(&[0xff, 0xd8, 0xff])
 }
 
 /// The cached file for an icon URL, fetching it if it isn't cached. Anything wrong (not
@@ -510,12 +578,20 @@ fn cached_icon(cfg: &Config, url: &str) -> Option<PathBuf> {
     if file.is_file() {
         return Some(file);
     }
-    let bytes = (cfg.fetch)(&Fetch { url, max_bytes: ICON_MAX_BYTES + 1, timeout: ICON_TIMEOUT, store_header: false }).ok()?;
+    let bytes = (cfg.fetch)(&Fetch {
+        url,
+        max_bytes: ICON_MAX_BYTES + 1,
+        timeout: ICON_TIMEOUT,
+        store_header: false,
+    })
+    .ok()?;
     if bytes.len() > ICON_MAX_BYTES || !is_png_or_jpeg(&bytes) {
         return None;
     }
     std::fs::create_dir_all(&cfg.icon_dir).ok()?;
-    let tmp = cfg.icon_dir.join(format!(".{}.{}.tmp", sha_hex(url), std::process::id()));
+    let tmp = cfg
+        .icon_dir
+        .join(format!(".{}.{}.tmp", sha_hex(url), std::process::id()));
     std::fs::write(&tmp, &bytes).ok()?;
     std::fs::rename(&tmp, &file).ok().or_else(|| {
         let _ = std::fs::remove_file(&tmp);
@@ -525,14 +601,24 @@ fn cached_icon(cfg: &Config, url: &str) -> Option<PathBuf> {
 }
 
 fn entry_of(c: &Candidate, icon: Option<PathBuf>) -> AppEntry {
-    let mut e = AppEntry::new(AppRef { source: Source::Snap, id: c.name.clone() }, &c.title, &c.summary);
+    let mut e = AppEntry::new(
+        AppRef {
+            source: Source::Snap,
+            id: c.name.clone(),
+        },
+        &c.title,
+        &c.summary,
+    );
     e.icon = icon;
     e.categories = c.categories.clone();
     e.download_size = c.download;
     e.installed_size = c.installed;
     e.version = pikko_appsrc::model::clean(&c.version, 64);
     e.updated_unix = c.updated;
-    e.publisher = c.publisher.as_deref().map(|p| pikko_appsrc::model::clean(p, 100));
+    e.publisher = c
+        .publisher
+        .as_deref()
+        .map(|p| pikko_appsrc::model::clean(p, 100));
     e.verified = c.verified;
     e
 }
@@ -542,31 +628,68 @@ fn entry_of(c: &Candidate, icon: Option<PathBuf>) -> AppEntry {
 
 impl SnapBackend {
     fn store_find(&self, query: &str) -> Result<Vec<Candidate>, SourceError> {
-        let url = format!("{}?q={}&fields={}", self.cfg.store_url, percent_encode(query), STORE_FIELDS);
-        let body = (self.cfg.fetch)(&Fetch { url: &url, max_bytes: STORE_MAX_BYTES, timeout: STORE_TIMEOUT, store_header: true })
-            .map_err(|_| unavailable())?;
+        let url = format!(
+            "{}?q={}&fields={}",
+            self.cfg.store_url,
+            percent_encode(query),
+            STORE_FIELDS
+        );
+        let body = (self.cfg.fetch)(&Fetch {
+            url: &url,
+            max_bytes: STORE_MAX_BYTES,
+            timeout: STORE_TIMEOUT,
+            store_header: true,
+        })
+        .map_err(|_| unavailable())?;
         let v: Value = serde_json::from_slice(&body).map_err(|_| unavailable())?;
-        Ok(v["results"].as_array().into_iter().flatten().filter_map(from_store).collect())
+        Ok(v["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(from_store)
+            .collect())
     }
 
     fn snapd_find(&self, param: &str, value: &str) -> Result<Vec<Candidate>, SourceError> {
-        let r = self.snapd("GET", &format!("/v2/find?{param}={}", percent_encode(value)), None)?;
-        Ok(r.json["result"].as_array().into_iter().flatten().filter_map(from_snapd).collect())
+        let r = self.snapd(
+            "GET",
+            &format!("/v2/find?{param}={}", percent_encode(value)),
+            None,
+        )?;
+        Ok(r.json["result"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(from_snapd)
+            .collect())
     }
 
     /// The one snap called `name`, from snapd when it is there, else from the store.
     fn exact(&self, name: &str) -> Result<Candidate, SourceError> {
-        let found = if self.snapd_up() { self.snapd_find("name", name)? } else { self.store_find(name)? };
-        found.into_iter().find(|c| c.name == name).ok_or(SourceError::NotFound)
+        let found = if self.snapd_up() {
+            self.snapd_find("name", name)?
+        } else {
+            self.store_find(name)?
+        };
+        found
+            .into_iter()
+            .find(|c| c.name == name)
+            .ok_or(SourceError::NotFound)
     }
 }
 
 fn permissions_of(c: &Candidate) -> Vec<PermissionLine> {
     let open = c.confinement == "classic" || c.confinement == "devmode";
-    let lines = permissions_in_words(&Metadata::Snap { classic: open, plugs: &[] });
+    let lines = permissions_in_words(&Metadata::Snap {
+        classic: open,
+        plugs: &[],
+    });
     if lines.is_empty() {
         // the catalogue doesn't list a snap's plugs before it is installed
-        return vec![PermissionLine { words: "Runs in a sandbox, apart from your other files".into(), level: Level::Info }];
+        return vec![PermissionLine {
+            words: "Runs in a sandbox, apart from your other files".into(),
+            level: Level::Info,
+        }];
     }
     lines
 }
@@ -590,7 +713,13 @@ impl SourceBackend for SnapBackend {
         found.truncate(limit);
         let mut out = Vec::new();
         for (i, c) in found.iter().enumerate() {
-            let icon = if i < ICONS_PER_SEARCH { c.icon_url.as_deref().and_then(|u| cached_icon(&self.cfg, u)) } else { None };
+            let icon = if i < ICONS_PER_SEARCH {
+                c.icon_url
+                    .as_deref()
+                    .and_then(|u| cached_icon(&self.cfg, u))
+            } else {
+                None
+            };
             out.push(entry_of(c, icon));
         }
         Ok(out)
@@ -622,9 +751,15 @@ impl SourceBackend for SnapBackend {
         let mut snapd_just_installed = false;
         if !self.snapd_up() {
             // 1. the Snap service, through Ubuntu's installer (polkit asks the person)
-            progress(Progress { step: "Installing the Snap service".into(), percent: None });
+            progress(Progress {
+                step: "Installing the Snap service".into(),
+                percent: None,
+            });
             self.apt.install("snapd", &mut |p| {
-                progress(Progress { step: "Installing the Snap service".into(), percent: p.percent })
+                progress(Progress {
+                    step: "Installing the Snap service".into(),
+                    percent: p.percent,
+                })
             })?;
             // 2. its socket
             let deadline = Instant::now() + self.cfg.snapd_wait;
@@ -639,10 +774,19 @@ impl SourceBackend for SnapBackend {
             snapd_just_installed = true;
         }
         // 3. the app; after the Snap service worked, any failure says so
-        progress(Progress { step: "Installing the app".into(), percent: None });
+        progress(Progress {
+            step: "Installing the app".into(),
+            percent: None,
+        });
         let result = self
-            .snapd("POST", &format!("/v2/snaps/{name}"), Some("{\"action\":\"install\"}"))
-            .and_then(|r| change_id(&r).and_then(|id| wait_for_change(self, &id, "install", progress)));
+            .snapd(
+                "POST",
+                &format!("/v2/snaps/{name}"),
+                Some("{\"action\":\"install\"}"),
+            )
+            .and_then(|r| {
+                change_id(&r).and_then(|id| wait_for_change(self, &id, "install", progress))
+            });
         match result {
             Err(_) if snapd_just_installed => Err(SourceError::SnapdReadyAppFailed),
             r => r,
@@ -654,7 +798,11 @@ impl SourceBackend for SnapBackend {
         if !self.snapd_up() {
             return Err(unavailable());
         }
-        let r = self.snapd("POST", &format!("/v2/snaps/{name}"), Some("{\"action\":\"remove\"}"))?;
+        let r = self.snapd(
+            "POST",
+            &format!("/v2/snaps/{name}"),
+            Some("{\"action\":\"remove\"}"),
+        )?;
         let id = change_id(&r)?;
         wait_for_change(self, &id, "remove", &mut |_| {})
     }
@@ -673,16 +821,21 @@ impl SourceBackend for SnapBackend {
             .filter_map(|s| {
                 let name = s["name"].as_str()?;
                 let app = AppRef::parse(Source::Snap, name).ok()?;
-                let title = s["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(name);
-                Some(InstalledApp { app, name: pikko_appsrc::model::clean(title, 100) })
+                let title = s["title"]
+                    .as_str()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or(name);
+                Some(InstalledApp {
+                    app,
+                    name: pikko_appsrc::model::clean(title, 100),
+                })
             })
             .collect())
     }
 }
 
 fn change_id(r: &Reply) -> Result<String, SourceError> {
-    r.json["change"]
-        .as_str()
-        .map(String::from)
-        .ok_or_else(|| SourceError::Other("The Snap service gave an answer that wasn't understood.".into()))
+    r.json["change"].as_str().map(String::from).ok_or_else(|| {
+        SourceError::Other("The Snap service gave an answer that wasn't understood.".into())
+    })
 }

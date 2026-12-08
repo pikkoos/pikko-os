@@ -3,7 +3,11 @@ use common::track;
 use pikko_music_core::{Queue, Repeat};
 
 fn q(n: usize) -> Queue {
-    Queue::new((0..n).map(|i| track(&format!("{i}.mp3"), &format!("t{i}"))).collect())
+    Queue::new(
+        (0..n)
+            .map(|i| track(&format!("{i}.mp3"), &format!("t{i}")))
+            .collect(),
+    )
 }
 fn titles(q: &Queue) -> Vec<String> {
     q.tracks().iter().map(|t| t.title.clone()).collect()

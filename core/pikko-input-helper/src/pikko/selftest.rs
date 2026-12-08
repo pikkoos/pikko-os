@@ -54,17 +54,29 @@ pub fn run(display: &std::path::Path, never_show: &NeverShow) -> bool {
     let screens = [union(&windows)];
 
     for w in &windows {
-        let app = matches.iter().find(|m| m.window == w.id).map(|m| &apps[m.app]);
+        let app = matches
+            .iter()
+            .find(|m| m.window == w.id)
+            .map(|m| &apps[m.app]);
         let started = Instant::now();
         let verdict = verdict(w, app, tree.as_mut(), &windows, never_show, &screens);
-        println!("window \"{}\" app {} ({} ms): {verdict}", w.title, label(&w.app_id), started.elapsed().as_millis());
+        println!(
+            "window \"{}\" app {} ({} ms): {verdict}",
+            w.title,
+            label(&w.app_id),
+            started.elapsed().as_millis()
+        );
     }
     println!("selftest done");
     true
 }
 
 fn label(app_id: &str) -> &str {
-    if app_id.is_empty() { "(no app id)" } else { app_id }
+    if app_id.is_empty() {
+        "(no app id)"
+    } else {
+        app_id
+    }
 }
 
 fn union(windows: &[CompWindow]) -> Rect {
@@ -73,7 +85,12 @@ fn union(windows: &[CompWindow]) -> Rect {
         right = right.max(w.rect.x + w.rect.width);
         bottom = bottom.max(w.rect.y + w.rect.height);
     }
-    Rect { x: 0.0, y: 0.0, width: right, height: bottom }
+    Rect {
+        x: 0.0,
+        y: 0.0,
+        width: right,
+        height: bottom,
+    }
 }
 
 fn verdict<R: AtspiRead>(
@@ -97,8 +114,18 @@ fn verdict<R: AtspiRead>(
         return "hidden whole (the app didn't answer)".into();
     };
     let pid = app.pid.unwrap_or(w.pid);
-    let ctx = AppCtx { pid, bundle: &w.app_id, never_show, screens, max_depth: 64, list: true };
-    let mut budget = Budget { nodes_left: NODE_BUDGET, deadline: Some(Instant::now() + READ_TIME) };
+    let ctx = AppCtx {
+        pid,
+        bundle: &w.app_id,
+        never_show,
+        screens,
+        max_depth: 64,
+        list: true,
+    };
+    let mut budget = Budget {
+        nodes_left: NODE_BUDGET,
+        deadline: Some(Instant::now() + READ_TIME),
+    };
     let read = read_app(tree, &roots, &ctx, &mut budget);
     let mine: Vec<&CompWindow> = all.iter().filter(|o| matches_same_app(o, w)).collect();
     let listed: Vec<_> = mine.iter().map(|o| to_listed(o, "")).collect();
@@ -112,7 +139,12 @@ fn verdict<R: AtspiRead>(
         );
     }
     let secure = read.elements.iter().filter(|e| e.secure).count();
-    format!("read ({} elements, {} secure, {} surfaces)", read.elements.len(), secure, read.surfaces.len())
+    format!(
+        "read ({} elements, {} secure, {} surfaces)",
+        read.elements.len(),
+        secure,
+        read.surfaces.len()
+    )
 }
 
 fn matches_same_app(a: &CompWindow, b: &CompWindow) -> bool {

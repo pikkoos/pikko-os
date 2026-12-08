@@ -1,12 +1,17 @@
 use image::{Rgb, RgbImage};
-use imageproc::geometric_transformations::{warp_into, Interpolation, Projection};
-use pikko_camera_core::{enhance, find_page, flatten, pages_to_pdf, Enhance, Point, MAX_PAGES};
+use imageproc::geometric_transformations::{Interpolation, Projection, warp_into};
+use pikko_camera_core::{Enhance, MAX_PAGES, Point, enhance, find_page, flatten, pages_to_pdf};
 use std::process::Command;
 
 const W: u32 = 1200;
 const H: u32 = 900;
 // Truth corners of the page in the photo: TL, TR, BR, BL.
-const TRUTH: [(f32, f32); 4] = [(230.0, 120.0), (900.0, 170.0), (940.0, 780.0), (180.0, 720.0)];
+const TRUTH: [(f32, f32); 4] = [
+    (230.0, 120.0),
+    (900.0, 170.0),
+    (940.0, 780.0),
+    (180.0, 720.0),
+];
 
 fn page_flat() -> RgbImage {
     // A4-ratio white page with dark text-like bars.
@@ -30,7 +35,13 @@ fn skewed_photo() -> RgbImage {
     let from = [(0.0, 0.0), (pw, 0.0), (pw, ph), (0.0, ph)];
     let proj = Projection::from_control_points(from, TRUTH).unwrap();
     let mut out = RgbImage::from_pixel(W, H, Rgb([60, 45, 35]));
-    warp_into(&page, &proj, Interpolation::Bilinear, Rgb([60, 45, 35]), &mut out);
+    warp_into(
+        &page,
+        &proj,
+        Interpolation::Bilinear,
+        Rgb([60, 45, 35]),
+        &mut out,
+    );
     out
 }
 
@@ -41,7 +52,10 @@ fn finds_the_page_in_a_skewed_photo() {
     let tol = 0.03 * (W as f32).max(H as f32);
     for (got, want) in q.iter().zip(TRUTH.iter()) {
         let d = ((got.x - want.0).powi(2) + (got.y - want.1).powi(2)).sqrt();
-        assert!(d <= tol, "corner {got:?} too far from {want:?} ({d} > {tol})");
+        assert!(
+            d <= tol,
+            "corner {got:?} too far from {want:?} ({d} > {tol})"
+        );
     }
 }
 
@@ -124,10 +138,16 @@ fn scan_of_a_blank_frame_says_no_page_found() {
 fn cli_writes_nothing_on_failure() {
     let dir = tempfile::tempdir().unwrap();
     let inp = dir.path().join("blank.jpg");
-    RgbImage::from_pixel(W, H, Rgb([128, 128, 128])).save(&inp).unwrap();
+    RgbImage::from_pixel(W, H, Rgb([128, 128, 128]))
+        .save(&inp)
+        .unwrap();
     let out = dir.path().join("out.pdf");
     let res = Command::new(env!("CARGO_BIN_EXE_pikko-scan"))
-        .arg(&inp).arg("--out").arg(&out).output().unwrap();
+        .arg(&inp)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
     assert!(!res.status.success());
     assert!(String::from_utf8_lossy(&res.stderr).contains("no page found"));
     assert!(!out.exists());
@@ -136,8 +156,18 @@ fn cli_writes_nothing_on_failure() {
     let good = dir.path().join("good.jpg");
     skewed_photo().save(&good).unwrap();
     let res = Command::new(env!("CARGO_BIN_EXE_pikko-scan"))
-        .arg(&good).arg("--out").arg(&out).arg("--mode").arg("bw").output().unwrap();
-    assert!(res.status.success(), "{}", String::from_utf8_lossy(&res.stderr));
+        .arg(&good)
+        .arg("--out")
+        .arg(&out)
+        .arg("--mode")
+        .arg("bw")
+        .output()
+        .unwrap();
+    assert!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
     assert!(out.exists());
     let _ = Point { x: 0.0, y: 0.0 };
 }

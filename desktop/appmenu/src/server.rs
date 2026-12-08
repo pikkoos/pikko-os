@@ -354,7 +354,11 @@ impl<C: CallerCheck> AppMenuServer<C> {
             .unwrap_or_else(|_| Err(fdo::Error::Failed("the check didn't finish".into())))
     }
 
-    async fn withdraw(&self, #[zbus(header)] header: Header<'_>, app_id: String) -> fdo::Result<()> {
+    async fn withdraw(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        app_id: String,
+    ) -> fdo::Result<()> {
         let sender = header.sender().map(|s| s.as_str()).unwrap_or("");
         self.withdraw_from(sender, &app_id)
     }

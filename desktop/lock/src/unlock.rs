@@ -83,11 +83,17 @@ mod tests {
             shown(AuthOutcome::Wrong, 3),
             LockAuthState::Wrong { attempts: 3 }
         );
-        assert_eq!(shown(AuthOutcome::TooManyTries, 3), LockAuthState::TooManyTries);
+        assert_eq!(
+            shown(AuthOutcome::TooManyTries, 3),
+            LockAuthState::TooManyTries
+        );
         assert_eq!(
             shown(AuthOutcome::NeedsNewPassword, 0),
             LockAuthState::NeedsNewPassword
         );
-        assert_eq!(shown(AuthOutcome::Unavailable, 0), LockAuthState::Unavailable);
+        assert_eq!(
+            shown(AuthOutcome::Unavailable, 0),
+            LockAuthState::Unavailable
+        );
     }
 }

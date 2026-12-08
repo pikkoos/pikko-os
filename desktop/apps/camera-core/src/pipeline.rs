@@ -11,7 +11,7 @@
 use std::os::fd::IntoRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use gst::prelude::*;
@@ -136,7 +136,11 @@ impl Capture {
         q_snap.set_property("max-size-buffers", 1u32);
         let conv_snap = make("videoconvert")?;
         let snap = gst_app::AppSink::builder()
-            .caps(&gst::Caps::builder("video/x-raw").field("format", "RGB").build())
+            .caps(
+                &gst::Caps::builder("video/x-raw")
+                    .field("format", "RGB")
+                    .build(),
+            )
             .max_buffers(1)
             .drop(true)
             .sync(false)
@@ -144,7 +148,14 @@ impl Capture {
 
         pipeline
             .add_many([
-                &source, &convert, &tee, &q_prev, &conv_prev, &sink, &q_snap, &conv_snap,
+                &source,
+                &convert,
+                &tee,
+                &q_prev,
+                &conv_prev,
+                &sink,
+                &q_snap,
+                &conv_snap,
                 snap.upcast_ref(),
             ])
             .map_err(other)?;
@@ -172,7 +183,12 @@ impl Capture {
         }
         let bus = pipeline.bus().ok_or_else(|| other("no message bus"))?;
         spawn_bus_thread(Arc::downgrade(&inner), bus);
-        Ok(Capture { inner, paintable, rx, mic_missing: mic && !use_mic })
+        Ok(Capture {
+            inner,
+            paintable,
+            rx,
+            mic_missing: mic && !use_mic,
+        })
     }
 
     /// Some(NoMic) when a microphone was asked for and none was found: the
@@ -198,11 +214,17 @@ impl Capture {
             .snap
             .try_pull_sample(gst::ClockTime::from_seconds(2))
             .ok_or_else(|| other("the camera gave no picture"))?;
-        let caps = sample.caps().ok_or_else(|| other("the picture has no size"))?;
-        let s = caps.structure(0).ok_or_else(|| other("the picture has no size"))?;
+        let caps = sample
+            .caps()
+            .ok_or_else(|| other("the picture has no size"))?;
+        let s = caps
+            .structure(0)
+            .ok_or_else(|| other("the picture has no size"))?;
         let w = s.get::<i32>("width").map_err(other)? as usize;
         let h = s.get::<i32>("height").map_err(other)? as usize;
-        let buf = sample.buffer().ok_or_else(|| other("the picture is empty"))?;
+        let buf = sample
+            .buffer()
+            .ok_or_else(|| other("the picture is empty"))?;
         let map = buf.map_readable().map_err(other)?;
         // Rows of RGB are padded to a multiple of 4 bytes.
         let stride = (w * 3 + 3) & !3;
@@ -213,7 +235,8 @@ impl Capture {
         for row in 0..h {
             rgb.extend_from_slice(&map[row * stride..row * stride + w * 3]);
         }
-        image::RgbImage::from_raw(w as u32, h as u32, rgb).ok_or_else(|| other("the picture is the wrong size"))
+        image::RgbImage::from_raw(w as u32, h as u32, rgb)
+            .ok_or_else(|| other("the picture is the wrong size"))
     }
 
     /// Save the current frame as `Photo YYYY-MM-DD HH.MM.SS.jpg` in `dir`.
@@ -308,7 +331,8 @@ fn build_recording(inner: &Arc<Inner>, path: PathBuf) -> Result<Recording> {
         .property("location", path.to_string_lossy().to_string())
         .build()
         .map_err(other)?;
-    bin.add_many([&q_in, &convert, &enc, &q_out, &mux, &file]).map_err(other)?;
+    bin.add_many([&q_in, &convert, &enc, &q_out, &mux, &file])
+        .map_err(other)?;
     gst::Element::link_many([&q_in, &convert, &enc, &q_out, &mux, &file]).map_err(other)?;
 
     let mut audio_src = None;
@@ -323,7 +347,8 @@ fn build_recording(inner: &Arc<Inner>, path: PathBuf) -> Result<Recording> {
             let ares = make("audioresample")?;
             let aenc = make("opusenc")?;
             let aq = make("queue")?;
-            bin.add_many([&src, &level, &aconv, &ares, &aenc, &aq]).map_err(other)?;
+            bin.add_many([&src, &level, &aconv, &ares, &aenc, &aq])
+                .map_err(other)?;
             gst::Element::link_many([&src, &level, &aconv, &ares, &aenc, &aq, &mux])
                 .map_err(other)?;
             audio_src = Some(src);
@@ -350,7 +375,10 @@ fn build_recording(inner: &Arc<Inner>, path: PathBuf) -> Result<Recording> {
     });
 
     inner.pipeline.add(&bin).map_err(other)?;
-    let tee_pad = inner.tee.request_pad_simple("src_%u").ok_or_else(|| other("no feed"))?;
+    let tee_pad = inner
+        .tee
+        .request_pad_simple("src_%u")
+        .ok_or_else(|| other("no feed"))?;
     let undo = |inner: &Inner, bin: &gst::Bin, pad: &gst::Pad| {
         let _ = bin.set_state(gst::State::Null);
         let _ = inner.pipeline.remove(bin);
@@ -364,7 +392,14 @@ fn build_recording(inner: &Arc<Inner>, path: PathBuf) -> Result<Recording> {
         undo(inner, &bin, &tee_pad);
         return Err(other("could not start recording"));
     }
-    Ok(Recording { bin, tee_pad, audio_src, done, path, started: Instant::now() })
+    Ok(Recording {
+        bin,
+        tee_pad,
+        audio_src,
+        done,
+        path,
+        started: Instant::now(),
+    })
 }
 
 /// Send EOS through the clip's bin, wait for the file to see it, then tidy up.
@@ -459,7 +494,10 @@ fn spawn_bus_thread(inner: Weak<Inner>, bus: gst::Bus) {
 /// `level` reports decibels per channel; turn the loudest into 0.0 to 1.0.
 fn mic_level(s: &gst::StructureRef) -> Option<f32> {
     let rms = s.get::<gst::glib::ValueArray>("rms").ok()?;
-    let db = rms.iter().filter_map(|v| v.get::<f64>().ok()).fold(f64::NEG_INFINITY, f64::max);
+    let db = rms
+        .iter()
+        .filter_map(|v| v.get::<f64>().ok())
+        .fold(f64::NEG_INFINITY, f64::max);
     if !db.is_finite() {
         return Some(0.0);
     }

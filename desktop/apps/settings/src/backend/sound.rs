@@ -20,9 +20,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use gio::glib;
-use pikko_app_bridge::{
-    AlertSound, SettingsEvent, SoundAppView, SoundDeviceView, SoundReply,
-};
+use pikko_app_bridge::{AlertSound, SettingsEvent, SoundAppView, SoundDeviceView, SoundReply};
 use pikko_shell_core::control::{WPCTL_GET_VOLUME, parse_muted, parse_volume, set_volume_args};
 use pikko_syscore::text::clean_label;
 use serde_json::Value;
@@ -70,11 +68,7 @@ pub trait SoundPort {
 
 /// The peak of `pcm` as a level from 0 (silence) to 100 (full scale).
 pub fn peak_level(pcm: &[i16]) -> u8 {
-    let peak = pcm
-        .iter()
-        .map(|s| i64::from(*s).abs())
-        .max()
-        .unwrap_or(0);
+    let peak = pcm.iter().map(|s| i64::from(*s).abs()).max().unwrap_or(0);
     ((peak * 100 + 16383) / 32767).min(100) as u8
 }
 
@@ -178,7 +172,11 @@ pub fn parse_graph(json: &str) -> Graph {
             Some("Stream/Output/Audio") if apps.len() < LIST_MAX => {
                 let name = first_text(
                     props,
-                    &["application.name", "application.process.binary", "node.name"],
+                    &[
+                        "application.name",
+                        "application.process.binary",
+                        "node.name",
+                    ],
                     NAME_MAX,
                 )
                 .unwrap_or_else(|| "An app".to_owned());
@@ -304,7 +302,10 @@ impl Sound {
 
     /// Runs a `wpctl` change, then answers with the sound as it is now.
     async fn changed(&self, args: Vec<String>) -> Result<Value, String> {
-        self.port.wpctl(&args).await.map_err(|_| FAILED.to_string())?;
+        self.port
+            .wpctl(&args)
+            .await
+            .map_err(|_| FAILED.to_string())?;
         self.list().await
     }
 

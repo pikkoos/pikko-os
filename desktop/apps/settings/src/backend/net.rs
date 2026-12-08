@@ -376,10 +376,7 @@ impl Net {
 
     pub async fn wifi_forget(&self, token: &str) -> Result<Value, String> {
         let connection = match self.target(token) {
-            Some(Target::Ap {
-                saved: Some(c), ..
-            })
-            | Some(Target::SavedWifi(c)) => c,
+            Some(Target::Ap { saved: Some(c), .. }) | Some(Target::SavedWifi(c)) => c,
             Some(Target::Ap { saved: None, .. }) => return Err(NOT_SAVED.into()),
             _ => return Err(GONE.into()),
         };

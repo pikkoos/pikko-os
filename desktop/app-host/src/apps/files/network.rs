@@ -50,7 +50,11 @@ impl Url {
             s.push(':');
             s.push_str(&p.to_string());
         }
-        s.push_str(if self.path.is_empty() { "/" } else { &self.path });
+        s.push_str(if self.path.is_empty() {
+            "/"
+        } else {
+            &self.path
+        });
         s
     }
 
@@ -117,7 +121,9 @@ fn percent_decode(s: &str) -> String {
         out.push(b[i]);
         i += 1;
     }
-    pikko_apps_core::files::display_name(std::ffi::OsStr::new(&String::from_utf8_lossy(&out).into_owned()))
+    pikko_apps_core::files::display_name(std::ffi::OsStr::new(
+        &String::from_utf8_lossy(&out).into_owned(),
+    ))
 }
 
 fn hex(c: u8) -> Option<u8> {
@@ -180,7 +186,11 @@ fn split_host_port(hp: &str) -> Result<(&str, Option<u16>), NetError> {
     let (host, port_text) = if let Some(inner) = hp.strip_prefix('[') {
         // [::1] or [::1]:445
         let (v6, after) = inner.split_once(']').ok_or(NetError::Malformed)?;
-        if v6.is_empty() || !v6.chars().all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.') {
+        if v6.is_empty()
+            || !v6
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+        {
             return Err(NetError::Malformed);
         }
         let port = match after {
@@ -199,7 +209,11 @@ fn split_host_port(hp: &str) -> Result<(&str, Option<u16>), NetError> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
     {
-        return Err(if host.is_empty() { NetError::NoHost } else { NetError::Malformed });
+        return Err(if host.is_empty() {
+            NetError::NoHost
+        } else {
+            NetError::Malformed
+        });
     }
     let port = match port_text {
         None => None,

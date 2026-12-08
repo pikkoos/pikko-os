@@ -117,7 +117,11 @@ impl Read for MemHandle {
         let cached = self.disk.cache.as_ref().and_then(|c| c.borrow().clone());
         let d: &Vec<u8> = cached.as_ref().unwrap_or(&d);
         assert_eq!(buf.len() % self.disk.sector, 0, "read not sector aligned");
-        assert_eq!(buf.as_ptr() as usize % self.disk.align, 0, "read buffer misaligned");
+        assert_eq!(
+            buf.as_ptr() as usize % self.disk.align,
+            0,
+            "read buffer misaligned"
+        );
         let n = buf.len().min(d.len().saturating_sub(self.pos));
         buf[..n].copy_from_slice(&d[self.pos..self.pos + n]);
         self.pos += n;
@@ -128,7 +132,11 @@ impl Read for MemHandle {
 impl Write for MemHandle {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         assert_eq!(buf.len() % self.disk.sector, 0, "write not sector aligned");
-        assert_eq!(buf.as_ptr() as usize % self.disk.align, 0, "write buffer misaligned");
+        assert_eq!(
+            buf.as_ptr() as usize % self.disk.align,
+            0,
+            "write buffer misaligned"
+        );
         let mut d = self.disk.data.borrow_mut();
         d[self.pos..self.pos + buf.len()].copy_from_slice(buf);
         if let Some(c) = &self.disk.cache {

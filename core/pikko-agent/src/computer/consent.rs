@@ -84,7 +84,10 @@ pub struct PendingStore<T> {
 
 impl<T> PendingStore<T> {
     pub fn new(ttl: Duration) -> Self {
-        Self { items: Mutex::new(HashMap::new()), ttl }
+        Self {
+            items: Mutex::new(HashMap::new()),
+            ttl,
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Entry<T>>> {
@@ -99,7 +102,14 @@ impl<T> PendingStore<T> {
     pub fn add(&self, question: PendingQuestion, what: T, now: Instant) {
         let mut items = self.lock();
         self.purge(&mut items, now);
-        items.insert(question.id, Entry { question, created: now, what });
+        items.insert(
+            question.id,
+            Entry {
+                question,
+                created: now,
+                what,
+            },
+        );
     }
 
     /// Takes the question out if it is still waiting.
@@ -113,7 +123,10 @@ impl<T> PendingStore<T> {
     pub fn list(&self, now: Instant) -> Vec<PendingQuestion> {
         let mut items = self.lock();
         self.purge(&mut items, now);
-        let mut all: Vec<_> = items.values().map(|e| (e.created, e.question.clone())).collect();
+        let mut all: Vec<_> = items
+            .values()
+            .map(|e| (e.created, e.question.clone()))
+            .collect();
         all.sort_by_key(|(t, _)| *t);
         all.into_iter().map(|(_, q)| q).collect()
     }

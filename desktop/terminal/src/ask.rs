@@ -63,7 +63,10 @@ pub fn suggest_blocking(question: String) -> Outcome {
         return Outcome::failed();
     };
     rt.block_on(async move {
-        match client.call(Request::SuggestCommand { text: question }).await {
+        match client
+            .call(Request::SuggestCommand { text: question })
+            .await
+        {
             Err(AgentDown) => Outcome::Down,
             Ok(reply) => match reply {
                 Response::Suggestion {

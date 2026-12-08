@@ -18,12 +18,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use pikko_agent::computer::{BarState, Element, ElementId, HelperError, HelperEvent, NeverShow, Point, Rect};
+use pikko_agent::computer::{
+    BarState, Element, ElementId, HelperError, HelperEvent, NeverShow, Point, Rect,
+};
 
 use super::atspi::{AtspiRead, AtspiTree};
 use super::windows::{CompWindow, match_windows, to_listed};
 use crate::logic::{OUTLINE_CAP, element_id, hit_target, order_for_redaction, window_id};
-use crate::walk::{AppCtx, Budget, FRAME_SLACK, ListedWindow, Tree, UNANSWERED_NAME, hidden_whole_app, hide_unread_windows, hide_whole, read_app};
+use crate::walk::{
+    AppCtx, Budget, FRAME_SLACK, ListedWindow, Tree, UNANSWERED_NAME, hidden_whole_app,
+    hide_unread_windows, hide_whole, read_app,
+};
 
 /// How long the shell has to answer `Guard()` (R5). No answer means refuse.
 pub const GUARD_TIMEOUT: Duration = Duration::from_millis(200);
@@ -65,13 +70,24 @@ pub struct GuardState {
 fn flag(v: &serde_json::Value, key: &str) -> Result<bool, String> {
     match v.get(key) {
         None => Ok(false),
-        Some(b) => b.as_bool().ok_or_else(|| format!("\"{key}\" is not true or false")),
+        Some(b) => b
+            .as_bool()
+            .ok_or_else(|| format!("\"{key}\" is not true or false")),
     }
 }
 
 fn rect_from(v: &serde_json::Value) -> Option<Rect> {
-    let f = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).filter(|n| n.is_finite());
-    Some(Rect { x: f("x")?, y: f("y")?, width: f("width")?, height: f("height")? })
+    let f = |k: &str| {
+        v.get(k)
+            .and_then(serde_json::Value::as_f64)
+            .filter(|n| n.is_finite())
+    };
+    Some(Rect {
+        x: f("x")?,
+        y: f("y")?,
+        width: f("width")?,
+        height: f("height")?,
+    })
 }
 
 impl GuardState {
@@ -80,15 +96,23 @@ impl GuardState {
     /// "protected":[{"rect":{"x","y","width","height"},"what":text}]}`. Missing
     /// flags are false; anything malformed is an error (and so a refusal).
     pub fn from_json(text: &str) -> Result<Self, String> {
-        let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+        let v: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
         if !v.is_object() {
             return Err("not a JSON object".into());
         }
         let mut protected = Vec::new();
         if let Some(list) = v.get("protected") {
             for item in list.as_array().ok_or("\"protected\" is not a list")? {
-                let rect = item.get("rect").and_then(rect_from).ok_or("a protected rectangle has no usable \"rect\"")?;
-                let what = item.get("what").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                let rect = item
+                    .get("rect")
+                    .and_then(rect_from)
+                    .ok_or("a protected rectangle has no usable \"rect\"")?;
+                let what = item
+                    .get("what")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 protected.push(ProtectedRect { rect, what });
             }
         }
@@ -192,12 +216,22 @@ pub struct FakeGuard {
 
 impl FakeGuard {
     pub fn new(state: GuardState) -> Self {
-        Self { inner: std::sync::Mutex::new(FakeInner { state, ..FakeInner::default() }) }
+        Self {
+            inner: std::sync::Mutex::new(FakeInner {
+                state,
+                ..FakeInner::default()
+            }),
+        }
     }
 
     /// A guard that never answers `guard()`.
     pub fn silent() -> Self {
-        Self { inner: std::sync::Mutex::new(FakeInner { silent: true, ..FakeInner::default() }) }
+        Self {
+            inner: std::sync::Mutex::new(FakeInner {
+                silent: true,
+                ..FakeInner::default()
+            }),
+        }
     }
 
     pub fn set(&self, state: GuardState) {
@@ -257,9 +291,11 @@ pub struct FileGuard(pub std::path::PathBuf);
 #[async_trait]
 impl ShellGuard for FileGuard {
     async fn guard(&self) -> Result<GuardState, HelperError> {
-        let text = std::fs::read_to_string(&self.0)
-            .map_err(|e| HelperError::Failed(format!("fake guard file {}: {e}", self.0.display())))?;
-        GuardState::from_json(&text).map_err(|e| HelperError::Failed(format!("fake guard file: {e}")))
+        let text = std::fs::read_to_string(&self.0).map_err(|e| {
+            HelperError::Failed(format!("fake guard file {}: {e}", self.0.display()))
+        })?;
+        GuardState::from_json(&text)
+            .map_err(|e| HelperError::Failed(format!("fake guard file: {e}")))
     }
     async fn bar(&self, s: BarState) -> Result<(), HelperError> {
         self.bar_with_text(s, "").await
@@ -271,7 +307,11 @@ impl ShellGuard for FileGuard {
         let (state, own) = super::shellbus::bar_args(&s, text);
         let mut path = self.0.clone().into_os_string();
         path.push(".bars");
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
             let _ = writeln!(f, "{state} {own}");
         }
         Ok(())
@@ -319,7 +359,12 @@ fn bare(id: String, role: &str, name: &str, frame: Rect, bundle: &str, title: &s
 
 fn union(screens: &[Rect]) -> Rect {
     let Some(first) = screens.first() else {
-        return Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+        return Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        };
     };
     let (mut left, mut top) = (first.x, first.y);
     let (mut right, mut bottom) = (first.x + first.width, first.y + first.height);
@@ -329,12 +374,24 @@ fn union(screens: &[Rect]) -> Rect {
         right = right.max(s.x + s.width);
         bottom = bottom.max(s.y + s.height);
     }
-    Rect { x: left, y: top, width: right - left, height: bottom - top }
+    Rect {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+    }
 }
 
 /// The system authentication prompt: the whole screen, and nothing else.
 pub fn prompt_element(screens: &[Rect]) -> Element {
-    bare("shell:prompt".into(), "AXWindow", "Authentication", union(screens), PROMPT_BUNDLE, "Authentication")
+    bare(
+        "shell:prompt".into(),
+        "AXWindow",
+        "Authentication",
+        union(screens),
+        PROMPT_BUNDLE,
+        "Authentication",
+    )
 }
 
 /// One must-hide element for each of Pikko's own protected rectangles.
@@ -343,7 +400,16 @@ pub fn protected_elements(state: &GuardState) -> Vec<Element> {
         .protected
         .iter()
         .enumerate()
-        .map(|(i, p)| bare(format!("shell:{i}"), "AXGroup", &p.what, p.rect, SHELL_BUNDLE, ""))
+        .map(|(i, p)| {
+            bare(
+                format!("shell:{i}"),
+                "AXGroup",
+                &p.what,
+                p.rect,
+                SHELL_BUNDLE,
+                "",
+            )
+        })
         .collect()
 }
 
@@ -367,7 +433,11 @@ fn private(w: &CompWindow, never_show: &NeverShow) -> bool {
 }
 
 fn hidden_elements(windows: &[CompWindow], ids: &[u32], name: &str) -> Vec<Element> {
-    let listed: Vec<ListedWindow> = windows.iter().filter(|w| ids.contains(&w.id)).map(|w| to_listed(w, "")).collect();
+    let listed: Vec<ListedWindow> = windows
+        .iter()
+        .filter(|w| ids.contains(&w.id))
+        .map(|w| to_listed(w, ""))
+        .collect();
     let refs: Vec<&ListedWindow> = listed.iter().collect();
     hide_whole(&refs, name)
 }
@@ -387,8 +457,10 @@ pub fn collect<R: AtspiRead>(
     want_focus: bool,
 ) -> Seen {
     let on_screen: Vec<CompWindow> = windows.iter().filter(|w| !w.minimised()).cloned().collect();
-    let (private_windows, readable): (Vec<CompWindow>, Vec<CompWindow>) =
-        on_screen.iter().cloned().partition(|w| private(w, never_show));
+    let (private_windows, readable): (Vec<CompWindow>, Vec<CompWindow>) = on_screen
+        .iter()
+        .cloned()
+        .partition(|w| private(w, never_show));
     let private_ids: Vec<u32> = private_windows.iter().map(|w| w.id).collect();
     let mut unread_ids: Vec<u32> = Vec::new();
     let mut elements: Vec<Element> = Vec::new();
@@ -411,28 +483,43 @@ pub fn collect<R: AtspiRead>(
                             order.push(m.app);
                         }
                     }
-                    let mut budget = Budget { nodes_left: NODE_BUDGET, deadline: Some(Instant::now() + READ_TIME) };
+                    let mut budget = Budget {
+                        nodes_left: NODE_BUDGET,
+                        deadline: Some(Instant::now() + READ_TIME),
+                    };
                     for ai in order {
                         let theirs: Vec<&CompWindow> = matched
                             .iter()
                             .filter(|m| m.app == ai)
                             .filter_map(|m| readable.iter().find(|w| w.id == m.window))
                             .collect();
-                        let Some(first) = theirs.first() else { continue };
+                        let Some(first) = theirs.first() else {
+                            continue;
+                        };
                         let app = &apps[ai];
                         let Some((_, roots)) = tree.read(&app.root) else {
                             unread_ids.extend(theirs.iter().map(|w| w.id));
                             continue;
                         };
                         let pid = app.pid.unwrap_or(first.pid);
-                        let ctx = AppCtx { pid, bundle: &first.app_id, never_show, screens, max_depth: MAX_DEPTH, list: true };
+                        let ctx = AppCtx {
+                            pid,
+                            bundle: &first.app_id,
+                            never_show,
+                            screens,
+                            max_depth: MAX_DEPTH,
+                            list: true,
+                        };
                         let read = read_app(tree, &roots, &ctx, &mut budget);
                         elements.extend(read.elements);
-                        let listed: Vec<ListedWindow> = theirs.iter().map(|w| to_listed(w, "")).collect();
+                        let listed: Vec<ListedWindow> =
+                            theirs.iter().map(|w| to_listed(w, "")).collect();
                         let refs: Vec<&ListedWindow> = listed.iter().collect();
                         partly.extend(hide_unread_windows(&refs, &read.surfaces, &[]));
                         if want_focus && theirs.iter().any(|w| w.focused()) {
-                            focused = tree.focused_path(&roots, FOCUS_CAP).map(|p| element_id(pid, &p));
+                            focused = tree
+                                .focused_path(&roots, FOCUS_CAP)
+                                .map(|p| element_id(pid, &p));
                         }
                     }
                 }
@@ -443,7 +530,11 @@ pub fn collect<R: AtspiRead>(
     elements.extend(hidden_elements(&on_screen, &private_ids, ""));
     elements.extend(hidden_elements(&on_screen, &unread_ids, UNANSWERED_NAME));
     elements.extend(partly);
-    Seen { windows: windows.to_vec(), elements, focused }
+    Seen {
+        windows: windows.to_vec(),
+        elements,
+        focused,
+    }
 }
 
 // ---- The three questions ---------------------------------------------------
@@ -477,7 +568,11 @@ fn inside(outer: &Rect, inner: &Rect) -> bool {
 
 /// The element a click at `p` would land on, among what was read.
 fn hit(seen: &Seen, p: Point) -> Option<Element> {
-    let top = seen.windows.iter().filter(|w| !w.minimised() && w.rect.contains(p)).min_by_key(|w| w.stacking)?;
+    let top = seen
+        .windows
+        .iter()
+        .filter(|w| !w.minimised() && w.rect.contains(p))
+        .min_by_key(|w| w.stacking)?;
     let whole = window_id(top.pid, top.id);
     if let Some(e) = seen.elements.iter().find(|e| e.id == whole) {
         return Some(e.clone());
@@ -485,11 +580,16 @@ fn hit(seen: &Seen, p: Point) -> Option<Element> {
     let mut here: Vec<&Element> = seen
         .elements
         .iter()
-        .filter(|e| e.app_bundle == top.app_id && e.frame.contains(p) && inside(&top.rect, &e.frame))
+        .filter(|e| {
+            e.app_bundle == top.app_id && e.frame.contains(p) && inside(&top.rect, &e.frame)
+        })
         .collect();
     here.sort_by(|a, b| area(&a.frame).total_cmp(&area(&b.frame)));
     // Anything secure under the point is the answer: it is never clicked.
-    if let Some(e) = here.iter().find(|e| e.secure || e.role == "AXSecureTextField") {
+    if let Some(e) = here
+        .iter()
+        .find(|e| e.secure || e.role == "AXSecureTextField")
+    {
         return Some((*e).clone());
     }
     let roles: Vec<&str> = here.iter().map(|e| e.role.as_str()).collect();
@@ -511,7 +611,10 @@ pub async fn element_at_after_guard(
     if state.system_prompt {
         return Ok(Some(prompt_element(screens)));
     }
-    if let Some(e) = protected_elements(state).into_iter().find(|e| e.frame.contains(p)) {
+    if let Some(e) = protected_elements(state)
+        .into_iter()
+        .find(|e| e.frame.contains(p))
+    {
         return Ok(Some(e));
     }
     Ok(hit(&read.await?, p))
@@ -529,7 +632,14 @@ pub async fn focused_after_guard(
     if state.protected_focus {
         let mut shell = protected_elements(state);
         let first = if shell.is_empty() {
-            bare("shell:focus".into(), "AXGroup", "Pikko", union(screens), SHELL_BUNDLE, "")
+            bare(
+                "shell:focus".into(),
+                "AXGroup",
+                "Pikko",
+                union(screens),
+                SHELL_BUNDLE,
+                "",
+            )
         } else {
             shell.remove(0)
         };
@@ -542,8 +652,17 @@ pub async fn focused_after_guard(
         return Ok(Some(e.clone()));
     }
     // Focus is in a window that was hidden whole: say so, never nothing.
-    let window = seen.windows.iter().filter(|w| w.focused() && !w.minimised()).min_by_key(|w| w.stacking);
-    Ok(window.and_then(|w| seen.elements.iter().find(|e| e.id == window_id(w.pid, w.id)).cloned()))
+    let window = seen
+        .windows
+        .iter()
+        .filter(|w| w.focused() && !w.minimised())
+        .min_by_key(|w| w.stacking);
+    Ok(window.and_then(|w| {
+        seen.elements
+            .iter()
+            .find(|e| e.id == window_id(w.pid, w.id))
+            .cloned()
+    }))
 }
 
 #[cfg(test)]
@@ -557,25 +676,63 @@ mod tests {
     const KEEPASS: &str = "org.keepassxc.KeePassXC";
 
     fn r(x: f64, y: f64, w: f64, h: f64) -> Rect {
-        Rect { x, y, width: w, height: h }
+        Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+        }
     }
 
     fn screens() -> Vec<Rect> {
         vec![r(0.0, 0.0, 1440.0, 900.0)]
     }
 
-    fn win(id: u32, pid: i32, app: &str, title: &str, rect: Rect, stacking: u32, state: u32) -> CompWindow {
-        CompWindow { id, pid, app_id: app.into(), title: title.into(), rect, output: "HEADLESS-1".into(), stacking, state }
+    fn win(
+        id: u32,
+        pid: i32,
+        app: &str,
+        title: &str,
+        rect: Rect,
+        stacking: u32,
+        state: u32,
+    ) -> CompWindow {
+        CompWindow {
+            id,
+            pid,
+            app_id: app.into(),
+            title: title.into(),
+            rect,
+            output: "HEADLESS-1".into(),
+            stacking,
+            state,
+        }
     }
 
     /// The practice sign-in window as the compositor shows it (pid 76 is the
     /// recorded app's), focused, client area at 100,50.
     fn practice() -> CompWindow {
-        win(1, 76, APP, "Practice Sign in", r(100.0, 50.0, 480.0, 360.0), 1, 1)
+        win(
+            1,
+            76,
+            APP,
+            "Practice Sign in",
+            r(100.0, 50.0, 480.0, 360.0),
+            1,
+            1,
+        )
     }
 
     fn keepass() -> CompWindow {
-        win(2, 500, KEEPASS, "KeePassXC", r(700.0, 100.0, 400.0, 300.0), 0, 0)
+        win(
+            2,
+            500,
+            KEEPASS,
+            "KeePassXC",
+            r(700.0, 100.0, 400.0, 300.0),
+            0,
+            0,
+        )
     }
 
     fn no_scope(_: i32) -> Option<String> {
@@ -583,8 +740,18 @@ mod tests {
     }
 
     fn seen(windows: &[CompWindow], want_focus: bool) -> (Seen, Vec<crate::pikko::atspi::NodeRef>) {
-        let mut tree = AtspiTree::new(FixtureAtspi::from_json(LOGIN).expect("fixture"), windows.to_vec());
-        let s = collect(Some(&mut tree), windows, &NeverShow::default(), &screens(), &no_scope, want_focus);
+        let mut tree = AtspiTree::new(
+            FixtureAtspi::from_json(LOGIN).expect("fixture"),
+            windows.to_vec(),
+        );
+        let s = collect(
+            Some(&mut tree),
+            windows,
+            &NeverShow::default(),
+            &screens(),
+            &no_scope,
+            want_focus,
+        );
         let calls = tree.reader_mut().raw_calls.clone();
         (s, calls)
     }
@@ -593,7 +760,10 @@ mod tests {
         GuardState::default()
     }
 
-    async fn run_elements(guard: &dyn ShellGuard, windows: &[CompWindow]) -> Result<Vec<Element>, HelperError> {
+    async fn run_elements(
+        guard: &dyn ShellGuard,
+        windows: &[CompWindow],
+    ) -> Result<Vec<Element>, HelperError> {
         let st = check(guard).await?;
         let s = seen(windows, false).0;
         elements_after_guard(&st, &screens(), &NeverShow::default(), async { Ok(s) }).await
@@ -608,44 +778,86 @@ mod tests {
 
     #[tokio::test]
     async fn locked_refuses_with_plain_words() {
-        let g = FakeGuard::new(GuardState { locked: true, ..state() });
+        let g = FakeGuard::new(GuardState {
+            locked: true,
+            ..state()
+        });
         let err = run_elements(&g, &[practice()]).await.unwrap_err();
         assert_eq!(plain(err), "Your screen is locked, so I stopped.");
     }
 
     #[tokio::test]
     async fn shared_refuses_with_plain_words() {
-        let g = FakeGuard::new(GuardState { shared: true, ..state() });
+        let g = FakeGuard::new(GuardState {
+            shared: true,
+            ..state()
+        });
         let err = run_elements(&g, &[practice()]).await.unwrap_err();
-        assert_eq!(plain(err), "Your screen is being shared with someone else, so I stopped.");
+        assert_eq!(
+            plain(err),
+            "Your screen is being shared with someone else, so I stopped."
+        );
     }
 
     #[tokio::test]
     async fn a_share_the_person_allowed_is_not_a_refusal_but_a_lock_still_is() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        let inner = Arc::new(FakeGuard::new(GuardState { shared: true, ..state() }));
+        let inner = Arc::new(FakeGuard::new(GuardState {
+            shared: true,
+            ..state()
+        }));
         let allowed = Arc::new(AtomicBool::new(false));
         let g = SharedOk::new(inner.clone(), allowed.clone());
-        assert!(check(&g).await.is_err(), "refused until the person allows it");
+        assert!(
+            check(&g).await.is_err(),
+            "refused until the person allows it"
+        );
         allowed.store(true, Ordering::SeqCst);
         let st = check(&g).await.expect("allowed while shared");
         assert!(!st.shared);
-        inner.set(GuardState { shared: true, locked: true, ..state() });
-        assert_eq!(plain(check(&g).await.unwrap_err()), "Your screen is locked, so I stopped.");
+        inner.set(GuardState {
+            shared: true,
+            locked: true,
+            ..state()
+        });
+        assert_eq!(
+            plain(check(&g).await.unwrap_err()),
+            "Your screen is locked, so I stopped."
+        );
         allowed.store(false, Ordering::SeqCst);
-        inner.set(GuardState { shared: true, ..state() });
-        assert!(check(&g).await.is_err(), "and refused again when the session is over");
+        inner.set(GuardState {
+            shared: true,
+            ..state()
+        });
+        assert!(
+            check(&g).await.is_err(),
+            "and refused again when the session is over"
+        );
     }
 
     #[tokio::test]
     async fn system_prompt_returns_only_a_full_screen_prompt_element() {
-        let g = FakeGuard::new(GuardState { system_prompt: true, protected: vec![ProtectedRect { rect: r(1.0, 1.0, 5.0, 5.0), what: "card".into() }], ..state() });
+        let g = FakeGuard::new(GuardState {
+            system_prompt: true,
+            protected: vec![ProtectedRect {
+                rect: r(1.0, 1.0, 5.0, 5.0),
+                what: "card".into(),
+            }],
+            ..state()
+        });
         let st = check(&g).await.unwrap();
         // The windows are not even read.
-        let out = elements_after_guard(&st, &screens(), &NeverShow::default(), async { panic!("read the windows under a system prompt") }).await.unwrap();
+        let out = elements_after_guard(&st, &screens(), &NeverShow::default(), async {
+            panic!("read the windows under a system prompt")
+        })
+        .await
+        .unwrap();
         assert_eq!(out.len(), 1);
         let e = &out[0];
-        assert_eq!((e.app_bundle.as_str(), e.window_title.as_str()), ("org.pikkoos.shell.prompt", "Authentication"));
+        assert_eq!(
+            (e.app_bundle.as_str(), e.window_title.as_str()),
+            ("org.pikkoos.shell.prompt", "Authentication")
+        );
         assert!(e.secure && must_hide(e, &NeverShow::default()));
         assert_eq!(e.frame, screens()[0]);
     }
@@ -653,31 +865,74 @@ mod tests {
     #[tokio::test]
     async fn protected_rect_becomes_must_hide_element() {
         let card = r(900.0, 40.0, 320.0, 120.0);
-        let g = FakeGuard::new(GuardState { protected: vec![ProtectedRect { rect: card, what: "approval card".into() }], ..state() });
+        let g = FakeGuard::new(GuardState {
+            protected: vec![ProtectedRect {
+                rect: card,
+                what: "approval card".into(),
+            }],
+            ..state()
+        });
         let out = run_elements(&g, &[practice()]).await.unwrap();
-        let e = out.iter().find(|e| e.app_bundle == "org.pikkoos.shell").expect("the card is listed");
+        let e = out
+            .iter()
+            .find(|e| e.app_bundle == "org.pikkoos.shell")
+            .expect("the card is listed");
         assert_eq!(e.frame, card);
         assert!(e.secure && must_hide(e, &NeverShow::default()));
         // Must-hide elements come first, and the practice page is still listed.
-        let first_plain = out.iter().position(|e| !must_hide(e, &NeverShow::default())).unwrap();
-        assert!(out[..first_plain].iter().any(|e| e.app_bundle == "org.pikkoos.shell"));
-        assert!(out.iter().any(|e| e.role == "AXButton" && e.name == "Sign in"));
+        let first_plain = out
+            .iter()
+            .position(|e| !must_hide(e, &NeverShow::default()))
+            .unwrap();
+        assert!(
+            out[..first_plain]
+                .iter()
+                .any(|e| e.app_bundle == "org.pikkoos.shell")
+        );
+        assert!(
+            out.iter()
+                .any(|e| e.role == "AXButton" && e.name == "Sign in")
+        );
     }
 
     #[tokio::test]
     async fn point_in_protected_rect_answers_the_protected_element() {
         let card = r(120.0, 100.0, 200.0, 60.0); // over the practice page's fields
-        let st = GuardState { protected: vec![ProtectedRect { rect: card, what: "approval card".into() }], ..state() };
+        let st = GuardState {
+            protected: vec![ProtectedRect {
+                rect: card,
+                what: "approval card".into(),
+            }],
+            ..state()
+        };
         let s = seen(&[practice()], false).0;
-        let e = element_at_after_guard(&st, &screens(), Point { x: 130.0, y: 110.0 }, async { Ok(s.clone()) }).await.unwrap().unwrap();
+        let e = element_at_after_guard(&st, &screens(), Point { x: 130.0, y: 110.0 }, async {
+            Ok(s.clone())
+        })
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(e.app_bundle, "org.pikkoos.shell");
         assert_eq!(e.frame, card);
         // Just outside it, the page answers again.
-        let e = element_at_after_guard(&st, &screens(), Point { x: 130.0, y: 300.0 }, async { Ok(s) }).await.unwrap().unwrap();
+        let e = element_at_after_guard(&st, &screens(), Point { x: 130.0, y: 300.0 }, async {
+            Ok(s)
+        })
+        .await
+        .unwrap()
+        .unwrap();
         assert_ne!(e.app_bundle, "org.pikkoos.shell");
         // And the prompt answers every point.
-        let prompt = GuardState { system_prompt: true, ..state() };
-        let e = element_at_after_guard(&prompt, &screens(), Point { x: 1.0, y: 1.0 }, async { panic!("read") }).await.unwrap().unwrap();
+        let prompt = GuardState {
+            system_prompt: true,
+            ..state()
+        };
+        let e = element_at_after_guard(&prompt, &screens(), Point { x: 1.0, y: 1.0 }, async {
+            panic!("read")
+        })
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(e.app_bundle, "org.pikkoos.shell.prompt");
     }
 
@@ -686,7 +941,11 @@ mod tests {
         // The recorded app has a pid of its own; the KeePassXC window is not it.
         let k = keepass();
         let (s, raw_calls) = seen(&[k.clone(), practice()], false);
-        let hidden = s.elements.iter().find(|e| e.app_bundle == KEEPASS).expect("KeePassXC is hidden whole");
+        let hidden = s
+            .elements
+            .iter()
+            .find(|e| e.app_bundle == KEEPASS)
+            .expect("KeePassXC is hidden whole");
         assert_eq!(hidden.frame, k.rect);
         assert!(hidden.secure && must_hide(hidden, &NeverShow::default()));
         assert_eq!(hidden.id, window_id(500, 2));
@@ -699,43 +958,96 @@ mod tests {
     #[test]
     fn never_show_window_with_the_recorded_pid_is_not_read_at_all() {
         // Even when AT-SPI has an app for the very pid, a never-show window is not read.
-        let k = win(3, 76, KEEPASS, "KeePassXC", r(100.0, 50.0, 480.0, 360.0), 0, 1);
+        let k = win(
+            3,
+            76,
+            KEEPASS,
+            "KeePassXC",
+            r(100.0, 50.0, 480.0, 360.0),
+            0,
+            1,
+        );
         let (s, raw_calls) = seen(&[k], false);
         assert_eq!(s.elements.len(), 1);
         assert_eq!(s.elements[0].app_bundle, KEEPASS);
-        assert!(raw_calls.is_empty(), "nothing may be read for a never-show window: {raw_calls:?}");
+        assert!(
+            raw_calls.is_empty(),
+            "nothing may be read for a never-show window: {raw_calls:?}"
+        );
     }
 
     #[test]
     fn unmatched_window_is_hidden_whole() {
-        let stray = win(9, 4242, "org.example.Mystery", "Mystery", r(600.0, 500.0, 300.0, 200.0), 0, 0);
+        let stray = win(
+            9,
+            4242,
+            "org.example.Mystery",
+            "Mystery",
+            r(600.0, 500.0, 300.0, 200.0),
+            0,
+            0,
+        );
         let (s, _) = seen(&[stray.clone(), practice()], false);
-        let e = s.elements.iter().find(|e| e.id == window_id(4242, 9)).expect("the stray window is hidden whole");
+        let e = s
+            .elements
+            .iter()
+            .find(|e| e.id == window_id(4242, 9))
+            .expect("the stray window is hidden whole");
         assert_eq!(e.frame, stray.rect);
         assert!(e.secure);
         assert_eq!(e.name, UNANSWERED_NAME);
-        assert!(s.elements.iter().any(|e| e.role == "AXSecureTextField"), "the page that matches is still read");
+        assert!(
+            s.elements.iter().any(|e| e.role == "AXSecureTextField"),
+            "the page that matches is still read"
+        );
     }
 
     #[test]
     fn no_accessibility_bus_hides_every_window_whole() {
         let windows = [practice(), keepass()];
-        let s = collect::<FixtureAtspi>(None, &windows, &NeverShow::default(), &screens(), &no_scope, false);
+        let s = collect::<FixtureAtspi>(
+            None,
+            &windows,
+            &NeverShow::default(),
+            &screens(),
+            &no_scope,
+            false,
+        );
         assert_eq!(s.elements.len(), 2);
         assert!(s.elements.iter().all(|e| e.secure && e.role == "AXWindow"));
     }
 
     #[test]
     fn a_window_drawn_larger_than_its_accessibility_size_is_hidden_whole() {
-        let big = win(1, 76, APP, "Practice Sign in", r(100.0, 50.0, 520.0, 400.0), 1, 1);
+        let big = win(
+            1,
+            76,
+            APP,
+            "Practice Sign in",
+            r(100.0, 50.0, 520.0, 400.0),
+            1,
+            1,
+        );
         let (s, _) = seen(&[big], false);
-        assert!(s.elements.iter().any(|e| e.id == window_id(76, 1)), "{:?}", s.elements);
+        assert!(
+            s.elements.iter().any(|e| e.id == window_id(76, 1)),
+            "{:?}",
+            s.elements
+        );
         assert!(s.elements.iter().all(|e| e.role == "AXWindow" || e.secure));
     }
 
     #[test]
     fn minimised_windows_are_left_out() {
-        let gone = win(5, 4242, "org.example.Mystery", "Mystery", r(0.0, 0.0, 10.0, 10.0), 0, 2);
+        let gone = win(
+            5,
+            4242,
+            "org.example.Mystery",
+            "Mystery",
+            r(0.0, 0.0, 10.0, 10.0),
+            0,
+            2,
+        );
         let (s, _) = seen(&[gone], false);
         assert!(s.elements.is_empty());
     }
@@ -745,7 +1057,10 @@ mod tests {
         let started = Instant::now();
         let err = check(&FakeGuard::silent()).await.unwrap_err();
         let took = started.elapsed();
-        assert!(took >= Duration::from_millis(190) && took < Duration::from_millis(900), "{took:?}");
+        assert!(
+            took >= Duration::from_millis(190) && took < Duration::from_millis(900),
+            "{took:?}"
+        );
         assert!(plain(err).contains("so I stopped"));
     }
 
@@ -763,16 +1078,31 @@ mod tests {
         g.push_events(vec![HelperEvent::Pause]);
         assert_eq!(g.events().await.unwrap(), vec![HelperEvent::Pause]);
         assert!(g.events().await.unwrap().is_empty());
-        assert_eq!((g.bars(), g.opened()), (vec![BarState::Working], vec!["Practice".to_string()]));
+        assert_eq!(
+            (g.bars(), g.opened()),
+            (vec![BarState::Working], vec!["Practice".to_string()])
+        );
     }
 
     #[test]
     fn the_test_guard_file_parses_and_refuses_what_it_cannot_read() {
         let st = GuardState::from_json(r#"{"locked":false,"system_prompt":true,"protected":[{"rect":{"x":1,"y":2,"width":3,"height":4},"what":"bar"}]}"#).unwrap();
         assert!(st.system_prompt && !st.locked && !st.shared && !st.protected_focus);
-        assert_eq!(st.protected, vec![ProtectedRect { rect: r(1.0, 2.0, 3.0, 4.0), what: "bar".into() }]);
+        assert_eq!(
+            st.protected,
+            vec![ProtectedRect {
+                rect: r(1.0, 2.0, 3.0, 4.0),
+                what: "bar".into()
+            }]
+        );
         assert_eq!(GuardState::from_json("{}").unwrap(), GuardState::default());
-        for bad in ["", "[]", r#"{"locked":"yes"}"#, r#"{"protected":3}"#, r#"{"protected":[{"what":"x"}]}"#] {
+        for bad in [
+            "",
+            "[]",
+            r#"{"locked":"yes"}"#,
+            r#"{"protected":3}"#,
+            r#"{"protected":[{"what":"x"}]}"#,
+        ] {
             assert!(GuardState::from_json(bad).is_err(), "{bad}");
         }
     }
@@ -781,11 +1111,23 @@ mod tests {
     async fn the_element_under_the_point_is_the_password_box_and_the_label_means_its_button() {
         let s = seen(&[practice()], false).0;
         // Password entry: window-relative (16,58,448,34) at origin (100,50).
-        let e = element_at_after_guard(&state(), &screens(), Point { x: 300.0, y: 125.0 }, async { Ok(s.clone()) }).await.unwrap().unwrap();
+        let e = element_at_after_guard(&state(), &screens(), Point { x: 300.0, y: 125.0 }, async {
+            Ok(s.clone())
+        })
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(e.role, "AXSecureTextField");
         assert_eq!(e.frame, r(116.0, 108.0, 448.0, 34.0));
         // Outside every window: nothing.
-        assert!(element_at_after_guard(&state(), &screens(), Point { x: 5.0, y: 5.0 }, async { Ok(s) }).await.unwrap().is_none());
+        assert!(
+            element_at_after_guard(&state(), &screens(), Point { x: 5.0, y: 5.0 }, async {
+                Ok(s)
+            })
+            .await
+            .unwrap()
+            .is_none()
+        );
     }
 
     #[tokio::test]
@@ -793,23 +1135,60 @@ mod tests {
         let windows = [practice()];
         let s = seen(&windows, true).0;
         // AT-SPI focus: the recorded page has "Username" focused.
-        let e = focused_after_guard(&state(), &screens(), async { Ok(s.clone()) }).await.unwrap().unwrap();
-        assert_eq!((e.role.as_str(), e.name.as_str()), ("AXTextField", "Username"));
+        let e = focused_after_guard(&state(), &screens(), async { Ok(s.clone()) })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (e.role.as_str(), e.name.as_str()),
+            ("AXTextField", "Username")
+        );
         // A protected surface with focus wins over the page.
-        let st = GuardState { protected_focus: true, protected: vec![ProtectedRect { rect: r(1.0, 2.0, 3.0, 4.0), what: "card".into() }], ..state() };
-        let e = focused_after_guard(&st, &screens(), async { panic!("read") }).await.unwrap().unwrap();
-        assert_eq!((e.app_bundle.as_str(), e.frame), ("org.pikkoos.shell", r(1.0, 2.0, 3.0, 4.0)));
+        let st = GuardState {
+            protected_focus: true,
+            protected: vec![ProtectedRect {
+                rect: r(1.0, 2.0, 3.0, 4.0),
+                what: "card".into(),
+            }],
+            ..state()
+        };
+        let e = focused_after_guard(&st, &screens(), async { panic!("read") })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (e.app_bundle.as_str(), e.frame),
+            ("org.pikkoos.shell", r(1.0, 2.0, 3.0, 4.0))
+        );
         // And the prompt wins over everything.
-        let st = GuardState { system_prompt: true, protected_focus: true, ..state() };
-        let e = focused_after_guard(&st, &screens(), async { panic!("read") }).await.unwrap().unwrap();
+        let st = GuardState {
+            system_prompt: true,
+            protected_focus: true,
+            ..state()
+        };
+        let e = focused_after_guard(&st, &screens(), async { panic!("read") })
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(e.app_bundle, "org.pikkoos.shell.prompt");
     }
 
     #[tokio::test]
     async fn focus_in_a_hidden_window_answers_that_window() {
-        let k = win(3, 500, KEEPASS, "KeePassXC", r(100.0, 50.0, 480.0, 360.0), 0, 1);
+        let k = win(
+            3,
+            500,
+            KEEPASS,
+            "KeePassXC",
+            r(100.0, 50.0, 480.0, 360.0),
+            0,
+            1,
+        );
         let s = seen(&[k], true).0;
-        let e = focused_after_guard(&state(), &screens(), async { Ok(s) }).await.unwrap().unwrap();
+        let e = focused_after_guard(&state(), &screens(), async { Ok(s) })
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(e.id, window_id(500, 3));
         assert!(e.secure);
     }

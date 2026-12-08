@@ -25,7 +25,11 @@ fn argv(parts: &[&str]) -> Vec<String> {
 
 impl Platform {
     pub fn current() -> Platform {
-        if cfg!(target_os = "macos") { Platform::Mac } else { Platform::Linux }
+        if cfg!(target_os = "macos") {
+            Platform::Mac
+        } else {
+            Platform::Linux
+        }
     }
 
     // ------------------------------------------------------- brightness
@@ -58,14 +62,22 @@ impl Platform {
     pub fn brightness_set(&self, percent: u32) -> Vec<String> {
         match self {
             Platform::Linux => vec!["brightnessctl".into(), "set".into(), format!("{percent}%")],
-            Platform::Mac => vec!["brightness".into(), format!("{:.2}", f64::from(percent) / 100.0)],
+            Platform::Mac => vec![
+                "brightness".into(),
+                format!("{:.2}", f64::from(percent) / 100.0),
+            ],
         }
     }
 
     // -------------------------------------------------------- text size
 
     pub fn text_scale_get(&self) -> Vec<String> {
-        argv(&["gsettings", "get", "org.gnome.desktop.interface", "text-scaling-factor"])
+        argv(&[
+            "gsettings",
+            "get",
+            "org.gnome.desktop.interface",
+            "text-scaling-factor",
+        ])
     }
 
     /// The current text scale from `gsettings get` output such as `1.25`
@@ -106,7 +118,9 @@ impl Platform {
             // `get volume settings`: output volume:40, input volume:75, ..., output muted:false
             Platform::Mac => {
                 let field = |name: &str| -> Option<&str> {
-                    out.split(',').find_map(|part| part.trim().strip_prefix(name)).map(str::trim)
+                    out.split(',')
+                        .find_map(|part| part.trim().strip_prefix(name))
+                        .map(str::trim)
                 };
                 let percent: u32 = field("output volume:")?.parse().ok()?;
                 let muted = field("output muted:") == Some("true");

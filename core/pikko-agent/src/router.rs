@@ -68,13 +68,20 @@ fn patterns() -> &'static Patterns {
 }
 
 fn adjust_call(what: &str, dir: &str) -> ToolCall {
-    let delta = if dir.eq_ignore_ascii_case("up") { 10 } else { -10 };
+    let delta = if dir.eq_ignore_ascii_case("up") {
+        10
+    } else {
+        -10
+    };
     let tool = if what.eq_ignore_ascii_case("brightness") {
         "display.adjust_brightness"
     } else {
         "audio.adjust_volume"
     };
-    ToolCall { tool: tool.into(), args: json!({ "delta": delta }) }
+    ToolCall {
+        tool: tool.into(),
+        args: json!({ "delta": delta }),
+    }
 }
 
 /// The fixed first line the Notes app puts on its Summarise request. Only this
@@ -85,7 +92,11 @@ pub const SUMMARISE_NOTE_MARKER: &str = "[pikko:summarise-note]\n";
 
 pub fn route(text: &str, device_only: bool) -> Route {
     if text.starts_with(SUMMARISE_NOTE_MARKER) {
-        return if device_only { Route::Local } else { Route::Cloud };
+        return if device_only {
+            Route::Local
+        } else {
+            Route::Cloud
+        };
     }
     let p = patterns();
     let t = text.trim().trim_end_matches(['.', '!']).trim();
@@ -104,29 +115,52 @@ pub fn route(text: &str, device_only: bool) -> Route {
         } else {
             "audio.set_volume"
         };
-        return Route::Direct(ToolCall { tool: tool.into(), args: json!({ "percent": percent }) });
+        return Route::Direct(ToolCall {
+            tool: tool.into(),
+            args: json!({ "percent": percent }),
+        });
     }
     if let Some(c) = p.mute.captures(t) {
         let on = c.get(1).is_none();
-        return Route::Direct(ToolCall { tool: "audio.mute".into(), args: json!({ "on": on }) });
+        return Route::Direct(ToolCall {
+            tool: "audio.mute".into(),
+            args: json!({ "on": on }),
+        });
     }
     if let Some(c) = p.text_size.captures(t) {
-        let direction = if c[1].eq_ignore_ascii_case("smaller") { "smaller" } else { "bigger" };
+        let direction = if c[1].eq_ignore_ascii_case("smaller") {
+            "smaller"
+        } else {
+            "bigger"
+        };
         return Route::Direct(ToolCall {
             tool: "display.adjust_text_scale".into(),
             args: json!({ "direction": direction }),
         });
     }
     if p.cleanup.is_match(t) {
-        return Route::Direct(ToolCall { tool: "storage.cleanup".into(), args: json!({}) });
+        return Route::Direct(ToolCall {
+            tool: "storage.cleanup".into(),
+            args: json!({}),
+        });
     }
     if let Some(c) = p.mix.captures(t) {
         let mix = c[1].to_lowercase().replace(' ', "_");
-        return Route::Direct(ToolCall { tool: "music.play_mix".into(), args: json!({ "mix": mix }) });
+        return Route::Direct(ToolCall {
+            tool: "music.play_mix".into(),
+            args: json!({ "mix": mix }),
+        });
     }
-    for (re, tool) in [(&p.play, "media.play"), (&p.pause, "media.pause"), (&p.next, "media.next")] {
+    for (re, tool) in [
+        (&p.play, "media.play"),
+        (&p.pause, "media.pause"),
+        (&p.next, "media.next"),
+    ] {
         if re.is_match(t) {
-            return Route::Direct(ToolCall { tool: tool.into(), args: json!({}) });
+            return Route::Direct(ToolCall {
+                tool: tool.into(),
+                args: json!({}),
+            });
         }
     }
     if p.making.is_match(t) && !device_only {

@@ -25,7 +25,10 @@ const XML: &str = r#"<node>
   </interface>
 </node>"#;
 
-pub fn register(lock: &Rc<Lock>, conn: &gio::DBusConnection) -> Result<gio::RegistrationId, glib::Error> {
+pub fn register(
+    lock: &Rc<Lock>,
+    conn: &gio::DBusConnection,
+) -> Result<gio::RegistrationId, glib::Error> {
     // The page's own words, read now and then for the tests.
     let l = Rc::downgrade(lock);
     glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
@@ -94,7 +97,11 @@ fn web_process_pids() -> Vec<u32> {
     let mut parent: HashMap<u32, u32> = HashMap::new();
     let mut web = Vec::new();
     for entry in dir.flatten() {
-        let Some(pid) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
             continue;
         };
         let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {

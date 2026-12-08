@@ -23,7 +23,8 @@ pub const SNAPUP_MARKER: &str = "var/lib/pikko/snapup/enabled";
 /// diverted (`dpkg-divert --rename`, so a later upgrade of the grub packages keeps the diversion)
 /// and a small script put in their place. The menu needs no regeneration: kernels are named by
 /// the `vmlinuz` / `initrd.img` links in `/boot/roots/<name>`, which the kernel hook keeps.
-const GRUB_NOOP_WORDS: &str = "Pikko OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.";
+const GRUB_NOOP_WORDS: &str =
+    "Pikko OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.";
 
 const UPDATE_GRUB_STUB: &str = "#!/bin/sh\n# Pikko OS: replaces update-grub (the original is /usr/sbin/<name>.distrib).\necho \"$(basename \"$0\"): Pikko OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.\" >&2\nexit 0\n";
 
@@ -394,7 +395,9 @@ impl Configure {
         #[cfg(unix)]
         std::os::unix::fs::symlink("/dev/null", &l)
             .map_err(|e| fail(format!("cannot mask pikko-live-config.service: {e}")))?;
-        ctx.log("live session: passwordless sudo and live-only rules removed; pikko-live-config masked");
+        ctx.log(
+            "live session: passwordless sudo and live-only rules removed; pikko-live-config masked",
+        );
         Ok(())
     }
 
@@ -660,7 +663,8 @@ impl Configure {
         let script = self.t("usr/lib/pikko/install-drivers");
         let marker = self.t("var/lib/pikko/install-drivers");
         for d in [script.parent(), marker.parent()].into_iter().flatten() {
-            std::fs::create_dir_all(d).map_err(|e| fail(format!("cannot make {}: {e}", d.display())))?;
+            std::fs::create_dir_all(d)
+                .map_err(|e| fail(format!("cannot make {}: {e}", d.display())))?;
         }
         put(&script, DRIVERS_SCRIPT)?;
         #[cfg(unix)]
@@ -669,16 +673,21 @@ impl Configure {
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
                 .map_err(|e| fail(format!("cannot make the driver script runnable: {e}")))?;
         }
-        put(&self.t("etc/systemd/system/pikko-drivers.service"), DRIVERS_UNIT)?;
+        put(
+            &self.t("etc/systemd/system/pikko-drivers.service"),
+            DRIVERS_UNIT,
+        )?;
         let wants = self.t("etc/systemd/system/multi-user.target.wants");
-        std::fs::create_dir_all(&wants).map_err(|e| fail(format!("cannot make the wants folder: {e}")))?;
+        std::fs::create_dir_all(&wants)
+            .map_err(|e| fail(format!("cannot make the wants folder: {e}")))?;
         let link = wants.join("pikko-drivers.service");
         let _ = std::fs::remove_file(&link);
         #[cfg(unix)]
         std::os::unix::fs::symlink("/etc/systemd/system/pikko-drivers.service", &link)
             .map_err(|e| fail(format!("cannot enable pikko-drivers.service: {e}")))?;
 
-        let online = matches!(ctx.runner.run(&["nm-online", "-q", "-t", "5"]), Ok(o) if o.status.success());
+        let online =
+            matches!(ctx.runner.run(&["nm-online", "-q", "-t", "5"]), Ok(o) if o.status.success());
         if !online {
             put(&marker, "pending\n")?;
             ctx.log("drivers: no network now; they install once at the first start that is online");
@@ -691,11 +700,20 @@ impl Configure {
             && std::fs::create_dir_all(&dst).is_ok()
             && run_ok(
                 ctx.runner,
-                &["mount", "--bind", "/run/systemd/resolve", &dst.to_string_lossy()],
+                &[
+                    "mount",
+                    "--bind",
+                    "/run/systemd/resolve",
+                    &dst.to_string_lossy(),
+                ],
                 None,
             )
             .is_ok();
-        let res = run_ok(ctx.runner, &["chroot", &t, "/usr/lib/pikko/install-drivers", "install"], None);
+        let res = run_ok(
+            ctx.runner,
+            &["chroot", &t, "/usr/lib/pikko/install-drivers", "install"],
+            None,
+        );
         if lent {
             let _ = ctx.runner.run(&["umount", &dst.to_string_lossy()]);
         }
@@ -737,10 +755,7 @@ impl Configure {
             ctx.log("clock: no Windows kept, the hardware clock stays in UTC");
             return Ok(());
         }
-        put(
-            &self.t("etc/adjtime"),
-            "0.000000 0 0\n0\nLOCAL\n",
-        )?;
+        put(&self.t("etc/adjtime"), "0.000000 0 0\n0\nLOCAL\n")?;
         ctx.log("clock: Windows is on this drive, so the hardware clock is kept in local time");
         Ok(())
     }

@@ -113,7 +113,10 @@ fn entry_of(info: &gio::FileInfo) -> TrashEntry {
         .and_then(|d| u64::try_from(d.to_unix()).ok())
         .map(|secs| UNIX_EPOCH + Duration::from_secs(secs));
     // The Bin's own URI for the item (names with spaces or marks escaped).
-    let id = gio::File::for_uri(TRASH_ROOT).child(&name).uri().to_string();
+    let id = gio::File::for_uri(TRASH_ROOT)
+        .child(&name)
+        .uri()
+        .to_string();
     TrashEntry {
         id,
         name,

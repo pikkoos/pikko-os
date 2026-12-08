@@ -13,7 +13,9 @@ const PATH: &str = "/org/freedesktop/Notifications";
 /// actions and no hints. Errors are plain words.
 pub async fn banner(app: &str, text: &str) -> Result<(), String> {
     const FAILED: &str = "I couldn't show that notification.";
-    let conn = zbus::Connection::session().await.map_err(|_| FAILED.to_owned())?;
+    let conn = zbus::Connection::session()
+        .await
+        .map_err(|_| FAILED.to_owned())?;
     let hints: HashMap<&str, Variant<'_>> = HashMap::new();
     conn.call_method(
         Some(NAME),

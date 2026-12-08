@@ -11,7 +11,14 @@ pub enum Mix {
     Hindi,
 }
 
-const FOCUS_GENRES: &[&str] = &["classical", "ambient", "instrumental", "lo-fi", "lofi", "soundtrack"];
+const FOCUS_GENRES: &[&str] = &[
+    "classical",
+    "ambient",
+    "instrumental",
+    "lo-fi",
+    "lofi",
+    "soundtrack",
+];
 const EVENING_BLOCKED: &[&str] = &["metal", "hardcore"];
 
 fn genre_has(t: &Track, words: &[&str]) -> bool {

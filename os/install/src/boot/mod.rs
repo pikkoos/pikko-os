@@ -179,10 +179,9 @@ impl Bootloader {
     pub fn install_fallback(&self, r: &dyn Runner) -> Result<(), StageError> {
         check_target(&self.target)?;
         let ms = self.mounts(r)?;
-        let root = ms
-            .iter()
-            .find(|m| m.at == "/")
-            .ok_or_else(|| fail("the target is not mounted, so the fallback boot file cannot be written"))?;
+        let root = ms.iter().find(|m| m.at == "/").ok_or_else(|| {
+            fail("the target is not mounted, so the fallback boot file cannot be written")
+        })?;
         let boot_dev = ms
             .iter()
             .find(|m| m.at == "/boot")
@@ -194,8 +193,7 @@ impl Bootloader {
         let efi_dir = find_ci(&esp, "EFI")
             .ok_or_else(|| fail("there is no /EFI on the EFI system partition"))?;
         let to = efi_dir.join("BOOT");
-        std::fs::create_dir_all(&to)
-            .map_err(|e| fail(format!("cannot make /EFI/BOOT: {e}")))?;
+        std::fs::create_dir_all(&to).map_err(|e| fail(format!("cannot make /EFI/BOOT: {e}")))?;
         let copy = |src: &str, dst: &str, must: bool| -> Result<(), StageError> {
             let Some(s) = find_ci(&from, src) else {
                 return if must {

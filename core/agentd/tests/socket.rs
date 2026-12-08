@@ -49,7 +49,11 @@ fn a_folder_the_daemon_creates_is_private() {
     let socket = dir.path().join("run").join("agentd.sock");
     let _d = Guard(spawn(&socket));
     wait_for(&socket);
-    let mode = std::fs::metadata(dir.path().join("run")).unwrap().permissions().mode() & 0o777;
+    let mode = std::fs::metadata(dir.path().join("run"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
     assert_eq!(mode, 0o700);
 }
 
@@ -102,13 +106,17 @@ struct Conn {
 impl Conn {
     fn open(socket: &std::path::Path) -> Conn {
         let write = UnixStream::connect(socket).unwrap();
-        write.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        write
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
         let read = std::io::BufReader::new(write.try_clone().unwrap());
         Conn { write, read }
     }
     fn send(&mut self, line: &str) {
         use std::io::Write;
-        self.write.write_all(format!("{line}\n").as_bytes()).unwrap();
+        self.write
+            .write_all(format!("{line}\n").as_bytes())
+            .unwrap();
     }
     fn line(&mut self) -> serde_json::Value {
         use std::io::BufRead;
@@ -131,7 +139,12 @@ fn socket_streams_working_lines() {
     use pikko_agent::ipc::{Response, Where};
     let as_response = |v: serde_json::Value| serde_json::from_value::<Response>(v).unwrap();
     assert_eq!(as_response(c.line()), Response::Working { place: None });
-    assert_eq!(as_response(c.line()), Response::Working { place: Some(Where::Cloud) });
+    assert_eq!(
+        as_response(c.line()),
+        Response::Working {
+            place: Some(Where::Cloud)
+        }
+    );
     let done = c.line();
     assert_eq!(done["type"], "done", "{done}");
     assert_eq!(done["data"]["message"], "(pretend cloud reply)");
@@ -147,7 +160,13 @@ fn socket_streams_working_lines() {
     assert_eq!(next["type"], "done", "{next}");
     assert_eq!(next["data"]["where"], "device");
     assert!(next["data"]["change_id"].is_string(), "{next}");
-    assert!(next["data"]["message"].as_str().unwrap().contains("brightness"), "{next}");
+    assert!(
+        next["data"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("brightness"),
+        "{next}"
+    );
 }
 
 #[test]
@@ -161,21 +180,39 @@ fn undo_by_change_id_over_the_socket() {
     c.send(r#"{"type":"ask","text":"free up space"}"#);
     let ask = c.line();
     assert_eq!(ask["type"], "needs_approval", "{ask}");
-    assert!(ask["data"]["approve_label"].as_str().unwrap().starts_with("Free up "), "{ask}");
+    assert!(
+        ask["data"]["approve_label"]
+            .as_str()
+            .unwrap()
+            .starts_with("Free up "),
+        "{ask}"
+    );
     let id = ask["data"]["id"].as_str().unwrap().to_string();
     c.send(&format!(r#"{{"type":"approve","id":"{id}"}}"#));
     let done = c.line();
-    let change = done["data"]["change_id"].as_str().expect("change id").to_string();
+    let change = done["data"]["change_id"]
+        .as_str()
+        .expect("change id")
+        .to_string();
 
-    c.send(&format!(r#"{{"type":"undo","change_id":"{}"}}"#, uuid_like_other(&change)));
+    c.send(&format!(
+        r#"{{"type":"undo","change_id":"{}"}}"#,
+        uuid_like_other(&change)
+    ));
     let unknown = c.line();
-    assert_eq!(unknown, serde_json::json!({"type":"error","data":{"message":"That change can't be put back any more."}}));
+    assert_eq!(
+        unknown,
+        serde_json::json!({"type":"error","data":{"message":"That change can't be put back any more."}})
+    );
 
     c.send(&format!(r#"{{"type":"undo","change_id":"{change}"}}"#));
     let back = c.line();
     assert_eq!(back["type"], "done", "{back}");
     c.send(&format!(r#"{{"type":"undo","change_id":"{change}"}}"#));
-    assert_eq!(c.line(), serde_json::json!({"type":"error","data":{"message":"That was already put back."}}));
+    assert_eq!(
+        c.line(),
+        serde_json::json!({"type":"error","data":{"message":"That was already put back."}})
+    );
 }
 
 /// A different, well-formed id.
@@ -188,7 +225,9 @@ fn uuid_like_other(id: &str) -> String {
 fn fake_cloud_needs_the_fake_system() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("agentd.sock");
-    let out = spawn_with(&socket, &["--fake-cloud"]).wait_with_output().unwrap();
+    let out = spawn_with(&socket, &["--fake-cloud"])
+        .wait_with_output()
+        .unwrap();
     assert!(!out.status.success());
 }
 
@@ -228,18 +267,27 @@ fn subscriber_gets_status_first() {
     let mut other = Conn::open(&socket);
     other.send(r#"{"type":"set_device_only","on":false}"#);
     assert_eq!(other.line()["type"], "done");
-    assert_eq!(sub.line(), serde_json::json!({"type":"device_only","data":{"on":false}}));
+    assert_eq!(
+        sub.line(),
+        serde_json::json!({"type":"device_only","data":{"on":false}})
+    );
 
     other.send(r#"{"type":"ask","text":"free up space"}"#);
     let ask = other.line();
-    let id = ask["data"]["id"].as_str().expect("needs approval").to_string();
+    let id = ask["data"]["id"]
+        .as_str()
+        .expect("needs approval")
+        .to_string();
     other.send(&format!(r#"{{"type":"approve","id":"{id}"}}"#));
     let done = other.line();
     let changed = sub.line();
     assert_eq!(changed["type"], "changed", "{changed}");
     assert_eq!(changed["data"]["change_id"], done["data"]["change_id"]);
     let text = changed.to_string();
-    assert!(!text.contains("setup.deb") && !text.contains("fake-home"), "no file names: {text}");
+    assert!(
+        !text.contains("setup.deb") && !text.contains("fake-home"),
+        "no file names: {text}"
+    );
 }
 
 #[test]
@@ -254,7 +302,10 @@ fn subscriber_on_one_connection_sees_settled_for_an_approval_made_on_another() {
     assert_eq!(app.line()["type"], "status");
     let mut asker = Conn::open(&socket);
     asker.send(r#"{"type":"ask","text":"free up space"}"#);
-    let id = asker.line()["data"]["id"].as_str().expect("needs approval").to_string();
+    let id = asker.line()["data"]["id"]
+        .as_str()
+        .expect("needs approval")
+        .to_string();
     // The shell answers on its own connection.
     let mut shell = Conn::open(&socket);
     shell.send(&format!(r#"{{"type":"approve","id":"{id}"}}"#));
@@ -291,8 +342,14 @@ fn subscriber_sees_cloud_use_from_another_client() {
     let mut other = Conn::open(&socket);
     other.send(r#"{"type":"ask","text":"make 3 slides about my bakery"}"#);
     assert_eq!(other.line()["data"]["where"], "cloud");
-    assert_eq!(sub.line(), serde_json::json!({"type":"cloud_use","data":{"active":true}}));
-    assert_eq!(sub.line(), serde_json::json!({"type":"cloud_use","data":{"active":false}}));
+    assert_eq!(
+        sub.line(),
+        serde_json::json!({"type":"cloud_use","data":{"active":true}})
+    );
+    assert_eq!(
+        sub.line(),
+        serde_json::json!({"type":"cloud_use","data":{"active":false}})
+    );
 }
 
 #[test]
@@ -351,7 +408,10 @@ fn a_subscriber_does_not_block_restart() {
         if let Some(s) = d.0.try_wait().unwrap() {
             break s;
         }
-        assert!(Instant::now() < end, "an open subscriber kept agentd from restarting");
+        assert!(
+            Instant::now() < end,
+            "an open subscriber kept agentd from restarting"
+        );
         std::thread::sleep(Duration::from_millis(50));
     };
     assert_eq!(status.code(), Some(75), "{status}");
@@ -369,7 +429,8 @@ fn fake_locked_file_locks_agentd() {
     let _d = Guard(spawn(&socket));
     wait_for(&socket);
     let mut c = Conn::open(&socket);
-    let refused = serde_json::json!({"type":"refused","data":{"message":"I can do that after you unlock."}});
+    let refused =
+        serde_json::json!({"type":"refused","data":{"message":"I can do that after you unlock."}});
 
     c.send(r#"{"type":"status"}"#);
     assert_eq!(c.line()["data"]["locked"], false);
@@ -450,7 +511,10 @@ fn prefs_round_trip_over_the_socket() {
     c.send(r#"{"type":"group_windows","windows":[{"id":1,"app":"Files","title":"Home"}]}"#);
     let g = c.line();
     assert_eq!(g["type"], "refused", "{g}");
-    assert_eq!(g["data"]["message"], "I can't sort windows without the on-device model.");
+    assert_eq!(
+        g["data"]["message"],
+        "I can't sort windows without the on-device model."
+    );
 }
 
 #[cfg(debug_assertions)]
@@ -460,12 +524,29 @@ fn fake_local_groups_answer_window_grouping_and_list_local_model() {
     let socket = dir.path().join("agentd.sock");
     let reply = dir.path().join("groups.txt");
     std::fs::write(&reply, r#"{"groups":[{"name":"Browsing","ids":[2]}]}"#).unwrap();
-    let _d = Guard(spawn_with(&socket, &["--fake-system", "--fake-local-groups", reply.to_str().unwrap()]));
+    let _d = Guard(spawn_with(
+        &socket,
+        &[
+            "--fake-system",
+            "--fake-local-groups",
+            reply.to_str().unwrap(),
+        ],
+    ));
     wait_for(&socket);
     let mut c = Conn::open(&socket);
     c.send(r#"{"type":"status"}"#);
     let s = c.line();
-    assert_eq!(s["data"]["features"], serde_json::json!(["prefs", "spend", "window_groups", "suggest", "file_results", "local_model"]));
+    assert_eq!(
+        s["data"]["features"],
+        serde_json::json!([
+            "prefs",
+            "spend",
+            "window_groups",
+            "suggest",
+            "file_results",
+            "local_model"
+        ])
+    );
     c.send(r#"{"type":"group_windows","windows":[{"id":1,"app":"Files","title":"Home"},{"id":2,"app":"Web","title":"News"}]}"#);
     let g = c.line();
     assert_eq!(g["type"], "window_groups", "{g}");
@@ -484,9 +565,15 @@ fn socket_answers_suggest_with_place() {
     c.send(r##"{"type":"suggest_command","text":"# find big files"}"##);
     let s = c.line();
     assert_eq!(s["type"], "suggestion", "{s}");
-    assert_eq!(s["data"]["command"], "du -ah ~/Downloads | sort -rh | head -n 10", "{s}");
+    assert_eq!(
+        s["data"]["command"], "du -ah ~/Downloads | sort -rh | head -n 10",
+        "{s}"
+    );
     assert_eq!(s["data"]["where"], "cloud");
-    assert!(s["data"]["parts"].as_array().is_some_and(|p| !p.is_empty()), "{s}");
+    assert!(
+        s["data"]["parts"].as_array().is_some_and(|p| !p.is_empty()),
+        "{s}"
+    );
     // Without the pretend cloud the same canned answer is tagged as this device.
     let dir2 = tempfile::tempdir().unwrap();
     let socket2 = dir2.path().join("agentd.sock");
@@ -514,7 +601,10 @@ fn socket_answers_file_results_when_accepted_and_text_when_not() {
     let home = dir.path().join("fake-home");
     for f in files {
         let p = std::path::PathBuf::from(f["path"].as_str().unwrap());
-        assert!(p.starts_with(&home) && p.extension().is_some_and(|e| e == "pdf"), "{f}");
+        assert!(
+            p.starts_with(&home) && p.extension().is_some_and(|e| e == "pdf"),
+            "{f}"
+        );
         assert!(f["size"].is_u64() && f["modified"].is_i64(), "{f}");
     }
     assert_eq!(r["data"]["where"], "device");
@@ -522,11 +612,22 @@ fn socket_answers_file_results_when_accepted_and_text_when_not() {
     c.send(r#"{"type":"ask","text":"find my pdfs"}"#);
     let d = c.line();
     assert_eq!(d["type"], "done", "{d}");
-    assert!(d["data"]["message"].as_str().unwrap().contains(".pdf"), "{d}");
+    assert!(
+        d["data"]["message"].as_str().unwrap().contains(".pdf"),
+        "{d}"
+    );
     assert!(d["data"]["change_id"].is_null(), "{d}");
     // Status lists the new features.
     c.send(r#"{"type":"status"}"#);
     let s = c.line();
-    let feats: Vec<_> = s["data"]["features"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
-    assert!(feats.contains(&"suggest") && feats.contains(&"file_results"), "{s}");
+    let feats: Vec<_> = s["data"]["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(
+        feats.contains(&"suggest") && feats.contains(&"file_results"),
+        "{s}"
+    );
 }

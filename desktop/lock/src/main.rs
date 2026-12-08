@@ -44,7 +44,8 @@ use session::{Action, GdkMonitors, MonitorEvent, MonitorSource, Sink, reconcile}
 
 const EXIT_CANNOT_LOCK: u8 = 2;
 // Square corners: a rounded window shows what is behind it at (5,5).
-const CSS: &str = "window.pikko-lock { background-color: #0B1520; border-radius: 0; box-shadow: none; }";
+const CSS: &str =
+    "window.pikko-lock { background-color: #0B1520; border-radius: 0; box-shadow: none; }";
 
 /// One output's lock window (real, or model-only for a fake test monitor).
 struct Entry {
@@ -107,7 +108,11 @@ impl Lock {
             .borrow()
             .as_ref()
             .map(|s| s.id.clone())
-            .or_else(|| std::env::var("XDG_SESSION_ID").ok().filter(|s| !s.is_empty()))
+            .or_else(|| {
+                std::env::var("XDG_SESSION_ID")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or_default()
     }
 
@@ -148,7 +153,9 @@ impl Lock {
     /// An ask from the lock page. agentd decides what a locked screen may do;
     /// the page gets `Working`, then one `Done` or `Refused`.
     fn ask(self: &Rc<Self>, text: &str) {
-        let Some(text) = ask::prepare(text) else { return };
+        let Some(text) = ask::prepare(text) else {
+            return;
+        };
         if self.asking.replace(true) {
             return;
         }
@@ -296,8 +303,18 @@ impl Lock {
                 return;
             }
             let Some(lock) = lock.upgrade() else { return };
-            view::emit(v, &Event::LockAuth { state: lock.shown.get() });
-            view::emit(v, &Event::LockCaps { on: lock.caps.get() });
+            view::emit(
+                v,
+                &Event::LockAuth {
+                    state: lock.shown.get(),
+                },
+            );
+            view::emit(
+                v,
+                &Event::LockCaps {
+                    on: lock.caps.get(),
+                },
+            );
             if let Some(ev) = lock.last_view.borrow().as_ref() {
                 view::emit(v, ev);
             }
@@ -336,7 +353,10 @@ impl Lock {
 
         self.instance.assign_window_to_monitor(&window, monitor);
         window.present();
-        view.load_uri(&format!("{}index.html", scheme::surface_prefix(Surface::Lock)));
+        view.load_uri(&format!(
+            "{}index.html",
+            scheme::surface_prefix(Surface::Lock)
+        ));
         Entry {
             name: name.to_owned(),
             window: Some(window),
@@ -420,7 +440,11 @@ impl Lock {
             .borrow()
             .as_ref()
             .map(|s| s.id.clone())
-            .or_else(|| std::env::var("XDG_SESSION_ID").ok().filter(|s| !s.is_empty()));
+            .or_else(|| {
+                std::env::var("XDG_SESSION_ID")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+            });
         let Some(id) = id else { return };
         self.marked.set(true);
         let now = chrono::Local::now().naive_local();
@@ -455,7 +479,9 @@ fn make_handler(field: PasswordField, slots: NativeSlots, lock: Weak<Lock>) -> H
                     slots.place(NativeSlot::Password, &field.widget(), rect);
                     Ok(json!(true))
                 }
-                Call::SurfaceSetNativeSlot { .. } => Err("The lock screen has no key field.".into()),
+                Call::SurfaceSetNativeSlot { .. } => {
+                    Err("The lock screen has no key field.".into())
+                }
                 Call::LockFocusPassword => {
                     field.entry().grab_focus();
                     Ok(json!(true))

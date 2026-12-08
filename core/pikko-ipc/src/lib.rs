@@ -33,8 +33,13 @@ pub enum Where {
 /// are reached only through the ask router, and the apps' own Export buttons
 /// run `pikko-export` inside the module. agentd refuses any other tool, and
 /// each app's own `Invoker` list is a subset of this one.
-pub const INVOCABLE: &[&str] =
-    &["docs.create", "docs.rewrite", "apps.install", "apps.uninstall", "apps.remove_made"];
+pub const INVOCABLE: &[&str] = &[
+    "docs.create",
+    "docs.rewrite",
+    "apps.install",
+    "apps.uninstall",
+    "apps.remove_made",
+];
 
 /// A secret that never shows up in `Debug` output. On the wire it is a plain string.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,53 +119,81 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         accept: Vec<String>,
     },
-    Approve { id: Uuid },
-    Decline { id: Uuid },
+    Approve {
+        id: Uuid,
+    },
+    Decline {
+        id: Uuid,
+    },
     Undo {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         change_id: Option<Uuid>,
     },
     History,
     Tiers,
-    SetTier { action: String, tier: Tier },
+    SetTier {
+        action: String,
+        tier: Tier,
+    },
     /// The user confirms their settings after damage was found.
     ClearSafeMode,
     /// Ask to permanently empty the recoverable area (goes through approval).
     EmptyStaging,
     /// The "This device only" switch.
-    SetDeviceOnly { on: bool },
+    SetDeviceOnly {
+        on: bool,
+    },
     /// Ask for the daemon's current state.
     Status,
     /// Keep the connection open and receive events as they happen.
     Subscribe,
     /// Store the cloud key (goes straight to the secret store).
-    SetCloudKey { key: SecretString },
+    SetCloudKey {
+        key: SecretString,
+    },
     /// An app asks for one of the few tools it may use (see agentd's
     /// `INVOCABLE` list). It goes through the same approval, snapshot and
     /// history path as any other action. An approval it raises belongs to the
     /// daemon, not to this connection: the shell answers it with `Approve` or
     /// `Decline` on its own connection.
-    Invoke { tool: String, args: serde_json::Value },
+    Invoke {
+        tool: String,
+        args: serde_json::Value,
+    },
     /// Choose the model for one kind of work (written to agentd's config).
-    SetJobModel { job: Job, model: String },
+    SetJobModel {
+        job: Job,
+        model: String,
+    },
     /// List the apps the person made.
     MadeApps,
     /// Summarise a web page's text (the browser extension asks for this).
-    SummarisePage { title: String, text: String },
+    SummarisePage {
+        title: String,
+        text: String,
+    },
     /// Ask for one single-line shell command and what each part means. The
     /// model is offered no tools and nothing is run. An older agentd answers
     /// `Error` to this unknown type.
-    SuggestCommand { text: String },
+    SuggestCommand {
+        text: String,
+    },
     /// Set the monthly cloud spending limit, in whole US dollars (1 to 1000).
-    SetCloudCap { usd_per_month: u32 },
+    SetCloudCap {
+        usd_per_month: u32,
+    },
     /// The assistant's saved choices.
     GetPrefs,
     /// Change one saved choice.
-    SetPref { pref: AiPref },
+    SetPref {
+        pref: AiPref,
+    },
     /// This month's cloud spend and the recent cloud calls.
     Spend,
     /// Ask the on-device model to sort open windows into named groups.
-    GroupWindows { windows: Vec<WindowBrief> },
+    GroupWindows {
+        windows: Vec<WindowBrief>,
+    },
     /// Look at the screen (or one window) and describe it. Asks first, with
     /// the per-look cloud sentence.
     Look {
@@ -430,7 +463,9 @@ pub enum Response {
     },
     History(Vec<HistoryItem>),
     Tiers(Vec<TierItem>),
-    Error { message: String },
+    Error {
+        message: String,
+    },
     /// Event: work has started, and where it runs once that is known.
     Working {
         #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
@@ -442,9 +477,13 @@ pub enum Response {
     Spend(SpendView),
     WindowGroups(Vec<WindowGroup>),
     /// Event: the cloud is (or has stopped being) in use.
-    CloudUse { active: bool },
+    CloudUse {
+        active: bool,
+    },
     /// Event: the "This device only" switch changed.
-    DeviceOnly { on: bool },
+    DeviceOnly {
+        on: bool,
+    },
     /// Event: something was changed (or undone).
     Changed {
         #[serde(default, skip_serializing_if = "Option::is_none")]

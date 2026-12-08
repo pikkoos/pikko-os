@@ -28,7 +28,10 @@ use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::{se
 use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1};
 
 use super::helper::PikkoHelper;
-use super::layout::{OutputInfo, Px, RgbaFrame, crop_window, frame_from_shm, frame_to_png, origin_most, window_pixels};
+use super::layout::{
+    OutputInfo, Px, RgbaFrame, crop_window, frame_from_shm, frame_to_png, origin_most,
+    window_pixels,
+};
 use super::toplevels;
 use super::windows::CompWindow;
 use super::wl::{State, WlHandle};
@@ -126,11 +129,19 @@ pub fn start_capture(
     state.next_job += 1;
     let id = state.next_job;
     let mut job = Job::new(id, output_global);
-    if !force_screencopy && let (Some(source_mgr), Some(copy_mgr)) = (&state.ext_source_manager, &state.ext_copy_manager) {
+    if !force_screencopy
+        && let (Some(source_mgr), Some(copy_mgr)) =
+            (&state.ext_source_manager, &state.ext_copy_manager)
+    {
         #[cfg(feature = "test-hooks")]
         eprintln!("capture: ext-image-copy-capture");
         let source = source_mgr.create_source(output, qh, ());
-        let session = copy_mgr.create_session(&source, ext_image_copy_capture_manager_v1::Options::empty(), qh, id);
+        let session = copy_mgr.create_session(
+            &source,
+            ext_image_copy_capture_manager_v1::Options::empty(),
+            qh,
+            id,
+        );
         job.source = Some(source);
         job.session = Some(session);
     } else if let Some(mgr) = &state.screencopy {
@@ -149,10 +160,21 @@ pub fn start_capture(
 }
 
 /// A shm buffer of `stride * height` bytes in a fresh anonymous memfd.
-fn make_buffer(shm: &WlShm, qh: &QueueHandle<State>, w: u32, h: u32, stride: u32, format: wl_shm::Format) -> Result<ShmBuf, String> {
+fn make_buffer(
+    shm: &WlShm,
+    qh: &QueueHandle<State>,
+    w: u32,
+    h: u32,
+    stride: u32,
+    format: wl_shm::Format,
+) -> Result<ShmBuf, String> {
     let size = u64::from(stride) * u64::from(h);
-    let (Ok(size_i), Ok(w_i), Ok(h_i), Ok(stride_i)) = (i32::try_from(size), i32::try_from(w), i32::try_from(h), i32::try_from(stride))
-    else {
+    let (Ok(size_i), Ok(w_i), Ok(h_i), Ok(stride_i)) = (
+        i32::try_from(size),
+        i32::try_from(w),
+        i32::try_from(h),
+        i32::try_from(stride),
+    ) else {
         return Err("The screen is too big for me to copy.".into());
     };
     // SAFETY: memfd_create returns a new descriptor or -1; a valid one is owned by the File.
@@ -162,7 +184,8 @@ fn make_buffer(shm: &WlShm, qh: &QueueHandle<State>, w: u32, h: u32, stride: u32
     }
     // SAFETY: `fd` is a valid descriptor nobody else owns.
     let file = unsafe { File::from_raw_fd(fd) };
-    file.set_len(size).map_err(|_| "I couldn't set aside memory for the screen.".to_string())?;
+    file.set_len(size)
+        .map_err(|_| "I couldn't set aside memory for the screen.".to_string())?;
     let pool = shm.create_pool(file.as_fd(), size_i, qh, ());
     let buffer = pool.create_buffer(0, w_i, h_i, stride_i, format, qh, ());
     Ok(ShmBuf { file, pool, buffer })
@@ -181,9 +204,14 @@ fn px_of(f: wl_shm::Format) -> Option<Px> {
 
 /// The first format of the list Pikko can read, preferring ones without alpha.
 fn pick_format(formats: &[wl_shm::Format]) -> Option<wl_shm::Format> {
-    [wl_shm::Format::Xrgb8888, wl_shm::Format::Argb8888, wl_shm::Format::Xbgr8888, wl_shm::Format::Abgr8888]
-        .into_iter()
-        .find(|f| formats.contains(f))
+    [
+        wl_shm::Format::Xrgb8888,
+        wl_shm::Format::Argb8888,
+        wl_shm::Format::Xbgr8888,
+        wl_shm::Format::Abgr8888,
+    ]
+    .into_iter()
+    .find(|f| formats.contains(f))
 }
 
 /// Reads the finished copy out of its memfd.
@@ -192,17 +220,26 @@ fn read_frame(job: &Job) -> Outcome {
         return Err(Fail::Other("The screen copy never started.".into()));
     };
     let mut data = vec![0u8; stride as usize * h as usize];
-    buf.file.read_exact_at(&mut data, 0).map_err(|_| Fail::Other("I couldn't read the screen copy.".into()))?;
-    frame_from_shm(&data, w, h, stride, px, job.y_invert).ok_or_else(|| Fail::Other("The screen copy was not what I expected.".into()))
+    buf.file
+        .read_exact_at(&mut data, 0)
+        .map_err(|_| Fail::Other("I couldn't read the screen copy.".into()))?;
+    frame_from_shm(&data, w, h, stride, px, job.y_invert)
+        .ok_or_else(|| Fail::Other("The screen copy was not what I expected.".into()))
 }
 
 fn gone_or(state: &State, job: &Job, words: &str) -> Fail {
-    if state.output_exists(job.output_global) { Fail::Other(words.to_string()) } else { Fail::Gone }
+    if state.output_exists(job.output_global) {
+        Fail::Other(words.to_string())
+    } else {
+        Fail::Gone
+    }
 }
 
 /// Runs `f` on the job with this id, if it is still the current one.
 fn with_job(state: &mut State, id: u64, f: impl FnOnce(&State, &mut Job)) {
-    let Some(mut job) = state.job.take() else { return };
+    let Some(mut job) = state.job.take() else {
+        return;
+    };
     if job.id == id && job.result.is_none() {
         f(state, &mut job);
     }
@@ -210,27 +247,75 @@ fn with_job(state: &mut State, id: u64, f: impl FnOnce(&State, &mut Job)) {
 }
 
 impl Dispatch<WlShm, ()> for State {
-    fn event(_: &mut Self, _: &WlShm, _: wl_shm::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlShm,
+        _: wl_shm::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<WlShmPool, ()> for State {
-    fn event(_: &mut Self, _: &WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlShmPool,
+        _: wl_shm_pool::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<WlBuffer, ()> for State {
-    fn event(_: &mut Self, _: &WlBuffer, _: wl_buffer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlBuffer,
+        _: wl_buffer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<ExtOutputImageCaptureSourceManagerV1, ()> for State {
-    fn event(_: &mut Self, _: &ExtOutputImageCaptureSourceManagerV1, _: ext_output_image_capture_source_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ExtOutputImageCaptureSourceManagerV1,
+        _: ext_output_image_capture_source_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<ExtImageCaptureSourceV1, ()> for State {
-    fn event(_: &mut Self, _: &ExtImageCaptureSourceV1, _: ext_image_capture_source_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ExtImageCaptureSourceV1,
+        _: ext_image_capture_source_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for State {
-    fn event(_: &mut Self, _: &ExtImageCopyCaptureManagerV1, _: ext_image_copy_capture_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ExtImageCopyCaptureManagerV1,
+        _: ext_image_copy_capture_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<ExtImageCopyCaptureSessionV1, u64> for State {
@@ -246,7 +331,9 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, u64> for State {
         let shm = state.shm.clone();
         with_job(state, *id, |st, job| match event {
             E::BufferSize { width, height } => job.size = Some((width, height)),
-            E::ShmFormat { format: WEnum::Value(f) } => job.formats.push(f),
+            E::ShmFormat {
+                format: WEnum::Value(f),
+            } => job.formats.push(f),
             E::Done => {
                 if job.copying {
                     return;
@@ -256,7 +343,9 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, u64> for State {
                     return;
                 };
                 let Some(format) = pick_format(&job.formats) else {
-                    job.result = Some(Err(Fail::Other("The screen is in a format I can't read.".into())));
+                    job.result = Some(Err(Fail::Other(
+                        "The screen is in a format I can't read.".into(),
+                    )));
                     return;
                 };
                 let stride = w.saturating_mul(4);
@@ -264,7 +353,12 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, u64> for State {
                     Ok(buf) => {
                         let frame = session.create_frame(qh, job.id);
                         frame.attach_buffer(&buf.buffer);
-                        frame.damage_buffer(0, 0, i32::try_from(w).unwrap_or(i32::MAX), i32::try_from(h).unwrap_or(i32::MAX));
+                        frame.damage_buffer(
+                            0,
+                            0,
+                            i32::try_from(w).unwrap_or(i32::MAX),
+                            i32::try_from(h).unwrap_or(i32::MAX),
+                        );
                         frame.capture();
                         job.layout = Some((w, h, stride, px_of(format).unwrap_or(Px::Bgrx)));
                         job.buf = Some(buf);
@@ -299,7 +393,15 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, u64> for State {
 }
 
 impl Dispatch<ZwlrScreencopyManagerV1, ()> for State {
-    fn event(_: &mut Self, _: &ZwlrScreencopyManagerV1, _: zwlr_screencopy_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &ZwlrScreencopyManagerV1,
+        _: zwlr_screencopy_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<ZwlrScreencopyFrameV1, u64> for State {
@@ -320,11 +422,15 @@ impl Dispatch<ZwlrScreencopyFrameV1, u64> for State {
                 return;
             }
             let (Some((format, w, h, stride)), Some(shm)) = (job.sc_buffer, shm.as_ref()) else {
-                job.result = Some(Err(Fail::Other("The screen didn't say how to copy it.".into())));
+                job.result = Some(Err(Fail::Other(
+                    "The screen didn't say how to copy it.".into(),
+                )));
                 return;
             };
             let Some(px) = px_of(format) else {
-                job.result = Some(Err(Fail::Other("The screen is in a format I can't read.".into())));
+                job.result = Some(Err(Fail::Other(
+                    "The screen is in a format I can't read.".into(),
+                )));
                 return;
             };
             match make_buffer(shm, qh, w, h, stride, format) {
@@ -338,7 +444,12 @@ impl Dispatch<ZwlrScreencopyFrameV1, u64> for State {
             }
         };
         with_job(state, *id, |st, job| match event {
-            E::Buffer { format: WEnum::Value(f), width, height, stride } => {
+            E::Buffer {
+                format: WEnum::Value(f),
+                width,
+                height,
+                stride,
+            } => {
                 if job.sc_buffer.is_none() {
                     job.sc_buffer = Some((f, width, height, stride));
                 }
@@ -376,13 +487,21 @@ impl WindowSource for SnapshotSource {
 /// `title` (any capitals).
 fn window_named<'a>(windows: &'a [CompWindow], title: &str) -> Option<&'a CompWindow> {
     let want = title.to_lowercase();
-    windows.iter().filter(|w| !w.minimised() && w.title.to_lowercase().contains(&want)).min_by_key(|w| w.stacking)
+    windows
+        .iter()
+        .filter(|w| !w.minimised() && w.title.to_lowercase().contains(&want))
+        .min_by_key(|w| w.stacking)
 }
 
 /// The screen holding the focused window, else the origin-most one.
 fn focused_output<'a>(windows: &[CompWindow], outputs: &'a [OutputInfo]) -> Option<&'a OutputInfo> {
-    let focused = windows.iter().filter(|w| w.focused() && !w.minimised()).min_by_key(|w| w.stacking);
-    focused.and_then(|w| outputs.iter().find(|o| o.name == w.output)).or_else(|| origin_most(outputs))
+    let focused = windows
+        .iter()
+        .filter(|w| w.focused() && !w.minimised())
+        .min_by_key(|w| w.stacking);
+    focused
+        .and_then(|w| outputs.iter().find(|o| o.name == w.output))
+        .or_else(|| origin_most(outputs))
 }
 
 fn words(w: &str) -> HelperError {
@@ -416,12 +535,17 @@ impl PikkoHelper {
 
     /// One picture of the named screen. Nothing is written anywhere.
     pub(super) async fn capture_output(&self, output: &str) -> Result<RgbaFrame, HelperError> {
-        self.wl().await?.capture(output, self.config.force_screencopy).await
+        self.wl()
+            .await?
+            .capture(output, self.config.force_screencopy)
+            .await
     }
 
     async fn window_list(&self) -> Result<Vec<CompWindow>, String> {
         let source = self.windows.clone();
-        tokio::task::spawn_blocking(move || source.windows()).await.map_err(|e| e.to_string())?
+        tokio::task::spawn_blocking(move || source.windows())
+            .await
+            .map_err(|e| e.to_string())?
     }
 
     /// `capture(None)`: the screen holding the focused window. `capture(Some(t))`:
@@ -436,12 +560,22 @@ impl PikkoHelper {
                     Ok(w) => focused_output(w, &outputs),
                     Err(_) => origin_most(&outputs),
                 };
-                (found.cloned().ok_or_else(|| words("I can't see any screen."))?, None)
+                (
+                    found
+                        .cloned()
+                        .ok_or_else(|| words("I can't see any screen."))?,
+                    None,
+                )
             }
             Some(title) => {
                 let windows = windows.map_err(|_| words("I can't list the windows right now."))?;
-                let w = window_named(&windows, title).ok_or_else(|| HelperError::Failed(format!("I can't find a window called \"{title}\".")))?;
-                let out = outputs.iter().find(|o| o.name == w.output).ok_or_else(|| words("I can't tell which screen that window is on."))?;
+                let w = window_named(&windows, title).ok_or_else(|| {
+                    HelperError::Failed(format!("I can't find a window called \"{title}\"."))
+                })?;
+                let out = outputs
+                    .iter()
+                    .find(|o| o.name == w.output)
+                    .ok_or_else(|| words("I can't tell which screen that window is on."))?;
                 (out.clone(), Some(w.rect))
             }
         };
@@ -454,11 +588,25 @@ impl PikkoHelper {
         let scale = f64::from(frame.width) / f64::from(out.logical_w.max(1));
         let out = OutputInfo { scale, ..out };
         let (picture, origin) = match crop {
-            None => (frame, Point { x: f64::from(out.x), y: f64::from(out.y) }),
+            None => (
+                frame,
+                Point {
+                    x: f64::from(out.x),
+                    y: f64::from(out.y),
+                },
+            ),
             Some(rect) => {
-                let (left, top, _, _) = window_pixels(frame.width, frame.height, &out, rect).ok_or_else(|| words("That window is off the screen."))?;
-                let cut = crop_window(&frame, &out, rect).ok_or_else(|| words("That window is off the screen."))?;
-                (cut, Point { x: f64::from(out.x) + f64::from(left) / scale, y: f64::from(out.y) + f64::from(top) / scale })
+                let (left, top, _, _) = window_pixels(frame.width, frame.height, &out, rect)
+                    .ok_or_else(|| words("That window is off the screen."))?;
+                let cut = crop_window(&frame, &out, rect)
+                    .ok_or_else(|| words("That window is off the screen."))?;
+                (
+                    cut,
+                    Point {
+                        x: f64::from(out.x) + f64::from(left) / scale,
+                        y: f64::from(out.y) + f64::from(top) / scale,
+                    },
+                )
             }
         };
         let png = frame_to_png(&picture)?;

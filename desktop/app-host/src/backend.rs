@@ -16,17 +16,17 @@ use pikko_web_host::scheme::{Dynamic, Ranged};
 
 use crate::apps::calculator::Calculator;
 use crate::apps::convert::Convert;
+use crate::apps::docs::DocsApp;
 use crate::apps::files::Files;
 use crate::apps::hwcheck::HwCheck;
-use crate::apps::docs::DocsApp;
-use crate::apps::sheets::SheetsApp;
-use crate::apps::slides::SlidesApp;
 use crate::apps::madeapp::MadeApp;
 use crate::apps::music::MusicApp;
 use crate::apps::notes::Notes;
 use crate::apps::photos::PhotosApp;
-use crate::apps::store::StoreApp;
 use crate::apps::settings::Settings;
+use crate::apps::sheets::SheetsApp;
+use crate::apps::slides::SlidesApp;
+use crate::apps::store::StoreApp;
 use crate::apps::viewer::Viewer;
 use crate::window::{Launch, WindowHandle};
 

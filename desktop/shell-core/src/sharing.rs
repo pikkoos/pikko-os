@@ -108,11 +108,15 @@ pub fn probe(pw_dump_json: &str, own_pid: Option<u32>) -> bool {
 /// A node Pikko's own programs made (their name or binary starts with
 /// `pikko`), which is never a share by another program.
 fn is_pikko_own(props: &serde_json::Value) -> bool {
-    ["application.process.binary", "application.name", "node.name"]
-        .iter()
-        .filter_map(|k| props[*k].as_str())
-        .any(|v| {
-            let base = v.rsplit('/').next().unwrap_or(v).to_ascii_lowercase();
-            base.starts_with("pikko")
-        })
+    [
+        "application.process.binary",
+        "application.name",
+        "node.name",
+    ]
+    .iter()
+    .filter_map(|k| props[*k].as_str())
+    .any(|v| {
+        let base = v.rsplit('/').next().unwrap_or(v).to_ascii_lowercase();
+        base.starts_with("pikko")
+    })
 }

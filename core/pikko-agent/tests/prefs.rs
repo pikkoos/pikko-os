@@ -18,24 +18,43 @@ fn defaults_are_window_sort_on_show_how_off() {
 fn bad_model_id_refused() {
     let mut p = Prefs::default();
     for bad in ["", "has space", "semi;colon", "new\nline", &"a".repeat(81)] {
-        assert!(matches!(prefs::apply(&mut p, AiPref::CloudModel(bad.into())), Err(PrefError::BadModel)), "{bad:?}");
+        assert!(
+            matches!(
+                prefs::apply(&mut p, AiPref::CloudModel(bad.into())),
+                Err(PrefError::BadModel)
+            ),
+            "{bad:?}"
+        );
     }
     prefs::apply(&mut p, AiPref::CloudModel("openrouter/auto".into())).unwrap();
     assert_eq!(p.cloud_model, "openrouter/auto");
-    prefs::apply(&mut p, AiPref::CloudModel("anthropic/claude-3.5:beta".into())).unwrap();
+    prefs::apply(
+        &mut p,
+        AiPref::CloudModel("anthropic/claude-3.5:beta".into()),
+    )
+    .unwrap();
 }
 
 #[test]
 fn cap_and_name_are_checked() {
     let mut p = Prefs::default();
     for bad in [-1.0, 1000.5, f64::NAN, f64::INFINITY] {
-        assert!(matches!(prefs::apply(&mut p, AiPref::SpendCapUsd(bad)), Err(PrefError::BadCap)));
+        assert!(matches!(
+            prefs::apply(&mut p, AiPref::SpendCapUsd(bad)),
+            Err(PrefError::BadCap)
+        ));
     }
     prefs::apply(&mut p, AiPref::SpendCapUsd(0.0)).unwrap();
     prefs::apply(&mut p, AiPref::SpendCapUsd(1000.0)).unwrap();
     assert_eq!(p.spend_cap_usd, 1000.0);
     for bad in ["", "   ", "x\u{7}y", "a\u{202e}b", &"n".repeat(25)] {
-        assert!(matches!(prefs::apply(&mut p, AiPref::AssistantName(bad.into())), Err(PrefError::BadName)), "{bad:?}");
+        assert!(
+            matches!(
+                prefs::apply(&mut p, AiPref::AssistantName(bad.into())),
+                Err(PrefError::BadName)
+            ),
+            "{bad:?}"
+        );
     }
     prefs::apply(&mut p, AiPref::AssistantName("தமிழ்".into())).unwrap();
     assert_eq!(p.assistant_name, "தமிழ்");
@@ -50,9 +69,18 @@ fn folder_must_exist_and_be_absolute() {
     std::fs::write(&file, "x").unwrap();
     let mut p = Prefs::default();
     let s = |p: &Path| p.to_str().unwrap().to_string();
-    assert!(matches!(prefs::apply(&mut p, AiPref::CloudFolderAdd("relative/dir".into())), Err(PrefError::BadFolder)));
-    assert!(matches!(prefs::apply(&mut p, AiPref::CloudFolderAdd(s(&dir.path().join("nope")))), Err(PrefError::BadFolder)));
-    assert!(matches!(prefs::apply(&mut p, AiPref::CloudFolderAdd(s(&file))), Err(PrefError::BadFolder)));
+    assert!(matches!(
+        prefs::apply(&mut p, AiPref::CloudFolderAdd("relative/dir".into())),
+        Err(PrefError::BadFolder)
+    ));
+    assert!(matches!(
+        prefs::apply(&mut p, AiPref::CloudFolderAdd(s(&dir.path().join("nope")))),
+        Err(PrefError::BadFolder)
+    ));
+    assert!(matches!(
+        prefs::apply(&mut p, AiPref::CloudFolderAdd(s(&file))),
+        Err(PrefError::BadFolder)
+    ));
     prefs::apply(&mut p, AiPref::CloudFolderAdd(s(dir.path()))).unwrap();
     prefs::apply(&mut p, AiPref::CloudFolderAdd(s(dir.path()))).unwrap();
     assert_eq!(p.cloud_folders.len(), 1, "no duplicates");
@@ -85,8 +113,15 @@ fn cloud_may_read_only_listed_folders() {
     std::fs::write(docs.join("a.txt"), "x").unwrap();
     std::fs::write(other.path().join("b.txt"), "x").unwrap();
     let mut p = Prefs::default();
-    assert!(!prefs::cloud_may_read(&p, &docs.join("a.txt")), "nothing listed, nothing readable");
-    prefs::apply(&mut p, AiPref::CloudFolderAdd(docs.to_str().unwrap().into())).unwrap();
+    assert!(
+        !prefs::cloud_may_read(&p, &docs.join("a.txt")),
+        "nothing listed, nothing readable"
+    );
+    prefs::apply(
+        &mut p,
+        AiPref::CloudFolderAdd(docs.to_str().unwrap().into()),
+    )
+    .unwrap();
     assert!(prefs::cloud_may_read(&p, &docs.join("a.txt")));
     assert!(prefs::cloud_may_read(&p, &docs));
     assert!(!prefs::cloud_may_read(&p, &other.path().join("b.txt")));
@@ -108,7 +143,11 @@ fn symlink_out_of_a_listed_folder_is_not_readable() {
     std::fs::create_dir(&docs).unwrap();
     std::os::unix::fs::symlink(outside.path().join("secret.txt"), docs.join("link.txt")).unwrap();
     let mut p = Prefs::default();
-    prefs::apply(&mut p, AiPref::CloudFolderAdd(docs.to_str().unwrap().into())).unwrap();
+    prefs::apply(
+        &mut p,
+        AiPref::CloudFolderAdd(docs.to_str().unwrap().into()),
+    )
+    .unwrap();
     assert!(!prefs::cloud_may_read(&p, &docs.join("link.txt")));
 }
 
@@ -116,7 +155,12 @@ fn symlink_out_of_a_listed_folder_is_not_readable() {
 fn prefs_save_and_load_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("sub/prefs.toml");
-    let p = Prefs { tone: Tone::Chatty, show_me_how: true, assistant_name: "Ravi".into(), ..Prefs::default() };
+    let p = Prefs {
+        tone: Tone::Chatty,
+        show_me_how: true,
+        assistant_name: "Ravi".into(),
+        ..Prefs::default()
+    };
     p.save(&file).unwrap();
     let (back, note) = Prefs::load(&file);
     assert_eq!(back, p);

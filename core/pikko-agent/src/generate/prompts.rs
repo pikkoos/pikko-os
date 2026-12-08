@@ -189,7 +189,10 @@ pub fn rewrite_sheet_system() -> String {
 }
 
 pub fn rewrite_user(selection: &str, instruction: &str) -> String {
-    format!("What to do:\n{instruction}\n\n{}", wrap_untrusted("selection", selection))
+    format!(
+        "What to do:\n{instruction}\n\n{}",
+        wrap_untrusted("selection", selection)
+    )
 }
 
 #[cfg(test)]
@@ -199,7 +202,14 @@ mod tests {
     #[test]
     fn schemas_name_every_block_and_layout() {
         let doc = schema(Kind::Doc).to_string();
-        for w in ["heading", "paragraph", "list", "table", "page_break", "TimesNewRoman"] {
+        for w in [
+            "heading",
+            "paragraph",
+            "list",
+            "table",
+            "page_break",
+            "TimesNewRoman",
+        ] {
             assert!(doc.contains(w), "{w}");
         }
         let deck = schema(Kind::Deck).to_string();

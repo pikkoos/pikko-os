@@ -30,8 +30,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pikko_app_bridge::{HandoffStep, SlideExportFormat};
 use pikko_app_bridge::roots::Roots;
+use pikko_app_bridge::{HandoffStep, SlideExportFormat};
 use pikko_apps_common::chunks::{Assembler, ChunkError, UploadId};
 use pikko_apps_common::tokens::{existing_file, save_target};
 use pikko_doc::{
@@ -481,7 +481,9 @@ impl SlidesModule {
             }
         }
         let Some((out, name)) = out else {
-            return Err("There are too many copies of this deck in that folder already.".to_owned());
+            return Err(
+                "There are too many copies of this deck in that folder already.".to_owned(),
+            );
         };
         // Fixed command line: input, format word, output. No `--replace`.
         let mut child = tokio::process::Command::new(&self.export_program)
@@ -591,7 +593,11 @@ impl SlidesModule {
 
 /// `deck` with the pictures of session `s` it uses.
 fn container_of(s: &Session, deck: Deck) -> Container {
-    let used: Vec<&AssetId> = deck.slides.iter().filter_map(|sl| sl.image.as_ref()).collect();
+    let used: Vec<&AssetId> = deck
+        .slides
+        .iter()
+        .filter_map(|sl| sl.image.as_ref())
+        .collect();
     let assets = s
         .assets
         .iter()

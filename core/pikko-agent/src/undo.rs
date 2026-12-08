@@ -51,16 +51,29 @@ pub struct Snapshot {
 pub enum SnapshotKind {
     System,
     /// Pairs of (original path, staged path).
-    Files { staged: Vec<(PathBuf, PathBuf)> },
-    Setting { key: String, previous: String },
+    Files {
+        staged: Vec<(PathBuf, PathBuf)>,
+    },
+    Setting {
+        key: String,
+        previous: String,
+    },
     /// New files a change made. Undo moves them to the safe folder (never
     /// deletes them). Empty until the change has run.
-    Created { created: Vec<PathBuf> },
+    Created {
+        created: Vec<PathBuf>,
+    },
     /// A change to an app Pikko made. Undo needs the made-apps store.
-    MadeApp { app: String, step: MadeAppStep },
+    MadeApp {
+        app: String,
+        step: MadeAppStep,
+    },
     /// An app installed from Ubuntu, the Snap Store or Flathub (or removed).
     /// Undo runs `step` through the same backend that did the change.
-    SourceApp { app: pikko_appsrc::AppRef, step: SourceAppStep },
+    SourceApp {
+        app: pikko_appsrc::AppRef,
+        step: SourceAppStep,
+    },
 }
 
 /// How an install or removal of a source app is taken back.
@@ -88,7 +101,10 @@ pub enum MadeAppStep {
 
 /// The actions on made apps that have a restore point.
 pub fn is_made_app_action(action: &str) -> bool {
-    matches!(action, "apps.make" | "apps.change" | "apps.revert" | "apps.remove_made")
+    matches!(
+        action,
+        "apps.make" | "apps.change" | "apps.revert" | "apps.remove_made"
+    )
 }
 
 /// Runs an external program with a fixed argv. Never goes through a shell.
@@ -115,7 +131,10 @@ impl CommandRunner for SystemRunner {
             .map_err(|e| {
                 let detail = format!("I couldn't start {prog} ({e})");
                 if e.kind() == std::io::ErrorKind::NotFound {
-                    UndoError::CommandMissing { prog: prog.to_string(), detail }
+                    UndoError::CommandMissing {
+                        prog: prog.to_string(),
+                        detail,
+                    }
                 } else {
                     UndoError::Failed(detail)
                 }
@@ -134,7 +153,9 @@ impl CommandRunner for SystemRunner {
                 Ok(None) if std::time::Instant::now() >= deadline => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(UndoError::Failed(format!("{prog} took too long, so I stopped it")));
+                    return Err(UndoError::Failed(format!(
+                        "{prog} took too long, so I stopped it"
+                    )));
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(20)),
                 Err(e) => return Err(UndoError::Failed(format!("I lost track of {prog} ({e})"))),
@@ -153,7 +174,10 @@ impl CommandRunner for SystemRunner {
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Runs a command off the async threads, with a time limit.
-pub async fn run_command(runner: &Arc<dyn CommandRunner>, argv: &[&str]) -> Result<String, UndoError> {
+pub async fn run_command(
+    runner: &Arc<dyn CommandRunner>,
+    argv: &[&str],
+) -> Result<String, UndoError> {
     run_command_with(runner, argv, COMMAND_TIMEOUT).await
 }
 
@@ -171,7 +195,9 @@ pub async fn run_command_with(
     match tokio::time::timeout(timeout, job).await {
         Ok(Ok(result)) => result,
         Ok(Err(_)) => Err(UndoError::Failed("The command was interrupted".into())),
-        Err(_) => Err(UndoError::Failed("That took too long, so I stopped waiting".into())),
+        Err(_) => Err(UndoError::Failed(
+            "That took too long, so I stopped waiting".into(),
+        )),
     }
 }
 
@@ -187,7 +213,10 @@ pub struct FakeRunner {
 
 impl FakeRunner {
     pub fn new(output: &str) -> Self {
-        FakeRunner { output: output.to_string(), ..Default::default() }
+        FakeRunner {
+            output: output.to_string(),
+            ..Default::default()
+        }
     }
     /// Pretends this program isn't installed.
     pub fn with_missing(mut self, prog: &str) -> Self {
@@ -210,7 +239,10 @@ impl FakeRunner {
 
 impl CommandRunner for FakeRunner {
     fn run(&self, argv: &[&str]) -> Result<String, UndoError> {
-        self.calls.lock().unwrap().push(argv.iter().map(|s| s.to_string()).collect());
+        self.calls
+            .lock()
+            .unwrap()
+            .push(argv.iter().map(|s| s.to_string()).collect());
         std::thread::sleep(self.delay);
         if let Some(prog) = &self.missing
             && argv.first() == Some(&prog.as_str())
@@ -255,14 +287,27 @@ impl UndoStore for BtrfsSnapper {
         let label = format!("Before: {}", plan.summary);
         let out = run_command(
             &self.runner,
-            &["snapper", "create", "--print-number", "--description", &label],
+            &[
+                "snapper",
+                "create",
+                "--print-number",
+                "--description",
+                &label,
+            ],
         )
         .await?;
         let id = out.trim().to_string();
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
-            return Err(UndoError::Failed("I couldn't save a restore point first".into()));
+            return Err(UndoError::Failed(
+                "I couldn't save a restore point first".into(),
+            ));
         }
-        Ok(Snapshot { id, label, created: SystemTime::now(), kind: SnapshotKind::System })
+        Ok(Snapshot {
+            id,
+            label,
+            created: SystemTime::now(),
+            kind: SnapshotKind::System,
+        })
     }
 
     async fn restore(&self, snap: &Snapshot) -> Result<(), UndoError> {
@@ -294,7 +339,14 @@ pub struct FallbackUndo {
 
 impl FallbackUndo {
     pub fn new(staging_dir: PathBuf) -> Self {
-        FallbackUndo { staging_dir, runner: None, file_roots: None, platform: Platform::current(), made: None, sources: None }
+        FallbackUndo {
+            staging_dir,
+            runner: None,
+            file_roots: None,
+            platform: Platform::current(),
+            made: None,
+            sources: None,
+        }
     }
 
     /// Lets the store take back installs and removals of apps from the three sources.
@@ -372,9 +424,10 @@ impl UndoStore for FallbackUndo {
                 let paths = plan.details.clone();
                 let roots = self.file_roots.as_ref().map(|f| f());
                 let summary = plan.summary.clone();
-                let staged = tokio::task::spawn_blocking(move || stage_files(dir, paths, roots, &summary))
-                    .await
-                    .map_err(|_| UndoError::Failed("The file work was interrupted".into()))??;
+                let staged =
+                    tokio::task::spawn_blocking(move || stage_files(dir, paths, roots, &summary))
+                        .await
+                        .map_err(|_| UndoError::Failed("The file work was interrupted".into()))??;
                 SnapshotKind::Files { staged }
             }
             "display.text_scale" => {
@@ -386,7 +439,10 @@ impl UndoStore for FallbackUndo {
                 let previous = self.platform.parse_text_scale(&out).ok_or_else(|| {
                     UndoError::Unavailable("I can't read the current text size".into())
                 })?;
-                SnapshotKind::Setting { key: plan.action.clone(), previous: format!("{previous:.2}") }
+                SnapshotKind::Setting {
+                    key: plan.action.clone(),
+                    previous: format!("{previous:.2}"),
+                }
             }
             a if a.starts_with("display.") => {
                 let argv = self.platform.brightness_get();
@@ -397,7 +453,10 @@ impl UndoStore for FallbackUndo {
                 let previous = self.platform.parse_brightness(&out).ok_or_else(|| {
                     UndoError::Unavailable("I can't read the current brightness".into())
                 })?;
-                SnapshotKind::Setting { key: plan.action.clone(), previous: previous.to_string() }
+                SnapshotKind::Setting {
+                    key: plan.action.clone(),
+                    previous: previous.to_string(),
+                }
             }
             a if a.starts_with("audio.") => {
                 let argv = self.platform.volume_get();
@@ -407,22 +466,40 @@ impl UndoStore for FallbackUndo {
                     UndoError::Unavailable("I can't read the current volume".into())
                 })?;
                 // Remember the mute switch too, so Undo really unmutes.
-                let previous = if muted { format!("{percent} muted") } else { percent.to_string() };
-                SnapshotKind::Setting { key: plan.action.clone(), previous }
+                let previous = if muted {
+                    format!("{percent} muted")
+                } else {
+                    percent.to_string()
+                };
+                SnapshotKind::Setting {
+                    key: plan.action.clone(),
+                    previous,
+                }
             }
             // The files don't exist yet; `after` names them.
-            a if a.starts_with("docs.") => SnapshotKind::Created { created: Vec::new() },
+            a if a.starts_with("docs.") => SnapshotKind::Created {
+                created: Vec::new(),
+            },
             // Nothing exists to name yet; `after` says what to put back.
-            a if is_made_app_action(a) && self.made.is_some() => SnapshotKind::Created { created: Vec::new() },
+            a if is_made_app_action(a) && self.made.is_some() => SnapshotKind::Created {
+                created: Vec::new(),
+            },
             // Likewise: `after` records what to undo once it really happened.
-            a if is_source_app_action(a) && self.sources.is_some() => SnapshotKind::Created { created: Vec::new() },
+            a if is_source_app_action(a) && self.sources.is_some() => SnapshotKind::Created {
+                created: Vec::new(),
+            },
             _ => {
                 return Err(UndoError::Unavailable(
                     "This can't be undone on this computer".into(),
                 ));
             }
         };
-        Ok(Snapshot { id, label, created: SystemTime::now(), kind })
+        Ok(Snapshot {
+            id,
+            label,
+            created: SystemTime::now(),
+            kind,
+        })
     }
 
     async fn after(&self, plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot> {
@@ -435,9 +512,16 @@ impl UndoStore for FallbackUndo {
         if !matches!(plan.action.as_str(), "docs.create" | "docs.export") {
             return None;
         }
-        let Outcome::Done { result: Some(result), .. } = outcome else { return None };
+        let Outcome::Done {
+            result: Some(result),
+            ..
+        } = outcome
+        else {
+            return None;
+        };
         let path = PathBuf::from(result.get("path")?.as_str()?);
-        let plain = path.is_absolute() && !path.components().any(|c| matches!(c, Component::ParentDir));
+        let plain =
+            path.is_absolute() && !path.components().any(|c| matches!(c, Component::ParentDir));
         if !plain || !fs::symlink_metadata(&path).ok()?.is_file() {
             return None;
         }
@@ -445,7 +529,9 @@ impl UndoStore for FallbackUndo {
             id: Uuid::new_v4().simple().to_string(),
             label: format!("Before: {}", plan.summary),
             created: SystemTime::now(),
-            kind: SnapshotKind::Created { created: vec![path] },
+            kind: SnapshotKind::Created {
+                created: vec![path],
+            },
         })
     }
 
@@ -459,8 +545,8 @@ impl UndoStore for FallbackUndo {
                     mark_restored(&dir);
                     Ok(())
                 })
-                    .await
-                    .map_err(|_| UndoError::Failed("The file work was interrupted".into()))?
+                .await
+                .map_err(|_| UndoError::Failed("The file work was interrupted".into()))?
             }
             SnapshotKind::Setting { key, previous } => {
                 let runner = self.runner()?;
@@ -474,7 +560,9 @@ impl UndoStore for FallbackUndo {
                         .parse()
                         .ok()
                         .filter(|f: &f64| f.is_finite() && (0.5..=3.0).contains(f))
-                        .ok_or_else(|| UndoError::Unavailable("I lost track of the old text size".into()))?;
+                        .ok_or_else(|| {
+                            UndoError::Unavailable("I lost track of the old text size".into())
+                        })?;
                     run(self.platform.text_scale_set(factor))
                         .await
                         .map_err(|e| self.explain_missing(e))?;
@@ -499,10 +587,9 @@ impl UndoStore for FallbackUndo {
                     .map_err(|_| UndoError::Failed("The file work was interrupted".into()))?
             }
             SnapshotKind::MadeApp { app, step } => {
-                let store = self
-                    .made
-                    .clone()
-                    .ok_or_else(|| UndoError::Unavailable("I can't reach your made apps right now".into()))?;
+                let store = self.made.clone().ok_or_else(|| {
+                    UndoError::Unavailable("I can't reach your made apps right now".into())
+                })?;
                 let (app, step) = (app.clone(), step.clone());
                 let dir = self.staging_dir.join(&snap.id);
                 tokio::task::spawn_blocking(move || restore_made_app(&store, &app, &step, &dir))
@@ -510,14 +597,15 @@ impl UndoStore for FallbackUndo {
                     .map_err(|_| UndoError::Failed("The file work was interrupted".into()))?
             }
             SnapshotKind::SourceApp { app, step } => {
-                let runner = self
-                    .sources
-                    .clone()
-                    .ok_or_else(|| UndoError::Unavailable("I can't reach the app sources right now".into()))?;
+                let runner = self.sources.clone().ok_or_else(|| {
+                    UndoError::Unavailable("I can't reach the app sources right now".into())
+                })?;
                 let (app, step) = (app.clone(), step.clone());
-                tokio::task::spawn_blocking(move || restore_source_app(runner.as_ref(), &app, &step))
-                    .await
-                    .map_err(|_| UndoError::Failed("The work was interrupted".into()))?
+                tokio::task::spawn_blocking(move || {
+                    restore_source_app(runner.as_ref(), &app, &step)
+                })
+                .await
+                .map_err(|_| UndoError::Failed("The work was interrupted".into()))?
             }
             SnapshotKind::System => Err(UndoError::Unavailable(
                 "That restore point belongs to the system snapshots".into(),
@@ -530,7 +618,12 @@ impl FallbackUndo {
     /// The restore point for a made-app change, built from what the tool reported.
     fn made_app_snapshot(&self, plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot> {
         let store = self.made.as_ref()?;
-        let Outcome::Done { result: Some(r), .. } = outcome else { return None };
+        let Outcome::Done {
+            result: Some(r), ..
+        } = outcome
+        else {
+            return None;
+        };
         let id = r.get("id")?.as_str()?;
         if !pikko_genapp::valid_id(id) {
             return None;
@@ -539,13 +632,19 @@ impl FallbackUndo {
         let (snap_id, kind) = match plan.action.as_str() {
             "apps.make" => (
                 Uuid::new_v4().simple().to_string(),
-                SnapshotKind::MadeApp { app: id.into(), step: MadeAppStep::Remove },
+                SnapshotKind::MadeApp {
+                    app: id.into(),
+                    step: MadeAppStep::Remove,
+                },
             ),
             "apps.change" | "apps.revert" => {
                 let to = u32::try_from(r.get("previous")?.as_u64()?).ok()?;
                 (
                     Uuid::new_v4().simple().to_string(),
-                    SnapshotKind::MadeApp { app: id.into(), step: MadeAppStep::Revert { to } },
+                    SnapshotKind::MadeApp {
+                        app: id.into(),
+                        step: MadeAppStep::Revert { to },
+                    },
                 )
             }
             // The tool moved the folder (and launcher) into a staging folder
@@ -569,14 +668,24 @@ impl FallbackUndo {
             }
             _ => return None,
         };
-        Some(Snapshot { id: snap_id, label, created: SystemTime::now(), kind })
+        Some(Snapshot {
+            id: snap_id,
+            label,
+            created: SystemTime::now(),
+            kind,
+        })
     }
 }
 
 /// The restore point for an install or removal, built from what the tool reported.
 /// Nothing is kept unless the change really happened.
 fn source_app_snapshot(plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot> {
-    let Outcome::Done { result: Some(r), .. } = outcome else { return None };
+    let Outcome::Done {
+        result: Some(r), ..
+    } = outcome
+    else {
+        return None;
+    };
     let source: pikko_appsrc::Source = serde_json::from_value(r.get("source")?.clone()).ok()?;
     let app = pikko_appsrc::AppRef::parse(source, r.get("id")?.as_str()?).ok()?;
     let step = match plan.action.as_str() {
@@ -595,7 +704,11 @@ fn source_app_snapshot(plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot>
 /// Takes an install or removal back through the same backend. Kept either way:
 /// Flatpak data in `~/.var/app`, a Snap's data snapshot, apt configuration files,
 /// and any program an install pulled in.
-fn restore_source_app(runner: &dyn AppSourceRunner, app: &pikko_appsrc::AppRef, step: &SourceAppStep) -> Result<(), UndoError> {
+fn restore_source_app(
+    runner: &dyn AppSourceRunner,
+    app: &pikko_appsrc::AppRef,
+    step: &SourceAppStep,
+) -> Result<(), UndoError> {
     let (res, installing) = match step {
         SourceAppStep::Uninstall => (runner.uninstall(app), false),
         SourceAppStep::Install => (runner.install(app, &mut |_| {}), true),
@@ -605,7 +718,9 @@ fn restore_source_app(runner: &dyn AppSourceRunner, app: &pikko_appsrc::AppRef, 
         Err(pikko_appsrc::SourceError::NotFound) if !installing => Err(UndoError::Unrecoverable(
             "That app is already gone, so there is nothing to put back.".into(),
         )),
-        Err(e) => Err(UndoError::Failed(crate::tools::apps_install::words(&e, installing))),
+        Err(e) => Err(UndoError::Failed(crate::tools::apps_install::words(
+            &e, installing,
+        ))),
     }
 }
 
@@ -618,15 +733,19 @@ fn restore_made_app(
 ) -> Result<(), UndoError> {
     match step {
         MadeAppStep::Revert { to } => store.revert(app, *to).map_err(|e| match e {
-            pikko_genapp::StoreError::NotFound => {
-                UndoError::Unrecoverable("That app is gone, so there is nothing to put back.".into())
-            }
+            pikko_genapp::StoreError::NotFound => UndoError::Unrecoverable(
+                "That app is gone, so there is nothing to put back.".into(),
+            ),
             other => UndoError::Failed(other.to_string()),
         }),
         MadeAppStep::Remove => {
-            let from = store.app_dir(app).map_err(|e| UndoError::Failed(e.to_string()))?;
+            let from = store
+                .app_dir(app)
+                .map_err(|e| UndoError::Failed(e.to_string()))?;
             if !store.exists(app) {
-                return Err(UndoError::Unrecoverable("That app is already gone, so there is nothing to put back.".into()));
+                return Err(UndoError::Unrecoverable(
+                    "That app is already gone, so there is nothing to put back.".into(),
+                ));
             }
             let mut staged = vec![(from.clone(), dir.join("0"))];
             move_path(&from, &dir.join("0"))?;
@@ -647,7 +766,11 @@ fn restore_made_app(
 }
 
 /// Writes the list a restart needs to offer Undo for files staged in `dir`.
-pub(crate) fn write_staged_list(dir: &Path, summary: &str, staged: &[(PathBuf, PathBuf)]) -> Result<(), UndoError> {
+pub(crate) fn write_staged_list(
+    dir: &Path,
+    summary: &str,
+    staged: &[(PathBuf, PathBuf)],
+) -> Result<(), UndoError> {
     write_manifest(dir, &Manifest::new(summary, staged))
 }
 
@@ -684,17 +807,24 @@ fn move_created_aside(dir: &Path, created: &[PathBuf]) -> Result<(), UndoError> 
 /// special (pipe, socket, device) that is left alone. `Err`: not allowed.
 fn check_path(p: &Path, roots: Option<&[PathBuf]>) -> Result<bool, UndoError> {
     if !p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(UndoError::Failed("I won't touch a file path that looks unsafe".into()));
+        return Err(UndoError::Failed(
+            "I won't touch a file path that looks unsafe".into(),
+        ));
     }
     let meta = fs::symlink_metadata(p)
         .map_err(|_| UndoError::Failed(format!("I couldn't find {}", p.display())))?;
     if meta.file_type().is_symlink() {
-        return Err(UndoError::Failed(format!("I won't move the link {}", p.display())));
+        return Err(UndoError::Failed(format!(
+            "I won't move the link {}",
+            p.display()
+        )));
     }
     if let Some(roots) = roots {
         // The path must be its own canonical form, so no folder on the way is a link.
         let canonical = p.canonicalize()?;
-        let inside = roots.iter().any(|r| canonical.starts_with(r) && canonical != *r);
+        let inside = roots
+            .iter()
+            .any(|r| canonical.starts_with(r) && canonical != *r);
         if canonical != p || !inside {
             return Err(UndoError::Failed(format!(
                 "I won't touch {} because it's outside the folders I clean",
@@ -783,7 +913,10 @@ fn restore_files(staged: &[(PathBuf, PathBuf)]) -> Result<(), UndoError> {
                 }
             }
             (false, false) => {
-                failed.push((format!("{} (it's no longer in the safe folder)", orig.display()), true));
+                failed.push((
+                    format!("{} (it's no longer in the safe folder)", orig.display()),
+                    true,
+                ));
             }
         }
     }
@@ -795,12 +928,20 @@ fn restore_files(staged: &[(PathBuf, PathBuf)]) -> Result<(), UndoError> {
         "I couldn't put back {} of {} items: {}.",
         failed.len(),
         staged.len(),
-        failed.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>().join("; ")
+        failed
+            .iter()
+            .map(|(m, _)| m.as_str())
+            .collect::<Vec<_>>()
+            .join("; ")
     );
     if terminal {
-        Err(UndoError::Unrecoverable(format!("{text} I'll skip this one from now on.")))
+        Err(UndoError::Unrecoverable(format!(
+            "{text} I'll skip this one from now on."
+        )))
     } else {
-        Err(UndoError::Failed(format!("{text} The rest are back, and you can try again.")))
+        Err(UndoError::Failed(format!(
+            "{text} The rest are back, and you can try again."
+        )))
     }
 }
 
@@ -830,7 +971,12 @@ impl Manifest {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        Manifest { summary: summary.to_string(), created_unix, staged: staged.to_vec(), restored: false }
+        Manifest {
+            summary: summary.to_string(),
+            created_unix,
+            staged: staged.to_vec(),
+            restored: false,
+        }
     }
 }
 
@@ -863,10 +1009,14 @@ pub fn load_file_snapshots_reporting(
 ) -> (Vec<(String, SystemTime, Snapshot)>, Vec<String>) {
     let mut out = Vec::new();
     let mut skipped = Vec::new();
-    let Ok(rd) = fs::read_dir(staging) else { return (out, skipped) };
+    let Ok(rd) = fs::read_dir(staging) else {
+        return (out, skipped);
+    };
     for entry in rd.flatten() {
         let dir = entry.path();
-        let Some(id) = dir.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+        let Some(id) = dir.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            continue;
+        };
         if id == "cleanup" || !dir.is_dir() {
             continue;
         }
@@ -935,17 +1085,25 @@ fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
 }
 
 fn same_tree(a: &Path, b: &Path) -> bool {
-    let (Ok(ma), Ok(mb)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) else { return false };
+    let (Ok(ma), Ok(mb)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) else {
+        return false;
+    };
     if ma.is_file() && mb.is_file() {
         return ma.len() == mb.len() && same_bytes(a, b).unwrap_or(false);
     }
     if ma.is_dir() && mb.is_dir() {
         let names = |p: &Path| -> Option<Vec<std::ffi::OsString>> {
-            let mut v: Vec<_> = fs::read_dir(p).ok()?.flatten().map(|e| e.file_name()).collect();
+            let mut v: Vec<_> = fs::read_dir(p)
+                .ok()?
+                .flatten()
+                .map(|e| e.file_name())
+                .collect();
             v.sort();
             Some(v)
         };
-        let (Some(na), Some(nb)) = (names(a), names(b)) else { return false };
+        let (Some(na), Some(nb)) = (names(a), names(b)) else {
+            return false;
+        };
         return na == nb && na.iter().all(|n| same_tree(&a.join(n), &b.join(n)));
     }
     false
@@ -1010,7 +1168,11 @@ pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 
 fn is_system_action(action: &str) -> bool {
     // Made apps live in the person's own folders and have their own restore points.
-    !is_made_app_action(action) && !is_source_app_action(action) && ["apps.", "system.", "packages."].iter().any(|p| action.starts_with(p))
+    !is_made_app_action(action)
+        && !is_source_app_action(action)
+        && ["apps.", "system.", "packages."]
+            .iter()
+            .any(|p| action.starts_with(p))
 }
 
 /// Picks the undo method per action: system snapshots only for system-level
@@ -1090,7 +1252,9 @@ pub fn detect_undo_store(
     }
     if is_btrfs && on_path("snapper") {
         Box::new(RoutedUndo::new(
-            Box::new(BtrfsSnapper { runner: Arc::new(SystemRunner) }),
+            Box::new(BtrfsSnapper {
+                runner: Arc::new(SystemRunner),
+            }),
             Box::new(fallback),
         ))
     } else {

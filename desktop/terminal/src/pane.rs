@@ -634,9 +634,7 @@ impl Pane {
                                 // text is typed, never run.
                                 let mut bytes = vec![0x05, 0x15];
                                 bytes.extend(
-                                    replacement
-                                        .bytes()
-                                        .filter(|b| *b >= 0x20 && *b != 0x7f),
+                                    replacement.bytes().filter(|b| *b >= 0x20 && *b != 0x7f),
                                 );
                                 p.feed_child(&bytes);
                                 p.term.grab_focus();

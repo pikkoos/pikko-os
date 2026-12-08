@@ -71,7 +71,11 @@ impl Spaces {
     pub fn new() -> Self {
         let id = SpaceId(1);
         Spaces {
-            spaces: vec![Space { id, name: FIRST_SPACE.into(), windows: Vec::new() }],
+            spaces: vec![Space {
+                id,
+                name: FIRST_SPACE.into(),
+                windows: Vec::new(),
+            }],
             current: id,
             next_id: 2,
             known: HashMap::new(),
@@ -111,7 +115,11 @@ impl Spaces {
     pub fn list(&self) -> Vec<SpaceView> {
         self.spaces
             .iter()
-            .map(|s| SpaceView { id: s.id, name: s.name.clone(), windows: s.windows.clone() })
+            .map(|s| SpaceView {
+                id: s.id,
+                name: s.name.clone(),
+                windows: s.windows.clone(),
+            })
             .collect()
     }
 
@@ -144,8 +152,10 @@ impl Spaces {
     /// placed are ignored, and windows no group names stay together in
     /// "This desktop". Nothing moves on screen until `go`.
     pub fn suggest(&mut self, groups: Vec<WindowGroup>) -> Suggestion {
-        self.before_suggestion =
-            Some(Snapshot { spaces: self.spaces.clone(), current: self.current });
+        self.before_suggestion = Some(Snapshot {
+            spaces: self.spaces.clone(),
+            current: self.current,
+        });
         let old_current_first: Option<u64> = self
             .spaces
             .iter()
@@ -164,9 +174,17 @@ impl Spaces {
             }
             let name = clean_label(&g.name, NAME_MAX);
             let name = name.trim();
-            let name = if name.is_empty() { format!("Group {}", spaces.len() + 1) } else { name.to_string() };
+            let name = if name.is_empty() {
+                format!("Group {}", spaces.len() + 1)
+            } else {
+                name.to_string()
+            };
             let id = self.fresh_id();
-            spaces.push(Space { id, name, windows: ids });
+            spaces.push(Space {
+                id,
+                name,
+                windows: ids,
+            });
         }
         // Keep the original order of leftovers.
         let mut rest: Vec<u64> = Vec::new();
@@ -179,7 +197,11 @@ impl Spaces {
         }
         if !rest.is_empty() || spaces.is_empty() {
             let id = self.fresh_id();
-            spaces.push(Space { id, name: FIRST_SPACE.into(), windows: rest });
+            spaces.push(Space {
+                id,
+                name: FIRST_SPACE.into(),
+                windows: rest,
+            });
         }
         let current = old_current_first
             .and_then(|w| spaces.iter().find(|s| s.windows.contains(&w)))
@@ -187,7 +209,9 @@ impl Spaces {
             .id;
         self.spaces = spaces;
         self.current = current;
-        Suggestion { spaces: self.list() }
+        Suggestion {
+            spaces: self.list(),
+        }
     }
 
     /// Puts the spaces back as they were before the last `suggest`. Windows
@@ -204,8 +228,12 @@ impl Spaces {
             s.windows.retain(|w| self.known.contains_key(w));
             in_space.extend(s.windows.iter().copied());
         }
-        let mut fresh: Vec<u64> =
-            self.known.keys().copied().filter(|w| !in_space.contains(w)).collect();
+        let mut fresh: Vec<u64> = self
+            .known
+            .keys()
+            .copied()
+            .filter(|w| !in_space.contains(w))
+            .collect();
         fresh.sort_unstable();
         let cur = self.current;
         if let Some(s) = self.spaces.iter_mut().find(|s| s.id == cur) {
@@ -248,12 +276,19 @@ pub fn group_by_app(windows: &[WindowBrief]) -> Vec<WindowGroup> {
     for w in windows {
         let name = clean_label(&w.app, NAME_MAX);
         let name = name.trim();
-        let name = if name.is_empty() { "Other".to_string() } else { name.to_string() };
+        let name = if name.is_empty() {
+            "Other".to_string()
+        } else {
+            name.to_string()
+        };
         match index.get(&name) {
             Some(i) => groups[*i].ids.push(w.id),
             None => {
                 index.insert(name.clone(), groups.len());
-                groups.push(WindowGroup { name, ids: vec![w.id] });
+                groups.push(WindowGroup {
+                    name,
+                    ids: vec![w.id],
+                });
             }
         }
     }
@@ -282,14 +317,24 @@ pub fn validate_groups(sent: &[WindowBrief], groups: Vec<WindowGroup>) -> Option
         if name.is_empty() {
             return None;
         }
-        out.push(WindowGroup { name: name.to_string(), ids: g.ids });
+        out.push(WindowGroup {
+            name: name.to_string(),
+            ids: g.ids,
+        });
     }
     if out.is_empty() && !sent.is_empty() {
         return None;
     }
-    let rest: Vec<u64> = sent.iter().map(|w| w.id).filter(|id| !seen.contains(id)).collect();
+    let rest: Vec<u64> = sent
+        .iter()
+        .map(|w| w.id)
+        .filter(|id| !seen.contains(id))
+        .collect();
     if !rest.is_empty() {
-        out.push(WindowGroup { name: "Other".into(), ids: rest });
+        out.push(WindowGroup {
+            name: "Other".into(),
+            ids: rest,
+        });
     }
     Some(out)
 }

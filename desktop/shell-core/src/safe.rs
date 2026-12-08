@@ -53,11 +53,7 @@ pub const NOT_GONE_BACK: &str = "Pikko couldn't start going back to the Ubuntu d
 /// stdout is JSON with a `can_undo` boolean (`pikko-convert --status --json`).
 pub const STATUS_ARGV: [&str; 3] = ["pikko-convert", "--status", "--json"];
 /// Go back: polkit's prompt, then the helper's fixed `undo` subcommand.
-pub const GO_BACK_ARGV: [&str; 3] = [
-    "pkexec",
-    "/usr/libexec/pikko/pikko-convert-helper",
-    "undo",
-];
+pub const GO_BACK_ARGV: [&str; 3] = ["pkexec", "/usr/libexec/pikko/pikko-convert-helper", "undo"];
 
 /// Whether `pikko-convert --status --json` said going back is possible.
 /// Anything else (no program, no journal, not JSON, no field) is no.

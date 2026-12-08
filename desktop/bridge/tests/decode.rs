@@ -1176,7 +1176,14 @@ fn shell_targets_and_power_actions_are_closed_sets() {
     );
     assert_eq!(
         wire(PowerAction::inline(&Config::new())),
-        ["lock", "log_out", "restart", "shut_down", "sleep", "switch_user"]
+        [
+            "lock",
+            "log_out",
+            "restart",
+            "shut_down",
+            "sleep",
+            "switch_user"
+        ]
     );
     // The restart toast: Now or Remind me. "Tonight" waits for scheduling
     // (sub-project 6).

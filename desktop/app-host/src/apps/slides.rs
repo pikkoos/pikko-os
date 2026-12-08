@@ -206,19 +206,21 @@ impl SlidesApp {
         let handle = ctx.window.clone();
         let weak = win.downgrade();
         let display = gtk4::prelude::WidgetExt::display(&win);
-        let id = display.monitors().connect_items_changed(move |list, _, _, _| {
-            // A monitor was unplugged or plugged in: the page is told how
-            // many remain, and shows the slideshow alone when only one does.
-            let outputs = list.n_items();
-            if let Some(w) = weak.upgrade() {
-                w.fullscreen();
-            }
-            let mode = if outputs >= 2 { "presenter" } else { "show" };
-            handle.emit(
+        let id = display
+            .monitors()
+            .connect_items_changed(move |list, _, _, _| {
+                // A monitor was unplugged or plugged in: the page is told how
+                // many remain, and shows the slideshow alone when only one does.
+                let outputs = list.n_items();
+                if let Some(w) = weak.upgrade() {
+                    w.fullscreen();
+                }
+                let mode = if outputs >= 2 { "presenter" } else { "show" };
+                handle.emit(
                 &json!({ "event": "present_mode", "data": { "mode": mode, "outputs": outputs } })
                     .to_string(),
             );
-        });
+            });
         // Kept so `unwatch` can disconnect it from the same list.
         *self.watch.borrow_mut() = Some((win.downgrade(), id));
         json!({
@@ -232,7 +234,9 @@ impl SlidesApp {
         if let Some((win, id)) = self.watch.borrow_mut().take()
             && let Some(w) = win.upgrade()
         {
-            gtk4::prelude::WidgetExt::display(&w).monitors().disconnect(id);
+            gtk4::prelude::WidgetExt::display(&w)
+                .monitors()
+                .disconnect(id);
         }
     }
 

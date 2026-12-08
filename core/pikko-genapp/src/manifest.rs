@@ -38,7 +38,10 @@ pub enum ManifestError {
 
 /// True for `^[a-z0-9-]{3,40}$`. This is what keeps an id from ever being a path.
 pub fn valid_id(id: &str) -> bool {
-    (3..=40).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    (3..=40).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 impl Manifest {
@@ -47,7 +50,11 @@ impl Manifest {
             return Err(ManifestError::BadId);
         }
         let n = self.name.chars().count();
-        if n == 0 || n > 60 || self.name.chars().any(char::is_control) || self.name.trim().is_empty() {
+        if n == 0
+            || n > 60
+            || self.name.chars().any(char::is_control)
+            || self.name.trim().is_empty()
+        {
             return Err(ManifestError::BadName);
         }
         if self.version == 0 || self.entry != "index.html" || self.icon_letter.is_control() {

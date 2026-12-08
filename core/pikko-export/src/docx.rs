@@ -115,7 +115,9 @@ fn rpr(run: &Run, base_pt: u8, lang: Option<&str>, force_bold: bool) -> String {
     }
     if lang.is_some() || run.size_pt.is_some() {
         let half = u32::from(run.size_pt.unwrap_or(base_pt)) * 2;
-        s.push_str(&format!("<w:sz w:val=\"{half}\"/><w:szCs w:val=\"{half}\"/>"));
+        s.push_str(&format!(
+            "<w:sz w:val=\"{half}\"/><w:szCs w:val=\"{half}\"/>"
+        ));
     }
     if run.underline {
         s.push_str("<w:u w:val=\"single\"/>");
@@ -136,10 +138,7 @@ fn run_content(text: &str) -> String {
     let mut seg = String::new();
     let flush = |seg: &mut String, out: &mut String| {
         if !seg.is_empty() {
-            out.push_str(&format!(
-                "<w:t xml:space=\"preserve\">{}</w:t>",
-                esc(seg)
-            ));
+            out.push_str(&format!("<w:t xml:space=\"preserve\">{}</w:t>", esc(seg)));
             seg.clear();
         }
     };
@@ -479,7 +478,9 @@ fn numbering_xml(lists: &[bool]) -> String {
             i + 1
         ));
         if *ordered {
-            s.push_str("<w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"1\"/></w:lvlOverride>");
+            s.push_str(
+                "<w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"1\"/></w:lvlOverride>",
+            );
         }
         s.push_str("</w:num>");
     }

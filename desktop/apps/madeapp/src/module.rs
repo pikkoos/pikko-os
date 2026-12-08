@@ -61,7 +61,11 @@ pub struct MadeAppModule {
 
 impl MadeAppModule {
     pub fn new(store: Store) -> Self {
-        MadeAppModule { store, id: None, last_banner: Cell::new(None) }
+        MadeAppModule {
+            store,
+            id: None,
+            last_banner: Cell::new(None),
+        }
     }
 
     /// Binds the module to one app. The id is checked against `Store::list`
@@ -116,7 +120,13 @@ impl MadeAppModule {
             return None;
         }
         let (_, mime) = FILES.iter().find(|(n, _)| *n == file)?;
-        let path = self.store.app_dir(id).ok()?.join("versions").join(version.to_string()).join(file);
+        let path = self
+            .store
+            .app_dir(id)
+            .ok()?
+            .join("versions")
+            .join(version.to_string())
+            .join(file);
         if !fs::symlink_metadata(&path).ok()?.is_file() {
             return None;
         }
@@ -133,7 +143,10 @@ impl MadeAppModule {
         if !m.capabilities.contains(&Capability::Data) {
             return Err("This app isn't allowed to keep data.".into());
         }
-        let dir = self.store.app_dir(id).map_err(|_| "I can't find that app.".to_owned())?;
+        let dir = self
+            .store
+            .app_dir(id)
+            .map_err(|_| "I can't find that app.".to_owned())?;
         Ok(DataDir::new(dir.join("data")))
     }
 
@@ -164,16 +177,26 @@ impl MadeAppModule {
         if !m.capabilities.contains(&Capability::Notify) {
             return Err("This app isn't allowed to show notifications.".into());
         }
-        let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let text: String = text
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
         let text = text.trim();
         if text.is_empty() || text.chars().count() > MAX_NOTIFY_CHARS {
             return Err("A notification is 1 to 200 characters.".into());
         }
-        if self.last_banner.get().is_some_and(|t| now.duration_since(t) < NOTIFY_EVERY) {
+        if self
+            .last_banner
+            .get()
+            .is_some_and(|t| now.duration_since(t) < NOTIFY_EVERY)
+        {
             return Err("This app is sending notifications too fast.".into());
         }
         self.last_banner.set(Some(now));
-        Ok(Done::Banner { app: m.name, text: text.to_owned() })
+        Ok(Done::Banner {
+            app: m.name,
+            text: text.to_owned(),
+        })
     }
 }
 
@@ -190,7 +213,10 @@ fn read_capped_content(path: &std::path::Path) -> Option<Vec<u8>> {
 /// `</body>`, else at the end.
 fn with_host_tags(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
-    let at = lower.find("</head>").or_else(|| lower.rfind("</body>")).unwrap_or(html.len());
+    let at = lower
+        .find("</head>")
+        .or_else(|| lower.rfind("</body>"))
+        .unwrap_or(html.len());
     let mut out = String::with_capacity(html.len() + INJECT.len());
     out.push_str(&html[..at]);
     out.push_str(INJECT);

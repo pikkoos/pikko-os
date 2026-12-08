@@ -120,13 +120,19 @@ impl Agent for SocketAgent {
     fn send(&self, req: &Request) -> Option<Response> {
         let mut stream = UnixStream::connect(self.socket.as_ref()?).ok()?;
         // A summary can take a while; a stuck daemon must not hold the browser forever.
-        stream.set_read_timeout(Some(Duration::from_secs(120))).ok()?;
-        stream.set_write_timeout(Some(Duration::from_secs(10))).ok()?;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(120)))
+            .ok()?;
+        stream
+            .set_write_timeout(Some(Duration::from_secs(10)))
+            .ok()?;
         let mut line = serde_json::to_string(req).ok()?;
         line.push('\n');
         stream.write_all(line.as_bytes()).ok()?;
         let mut reply = String::new();
-        BufReader::new(stream.take(MAX_AGENTD_LINE)).read_line(&mut reply).ok()?;
+        BufReader::new(stream.take(MAX_AGENTD_LINE))
+            .read_line(&mut reply)
+            .ok()?;
         serde_json::from_str(&reply).ok()
     }
 }
@@ -150,7 +156,11 @@ pub fn handle(raw: &[u8], agent: &dyn Agent) -> Value {
                 None => error(NOT_RUNNING),
                 Some(Response::Done { message, place, .. }) => {
                     // Reported as it was, so the add-on never claims "device" for cloud work.
-                    let place = if place == Some(Where::Cloud) { "cloud" } else { "device" };
+                    let place = if place == Some(Where::Cloud) {
+                        "cloud"
+                    } else {
+                        "device"
+                    };
                     json!({ "type": "summary", "text": cap_chars(&message, MAX_REPLY_CHARS), "where": place })
                 }
                 Some(Response::Refused { message, .. }) | Some(Response::Error { message }) => {

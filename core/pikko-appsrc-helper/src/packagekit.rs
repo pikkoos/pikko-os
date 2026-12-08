@@ -155,7 +155,10 @@ fn map_zbus(e: zbus::Error) -> SourceError {
                 || n.ends_with("UnknownInterface")
             {
                 unavailable()
-            } else if n.contains("Denied") || n.contains("AuthFailed") || n.contains("NotAuthorized") {
+            } else if n.contains("Denied")
+                || n.contains("AuthFailed")
+                || n.contains("NotAuthorized")
+            {
                 SourceError::Denied
             } else {
                 other()
@@ -220,9 +223,9 @@ fn map_code(code: u32) -> SourceError {
         E_PACKAGE_NOT_FOUND => SourceError::NotFound,
         E_NOT_AUTHORIZED => SourceError::Denied,
         E_CANNOT_GET_LOCK | E_LOCK_REQUIRED | E_UNFINISHED_TRANSACTION => SourceError::Busy,
-        E_DEP_RESOLUTION_FAILED => SourceError::Other(
-            "Other apps need that one, so it was left as it is.".into(),
-        ),
+        E_DEP_RESOLUTION_FAILED => {
+            SourceError::Other("Other apps need that one, so it was left as it is.".into())
+        }
         E_CANNOT_REMOVE_SYSTEM_PACKAGE => {
             SourceError::Other("That one is part of Ubuntu itself, so it can't be removed.".into())
         }
@@ -242,7 +245,13 @@ where
     B: serde::Serialize + DynamicType,
 {
     let reply = conn
-        .call_method(Some(DEST), MANAGER_PATH, Some(MANAGER_IFACE), "CreateTransaction", &())
+        .call_method(
+            Some(DEST),
+            MANAGER_PATH,
+            Some(MANAGER_IFACE),
+            "CreateTransaction",
+            &(),
+        )
         .await
         .map_err(map_zbus)?;
     let path: OwnedObjectPath = reply.body().deserialize().map_err(|_| other())?;
@@ -253,11 +262,19 @@ where
         .path(path.clone())
         .build()
         .map_err(|_| other())?;
-    let mut stream = MessageStream::for_match_rule(rule, conn, None).await.map_err(map_zbus)?;
+    let mut stream = MessageStream::for_match_rule(rule, conn, None)
+        .await
+        .map_err(map_zbus)?;
 
     // Without this hint PackageKit never asks polkit, so there would be no password window.
     let _ = conn
-        .call_method(Some(DEST), &path, Some(TX_IFACE), "SetHints", &(vec!["interactive=true"],))
+        .call_method(
+            Some(DEST),
+            &path,
+            Some(TX_IFACE),
+            "SetHints",
+            &(vec!["interactive=true"],),
+        )
         .await;
     conn.call_method(Some(DEST), &path, Some(TX_IFACE), method, body)
         .await
@@ -269,40 +286,64 @@ where
     while let Some(msg) = stream.next().await {
         let msg = msg.map_err(map_zbus)?;
         let header = msg.header();
-        let Some(member) = header.member().map(|m| m.as_str().to_string()) else { continue };
+        let Some(member) = header.member().map(|m| m.as_str().to_string()) else {
+            continue;
+        };
         let body = msg.body();
         match member.as_str() {
             "Package" => {
-                let Ok((info, id, summary)) = body.deserialize::<(u32, String, String)>() else { continue };
+                let Ok((info, id, summary)) = body.deserialize::<(u32, String, String)>() else {
+                    continue;
+                };
                 match info {
                     INFO_DOWNLOADING => {
                         step = "Downloading".into();
-                        progress(Progress { step: step.clone(), percent: None });
+                        progress(Progress {
+                            step: step.clone(),
+                            percent: None,
+                        });
                     }
                     INFO_INSTALLING => {
                         step = "Installing".into();
-                        progress(Progress { step: step.clone(), percent: None });
+                        progress(Progress {
+                            step: step.clone(),
+                            percent: None,
+                        });
                     }
                     INFO_REMOVING => {
                         step = "Removing".into();
-                        progress(Progress { step: step.clone(), percent: None });
+                        progress(Progress {
+                            step: step.clone(),
+                            percent: None,
+                        });
                     }
                     _ => {}
                 }
                 out.packages.push(Pkg { info, id, summary });
             }
             "Details" => {
-                let Ok(d) = body.deserialize::<HashMap<String, OwnedVariant>>() else { continue };
-                let id = d.get("package-id").and_then(|v| String::try_from(v.try_clone().ok()?).ok());
-                let size = d.get("size").and_then(|v| u64::try_from(v.try_clone().ok()?).ok());
+                let Ok(d) = body.deserialize::<HashMap<String, OwnedVariant>>() else {
+                    continue;
+                };
+                let id = d
+                    .get("package-id")
+                    .and_then(|v| String::try_from(v.try_clone().ok()?).ok());
+                let size = d
+                    .get("size")
+                    .and_then(|v| u64::try_from(v.try_clone().ok()?).ok());
                 if let (Some(id), Some(size)) = (id, size) {
                     out.sizes.push((id, size));
                 }
             }
             "ItemProgress" => {
-                let Ok((_id, _status, pct)) = body.deserialize::<(String, u32, u32)>() else { continue };
+                let Ok((_id, _status, pct)) = body.deserialize::<(String, u32, u32)>() else {
+                    continue;
+                };
                 if pct <= 100 {
-                    progress(Progress { step: step.clone(), percent: Some(pct as u8) });
+                    progress(Progress {
+                        step: step.clone(),
+                        percent: Some(pct as u8),
+                    });
                 }
             }
             "ErrorCode" => {
@@ -311,7 +352,10 @@ where
                 }
             }
             "Finished" => {
-                let exit = body.deserialize::<(u32, u32)>().map(|(e, _)| e).unwrap_or(0);
+                let exit = body
+                    .deserialize::<(u32, u32)>()
+                    .map(|(e, _)| e)
+                    .unwrap_or(0);
                 return match (error, exit) {
                     (Some(code), _) => Err(map_code(code)),
                     (None, EXIT_SUCCESS) => Ok(out),
@@ -338,7 +382,9 @@ struct Catalogue {
 }
 
 fn files_in(dir: &Path, exts: &[&str]) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut v: Vec<PathBuf> = rd
         .flatten()
         .map(|e| e.path())
@@ -355,7 +401,9 @@ fn open_text(p: &Path) -> Option<Box<dyn BufRead>> {
     let f = std::fs::File::open(p).ok()?;
     let r = std::io::BufReader::new(f);
     if p.extension().is_some_and(|e| e == "gz") {
-        Some(Box::new(std::io::BufReader::new(flate2::read::GzDecoder::new(r))))
+        Some(Box::new(std::io::BufReader::new(
+            flate2::read::GzDecoder::new(r),
+        )))
     } else {
         Some(Box::new(r))
     }
@@ -391,7 +439,9 @@ fn each_component(mut r: impl BufRead, mut f: impl FnMut(&str)) {
     let mut pending: Vec<u8> = Vec::new();
     let mut block = [0u8; 64 * 1024];
     loop {
-        let Ok(n) = std::io::Read::read(&mut r, &mut block) else { return };
+        let Ok(n) = std::io::Read::read(&mut r, &mut block) else {
+            return;
+        };
         if n == 0 {
             return;
         }
@@ -405,11 +455,17 @@ fn each_component(mut r: impl BufRead, mut f: impl FnMut(&str)) {
 }
 
 fn pkg_line(doc: &str) -> Option<&str> {
-    doc.lines().find_map(|l| l.strip_prefix("Package:")).map(str::trim)
+    doc.lines()
+        .find_map(|l| l.strip_prefix("Package:"))
+        .map(str::trim)
 }
 
 fn safe_file_name(n: &str) -> bool {
-    !n.is_empty() && !n.contains('/') && !n.contains('\\') && !n.starts_with('.') && !n.chars().any(char::is_control)
+    !n.is_empty()
+        && !n.contains('/')
+        && !n.contains('\\')
+        && !n.starts_with('.')
+        && !n.chars().any(char::is_control)
 }
 
 /// `{C: x, de: y}` or a plain string: the generic ("C") text, else English, else the first.
@@ -452,7 +508,10 @@ fn entry_from_dep11(doc: &str, origin: &str, cfg: &Config) -> Option<AppEntry> {
             .collect();
     }
     if let Some(id) = v.get("ID").and_then(|i| i.as_str()) {
-        e.appstream_id = Some(pikko_appsrc::model::clean(id.trim_end_matches(".desktop"), 200));
+        e.appstream_id = Some(pikko_appsrc::model::clean(
+            id.trim_end_matches(".desktop"),
+            200,
+        ));
     }
     e.icon = icon_for(&v, origin, cfg);
     Some(e)
@@ -493,7 +552,10 @@ fn icon_for(v: &serde_yaml_ng::Value, origin: &str, cfg: &Config) -> Option<Path
 fn load_catalogue(cfg: &Config, wanted: Option<&HashSet<String>>) -> Catalogue {
     let mut cat = Catalogue::default();
     for root in &cfg.catalogue_roots {
-        for file in files_in(&root.join("yaml"), &[".yml", ".yaml", ".yml.gz", ".yaml.gz"]) {
+        for file in files_in(
+            &root.join("yaml"),
+            &[".yml", ".yaml", ".yml.gz", ".yaml.gz"],
+        ) {
             cat.has_data = true;
             let Some(r) = open_text(&file) else { continue };
             let mut origin = String::new();
@@ -603,7 +665,8 @@ async fn simulated_download(conn: &Connection, name: &str) -> Result<u64, Source
     }
     let mut ids: Vec<String> = vec![target.id.clone()];
     for p in &sim.packages {
-        if matches!(p.info, INFO_INSTALLING | INFO_UPDATING | INFO_INSTALL) && !ids.contains(&p.id) {
+        if matches!(p.info, INFO_INSTALLING | INFO_UPDATING | INFO_INSTALL) && !ids.contains(&p.id)
+        {
             ids.push(p.id.clone());
         }
     }
@@ -622,10 +685,16 @@ impl SourceBackend for PackageKitBackend {
     fn refresh(&self) -> Result<(), SourceError> {
         block(async {
             let conn = connect(&self.cfg).await?;
-            conn.call_method(Some(DEST), MANAGER_PATH, Some(MANAGER_IFACE), "CreateTransaction", &())
-                .await
-                .map(|_| ())
-                .map_err(map_zbus)
+            conn.call_method(
+                Some(DEST),
+                MANAGER_PATH,
+                Some(MANAGER_IFACE),
+                "CreateTransaction",
+                &(),
+            )
+            .await
+            .map(|_| ())
+            .map_err(map_zbus)
         })
     }
 
@@ -678,7 +747,12 @@ impl SourceBackend for PackageKitBackend {
             let mut kept: Vec<AppEntry> = order.into_iter().take(limit).cloned().collect();
             let ids: Vec<String> = kept
                 .iter()
-                .filter_map(|k| entries.iter().find(|(e, _)| e.app == k.app).map(|(_, id)| id.clone()))
+                .filter_map(|k| {
+                    entries
+                        .iter()
+                        .find(|(e, _)| e.app == k.app)
+                        .map(|(_, id)| id.clone())
+                })
                 .collect();
             let sizes = sizes_of(&conn, &ids).await.unwrap_or_default();
             for k in &mut kept {
@@ -699,7 +773,12 @@ impl SourceBackend for PackageKitBackend {
             if with_appstream {
                 let wanted: HashSet<String> = [name.clone()].into();
                 let cat = load_catalogue(&self.cfg, Some(&wanted));
-                display = cat.apps.get(&name).ok_or(SourceError::NotFound)?.name.clone();
+                display = cat
+                    .apps
+                    .get(&name)
+                    .ok_or(SourceError::NotFound)?
+                    .name
+                    .clone();
             }
             let download_size = simulated_download(&conn, &name).await?;
             Ok(InstallPlan {
@@ -765,18 +844,33 @@ impl SourceBackend for PackageKitBackend {
         let with_appstream = has_catalogue_files(&self.cfg);
         block(async {
             let conn = connect(&self.cfg).await?;
-            let out = run_tx(&conn, "GetPackages", &(F_INSTALLED | F_GUI,), &mut no_progress).await?;
-            let names: HashSet<String> = out.packages.iter().map(|p| p.name().to_string()).collect();
+            let out = run_tx(
+                &conn,
+                "GetPackages",
+                &(F_INSTALLED | F_GUI,),
+                &mut no_progress,
+            )
+            .await?;
+            let names: HashSet<String> =
+                out.packages.iter().map(|p| p.name().to_string()).collect();
             let cat = load_catalogue(&self.cfg, Some(&names));
             let mut list = Vec::new();
             for p in out.packages {
-                let Ok(app) = AppRef::parse(Source::Apt, p.name()) else { continue };
+                let Ok(app) = AppRef::parse(Source::Apt, p.name()) else {
+                    continue;
+                };
                 if with_appstream {
                     if let Some(e) = cat.apps.get(p.name()) {
-                        list.push(InstalledApp { app, name: e.name.clone() });
+                        list.push(InstalledApp {
+                            app,
+                            name: e.name.clone(),
+                        });
                     }
                 } else {
-                    list.push(InstalledApp { app, name: p.name().to_string() });
+                    list.push(InstalledApp {
+                        app,
+                        name: p.name().to_string(),
+                    });
                 }
             }
             Ok(list)

@@ -6,7 +6,11 @@
 //!
 //! Photos go to ~/Pictures/Camera, videos (WebM) to ~/Videos, scans (PDF) to
 //! ~/Documents. Nothing leaves the device. Linux only.
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
+#![allow(
+    clippy::collapsible_if,
+    clippy::needless_range_loop,
+    clippy::type_complexity
+)]
 
 mod meter;
 
@@ -38,7 +42,8 @@ const CONTROLS_HEIGHT: i32 = 220;
 const DARK_BELOW: f32 = 55.0;
 
 fn test_source() -> bool {
-    cfg!(feature = "test-hooks") && std::env::var_os("PIKKO_CAMERA_TEST_SOURCE").is_some_and(|v| v == "1")
+    cfg!(feature = "test-hooks")
+        && std::env::var_os("PIKKO_CAMERA_TEST_SOURCE").is_some_and(|v| v == "1")
 }
 
 fn scan_bin() -> PathBuf {
@@ -50,7 +55,9 @@ fn scan_bin() -> PathBuf {
 }
 
 fn name_of(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn clock(secs: u32) -> String {
@@ -96,7 +103,9 @@ struct Cam {
 }
 
 pub fn build() -> gtk4::Application {
-    let app = gtk4::Application::builder().application_id(AppId::Camera.app_id()).build();
+    let app = gtk4::Application::builder()
+        .application_id(AppId::Camera.app_id())
+        .build();
     let cam: Rc<OnceCell<Rc<Cam>>> = Rc::new(OnceCell::new());
 
     let cell = cam.clone();
@@ -344,7 +353,10 @@ impl Cam {
             .spawn(pikko_camera_core::request_camera())
             .await
             .map_err(|e| CameraError::Other(e.to_string()))??;
-        Ok(CameraSource::Portal { fd: portal.fd, node: portal.node })
+        Ok(CameraSource::Portal {
+            fd: portal.fd,
+            node: portal.node,
+        })
     }
 
     async fn start(self: &Rc<Self>) -> Result<Value, String> {
@@ -375,7 +387,8 @@ impl Cam {
         }
         let generation = self.generation.get().wrapping_add(1);
         self.generation.set(generation);
-        self.picture.set_paintable(Some(&capture.preview_paintable()));
+        self.picture
+            .set_paintable(Some(&capture.preview_paintable()));
         let rx = capture.events();
         let problem = if mic { capture.mic_problem() } else { None };
         *self.capture.borrow_mut() = Some(capture);
@@ -400,7 +413,11 @@ impl Cam {
         self.generation.set(self.generation.get().wrapping_add(1));
         let mut saved = None;
         if let Some(path) = self.recording.borrow_mut().take() {
-            let done = self.capture.borrow().as_ref().and_then(|c| c.stop_video().ok());
+            let done = self
+                .capture
+                .borrow()
+                .as_ref()
+                .and_then(|c| c.stop_video().ok());
             saved = Some(name_of(&done.unwrap_or(path)));
         }
         self.capture.borrow_mut().take();
@@ -431,7 +448,9 @@ impl Cam {
     fn on_event(&self, ev: CaptureEvent) {
         match ev {
             CaptureEvent::Recording(secs) => self.emit_state("recording", &clock(secs)),
-            CaptureEvent::MicLevel(v) => self.emit(json!({ "event": "mic_level", "data": { "v": v } })),
+            CaptureEvent::MicLevel(v) => {
+                self.emit(json!({ "event": "mic_level", "data": { "v": v } }))
+            }
             CaptureEvent::Lost => {
                 // The clip so far was finished by the pipeline and is kept.
                 let clip = self.recording.borrow_mut().take();
@@ -440,7 +459,10 @@ impl Cam {
                 self.meter.borrow_mut().take();
                 self.picture.set_paintable(None::<&gdk::Paintable>);
                 let text = match clip {
-                    Some(p) => format!("The camera was lost. Your video so far is saved as {}.", name_of(&p)),
+                    Some(p) => format!(
+                        "The camera was lost. Your video so far is saved as {}.",
+                        name_of(&p)
+                    ),
                     None => "The camera was lost.".to_owned(),
                 };
                 self.emit_state("lost", &text);
@@ -453,7 +475,11 @@ impl Cam {
         if self.mode.get() != mode
             && let Some(path) = self.recording.borrow_mut().take()
         {
-            let done = self.capture.borrow().as_ref().and_then(|c| c.stop_video().ok());
+            let done = self
+                .capture
+                .borrow()
+                .as_ref()
+                .and_then(|c| c.stop_video().ok());
             saved = Some(name_of(&done.unwrap_or(path)));
         }
         self.mode.set(mode);
@@ -570,7 +596,9 @@ impl Cam {
             None => missing(),
         }
         glib::timeout_add_seconds_local(2, move || {
-            let Some(cam) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let Some(cam) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
             if cam.generation.get() != generation || cam.mode.get() != CamMode::Call {
                 return glib::ControlFlow::Break;
             }
@@ -618,7 +646,11 @@ fn save_scan(pages: &[RgbImage], mode: ScanEnhance, docs: &Path) -> Result<PathB
     let words = "The scan could not be saved.";
     let tmp = glib::user_runtime_dir().join(format!("pikko-camera-scan-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&tmp).map_err(|_| words.to_owned())?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&tmp)
+        .map_err(|_| words.to_owned())?;
     let result = (|| {
         let mut inputs = Vec::new();
         for (i, page) in pages.iter().enumerate() {
@@ -650,7 +682,9 @@ fn save_scan(pages: &[RgbImage], mode: ScanEnhance, docs: &Path) -> Result<PathB
             .map_err(|_| words.to_owned())?;
         if !status.success() {
             let _ = std::fs::remove_file(&part);
-            return Err("That page could not be read. Hold it flat in the light and try again.".to_owned());
+            return Err(
+                "That page could not be read. Hold it flat in the light and try again.".to_owned(),
+            );
         }
         std::fs::rename(&part, &final_path).map_err(|_| words.to_owned())?;
         Ok(final_path)

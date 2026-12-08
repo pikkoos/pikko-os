@@ -23,7 +23,12 @@ pub enum Kind {
 }
 
 fn kind_of_mime(ct: &str) -> Option<Kind> {
-    let ct = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let ct = ct
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     Some(match ct.as_str() {
         "inode/directory" => Kind::Folder,
         "application/pdf" => Kind::Pdf,
@@ -38,8 +43,13 @@ fn kind_of_mime(ct: &str) -> Option<Kind> {
         "application/vnd.ms-powerpoint"
         | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         | "application/vnd.oasis.opendocument.presentation" => Kind::Presentation,
-        "application/zip" | "application/gzip" | "application/x-tar" | "application/x-7z-compressed"
-        | "application/vnd.rar" | "application/x-xz" | "application/x-bzip2" => Kind::Archive,
+        "application/zip"
+        | "application/gzip"
+        | "application/x-tar"
+        | "application/x-7z-compressed"
+        | "application/vnd.rar"
+        | "application/x-xz"
+        | "application/x-bzip2" => Kind::Archive,
         c if c.starts_with("image/") => Kind::Image,
         c if c.starts_with("audio/") => Kind::Audio,
         c if c.starts_with("video/") => Kind::Video,
@@ -49,7 +59,9 @@ fn kind_of_mime(ct: &str) -> Option<Kind> {
 }
 
 fn kind_of_ext(name: &str) -> Kind {
-    let Some(i) = name.rfind('.') else { return Kind::Other };
+    let Some(i) = name.rfind('.') else {
+        return Kind::Other;
+    };
     if i == 0 {
         return Kind::Other;
     }
@@ -58,19 +70,22 @@ fn kind_of_ext(name: &str) -> Kind {
         "doc" | "docx" | "odt" | "rtf" | "pages" => Kind::Document,
         "xls" | "xlsx" | "ods" | "csv" | "numbers" => Kind::Spreadsheet,
         "ppt" | "pptx" | "odp" | "key" => Kind::Presentation,
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "tif" | "tiff" | "heic" | "avif" => Kind::Image,
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "tif" | "tiff" | "heic"
+        | "avif" => Kind::Image,
         "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "zst" => Kind::Archive,
         "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" | "aac" => Kind::Audio,
         "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v" => Kind::Video,
-        "txt" | "md" | "log" | "json" | "xml" | "yaml" | "yml" | "toml" | "ini" | "rs" | "py" | "sh" | "js" | "ts"
-        | "html" | "css" | "c" | "h" => Kind::Text,
+        "txt" | "md" | "log" | "json" | "xml" | "yaml" | "yml" | "toml" | "ini" | "rs" | "py"
+        | "sh" | "js" | "ts" | "html" | "css" | "c" | "h" => Kind::Text,
         _ => Kind::Other,
     }
 }
 
 /// A recognised content type wins over the file name; otherwise the extension decides.
 pub fn kind_of(name: &str, content_type: Option<&str>) -> Kind {
-    content_type.and_then(kind_of_mime).unwrap_or_else(|| kind_of_ext(name))
+    content_type
+        .and_then(kind_of_mime)
+        .unwrap_or_else(|| kind_of_ext(name))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,11 +164,18 @@ pub fn sort_by_meta<T>(v: &mut [T], s: SortSpec, meta: impl Fn(&T) -> &EntryMeta
     v.sort_by(|a, b| {
         let (a, b) = (meta(a), meta(b));
         if a.is_dir != b.is_dir {
-            return if a.is_dir { Ordering::Less } else { Ordering::Greater };
+            return if a.is_dir {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
         }
         let o = match s.key {
             SortKey::Name => name_cmp(&a.name, &b.name),
-            SortKey::Modified => a.modified.cmp(&b.modified).then_with(|| name_cmp(&a.name, &b.name)),
+            SortKey::Modified => a
+                .modified
+                .cmp(&b.modified)
+                .then_with(|| name_cmp(&a.name, &b.name)),
             SortKey::Size => a.size.cmp(&b.size).then_with(|| name_cmp(&a.name, &b.name)),
             SortKey::Kind => a.kind.cmp(&b.kind).then_with(|| name_cmp(&a.name, &b.name)),
         };
@@ -191,7 +213,10 @@ pub fn display_name(raw: &OsStr) -> String {
 }
 
 fn push_clean(out: &mut String, s: &str) {
-    out.extend(s.chars().map(|c| if is_hostile(c) { '\u{FFFD}' } else { c }));
+    out.extend(
+        s.chars()
+            .map(|c| if is_hostile(c) { '\u{FFFD}' } else { c }),
+    );
 }
 
 /// Text safe to show: the same rule as [`display_name`] (bidi overrides and
@@ -252,7 +277,9 @@ pub fn valid_new_name(s: &str) -> Result<(), NameError> {
 
 /// Splits `a.tar.gz` into (`a`, `.tar.gz`), `a.txt` into (`a`, `.txt`), `.bashrc` into (`.bashrc`, ``).
 fn split_ext(name: &str) -> (&str, &str) {
-    let Some(i) = name.rfind('.') else { return (name, "") };
+    let Some(i) = name.rfind('.') else {
+        return (name, "");
+    };
     if i == 0 || i + 1 == name.len() {
         return (name, "");
     }
@@ -332,15 +359,27 @@ pub struct ScanBudget {
     pub max_time: Duration,
 }
 
-pub const SMART_BUDGET: ScanBudget =
-    ScanBudget { max_depth: 6, max_entries: 20_000, max_time: Duration::from_millis(800) };
+pub const SMART_BUDGET: ScanBudget = ScanBudget {
+    max_depth: 6,
+    max_entries: 20_000,
+    max_time: Duration::from_millis(800),
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndoStep {
-    MoveBack { from: PathBuf, to: PathBuf },
-    Restore { bin_uri: String },
-    TrashCopies { paths: Vec<PathBuf> },
-    RemoveEmptyFolder { path: PathBuf },
+    MoveBack {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    Restore {
+        bin_uri: String,
+    },
+    TrashCopies {
+        paths: Vec<PathBuf>,
+    },
+    RemoveEmptyFolder {
+        path: PathBuf,
+    },
     /// One action that touched several items (a paste, a trash of a
     /// selection): undone together, in reverse order.
     Batch(Vec<UndoStep>),

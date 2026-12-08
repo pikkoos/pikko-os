@@ -23,12 +23,17 @@ pub fn resolve_in_home(home: &Path, raw: &str) -> Result<PathBuf, GenError> {
     if !p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(GenError::Refused(OUTSIDE.into()));
     }
-    let home = home.canonicalize().map_err(|_| GenError::Refused(OUTSIDE.into()))?;
-    let canonical = p.canonicalize().map_err(|_| GenError::Refused("I couldn't find that file.".into()))?;
+    let home = home
+        .canonicalize()
+        .map_err(|_| GenError::Refused(OUTSIDE.into()))?;
+    let canonical = p
+        .canonicalize()
+        .map_err(|_| GenError::Refused("I couldn't find that file.".into()))?;
     if !canonical.starts_with(&home) || canonical == home {
         return Err(GenError::Refused(OUTSIDE.into()));
     }
-    let meta = fs::metadata(&canonical).map_err(|_| GenError::Refused("I couldn't find that file.".into()))?;
+    let meta = fs::metadata(&canonical)
+        .map_err(|_| GenError::Refused("I couldn't find that file.".into()))?;
     if !meta.is_file() {
         return Err(GenError::Refused(UNREADABLE.into()));
     }
@@ -36,19 +41,26 @@ pub fn resolve_in_home(home: &Path, raw: &str) -> Result<PathBuf, GenError> {
 }
 
 fn extension(p: &Path) -> String {
-    p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+    p.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
 }
 
 /// Checks one source file named in `docs.create`: in the home folder, a
 /// regular file of at most 2 MB, and a kind of file I can read.
 pub fn check_source(home: &Path, raw: &str) -> Result<PathBuf, GenError> {
     let path = resolve_in_home(home, raw)?;
-    if !matches!(extension(&path).as_str(), "pikkodoc" | "pikkosheet" | "pikkoslides" | "txt" | "md") {
+    if !matches!(
+        extension(&path).as_str(),
+        "pikkodoc" | "pikkosheet" | "pikkoslides" | "txt" | "md"
+    ) {
         return Err(GenError::Refused(UNREADABLE.into()));
     }
     let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX);
     if len > MAX_SOURCE_FILE {
-        return Err(GenError::Refused("That file is too big for me to read (2 MB at most).".into()));
+        return Err(GenError::Refused(
+            "That file is too big for me to read (2 MB at most).".into(),
+        ));
     }
     Ok(path)
 }
@@ -80,8 +92,12 @@ fn extract(c: &Container) -> String {
             lines.push(d.title.clone());
             for b in &d.blocks {
                 match b {
-                    Block::Heading { runs, .. } | Block::Paragraph { runs, .. } => lines.push(runs_text(runs)),
-                    Block::List { items, .. } => lines.extend(paragraphs(items).map(|t| format!("- {t}"))),
+                    Block::Heading { runs, .. } | Block::Paragraph { runs, .. } => {
+                        lines.push(runs_text(runs))
+                    }
+                    Block::List { items, .. } => {
+                        lines.extend(paragraphs(items).map(|t| format!("- {t}")))
+                    }
                     Block::Table { rows, .. } => {
                         for row in rows {
                             lines.push(paragraphs(row).collect::<Vec<_>>().join(" | "));
@@ -122,24 +138,33 @@ fn extract(c: &Container) -> String {
 /// The text of one file, at most 200 KB. `path` must already have passed
 /// [`check_source`]; the size is checked again while reading.
 pub fn source_text(path: &Path) -> Result<SourceText, GenError> {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let mut bytes = Vec::new();
     fs::File::open(path)
         .and_then(|f| f.take(MAX_SOURCE_FILE + 1).read_to_end(&mut bytes))
         .map_err(|_| GenError::Refused("I couldn't read that file.".into()))?;
     if bytes.len() as u64 > MAX_SOURCE_FILE {
-        return Err(GenError::Refused("That file is too big for me to read (2 MB at most).".into()));
+        return Err(GenError::Refused(
+            "That file is too big for me to read (2 MB at most).".into(),
+        ));
     }
     let text = match extension(path).as_str() {
         "pikkodoc" | "pikkosheet" | "pikkoslides" => {
             let c = load(&bytes).map_err(|e| GenError::Refused(e.to_string()))?;
             extract(&c)
         }
-        "txt" | "md" => String::from_utf8(bytes)
-            .map_err(|_| GenError::Refused("I can only read text files saved as plain UTF-8.".into()))?,
+        "txt" | "md" => String::from_utf8(bytes).map_err(|_| {
+            GenError::Refused("I can only read text files saved as plain UTF-8.".into())
+        })?,
         _ => return Err(GenError::Refused(UNREADABLE.into())),
     };
-    Ok(SourceText { name, text: cut(text, MAX_SOURCE_TEXT) })
+    Ok(SourceText {
+        name,
+        text: cut(text, MAX_SOURCE_TEXT),
+    })
 }
 
 /// The text of several files, at most 200 KB in all.

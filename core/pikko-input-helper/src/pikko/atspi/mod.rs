@@ -16,11 +16,11 @@ use std::collections::HashMap;
 use pikko_agent::computer::Rect;
 use serde_json::Value;
 
-#[allow(unused_imports)] // used from Task 19 on
-pub use tree::AtspiTree;
 #[cfg(target_os = "linux")]
 #[allow(unused_imports)]
 pub use proxies::ZbusAtspi;
+#[allow(unused_imports)] // used from Task 19 on
+pub use tree::AtspiTree;
 
 /// One accessible object: the unique bus name of its app and its object path.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -89,22 +89,40 @@ pub struct FixtureAtspi {
 fn rect_of(v: &Value) -> Option<Rect> {
     let o = v.as_object()?;
     let f = |k: &str| o.get(k).and_then(Value::as_f64);
-    Some(Rect { x: f("x")?, y: f("y")?, width: f("width")?, height: f("height")? })
+    Some(Rect {
+        x: f("x")?,
+        y: f("y")?,
+        width: f("width")?,
+        height: f("height")?,
+    })
 }
 
 impl FixtureAtspi {
     pub fn from_json(s: &str) -> Result<Self, String> {
         let v: Value = serde_json::from_str(s).map_err(|e| format!("fixture is not JSON: {e}"))?;
-        let apps = v.get("apps").and_then(Value::as_array).ok_or("fixture has no \"apps\" list")?;
+        let apps = v
+            .get("apps")
+            .and_then(Value::as_array)
+            .ok_or("fixture has no \"apps\" list")?;
         let mut out = FixtureAtspi::default();
         for (i, app) in apps.iter().enumerate() {
             let bus = format!(":fixture.{i}");
-            let root = NodeRef { bus: bus.clone(), path: "/0".into() };
+            let root = NodeRef {
+                bus: bus.clone(),
+                path: "/0".into(),
+            };
             out.add(&root, app.get("root").ok_or("app without a root")?)?;
             out.apps.push(AtspiApp {
                 root,
-                name: app.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
-                pid: app.get("pid").and_then(Value::as_i64).and_then(|p| i32::try_from(p).ok()),
+                name: app
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                pid: app
+                    .get("pid")
+                    .and_then(Value::as_i64)
+                    .and_then(|p| i32::try_from(p).ok()),
             });
         }
         Ok(out)
@@ -115,11 +133,21 @@ impl FixtureAtspi {
         let states: Vec<String> = v
             .get("states")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default();
-        let kids: &[Value] = v.get("children").and_then(Value::as_array).map_or(&[], Vec::as_slice);
+        let kids: &[Value] = v
+            .get("children")
+            .and_then(Value::as_array)
+            .map_or(&[], Vec::as_slice);
         let children: Vec<NodeRef> = (0..kids.len())
-            .map(|i| NodeRef { bus: at.bus.clone(), path: format!("{}/{i}", at.path) })
+            .map(|i| NodeRef {
+                bus: at.bus.clone(),
+                path: format!("{}/{i}", at.path),
+            })
             .collect();
         let is_default = v.get("default").and_then(Value::as_bool).unwrap_or(false)
             || states.iter().any(|s| s == "default");
@@ -131,9 +159,13 @@ impl FixtureAtspi {
             rel_extents: v.get("extents").and_then(rect_of),
             is_default,
         };
-        let unanswered = v.get("unanswered").and_then(Value::as_bool).unwrap_or(false);
+        let unanswered = v
+            .get("unanswered")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         self.order.push(at.clone());
-        self.nodes.insert(at.clone(), FixtureNode { raw, unanswered });
+        self.nodes
+            .insert(at.clone(), FixtureNode { raw, unanswered });
         for (child, kv) in children.iter().zip(kids) {
             self.add(child, kv)?;
         }
@@ -144,7 +176,11 @@ impl FixtureAtspi {
     pub fn find(&self, role: &str, name: &str) -> Option<NodeRef> {
         self.order
             .iter()
-            .find(|n| self.nodes.get(*n).is_some_and(|f| f.raw.role == role && f.raw.name == name))
+            .find(|n| {
+                self.nodes
+                    .get(*n)
+                    .is_some_and(|f| f.raw.role == role && f.raw.name == name)
+            })
             .cloned()
     }
 
@@ -169,7 +205,11 @@ impl AtspiRead for FixtureAtspi {
     fn raw(&mut self, n: &NodeRef) -> Option<Raw> {
         self.raw_calls.push(n.clone());
         let f = self.nodes.get(n)?;
-        if f.unanswered { None } else { Some(f.raw.clone()) }
+        if f.unanswered {
+            None
+        } else {
+            Some(f.raw.clone())
+        }
     }
 
     fn app_roots(&mut self) -> Option<Vec<AtspiApp>> {
@@ -177,7 +217,11 @@ impl AtspiRead for FixtureAtspi {
     }
 
     fn insert_text(&mut self, n: &NodeRef, text: &str) -> Result<(), String> {
-        let f = self.nodes.get(n).filter(|f| !f.unanswered).ok_or("no such object")?;
+        let f = self
+            .nodes
+            .get(n)
+            .filter(|f| !f.unanswered)
+            .ok_or("no such object")?;
         if !f.raw.states.iter().any(|s| s == "editable") {
             return Err("not editable".into());
         }

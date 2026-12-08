@@ -37,7 +37,9 @@ impl CropPct {
     pub fn validate(&self) -> Result<(), EditError> {
         let all = [self.x, self.y, self.w, self.h];
         if all.iter().any(|v| !v.is_finite() || *v < 0.0) {
-            return Err(EditError::Invalid("crop has a negative or non-finite value".into()));
+            return Err(EditError::Invalid(
+                "crop has a negative or non-finite value".into(),
+            ));
         }
         if self.w <= 0.0 || self.h <= 0.0 {
             return Err(EditError::Invalid("crop has no area".into()));
@@ -220,11 +222,19 @@ fn reset_orientation(tiff: &mut [u8]) -> bool {
     };
     let u16at = |b: &[u8], o: usize| -> Option<u16> {
         let s: [u8; 2] = b.get(o..o + 2)?.try_into().ok()?;
-        Some(if be { u16::from_be_bytes(s) } else { u16::from_le_bytes(s) })
+        Some(if be {
+            u16::from_be_bytes(s)
+        } else {
+            u16::from_le_bytes(s)
+        })
     };
     let u32at = |b: &[u8], o: usize| -> Option<u32> {
         let s: [u8; 4] = b.get(o..o + 4)?.try_into().ok()?;
-        Some(if be { u32::from_be_bytes(s) } else { u32::from_le_bytes(s) })
+        Some(if be {
+            u32::from_be_bytes(s)
+        } else {
+            u32::from_le_bytes(s)
+        })
     };
     let Some(ifd) = u32at(tiff, 4).map(|v| v as usize) else {
         return false;
@@ -235,7 +245,11 @@ fn reset_orientation(tiff: &mut [u8]) -> bool {
     for k in 0..n as usize {
         let e = ifd + 2 + k * 12;
         if u16at(tiff, e) == Some(0x0112) {
-            let one: [u8; 2] = if be { 1u16.to_be_bytes() } else { 1u16.to_le_bytes() };
+            let one: [u8; 2] = if be {
+                1u16.to_be_bytes()
+            } else {
+                1u16.to_le_bytes()
+            };
             if let Some(slot) = tiff.get_mut(e + 8..e + 10) {
                 slot.copy_from_slice(&one);
                 return true;
@@ -253,7 +267,10 @@ fn rationals(deg: f64) -> [u8; 24] {
     let mi = m.floor();
     let s = ((m - mi) * 60.0 * 10_000.0).round() as u32;
     let mut out = [0u8; 24];
-    for (k, (n, den)) in [(whole as u32, 1u32), (mi as u32, 1), (s, 10_000)].iter().enumerate() {
+    for (k, (n, den)) in [(whole as u32, 1u32), (mi as u32, 1), (s, 10_000)]
+        .iter()
+        .enumerate()
+    {
         out[k * 8..k * 8 + 4].copy_from_slice(&n.to_be_bytes());
         out[k * 8 + 4..k * 8 + 8].copy_from_slice(&den.to_be_bytes());
     }

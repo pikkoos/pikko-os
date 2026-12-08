@@ -695,9 +695,9 @@ impl Call {
             | Call::AppsGridList
             | Call::AppsPin { .. }
             | Call::AppsRemove { .. } => Namespace::Apps,
-            Call::CaptureStart { .. }
-            | Call::CaptureRect { .. }
-            | Call::CaptureStopRecording => Namespace::Capture,
+            Call::CaptureStart { .. } | Call::CaptureRect { .. } | Call::CaptureStopRecording => {
+                Namespace::Capture
+            }
             Call::WindowsAct { .. } | Call::WindowsList => Namespace::Windows,
             Call::LockFocusPassword | Call::LockAsk { .. } => Namespace::Lock,
             Call::GreeterSelect { .. }

@@ -24,8 +24,8 @@ use pikko_app_bridge::{AppCall, AppId, HwCall as WireCall};
 use pikko_hwcheck::tools::RealSys;
 use pikko_hwcheck::ui_backend::{HwCall, HwReply, SAVE_NAME, UiBackend, row};
 use pikko_hwcheck::{Part, PartResult, probe, sleep_not_asked};
-use std::time::{Duration, Instant};
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 use crate::backend::{AppBackend, AppCtx};
 use gtk4::gio;
@@ -46,7 +46,11 @@ const SLEEP_DEADLINE: Duration = Duration::from_secs(75);
 /// Runs `parts` at once, one thread each, and calls `got` with each result
 /// the moment it arrives. A part still silent at `deadline` is given up on
 /// (its thread is left to finish alone) and reported as not checked.
-async fn run_parts(parts: Vec<Part>, deadline: Duration, mut got: impl FnMut(&PartResult)) -> Vec<PartResult> {
+async fn run_parts(
+    parts: Vec<Part>,
+    deadline: Duration,
+    mut got: impl FnMut(&PartResult),
+) -> Vec<PartResult> {
     let (tx, rx) = std::sync::mpsc::channel::<PartResult>();
     for p in &parts {
         let (tx, p) = (tx.clone(), *p);
@@ -151,7 +155,10 @@ impl AppBackend for HwCheck {
                 ctx.window
                     .emit(&json!({ "event": "hw_row", "data": row(r) }).to_string());
             };
-            let others: Vec<Part> = Part::ALL.into_iter().filter(|p| *p != Part::SleepWake).collect();
+            let others: Vec<Part> = Part::ALL
+                .into_iter()
+                .filter(|p| *p != Part::SleepWake)
+                .collect();
             let mut all = run_parts(others, PART_DEADLINE, emit).await;
             // Sleep goes last and alone: the whole computer is asleep for it.
             if sleep {

@@ -1,4 +1,4 @@
-use pikko_apps_core::term::marks::{should_notify, PromptMarks};
+use pikko_apps_core::term::marks::{PromptMarks, should_notify};
 
 fn marks(lines: &[i64]) -> PromptMarks {
     let mut m = PromptMarks::new();

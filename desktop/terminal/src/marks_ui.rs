@@ -28,7 +28,8 @@ const SETTLE: Duration = Duration::from_millis(30);
 /// Shown in the gutter next to the exit code only above this.
 const SHOW_DURATION_MS: u64 = 1000;
 const NOTE_SECONDS: u32 = 6;
-pub const NO_MARKS_NOTE: &str = "Prompt marks and the danger check on Enter aren't available for this shell.";
+pub const NO_MARKS_NOTE: &str =
+    "Prompt marks and the danger check on Enter aren't available for this shell.";
 const FIRST_WORD_MAX: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

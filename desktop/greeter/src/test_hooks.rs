@@ -35,7 +35,10 @@ const XML: &str = r#"<node>
   </interface>
 </node>"#;
 
-pub fn register(g: &Rc<Greeter>, conn: &gio::DBusConnection) -> Result<gio::RegistrationId, glib::Error> {
+pub fn register(
+    g: &Rc<Greeter>,
+    conn: &gio::DBusConnection,
+) -> Result<gio::RegistrationId, glib::Error> {
     let node = gio::DBusNodeInfo::for_xml(XML)?;
     let iface = node
         .lookup_interface(INTERFACE)
@@ -88,7 +91,11 @@ fn web_process_pids() -> Vec<u32> {
     let mut parent: HashMap<u32, u32> = HashMap::new();
     let mut web = Vec::new();
     for entry in dir.flatten() {
-        let Some(pid) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
             continue;
         };
         let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {

@@ -10,7 +10,11 @@
 //!
 //! The page never sees a path. It names songs by library number, and album art is read from
 //! the song's own embedded tags and handed out as a small JPEG.
-#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity)]
+#![allow(
+    clippy::collapsible_if,
+    clippy::needless_range_loop,
+    clippy::type_complexity
+)]
 
 use pikko_music_core::engine::{Deck, Engine, Sink};
 use pikko_music_core::mpris::{self, Status, Transport};
@@ -137,7 +141,9 @@ fn repeat_word(r: Repeat) -> &'static str {
 
 /// `rel` must be a plain relative path (it came from our own index, but it is checked again).
 fn plain_relative(rel: &str) -> bool {
-    Path::new(rel).components().all(|c| matches!(c, Component::Normal(_)))
+    Path::new(rel)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)))
 }
 
 impl Inner {
@@ -175,7 +181,12 @@ impl Inner {
     fn state(&self) -> Value {
         let np = self.deck.now_playing();
         let q = self.deck.queue();
-        let shown: Vec<Value> = q.tracks().iter().take(MAX_QUEUE_SHOWN).map(track_json).collect();
+        let shown: Vec<Value> = q
+            .tracks()
+            .iter()
+            .take(MAX_QUEUE_SHOWN)
+            .map(track_json)
+            .collect();
         json!({
             "status": status_word(np.status),
             "now": np.track.as_ref().map(track_json),
@@ -208,7 +219,8 @@ impl MusicModule {
     pub fn new(root: PathBuf, db_path: &Path, sink: Sink) -> Result<MusicModule, String> {
         let reader = Library::open(db_path).map_err(|_| NO_LIBRARY.to_owned())?;
         // The engine starts GStreamer, which panics when it cannot.
-        let engine = std::panic::catch_unwind(move || Engine::new(sink)).map_err(|_| NO_ENGINE.to_owned())?;
+        let engine = std::panic::catch_unwind(move || Engine::new(sink))
+            .map_err(|_| NO_ENGINE.to_owned())?;
         let deck = Deck::start(engine, root.clone());
         let (ping, pings) = async_channel::bounded::<()>(1);
         let inner = Arc::new(Inner {
@@ -242,7 +254,9 @@ impl MusicModule {
     /// own. A failure (another player holds the name, or there is no session bus) leaves
     /// playback in the window working without them.
     pub fn serve_bus(&self) -> Result<(), String> {
-        let pings = lock(&self.inner.pings).take().ok_or_else(|| "The bus is already served.".to_owned())?;
+        let pings = lock(&self.inner.pings)
+            .take()
+            .ok_or_else(|| "The bus is already served.".to_owned())?;
         let deck = self.inner.deck.clone();
         let sink: Arc<dyn MixSink> = self.inner.clone();
         let (done_tx, done_rx) = std::sync::mpsc::channel::<Result<(), String>>();
@@ -253,14 +267,16 @@ impl MusicModule {
                     let handle = match mpris::serve(deck as Arc<dyn Transport>).await {
                         Ok(h) => h,
                         Err(_) => {
-                            let _ = done_tx.send(Err("Music couldn't claim its player name.".into()));
+                            let _ =
+                                done_tx.send(Err("Music couldn't claim its player name.".into()));
                             return;
                         }
                     };
                     let _music1 = match music1::serve(sink).await {
                         Ok(c) => c,
                         Err(_) => {
-                            let _ = done_tx.send(Err("Music couldn't claim its service name.".into()));
+                            let _ =
+                                done_tx.send(Err("Music couldn't claim its service name.".into()));
                             return;
                         }
                     };
@@ -272,7 +288,9 @@ impl MusicModule {
                 })
             })
             .map_err(|_| "Music couldn't start its bus thread.".to_owned())?;
-        done_rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| Err("The bus didn't answer.".into()))
+        done_rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| Err("The bus didn't answer.".into()))
     }
 
     /// Looks through the Music folder in the background (new and changed files only are read).
@@ -283,29 +301,36 @@ impl MusicModule {
             if s.running {
                 return;
             }
-            *s = ScanState { running: true, seen: 0, cancelled: false };
+            *s = ScanState {
+                running: true,
+                seen: 0,
+                cancelled: false,
+            };
         }
         i.cancel.store(false, Ordering::SeqCst);
-        let spawned = std::thread::Builder::new().name("music-scan".into()).spawn({
-            let i = i.clone();
-            move || {
-                lower_priority();
-                // Without the folder the index is left as it is (an unplugged drive must not
-                // empty it).
-                if i.root.is_dir() {
-                    // A scan has a connection of its own, so the page's reads never wait on it.
-                    if let Ok(lib) = Library::open(&i.db_path) {
-                        let rep = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            lib.scan(&i.root, &i.cancel, &mut |p| {
-                                lock(&i.scan).seen = p.seen.min(u32::MAX as usize) as u32;
-                            })
-                        }));
-                        lock(&i.scan).cancelled = rep.map(|r| r.cancelled).unwrap_or(false);
+        let spawned = std::thread::Builder::new()
+            .name("music-scan".into())
+            .spawn({
+                let i = i.clone();
+                move || {
+                    lower_priority();
+                    // Without the folder the index is left as it is (an unplugged drive must not
+                    // empty it).
+                    if i.root.is_dir() {
+                        // A scan has a connection of its own, so the page's reads never wait on it.
+                        if let Ok(lib) = Library::open(&i.db_path) {
+                            let rep =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    lib.scan(&i.root, &i.cancel, &mut |p| {
+                                        lock(&i.scan).seen = p.seen.min(u32::MAX as usize) as u32;
+                                    })
+                                }));
+                            lock(&i.scan).cancelled = rep.map(|r| r.cancelled).unwrap_or(false);
+                        }
                     }
+                    lock(&i.scan).running = false;
                 }
-                lock(&i.scan).running = false;
-            }
-        });
+            });
         if spawned.is_err() {
             lock(&i.scan).running = false;
         }
@@ -365,7 +390,9 @@ impl MusicModule {
                 q
             }
             None => {
-                let t = lock(&self.inner.reader).track(id).ok_or_else(|| GONE.to_owned())?;
+                let t = lock(&self.inner.reader)
+                    .track(id)
+                    .ok_or_else(|| GONE.to_owned())?;
                 Queue::new(vec![t])
             }
         };
@@ -430,7 +457,9 @@ impl MusicModule {
                 let current = q.current().map(|t| t.id);
                 let mut back = Queue::new(orig);
                 back.repeat = repeat;
-                if let Some(at) = current.and_then(|id| back.tracks().iter().position(|t| t.id == id)) {
+                if let Some(at) =
+                    current.and_then(|id| back.tracks().iter().position(|t| t.id == id))
+                {
                     back.jump(at);
                 }
                 i.deck.set_queue(back);
@@ -459,7 +488,10 @@ impl MusicModule {
             i.track_path(&t)?
         };
         // a decoder panic must not take the app down
-        let bytes = std::panic::catch_unwind(move || read_art(&path)).ok().flatten().map(Arc::new);
+        let bytes = std::panic::catch_unwind(move || read_art(&path))
+            .ok()
+            .flatten()
+            .map(Arc::new);
         let mut cache = lock(&i.art);
         if cache.len() >= ART_CACHE {
             cache.remove(0);
@@ -482,7 +514,9 @@ fn read_art(path: &Path) -> Option<Vec<u8>> {
     if data.is_empty() || data.len() > MAX_ART_BYTES {
         return None;
     }
-    let mut reader = image::ImageReader::new(Cursor::new(data)).with_guessed_format().ok()?;
+    let mut reader = image::ImageReader::new(Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);

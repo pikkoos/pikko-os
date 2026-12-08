@@ -59,8 +59,16 @@ impl MusicApp {
             _ => home.join(".cache"),
         };
         // a silent clocked sink only where the rig asks for it
-        let sink = if std::env::var("PIKKO_MUSIC_SINK").as_deref() == Ok("fake") { Sink::Fake } else { Sink::Auto };
-        let module = Arc::new(MusicModule::new(home.join("Music"), &cache.join("pikko/music/index.db"), sink)?);
+        let sink = if std::env::var("PIKKO_MUSIC_SINK").as_deref() == Ok("fake") {
+            Sink::Fake
+        } else {
+            Sink::Auto
+        };
+        let module = Arc::new(MusicModule::new(
+            home.join("Music"),
+            &cache.join("pikko/music/index.db"),
+            sink,
+        )?);
         // MPRIS and Music1; without them (name taken, no session bus) the window still plays
         let _ = module.serve_bus();
         // resumes after a restart: only new and changed files are read
@@ -95,7 +103,9 @@ impl AppBackend for MusicApp {
     async fn handle(&self, call: AppCall, _ctx: &AppCtx) -> Result<Value, String> {
         match call {
             AppCall::MusicMixes => self.blocking(|m| m.mixes()).await,
-            AppCall::MusicPlayMix { mix } => self.blocking(move |m| m.play_mix(mix_of(mix))).await?,
+            AppCall::MusicPlayMix { mix } => {
+                self.blocking(move |m| m.play_mix(mix_of(mix))).await?
+            }
             AppCall::MusicSearch { query } => self.blocking(move |m| m.search(&query)).await?,
             AppCall::MusicPlay { track } => self.blocking(move |m| m.play(track)).await?,
             AppCall::MusicPause => self.blocking(|m| m.pause()).await,
@@ -106,7 +116,9 @@ impl AppBackend for MusicApp {
             AppCall::MusicVolume { percent } => self.blocking(move |m| m.volume(percent)).await,
             AppCall::MusicQueue => self.blocking(|m| m.queue()).await,
             AppCall::MusicShuffle { on } => self.blocking(move |m| m.shuffle(on)).await,
-            AppCall::MusicRepeat { mode } => self.blocking(move |m| m.repeat(repeat_of(mode))).await,
+            AppCall::MusicRepeat { mode } => {
+                self.blocking(move |m| m.repeat(repeat_of(mode))).await
+            }
             AppCall::MusicRescan => {
                 self.module.start_scan();
                 Ok(self.module.scan_status())
@@ -124,7 +136,10 @@ impl AppBackend for MusicApp {
                 return None;
             }
             let bytes = module.art_bytes(id.parse().ok()?)?;
-            Some((glib::Bytes::from_owned((*bytes).clone()), "image/jpeg".to_owned()))
+            Some((
+                glib::Bytes::from_owned((*bytes).clone()),
+                "image/jpeg".to_owned(),
+            ))
         }))
     }
 }

@@ -6,7 +6,9 @@ use std::process::ExitCode;
 const HELP: &str = "pikko-import run --bundle <dir> [--json-progress]\npikko-import call    (reads one JSON call from standard input: \"Find\", {\"Run\":{\"token\":\"..\"}} or \"Status\")";
 
 fn user_name() -> Option<String> {
-    let u = std::env::var("USER").ok().or_else(|| std::env::var("LOGNAME").ok())?;
+    let u = std::env::var("USER")
+        .ok()
+        .or_else(|| std::env::var("LOGNAME").ok())?;
     (!u.is_empty() && !u.contains(':') && !u.contains('\0')).then_some(u)
 }
 
@@ -48,7 +50,11 @@ fn main() -> ExitCode {
                 } else if let Some(e) = v.get("event").and_then(|e| e.as_str()) {
                     match e {
                         "file" => println!("copied {}", v["name"].as_str().unwrap_or("")),
-                        "skipped" => println!("left out {}: {}", v["what"].as_str().unwrap_or(""), v["reason"].as_str().unwrap_or("")),
+                        "skipped" => println!(
+                            "left out {}: {}",
+                            v["what"].as_str().unwrap_or(""),
+                            v["reason"].as_str().unwrap_or("")
+                        ),
                         "done" => println!("done"),
                         _ => {}
                     }
@@ -69,7 +75,11 @@ fn main() -> ExitCode {
         }
         Some("call") => {
             let mut text = String::new();
-            if std::io::stdin().take(1 << 16).read_to_string(&mut text).is_err() {
+            if std::io::stdin()
+                .take(1 << 16)
+                .read_to_string(&mut text)
+                .is_err()
+            {
                 return ExitCode::from(2);
             }
             let reply = match serde_json::from_str::<ImportCall>(&text) {
@@ -78,7 +88,9 @@ fn main() -> ExitCode {
                     let exe = std::env::current_exe().unwrap_or_else(|_| "pikko-import".into());
                     handle_call(call, &dirs, &mounts, &exe)
                 }
-                Err(_) => ImportReply::Failed { message: "that request is not one the import understands".into() },
+                Err(_) => ImportReply::Failed {
+                    message: "that request is not one the import understands".into(),
+                },
             };
             println!("{}", serde_json::to_string(&reply).unwrap_or_default());
             ExitCode::SUCCESS

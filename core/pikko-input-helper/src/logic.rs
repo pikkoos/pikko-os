@@ -41,7 +41,9 @@ pub fn needs(op: Op) -> &'static [Permission] {
     match op {
         Op::Capture => &[Permission::ScreenRecording],
         Op::ReadElements | Op::Input => &[Permission::Accessibility],
-        Op::Screens | Op::OpenApp | Op::UserActivity | Op::Bar | Op::Events | Op::OpenSettings => &[],
+        Op::Screens | Op::OpenApp | Op::UserActivity | Op::Bar | Op::Events | Op::OpenSettings => {
+            &[]
+        }
     }
 }
 
@@ -102,7 +104,11 @@ pub fn permission_report(status: &PermissionStatus) -> String {
         }
     }
     let im = Permission::InputMonitoring;
-    let im_state = if status.has(im) { "granted" } else { "missing (not needed yet)" };
+    let im_state = if status.has(im) {
+        "granted"
+    } else {
+        "missing (not needed yet)"
+    };
     out.push_str(&format!("  {}: {im_state}\n", label(im)));
     out.push_str(
         "  You ran this check by hand, so macOS answered for the terminal app you ran it from. \
@@ -176,7 +182,11 @@ pub fn key_stroke(combo: &str) -> Option<KeyStroke> {
         "z" => 0x06,         // kVK_ANSI_Z
         _ => return None,
     };
-    Some(KeyStroke { keycode, command, shift })
+    Some(KeyStroke {
+        keycode,
+        command,
+        shift,
+    })
 }
 
 // ---- Geometry --------------------------------------------------------------
@@ -196,7 +206,9 @@ impl CaptureFrame {
     /// The frame for a display `bounds` (points) that is `pixel_width` pixels
     /// wide. None if the numbers can't describe a real display.
     pub fn for_display(bounds: Rect, pixel_width: usize) -> Option<Self> {
-        let finite = [bounds.x, bounds.y, bounds.width, bounds.height].iter().all(|v| v.is_finite());
+        let finite = [bounds.x, bounds.y, bounds.width, bounds.height]
+            .iter()
+            .all(|v| v.is_finite());
         if !finite || bounds.width <= 0.0 || bounds.height <= 0.0 || pixel_width == 0 {
             return None;
         }
@@ -206,7 +218,10 @@ impl CaptureFrame {
             return None;
         }
         Some(Self {
-            origin: Point { x: bounds.x, y: bounds.y },
+            origin: Point {
+                x: bounds.x,
+                y: bounds.y,
+            },
             scale,
             width_px: pixel_width,
             height_px: height_px as usize,
@@ -217,18 +232,27 @@ impl CaptureFrame {
     /// mapping redaction uses. Tests check the frame against it.
     #[cfg(test)]
     pub fn to_pixel(self, p: Point) -> (f64, f64) {
-        ((p.x - self.origin.x) * self.scale, (p.y - self.origin.y) * self.scale)
+        (
+            (p.x - self.origin.x) * self.scale,
+            (p.y - self.origin.y) * self.scale,
+        )
     }
 
     /// The point a pixel shows.
     #[cfg(test)]
     pub fn to_point(self, x: f64, y: f64) -> Point {
-        Point { x: x / self.scale + self.origin.x, y: y / self.scale + self.origin.y }
+        Point {
+            x: x / self.scale + self.origin.x,
+            y: y / self.scale + self.origin.y,
+        }
     }
 }
 
 pub fn centre(r: &Rect) -> Point {
-    Point { x: r.x + r.width / 2.0, y: r.y + r.height / 2.0 }
+    Point {
+        x: r.x + r.width / 2.0,
+        y: r.y + r.height / 2.0,
+    }
 }
 
 /// True if `p` is on one of `screens`. Points elsewhere are refused, never
@@ -257,7 +281,10 @@ pub fn parse_element_id(id: &ElementId) -> Option<(i32, Vec<usize>)> {
     if path.is_empty() {
         return Some((pid, Vec::new()));
     }
-    let path = path.split('.').map(|i| i.parse().ok()).collect::<Option<Vec<usize>>>()?;
+    let path = path
+        .split('.')
+        .map(|i| i.parse().ok())
+        .collect::<Option<Vec<usize>>>()?;
     Some((pid, path))
 }
 
@@ -285,7 +312,11 @@ pub struct NameParts<'a> {
 /// text only) its text, else its placeholder. One line, at most 200 chars.
 /// A password box's contents are never used.
 pub fn element_name(p: &NameParts) -> String {
-    let text = if p.role == "AXStaticText" && !p.secure { p.value } else { "" };
+    let text = if p.role == "AXStaticText" && !p.secure {
+        p.value
+    } else {
+        ""
+    };
     let chosen = [p.title, p.description, text, p.placeholder]
         .into_iter()
         .find(|s| !s.trim().is_empty())
@@ -350,7 +381,9 @@ const NAMED_ONLY: &[&str] = &["AXCell", "AXHeading", "AXImage", "AXStaticText", 
 /// True if `frame` overlaps any screen. A frame with no size is treated as
 /// overlapping, because some apps give containers no size.
 pub fn intersects_a_screen(frame: &Rect, screens: &[Rect]) -> bool {
-    let known = [frame.x, frame.y, frame.width, frame.height].iter().all(|v| v.is_finite());
+    let known = [frame.x, frame.y, frame.width, frame.height]
+        .iter()
+        .all(|v| v.is_finite());
     if !known || frame.width <= 0.0 || frame.height <= 0.0 {
         return true;
     }
@@ -365,7 +398,9 @@ pub fn intersects_a_screen(frame: &Rect, screens: &[Rect]) -> bool {
 /// True if `frame` has a real size and overlaps a screen: something a
 /// person could see and click. Items of closed menus fail this.
 pub fn visible(frame: &Rect, screens: &[Rect]) -> bool {
-    let sized = [frame.x, frame.y, frame.width, frame.height].iter().all(|v| v.is_finite())
+    let sized = [frame.x, frame.y, frame.width, frame.height]
+        .iter()
+        .all(|v| v.is_finite())
         && frame.width > 0.0
         && frame.height > 0.0;
     sized && intersects_a_screen(frame, screens)
@@ -381,8 +416,9 @@ pub fn visible(frame: &Rect, screens: &[Rect]) -> bool {
 pub fn order_for_redaction(all: Vec<Element>, never_show: &NeverShow, cap: usize) -> Vec<Element> {
     let (mut out, rest): (Vec<Element>, Vec<Element>) =
         all.into_iter().partition(|e| must_hide(e, never_show));
-    let (defaults, rest): (Vec<Element>, Vec<Element>) =
-        rest.into_iter().partition(|e| e.default_button || e.default_button_unknown);
+    let (defaults, rest): (Vec<Element>, Vec<Element>) = rest
+        .into_iter()
+        .partition(|e| e.default_button || e.default_button_unknown);
     out.extend(defaults);
     out.extend(rest.into_iter().take(cap));
     out
@@ -398,7 +434,12 @@ pub fn window_named(title: &str) -> Element {
         id: ElementId(String::new()),
         role: "AXWindow".into(),
         name: String::new(),
-        frame: Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
+        frame: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        },
         secure: false,
         enabled: true,
         app_bundle: String::new(),
@@ -470,7 +511,10 @@ pub fn drag_path(from: Point, to: Point, steps: usize) -> Vec<Point> {
     (1..=steps)
         .map(|i| {
             let t = i as f64 / steps as f64;
-            Point { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t }
+            Point {
+                x: from.x + (to.x - from.x) * t,
+                y: from.y + (to.y - from.y) * t,
+            }
         })
         .collect()
 }
@@ -532,7 +576,11 @@ pub enum Got {
 pub fn got_from_error(code: i32) -> Got {
     const UNSUPPORTED: i32 = -25205;
     const NO_VALUE: i32 = -25212;
-    if code == UNSUPPORTED || code == NO_VALUE { Got::Absent } else { Got::Failed }
+    if code == UNSUPPORTED || code == NO_VALUE {
+        Got::Absent
+    } else {
+        Got::Failed
+    }
 }
 
 /// The frame's state from AXFrame, or AXPosition plus AXSize when AXFrame
@@ -551,7 +599,14 @@ pub fn frame_state(frame: Got, position: Got, size: Got) -> Got {
 /// A node counts as read only if it has a role and none of the attributes
 /// the safety rules rely on (subrole for web password boxes, children,
 /// frame, and a window's title for the never-show title rule) failed.
-pub fn node_answered(role_name: &str, role: Got, subrole: Got, children: Got, frame: Got, title: Got) -> bool {
+pub fn node_answered(
+    role_name: &str,
+    role: Got,
+    subrole: Got,
+    children: Got,
+    frame: Got,
+    title: Got,
+) -> bool {
     let title_ok = role_name != "AXWindow" || window_title_known(title);
     role == Got::Value && title_ok && [subrole, children, frame].iter().all(|g| *g != Got::Failed)
 }
@@ -612,7 +667,11 @@ mod tests {
     use super::*;
 
     fn all_on() -> PermissionStatus {
-        PermissionStatus { accessibility: true, screen_recording: true, input_monitoring: true }
+        PermissionStatus {
+            accessibility: true,
+            screen_recording: true,
+            input_monitoring: true,
+        }
     }
 
     #[test]
@@ -620,7 +679,14 @@ mod tests {
         assert_eq!(needs(Op::Capture), &[Permission::ScreenRecording]);
         assert_eq!(needs(Op::ReadElements), &[Permission::Accessibility]);
         assert_eq!(needs(Op::Input), &[Permission::Accessibility]);
-        for op in [Op::Screens, Op::OpenApp, Op::UserActivity, Op::Bar, Op::Events, Op::OpenSettings] {
+        for op in [
+            Op::Screens,
+            Op::OpenApp,
+            Op::UserActivity,
+            Op::Bar,
+            Op::Events,
+            Op::OpenSettings,
+        ] {
             assert!(needs(op).is_empty(), "{op:?} needs no permission");
         }
     }
@@ -631,24 +697,39 @@ mod tests {
         for op in [Op::Capture, Op::ReadElements, Op::Input, Op::Screens] {
             assert_eq!(s.check(op), Ok(()));
         }
-        let no_screen = PermissionStatus { screen_recording: false, ..all_on() };
+        let no_screen = PermissionStatus {
+            screen_recording: false,
+            ..all_on()
+        };
         assert_eq!(
             no_screen.check(Op::Capture),
-            Err(HelperError::PermissionMissing { which: Permission::ScreenRecording })
+            Err(HelperError::PermissionMissing {
+                which: Permission::ScreenRecording
+            })
         );
         assert_eq!(no_screen.check(Op::ReadElements), Ok(()));
-        let no_ax = PermissionStatus { accessibility: false, ..all_on() };
+        let no_ax = PermissionStatus {
+            accessibility: false,
+            ..all_on()
+        };
         assert_eq!(
             no_ax.check(Op::Input),
-            Err(HelperError::PermissionMissing { which: Permission::Accessibility })
+            Err(HelperError::PermissionMissing {
+                which: Permission::Accessibility
+            })
         );
         assert_eq!(
             no_ax.check(Op::ReadElements),
-            Err(HelperError::PermissionMissing { which: Permission::Accessibility })
+            Err(HelperError::PermissionMissing {
+                which: Permission::Accessibility
+            })
         );
         assert_eq!(no_ax.check(Op::Capture), Ok(()));
         // Input Monitoring is not used by anything yet, so its absence blocks nothing.
-        let no_im = PermissionStatus { input_monitoring: false, ..all_on() };
+        let no_im = PermissionStatus {
+            input_monitoring: false,
+            ..all_on()
+        };
         for op in [Op::Capture, Op::ReadElements, Op::Input, Op::UserActivity] {
             assert_eq!(no_im.check(op), Ok(()));
         }
@@ -658,11 +739,18 @@ mod tests {
 
     #[test]
     fn the_report_says_granted_or_missing_with_exact_steps() {
-        let none = PermissionStatus { accessibility: false, screen_recording: false, input_monitoring: false };
+        let none = PermissionStatus {
+            accessibility: false,
+            screen_recording: false,
+            input_monitoring: false,
+        };
         let r = permission_report(&none);
         assert!(r.contains("Screen Recording: missing"), "{r}");
         assert!(r.contains("Accessibility: missing"), "{r}");
-        assert!(r.contains("Input Monitoring: missing (not needed yet)"), "{r}");
+        assert!(
+            r.contains("Input Monitoring: missing (not needed yet)"),
+            "{r}"
+        );
         assert!(
             r.contains(
                 "open System Settings, choose Privacy & Security, then Accessibility, and turn on \
@@ -676,7 +764,10 @@ mod tests {
         assert!(r.contains("Screen Recording: granted"), "{r}");
         assert!(r.contains("Accessibility: granted"), "{r}");
         assert!(r.contains("Input Monitoring: granted"), "{r}");
-        assert!(!r.contains("To switch it on"), "no steps when nothing is missing: {r}");
+        assert!(
+            !r.contains("To switch it on"),
+            "no steps when nothing is missing: {r}"
+        );
         // Run by hand, the answer is the terminal's: always say so, and who needs the switches.
         for r in [permission_report(&none), permission_report(&all_on())] {
             assert!(r.contains("terminal app you ran it from"), "{r}");
@@ -719,11 +810,25 @@ mod tests {
         for (combo, keycode, command, shift) in want {
             assert_eq!(
                 key_stroke(combo),
-                Some(KeyStroke { keycode: *keycode, command: *command, shift: *shift }),
+                Some(KeyStroke {
+                    keycode: *keycode,
+                    command: *command,
+                    shift: *shift
+                }),
                 "{combo}"
             );
         }
-        for off_list in ["cmd+q", "cmd+shift+z", "ctrl+c", "f1", "", "Enter ", "cmd+", "return", "a"] {
+        for off_list in [
+            "cmd+q",
+            "cmd+shift+z",
+            "ctrl+c",
+            "f1",
+            "",
+            "Enter ",
+            "cmd+",
+            "return",
+            "a",
+        ] {
             assert_eq!(key_stroke(off_list), None, "{off_list:?}");
         }
     }
@@ -738,43 +843,140 @@ mod tests {
     #[test]
     fn points_and_pixels_convert_both_ways() {
         // A 2x display to the left of the main one.
-        let f = CaptureFrame::for_display(Rect { x: -1440.0, y: 0.0, width: 1440.0, height: 900.0 }, 2880)
-            .unwrap();
+        let f = CaptureFrame::for_display(
+            Rect {
+                x: -1440.0,
+                y: 0.0,
+                width: 1440.0,
+                height: 900.0,
+            },
+            2880,
+        )
+        .unwrap();
         assert_eq!(f.origin, Point { x: -1440.0, y: 0.0 });
         assert_eq!(f.scale, 2.0);
         assert_eq!((f.width_px, f.height_px), (2880, 1800));
         assert_eq!(f.to_pixel(Point { x: -1440.0, y: 0.0 }), (0.0, 0.0));
         assert_eq!(f.to_pixel(Point { x: 0.0, y: 900.0 }), (2880.0, 1800.0));
-        assert_eq!(f.to_pixel(Point { x: -1000.5, y: 10.25 }), (879.0, 20.5));
-        assert_eq!(f.to_point(879.0, 20.5), Point { x: -1000.5, y: 10.25 });
+        assert_eq!(
+            f.to_pixel(Point {
+                x: -1000.5,
+                y: 10.25
+            }),
+            (879.0, 20.5)
+        );
+        assert_eq!(
+            f.to_point(879.0, 20.5),
+            Point {
+                x: -1000.5,
+                y: 10.25
+            }
+        );
         // A 1x display.
-        let one = CaptureFrame::for_display(Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 }, 1920)
-            .unwrap();
+        let one = CaptureFrame::for_display(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1920.0,
+                height: 1080.0,
+            },
+            1920,
+        )
+        .unwrap();
         assert_eq!((one.scale, one.width_px, one.height_px), (1.0, 1920, 1080));
         // A scaled mode where pixels don't divide evenly.
-        let odd = CaptureFrame::for_display(Rect { x: 0.0, y: 0.0, width: 1512.0, height: 982.0 }, 3024)
-            .unwrap();
+        let odd = CaptureFrame::for_display(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1512.0,
+                height: 982.0,
+            },
+            3024,
+        )
+        .unwrap();
         assert_eq!((odd.width_px, odd.height_px), (3024, 1964));
         // Nonsense never becomes a capture size.
-        assert!(CaptureFrame::for_display(Rect { x: 0.0, y: 0.0, width: 0.0, height: 900.0 }, 2880).is_none());
-        assert!(CaptureFrame::for_display(Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }, 0).is_none());
         assert!(
-            CaptureFrame::for_display(Rect { x: f64::NAN, y: 0.0, width: 1440.0, height: 900.0 }, 2880).is_none()
+            CaptureFrame::for_display(
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 0.0,
+                    height: 900.0
+                },
+                2880
+            )
+            .is_none()
+        );
+        assert!(
+            CaptureFrame::for_display(
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1440.0,
+                    height: 900.0
+                },
+                0
+            )
+            .is_none()
+        );
+        assert!(
+            CaptureFrame::for_display(
+                Rect {
+                    x: f64::NAN,
+                    y: 0.0,
+                    width: 1440.0,
+                    height: 900.0
+                },
+                2880
+            )
+            .is_none()
         );
     }
 
     #[test]
     fn centres_and_screens() {
-        assert_eq!(centre(&Rect { x: 10.0, y: 20.0, width: 30.0, height: 41.0 }), Point { x: 25.0, y: 40.5 });
+        assert_eq!(
+            centre(&Rect {
+                x: 10.0,
+                y: 20.0,
+                width: 30.0,
+                height: 41.0
+            }),
+            Point { x: 25.0, y: 40.5 }
+        );
         let screens = [
-            Rect { x: 0.0, y: 0.0, width: 1512.0, height: 982.0 },
-            Rect { x: -1440.0, y: 0.0, width: 1440.0, height: 900.0 },
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1512.0,
+                height: 982.0,
+            },
+            Rect {
+                x: -1440.0,
+                y: 0.0,
+                width: 1440.0,
+                height: 900.0,
+            },
         ];
         assert!(on_a_screen(Point { x: 0.0, y: 0.0 }, &screens));
         assert!(on_a_screen(Point { x: -1.0, y: 899.0 }, &screens));
-        assert!(!on_a_screen(Point { x: -1.0, y: 950.0 }, &screens), "below the smaller screen");
-        assert!(!on_a_screen(Point { x: 1512.0, y: 10.0 }, &screens), "just off the right edge");
-        assert!(!on_a_screen(Point { x: f64::NAN, y: 10.0 }, &screens));
+        assert!(
+            !on_a_screen(Point { x: -1.0, y: 950.0 }, &screens),
+            "below the smaller screen"
+        );
+        assert!(
+            !on_a_screen(Point { x: 1512.0, y: 10.0 }, &screens),
+            "just off the right edge"
+        );
+        assert!(!on_a_screen(
+            Point {
+                x: f64::NAN,
+                y: 10.0
+            },
+            &screens
+        ));
         assert!(!on_a_screen(Point { x: 1.0, y: 1.0 }, &[]));
     }
 
@@ -790,7 +992,9 @@ mod tests {
         for (pid, path) in [(812, vec![0, 3, 2]), (1, vec![]), (99999, vec![10, 0, 400])] {
             assert_eq!(parse_element_id(&element_id(pid, &path)), Some((pid, path)));
         }
-        for bad in ["", "812", "x:0", "812:0..1", "812:a", "812:-1", ":0", "812:w7"] {
+        for bad in [
+            "", "812", "x:0", "812:0..1", "812:a", "812:-1", ":0", "812:w7",
+        ] {
             assert_eq!(parse_element_id(&ElementId(bad.into())), None, "{bad:?}");
         }
         // Window-list ids never look like tree paths.
@@ -801,21 +1005,56 @@ mod tests {
     #[test]
     fn secure_fields_by_role_or_subrole() {
         assert!(is_secure("AXSecureTextField", ""));
-        assert!(is_secure("AXTextField", "AXSecureTextField"), "web password inputs");
+        assert!(
+            is_secure("AXTextField", "AXSecureTextField"),
+            "web password inputs"
+        );
         assert!(!is_secure("AXTextField", ""));
         assert!(!is_secure("AXStaticText", "AXSearchField"));
     }
 
     #[test]
     fn names_prefer_title_then_description_then_text() {
-        let base = NameParts { role: "AXButton", ..Default::default() };
-        assert_eq!(element_name(&NameParts { title: "OK", description: "confirm", ..base.clone() }), "OK");
-        assert_eq!(element_name(&NameParts { title: "  ", description: "Close", ..base.clone() }), "Close");
+        let base = NameParts {
+            role: "AXButton",
+            ..Default::default()
+        };
+        assert_eq!(
+            element_name(&NameParts {
+                title: "OK",
+                description: "confirm",
+                ..base.clone()
+            }),
+            "OK"
+        );
+        assert_eq!(
+            element_name(&NameParts {
+                title: "  ",
+                description: "Close",
+                ..base.clone()
+            }),
+            "Close"
+        );
         // A button's value is not its name; static text's value is.
-        assert_eq!(element_name(&NameParts { value: "1", ..base.clone() }), "");
-        let text = NameParts { role: "AXStaticText", value: "Downloads", ..Default::default() };
+        assert_eq!(
+            element_name(&NameParts {
+                value: "1",
+                ..base.clone()
+            }),
+            ""
+        );
+        let text = NameParts {
+            role: "AXStaticText",
+            value: "Downloads",
+            ..Default::default()
+        };
         assert_eq!(element_name(&text), "Downloads");
-        let field = NameParts { role: "AXTextField", placeholder: "Search", value: "typed", ..Default::default() };
+        let field = NameParts {
+            role: "AXTextField",
+            placeholder: "Search",
+            value: "typed",
+            ..Default::default()
+        };
         assert_eq!(element_name(&field), "Search");
         // Never a password box's contents, even if one leaks a value.
         let pw = NameParts {
@@ -827,19 +1066,35 @@ mod tests {
         };
         assert_eq!(element_name(&pw), "Password");
         // One line, capped.
-        let multi = NameParts { title: "Send\nnow\tplease", ..base.clone() };
+        let multi = NameParts {
+            title: "Send\nnow\tplease",
+            ..base.clone()
+        };
         assert_eq!(element_name(&multi), "Send now please");
         let long = "é".repeat(500);
-        let capped = element_name(&NameParts { title: &long, ..base });
+        let capped = element_name(&NameParts {
+            title: &long,
+            ..base
+        });
         assert_eq!(capped.chars().count(), NAME_CAP);
     }
 
     #[test]
     fn a_hit_on_a_label_means_its_button() {
-        assert_eq!(hit_target(&["AXStaticText", "AXButton", "AXGroup", "AXWindow"]), 1);
+        assert_eq!(
+            hit_target(&["AXStaticText", "AXButton", "AXGroup", "AXWindow"]),
+            1
+        );
         assert_eq!(hit_target(&["AXButton", "AXGroup", "AXWindow"]), 0);
-        assert_eq!(hit_target(&["AXStaticText", "AXGroup", "AXWindow", "AXApplication"]), 0);
-        assert_eq!(hit_target(&["AXImage", "AXLink", "AXButton"]), 1, "nearest wins");
+        assert_eq!(
+            hit_target(&["AXStaticText", "AXGroup", "AXWindow", "AXApplication"]),
+            0
+        );
+        assert_eq!(
+            hit_target(&["AXImage", "AXLink", "AXButton"]),
+            1,
+            "nearest wins"
+        );
         // A field typed into through an inner part is still the field.
         assert_eq!(hit_target(&["AXGroup", "AXTextField", "AXWebArea"]), 1);
         assert_eq!(hit_target(&["AXGroup", "AXTextField"]), 1);
@@ -850,37 +1105,88 @@ mod tests {
 
     #[test]
     fn only_useful_elements_are_listed() {
-        for role in ["AXButton", "AXTextField", "AXSecureTextField", "AXLink", "AXWindow", "AXMenuItem"] {
+        for role in [
+            "AXButton",
+            "AXTextField",
+            "AXSecureTextField",
+            "AXLink",
+            "AXWindow",
+            "AXMenuItem",
+        ] {
             assert!(worth_listing(role, ""), "{role}");
         }
         for role in ["AXStaticText", "AXImage", "AXHeading", "AXCell"] {
             assert!(worth_listing(role, "Downloads"), "{role} with a name");
             assert!(!worth_listing(role, " "), "{role} without a name");
         }
-        for role in ["AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea", "AXUnknown"] {
+        for role in [
+            "AXGroup",
+            "AXScrollArea",
+            "AXSplitGroup",
+            "AXLayoutArea",
+            "AXUnknown",
+        ] {
             assert!(!worth_listing(role, "anything"), "{role}");
         }
     }
 
     #[test]
     fn off_screen_frames_are_spotted() {
-        let screens = [Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 }];
-        let r = |x, y, w, h| Rect { x, y, width: w, height: h };
+        let screens = [Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        }];
+        let r = |x, y, w, h| Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+        };
         assert!(intersects_a_screen(&r(10.0, 10.0, 5.0, 5.0), &screens));
-        assert!(intersects_a_screen(&r(-10.0, -10.0, 15.0, 15.0), &screens), "partly on screen");
-        assert!(!intersects_a_screen(&r(100.0, 0.0, 50.0, 50.0), &screens), "touching the edge only");
+        assert!(
+            intersects_a_screen(&r(-10.0, -10.0, 15.0, 15.0), &screens),
+            "partly on screen"
+        );
+        assert!(
+            !intersects_a_screen(&r(100.0, 0.0, 50.0, 50.0), &screens),
+            "touching the edge only"
+        );
         assert!(!intersects_a_screen(&r(0.0, 500.0, 50.0, 50.0), &screens));
-        assert!(intersects_a_screen(&r(900.0, 900.0, 0.0, 0.0), &screens), "no size: can't tell");
-        assert!(intersects_a_screen(&r(f64::NAN, 0.0, 5.0, 5.0), &screens), "unknown: can't tell");
+        assert!(
+            intersects_a_screen(&r(900.0, 900.0, 0.0, 0.0), &screens),
+            "no size: can't tell"
+        );
+        assert!(
+            intersects_a_screen(&r(f64::NAN, 0.0, 5.0, 5.0), &screens),
+            "unknown: can't tell"
+        );
     }
 
     #[test]
     fn only_sized_on_screen_frames_are_visible() {
-        let screens = [Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 }];
-        let r = |x, y, w, h| Rect { x, y, width: w, height: h };
+        let screens = [Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        }];
+        let r = |x, y, w, h| Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+        };
         assert!(visible(&r(10.0, 10.0, 5.0, 5.0), &screens));
-        assert!(visible(&r(-2.0, -2.0, 5.0, 5.0), &screens), "partly on screen");
-        assert!(!visible(&r(10.0, 10.0, 0.0, 20.0), &screens), "no width: a closed menu's item");
+        assert!(
+            visible(&r(-2.0, -2.0, 5.0, 5.0), &screens),
+            "partly on screen"
+        );
+        assert!(
+            !visible(&r(10.0, 10.0, 0.0, 20.0), &screens),
+            "no width: a closed menu's item"
+        );
         assert!(!visible(&r(10.0, 10.0, 20.0, 0.0), &screens));
         assert!(!visible(&r(200.0, 10.0, 5.0, 5.0), &screens));
         assert!(!visible(&r(f64::NAN, 10.0, 5.0, 5.0), &screens));
@@ -891,7 +1197,12 @@ mod tests {
             id: ElementId(id.into()),
             role: role.into(),
             name: id.into(),
-            frame: Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
+            frame: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            },
             secure: role == "AXSecureTextField",
             enabled: true,
             app_bundle: bundle.into(),
@@ -904,13 +1215,27 @@ mod tests {
     #[test]
     fn must_hide_elements_come_first_and_are_never_cut() {
         let ns = NeverShow::default();
-        let mut all: Vec<Element> =
-            (0..500).map(|i| el(&format!("1:{i}"), "AXButton", "com.apple.Safari", "Home")).collect();
+        let mut all: Vec<Element> = (0..500)
+            .map(|i| el(&format!("1:{i}"), "AXButton", "com.apple.Safari", "Home"))
+            .collect();
         // Must-hide ones scattered late in the tree, past the cap.
-        all.insert(450, el("pw", "AXSecureTextField", "com.apple.Safari", "Home"));
+        all.insert(
+            450,
+            el("pw", "AXSecureTextField", "com.apple.Safari", "Home"),
+        );
         all.push(el("vault", "AXWindow", "com.1password.1password", "Vault"));
-        all.push(el("banner", "AXWindow", "com.apple.notificationcenterui", ""));
-        all.push(el("private", "AXWindow", "com.apple.Safari", "Private Browsing"));
+        all.push(el(
+            "banner",
+            "AXWindow",
+            "com.apple.notificationcenterui",
+            "",
+        ));
+        all.push(el(
+            "private",
+            "AXWindow",
+            "com.apple.Safari",
+            "Private Browsing",
+        ));
         let mut web_pw = el("webpw", "AXTextField", "com.apple.Safari", "Home");
         web_pw.secure = true;
         all.push(web_pw);
@@ -925,11 +1250,15 @@ mod tests {
 
         // A user's own never-show entry counts too.
         let custom = NeverShow::from_toml("bundle_ids = [\"com.example.vault\"]").unwrap();
-        let mut list: Vec<Element> =
-            (0..3).map(|i| el(&format!("1:{i}"), "AXButton", "com.apple.finder", "")).collect();
+        let mut list: Vec<Element> = (0..3)
+            .map(|i| el(&format!("1:{i}"), "AXButton", "com.apple.finder", ""))
+            .collect();
         list.push(el("mine", "AXWindow", "com.example.vault", ""));
         let out = order_for_redaction(list, &custom, 0);
-        assert_eq!(out.iter().map(|e| e.id.0.as_str()).collect::<Vec<_>>(), ["mine"]);
+        assert_eq!(
+            out.iter().map(|e| e.id.0.as_str()).collect::<Vec<_>>(),
+            ["mine"]
+        );
     }
 
     #[test]
@@ -937,13 +1266,18 @@ mod tests {
         // N1: Enter presses the window's default button, so those are never cut by the cap,
         // whether known or unreadable, or the session can't tell what Enter will do.
         let ns = NeverShow::default();
-        let mut all: Vec<Element> =
-            (0..500).map(|i| el(&format!("1:{i}"), "AXButton", "com.apple.finder", "Files")).collect();
+        let mut all: Vec<Element> = (0..500)
+            .map(|i| el(&format!("1:{i}"), "AXButton", "com.apple.finder", "Files"))
+            .collect();
         all[450].default_button = true;
         all[460].default_button_unknown = true;
         let out = order_for_redaction(all, &ns, OUTLINE_CAP);
         let ids: Vec<&str> = out.iter().map(|e| e.id.0.as_str()).collect();
-        assert_eq!(&ids[..2], ["1:450", "1:460"], "after what must be hidden, before the rest");
+        assert_eq!(
+            &ids[..2],
+            ["1:450", "1:460"],
+            "after what must be hidden, before the rest"
+        );
         assert_eq!(out.len(), 2 + OUTLINE_CAP);
         assert_eq!(ids[2], "1:0");
         assert!(!ids[2..].contains(&"1:450"), "listed once");
@@ -952,16 +1286,39 @@ mod tests {
     #[test]
     fn never_show_window_cannot_be_captured_or_clicked_by_id() {
         let ns = NeverShow::default();
-        let refused = Some(HelperError::Failed("I'm not allowed to use that app or window.".into()));
+        let refused = Some(HelperError::Failed(
+            "I'm not allowed to use that app or window.".into(),
+        ));
         // A picture of a window by its title (M3).
-        assert_eq!(refuse_hidden_target(&window_named("Private Browsing"), &ns), refused);
-        assert_eq!(refuse_hidden_target(&window_named("my private browsing tab"), &ns), refused);
+        assert_eq!(
+            refuse_hidden_target(&window_named("Private Browsing"), &ns),
+            refused
+        );
+        assert_eq!(
+            refuse_hidden_target(&window_named("my private browsing tab"), &ns),
+            refused
+        );
         assert_eq!(refuse_hidden_target(&window_named("Inbox"), &ns), None);
         // A click by id on something that must be hidden: a password box, a vault app, a banner.
-        assert_eq!(refuse_hidden_target(&el("pw", "AXSecureTextField", "com.apple.Safari", "Home"), &ns), refused);
-        assert_eq!(refuse_hidden_target(&el("vault", "AXWindow", "com.1password.1password", "Vault"), &ns), refused);
         assert_eq!(
-            refuse_hidden_target(&el("b", "AXWindow", "com.apple.notificationcenterui", ""), &ns),
+            refuse_hidden_target(
+                &el("pw", "AXSecureTextField", "com.apple.Safari", "Home"),
+                &ns
+            ),
+            refused
+        );
+        assert_eq!(
+            refuse_hidden_target(
+                &el("vault", "AXWindow", "com.1password.1password", "Vault"),
+                &ns
+            ),
+            refused
+        );
+        assert_eq!(
+            refuse_hidden_target(
+                &el("b", "AXWindow", "com.apple.notificationcenterui", ""),
+                &ns
+            ),
             refused
         );
         let mut web_pw = el("webpw", "AXTextField", "com.apple.Safari", "Home");
@@ -969,9 +1326,15 @@ mod tests {
         assert_eq!(refuse_hidden_target(&web_pw, &ns), refused);
         // The user's own never-show entries count.
         let mine = NeverShow::from_toml("bundle_ids = [\"com.example.vault\"]").unwrap();
-        assert_eq!(refuse_hidden_target(&el("m", "AXButton", "com.example.vault", ""), &mine), refused);
+        assert_eq!(
+            refuse_hidden_target(&el("m", "AXButton", "com.example.vault", ""), &mine),
+            refused
+        );
         // Ordinary things are not refused.
-        assert_eq!(refuse_hidden_target(&el("ok", "AXButton", "com.apple.finder", "Downloads"), &ns), None);
+        assert_eq!(
+            refuse_hidden_target(&el("ok", "AXButton", "com.apple.finder", "Downloads"), &ns),
+            None
+        );
     }
 
     #[test]
@@ -979,7 +1342,9 @@ mod tests {
         let long = "é".repeat(MAX_TYPED_CHARS + 1);
         assert_eq!(
             type_chunks(&long),
-            Err(HelperError::Failed("That's too much to type at once.".into()))
+            Err(HelperError::Failed(
+                "That's too much to type at once.".into()
+            ))
         );
         assert!(type_chunks(&"é".repeat(MAX_TYPED_CHARS)).is_ok());
     }
@@ -998,7 +1363,10 @@ mod tests {
     #[test]
     fn typing_is_chunked_without_splitting_characters() {
         assert_eq!(type_chunks("").unwrap(), Vec::<Vec<u16>>::new());
-        assert_eq!(type_chunks("hi").unwrap(), vec!["hi".encode_utf16().collect::<Vec<_>>()]);
+        assert_eq!(
+            type_chunks("hi").unwrap(),
+            vec!["hi".encode_utf16().collect::<Vec<_>>()]
+        );
         let long = "abcdefghijklmnopqrstuvwxyz";
         let chunks = type_chunks(long).unwrap();
         assert_eq!(chunks.len(), 2);
@@ -1039,24 +1407,45 @@ mod tests {
                 Point { x: 100.0, y: -50.0 },
             ]
         );
-        assert_eq!(drag_path(from, to, 0), vec![to], "always ends at the drop point");
+        assert_eq!(
+            drag_path(from, to, 0),
+            vec![to],
+            "always ends at the drop point"
+        );
     }
 
     #[test]
     fn activity_means_input_inside_the_window() {
         assert!(was_active(0.05, 1.0));
         assert!(!was_active(5.0, 1.0));
-        assert!(!was_active(1.0, 1.0), "exactly at the edge is before the window");
+        assert!(
+            !was_active(1.0, 1.0),
+            "exactly at the edge is before the window"
+        );
         assert!(was_active(f64::NAN, 1.0), "unreadable counts as active");
         assert!(was_active(-1.0, 1.0));
     }
 
     #[test]
     fn only_plain_app_names_are_opened() {
-        for ok in ["Safari", "System Settings", "Visual Studio Code", "Notes.app"] {
+        for ok in [
+            "Safari",
+            "System Settings",
+            "Visual Studio Code",
+            "Notes.app",
+        ] {
             assert!(app_name_ok(ok), "{ok}");
         }
-        for bad in ["", " ", "/Applications/Safari.app", "../evil", "-n", ".hidden", "a\nb", &"x".repeat(101)] {
+        for bad in [
+            "",
+            " ",
+            "/Applications/Safari.app",
+            "../evil",
+            "-n",
+            ".hidden",
+            "a\nb",
+            &"x".repeat(101),
+        ] {
             assert!(!app_name_ok(bad), "{bad:?}");
         }
     }
@@ -1067,7 +1456,10 @@ mod tests {
         let groups = ["move", "down+up", "down+up"];
         // Not stopped: everything is posted.
         let mut posted = Vec::new();
-        assert_eq!(post_until_stopped(&groups, &|| false, &mut |g| posted.push(*g)), Ok(()));
+        assert_eq!(
+            post_until_stopped(&groups, &|| false, &mut |g| posted.push(*g)),
+            Ok(())
+        );
         assert_eq!(posted, groups);
         // Stopped before the action: nothing is posted.
         let mut posted = Vec::new();
@@ -1103,12 +1495,24 @@ mod tests {
         assert_eq!(frame_state(Absent, Value, Failed), Failed);
         assert_eq!(frame_state(Absent, Absent, Value), Absent);
         let b = "AXButton";
-        assert!(node_answered(b, Value, Absent, Absent, Absent, Absent), "a leaf without subrole or frame");
+        assert!(
+            node_answered(b, Value, Absent, Absent, Absent, Absent),
+            "a leaf without subrole or frame"
+        );
         assert!(node_answered(b, Value, Value, Value, Value, Value));
-        assert!(!node_answered(b, Absent, Value, Value, Value, Value), "no role");
+        assert!(
+            !node_answered(b, Absent, Value, Value, Value, Value),
+            "no role"
+        );
         assert!(!node_answered(b, Failed, Value, Value, Value, Value));
-        assert!(!node_answered(b, Value, Failed, Value, Value, Value), "a web password box could look ordinary");
-        assert!(!node_answered(b, Value, Value, Failed, Value, Value), "children unknown, not none");
+        assert!(
+            !node_answered(b, Value, Failed, Value, Value, Value),
+            "a web password box could look ordinary"
+        );
+        assert!(
+            !node_answered(b, Value, Value, Failed, Value, Value),
+            "children unknown, not none"
+        );
         assert!(!node_answered(b, Value, Value, Value, Failed, Value));
     }
 
@@ -1116,11 +1520,20 @@ mod tests {
     fn window_title_error_hides_window() {
         use Got::*;
         // I2: a window whose title can't be read might be a private window.
-        assert!(!node_answered("AXWindow", Value, Absent, Value, Value, Failed));
-        assert!(node_answered("AXWindow", Value, Absent, Value, Value, Absent), "an untitled window is fine");
-        assert!(node_answered("AXWindow", Value, Absent, Value, Value, Value));
+        assert!(!node_answered(
+            "AXWindow", Value, Absent, Value, Value, Failed
+        ));
+        assert!(
+            node_answered("AXWindow", Value, Absent, Value, Value, Absent),
+            "an untitled window is fine"
+        );
+        assert!(node_answered(
+            "AXWindow", Value, Absent, Value, Value, Value
+        ));
         // Other elements' titles are only names.
-        assert!(node_answered("AXButton", Value, Absent, Value, Value, Failed));
+        assert!(node_answered(
+            "AXButton", Value, Absent, Value, Value, Failed
+        ));
         // The same check for hit-tests and focus.
         assert!(!window_title_known(Failed));
         assert!(window_title_known(Absent) && window_title_known(Value));
@@ -1133,9 +1546,21 @@ mod tests {
         assert_eq!(missing, NeverShow::default());
         let merged = never_show_from(Ok("bundle_ids = [\"com.example.vault\"]".into())).unwrap();
         assert!(merged.bundle_ids.iter().any(|b| b == "com.example.vault"));
-        assert!(merged.bundle_ids.iter().any(|b| b == "com.1password.1password"), "built-ins stay");
-        assert!(never_show_from(Ok("bundle_ids = 3".into())).is_err(), "malformed");
-        assert!(never_show_from(Err(Error::from(ErrorKind::PermissionDenied))).is_err(), "unreadable");
+        assert!(
+            merged
+                .bundle_ids
+                .iter()
+                .any(|b| b == "com.1password.1password"),
+            "built-ins stay"
+        );
+        assert!(
+            never_show_from(Ok("bundle_ids = 3".into())).is_err(),
+            "malformed"
+        );
+        assert!(
+            never_show_from(Err(Error::from(ErrorKind::PermissionDenied))).is_err(),
+            "unreadable"
+        );
     }
 
     #[test]

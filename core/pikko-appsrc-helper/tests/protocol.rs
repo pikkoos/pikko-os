@@ -7,8 +7,8 @@ use pikko_appsrc::{
     AppEntry, AppRef, InstallPlan, InstalledApp, Progress, Source, SourceBackend, SourceError,
 };
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Fake {
     source: Source,
@@ -57,7 +57,10 @@ impl SourceBackend for Fake {
     }
     fn install(&self, _a: &AppRef, p: &mut dyn FnMut(Progress)) -> Result<(), SourceError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        p(Progress { step: "Downloading".into(), percent: Some(40) });
+        p(Progress {
+            step: "Downloading".into(),
+            percent: Some(40),
+        });
         Ok(())
     }
     fn uninstall(&self, _a: &AppRef) -> Result<(), SourceError> {
@@ -84,7 +87,11 @@ fn run(args: &[&str], backends: &[Box<dyn SourceBackend>]) -> (i32, Vec<serde_js
 
 fn fakes(calls: &Arc<AtomicUsize>, snap_fail: bool) -> Vec<Box<dyn SourceBackend>> {
     vec![
-        Box::new(Fake { source: Source::Flatpak, fail: None, calls: calls.clone() }),
+        Box::new(Fake {
+            source: Source::Flatpak,
+            fail: None,
+            calls: calls.clone(),
+        }),
         Box::new(Fake {
             source: Source::Snap,
             fail: snap_fail.then_some(SourceError::Offline),
@@ -155,7 +162,9 @@ fn search_prints_source_error_lines_and_still_succeeds() {
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert_eq!(lines[0]["source_error"]["source"], "snap");
     assert_eq!(lines[0]["source_error"]["kind"], "offline");
-    let ok = lines[1]["ok"].as_array().expect("one ok line with the entries");
+    let ok = lines[1]["ok"]
+        .as_array()
+        .expect("one ok line with the entries");
     assert_eq!(ok.len(), 1);
     assert_eq!(ok[0]["name"], "Fake fake");
     assert_eq!(ok[0]["app"]["source"], "flatpak");
@@ -220,16 +229,35 @@ fn installed_with_one_source_down_and_the_other_empty_is_an_empty_list_not_an_er
     // flatpak answers with nothing installed; snap fails
     struct Down(Arc<AtomicUsize>);
     impl SourceBackend for Down {
-        fn source(&self) -> Source { Source::Apt }
-        fn refresh(&self) -> Result<(), SourceError> { Err(SourceError::Unavailable(Source::Apt)) }
-        fn search(&self, _: &str, _: usize) -> Result<Vec<AppEntry>, SourceError> { Err(SourceError::Unavailable(Source::Apt)) }
-        fn plan(&self, _: &AppRef) -> Result<InstallPlan, SourceError> { Err(SourceError::Unavailable(Source::Apt)) }
-        fn install(&self, _: &AppRef, _: &mut dyn FnMut(Progress)) -> Result<(), SourceError> { Err(SourceError::Unavailable(Source::Apt)) }
-        fn uninstall(&self, _: &AppRef) -> Result<(), SourceError> { Err(SourceError::Unavailable(Source::Apt)) }
-        fn installed(&self) -> Result<Vec<InstalledApp>, SourceError> { self.0.fetch_add(1, Ordering::SeqCst); Err(SourceError::Unavailable(Source::Apt)) }
+        fn source(&self) -> Source {
+            Source::Apt
+        }
+        fn refresh(&self) -> Result<(), SourceError> {
+            Err(SourceError::Unavailable(Source::Apt))
+        }
+        fn search(&self, _: &str, _: usize) -> Result<Vec<AppEntry>, SourceError> {
+            Err(SourceError::Unavailable(Source::Apt))
+        }
+        fn plan(&self, _: &AppRef) -> Result<InstallPlan, SourceError> {
+            Err(SourceError::Unavailable(Source::Apt))
+        }
+        fn install(&self, _: &AppRef, _: &mut dyn FnMut(Progress)) -> Result<(), SourceError> {
+            Err(SourceError::Unavailable(Source::Apt))
+        }
+        fn uninstall(&self, _: &AppRef) -> Result<(), SourceError> {
+            Err(SourceError::Unavailable(Source::Apt))
+        }
+        fn installed(&self) -> Result<Vec<InstalledApp>, SourceError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(SourceError::Unavailable(Source::Apt))
+        }
     }
     let b: Vec<Box<dyn SourceBackend>> = vec![
-        Box::new(Fake { source: Source::Flatpak, fail: None, calls: calls.clone() }),
+        Box::new(Fake {
+            source: Source::Flatpak,
+            fail: None,
+            calls: calls.clone(),
+        }),
         Box::new(Down(calls.clone())),
     ];
     let (code, lines) = run(&["installed"], &b);

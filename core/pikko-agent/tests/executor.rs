@@ -17,9 +17,15 @@ struct CountingTool {
 
 #[async_trait]
 impl Tool for CountingTool {
-    fn name(&self) -> &'static str { self.name }
-    fn action(&self) -> &'static str { self.action }
-    fn schema(&self) -> Value { json!({"type":"object"}) }
+    fn name(&self) -> &'static str {
+        self.name
+    }
+    fn action(&self) -> &'static str {
+        self.action
+    }
+    fn schema(&self) -> Value {
+        json!({"type":"object"})
+    }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
         Ok(ActionPlan {
             action: self.action.into(),
@@ -31,7 +37,10 @@ impl Tool for CountingTool {
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.applied.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: "done".into(), result: None })
+        Ok(Outcome::Done {
+            message: "done".into(),
+            result: None,
+        })
     }
 }
 
@@ -72,7 +81,9 @@ impl FakeUndo {
 
 #[async_trait]
 impl UndoStore for FakeUndo {
-    fn can_undo(&self, _: &str) -> bool { self.can.load(SeqCst) }
+    fn can_undo(&self, _: &str) -> bool {
+        self.can.load(SeqCst)
+    }
     async fn before(&self, plan: &ActionPlan) -> Result<Snapshot, UndoError> {
         let ms = self.before_delay_ms.load(SeqCst);
         if ms > 0 {
@@ -90,7 +101,10 @@ impl UndoStore for FakeUndo {
                 SnapshotKind::System
             } else if self.setting.load(SeqCst) {
                 // Snapshot n remembers the value n * 10 from before change n.
-                SnapshotKind::Setting { key: plan.action.clone(), previous: (n * 10).to_string() }
+                SnapshotKind::Setting {
+                    key: plan.action.clone(),
+                    previous: (n * 10).to_string(),
+                }
             } else {
                 SnapshotKind::Files { staged: vec![] }
             },
@@ -128,15 +142,26 @@ fn fixture_with(policy: Policy) -> Fixture {
         ("storage.cleanup", "storage.delete"),
         ("auth.type_password", "auth.password"),
     ] {
-        reg.register(Box::new(CountingTool { name, action, applied: applied.clone() }));
+        reg.register(Box::new(CountingTool {
+            name,
+            action,
+            applied: applied.clone(),
+        }));
     }
     let undo = FakeUndo::new();
     let exec = Executor::new(policy, reg, Box::new(undo.clone()));
-    Fixture { exec, undo, applied }
+    Fixture {
+        exec,
+        undo,
+        applied,
+    }
 }
 
 fn call(tool: &str) -> ToolCall {
-    ToolCall { tool: tool.into(), args: json!({}) }
+    ToolCall {
+        tool: tool.into(),
+        args: json!({}),
+    }
 }
 
 async fn pending_id(f: &Fixture) -> uuid::Uuid {
@@ -149,7 +174,10 @@ async fn pending_id(f: &Fixture) -> uuid::Uuid {
 #[tokio::test]
 async fn just_does_it_runs_immediately() {
     let f = fixture();
-    assert!(matches!(f.exec.submit(call("audio.set_volume"), false).await, Submit::Done { .. }));
+    assert!(matches!(
+        f.exec.submit(call("audio.set_volume"), false).await,
+        Submit::Done { .. }
+    ));
     assert_eq!(f.applied.load(SeqCst), 1);
 }
 
@@ -180,7 +208,10 @@ async fn approve_twice_runs_once() {
     let f = fixture();
     let id = pending_id(&f).await;
     f.exec.approve(id).await.unwrap();
-    assert!(matches!(f.exec.approve(id).await, Err(ExecError::UnknownApproval)));
+    assert!(matches!(
+        f.exec.approve(id).await,
+        Err(ExecError::UnknownApproval)
+    ));
     assert_eq!(f.applied.load(SeqCst), 1);
 }
 
@@ -189,7 +220,10 @@ async fn decline_discards_the_request() {
     let f = fixture();
     let id = pending_id(&f).await;
     f.exec.decline(id).await;
-    assert!(matches!(f.exec.approve(id).await, Err(ExecError::UnknownApproval)));
+    assert!(matches!(
+        f.exec.approve(id).await,
+        Err(ExecError::UnknownApproval)
+    ));
     assert_eq!(f.applied.load(SeqCst), 0);
 }
 
@@ -233,15 +267,24 @@ async fn off_and_user_only_refuse() {
     let mut policy = Policy::defaults();
     policy.set("audio.volume", Tier::Off).unwrap();
     let f = fixture_with(policy);
-    assert!(matches!(f.exec.submit(call("audio.set_volume"), false).await, Submit::Refused(_)));
-    assert!(matches!(f.exec.submit(call("auth.type_password"), false).await, Submit::Refused(_)));
+    assert!(matches!(
+        f.exec.submit(call("audio.set_volume"), false).await,
+        Submit::Refused(_)
+    ));
+    assert!(matches!(
+        f.exec.submit(call("auth.type_password"), false).await,
+        Submit::Refused(_)
+    ));
     assert_eq!(f.applied.load(SeqCst), 0);
 }
 
 #[tokio::test]
 async fn unknown_tool_is_refused() {
     let f = fixture();
-    assert!(matches!(f.exec.submit(call("rm"), false).await, Submit::Refused(_)));
+    assert!(matches!(
+        f.exec.submit(call("rm"), false).await,
+        Submit::Refused(_)
+    ));
 }
 
 #[tokio::test]
@@ -285,15 +328,30 @@ struct NeedsUndoTool(Arc<AtomicUsize>);
 
 #[async_trait]
 impl Tool for NeedsUndoTool {
-    fn name(&self) -> &'static str { "audio.risky" }
-    fn action(&self) -> &'static str { "audio.volume" }
-    fn schema(&self) -> Value { json!({"type":"object"}) }
+    fn name(&self) -> &'static str {
+        "audio.risky"
+    }
+    fn action(&self) -> &'static str {
+        "audio.volume"
+    }
+    fn schema(&self) -> Value {
+        json!({"type":"object"})
+    }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "audio.volume".into(), summary: "Risky".into(), details: vec![], needs_undo: true, approve_label: None })
+        Ok(ActionPlan {
+            action: "audio.volume".into(),
+            summary: "Risky".into(),
+            details: vec![],
+            needs_undo: true,
+            approve_label: None,
+        })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.0.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: "done".into(), result: None })
+        Ok(Outcome::Done {
+            message: "done".into(),
+            result: None,
+        })
     }
 }
 
@@ -303,7 +361,10 @@ async fn a_plan_that_needs_undo_is_never_automatic() {
     let mut reg = Registry::new();
     reg.register(Box::new(NeedsUndoTool(applied.clone())));
     let exec = Executor::new(Policy::defaults(), reg, Box::new(FakeUndo::new()));
-    assert!(matches!(exec.submit(call("audio.risky"), false).await, Submit::NeedsApproval { .. }));
+    assert!(matches!(
+        exec.submit(call("audio.risky"), false).await,
+        Submit::NeedsApproval { .. }
+    ));
     assert_eq!(applied.load(SeqCst), 0);
 }
 
@@ -311,11 +372,23 @@ struct FailingTool;
 
 #[async_trait]
 impl Tool for FailingTool {
-    fn name(&self) -> &'static str { "storage.fail" }
-    fn action(&self) -> &'static str { "storage.delete" }
-    fn schema(&self) -> Value { json!({"type":"object"}) }
+    fn name(&self) -> &'static str {
+        "storage.fail"
+    }
+    fn action(&self) -> &'static str {
+        "storage.delete"
+    }
+    fn schema(&self) -> Value {
+        json!({"type":"object"})
+    }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "storage.delete".into(), summary: "Fail".into(), details: vec![], needs_undo: true, approve_label: None })
+        Ok(ActionPlan {
+            action: "storage.delete".into(),
+            summary: "Fail".into(),
+            details: vec![],
+            needs_undo: true,
+            approve_label: None,
+        })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         Err(ToolError::Failed("it broke".into()))
@@ -356,16 +429,33 @@ struct PurgeTool(Arc<AtomicUsize>);
 
 #[async_trait]
 impl Tool for PurgeTool {
-    fn name(&self) -> &'static str { "storage.empty_staging" }
-    fn action(&self) -> &'static str { "storage.purge" }
-    fn schema(&self) -> Value { json!({"type":"object"}) }
-    fn irreversible(&self) -> bool { true }
+    fn name(&self) -> &'static str {
+        "storage.empty_staging"
+    }
+    fn action(&self) -> &'static str {
+        "storage.purge"
+    }
+    fn schema(&self) -> Value {
+        json!({"type":"object"})
+    }
+    fn irreversible(&self) -> bool {
+        true
+    }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "storage.purge".into(), summary: "Permanently delete it. This can't be undone.".into(), details: vec![], needs_undo: false, approve_label: None })
+        Ok(ActionPlan {
+            action: "storage.purge".into(),
+            summary: "Permanently delete it. This can't be undone.".into(),
+            details: vec![],
+            needs_undo: false,
+            approve_label: None,
+        })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.0.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: "emptied".into(), result: None })
+        Ok(Outcome::Done {
+            message: "emptied".into(),
+            result: None,
+        })
     }
 }
 
@@ -395,14 +485,28 @@ struct RefusingTool;
 
 #[async_trait]
 impl Tool for RefusingTool {
-    fn name(&self) -> &'static str { "storage.refuse" }
-    fn action(&self) -> &'static str { "storage.delete" }
-    fn schema(&self) -> Value { json!({"type":"object"}) }
+    fn name(&self) -> &'static str {
+        "storage.refuse"
+    }
+    fn action(&self) -> &'static str {
+        "storage.delete"
+    }
+    fn schema(&self) -> Value {
+        json!({"type":"object"})
+    }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "storage.delete".into(), summary: "Refuse".into(), details: vec![], needs_undo: true, approve_label: None })
+        Ok(ActionPlan {
+            action: "storage.delete".into(),
+            summary: "Refuse".into(),
+            details: vec![],
+            needs_undo: true,
+            approve_label: None,
+        })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
-        Ok(Outcome::Refused { message: "not allowed".into() })
+        Ok(Outcome::Refused {
+            message: "not allowed".into(),
+        })
     }
 }
 
@@ -442,7 +546,11 @@ async fn two_concurrent_undos_never_restore_the_same_snapshot() {
     f.exec.approve(id).await.unwrap();
     f.undo.restore_delay_ms.store(150, SeqCst);
     let (a, b) = tokio::join!(f.exec.undo_last(), f.exec.undo_last());
-    assert_eq!([a.is_ok(), b.is_ok()].iter().filter(|x| **x).count(), 1, "{a:?} {b:?}");
+    assert_eq!(
+        [a.is_ok(), b.is_ok()].iter().filter(|x| **x).count(),
+        1,
+        "{a:?} {b:?}"
+    );
     assert_eq!(f.undo.restore_count.load(SeqCst), 1);
 
     // With two entries, the two undos take one each.
@@ -461,14 +569,28 @@ struct RefusingInstall;
 
 #[async_trait]
 impl Tool for RefusingInstall {
-    fn name(&self) -> &'static str { "apps.refuse" }
-    fn action(&self) -> &'static str { "apps.install" }
-    fn schema(&self) -> Value { json!({"type":"object"}) }
+    fn name(&self) -> &'static str {
+        "apps.refuse"
+    }
+    fn action(&self) -> &'static str {
+        "apps.install"
+    }
+    fn schema(&self) -> Value {
+        json!({"type":"object"})
+    }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "apps.install".into(), summary: "Install X".into(), details: vec![], needs_undo: true, approve_label: None })
+        Ok(ActionPlan {
+            action: "apps.install".into(),
+            summary: "Install X".into(),
+            details: vec![],
+            needs_undo: true,
+            approve_label: None,
+        })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
-        Ok(Outcome::Refused { message: "stopped half way".into() })
+        Ok(Outcome::Refused {
+            message: "stopped half way".into(),
+        })
     }
 }
 
@@ -480,7 +602,9 @@ async fn a_refusal_after_a_system_snapshot_is_not_rolled_back_automatically() {
     let exec = Executor::new(
         Policy::defaults(),
         reg,
-        Box::new(BtrfsSnapper { runner: Arc::new(runner.clone()) }),
+        Box::new(BtrfsSnapper {
+            runner: Arc::new(runner.clone()),
+        }),
     );
     let id = match exec.submit(call("apps.refuse"), false).await {
         Submit::NeedsApproval { id, .. } => id,
@@ -493,7 +617,12 @@ async fn a_refusal_after_a_system_snapshot_is_not_rolled_back_automatically() {
         }
         other => panic!("{other:?}"),
     }
-    assert!(runner.calls().iter().all(|c| c.get(1).map(String::as_str) != Some("undochange")));
+    assert!(
+        runner
+            .calls()
+            .iter()
+            .all(|c| c.get(1).map(String::as_str) != Some("undochange"))
+    );
     // The snapshot stays in the history so the user can undo it.
     assert!(exec.history()[0].snapshot.is_some());
 }
@@ -505,7 +634,11 @@ async fn expired_requests_do_not_count_as_pending() {
     exec.submit(call("storage.cleanup"), false).await;
     assert_eq!(exec.pending_count(), 1);
     tokio::time::sleep(Duration::from_millis(40)).await;
-    assert_eq!(exec.pending_count(), 0, "a restart need not wait for an expired approval");
+    assert_eq!(
+        exec.pending_count(),
+        0,
+        "a restart need not wait for an expired approval"
+    );
 }
 
 // ------------------------------------------------- change ids and targeted undo
@@ -550,11 +683,21 @@ async fn undo_change_targets_that_change_only() {
     let _b = change(&f).await; // snapshot "1"
     let msg = f.exec.undo_change(a).await.unwrap();
     assert!(msg.starts_with("Put back"), "{msg}");
-    assert_eq!(*f.undo.restored.lock().unwrap(), vec!["0".to_string()], "only A was restored");
+    assert_eq!(
+        *f.undo.restored.lock().unwrap(),
+        vec!["0".to_string()],
+        "only A was restored"
+    );
     // B stays, and is what a plain undo puts back next.
     f.exec.undo_last().await.unwrap();
-    assert_eq!(*f.undo.restored.lock().unwrap(), vec!["0".to_string(), "1".to_string()]);
-    assert!(matches!(f.exec.undo_last().await, Err(ExecError::NothingToUndo)));
+    assert_eq!(
+        *f.undo.restored.lock().unwrap(),
+        vec!["0".to_string(), "1".to_string()]
+    );
+    assert!(matches!(
+        f.exec.undo_last().await,
+        Err(ExecError::NothingToUndo)
+    ));
 }
 
 #[tokio::test]
@@ -566,7 +709,11 @@ async fn undo_change_twice_is_already_undone() {
     let err = f.exec.undo_change(a).await.unwrap_err();
     assert!(matches!(err, ExecError::AlreadyUndone), "{err:?}");
     assert_eq!(err.to_string(), "That was already put back.");
-    assert_eq!(f.undo.restore_count.load(SeqCst), 1, "undone once, B untouched");
+    assert_eq!(
+        f.undo.restore_count.load(SeqCst),
+        1,
+        "undone once, B untouched"
+    );
 }
 
 #[tokio::test]
@@ -576,7 +723,11 @@ async fn undo_change_pressed_twice_at_once_restores_once() {
     let _b = change(&f).await;
     f.undo.restore_delay_ms.store(150, SeqCst);
     let (x, y) = tokio::join!(f.exec.undo_change(a), f.exec.undo_change(a));
-    assert_eq!([x.is_ok(), y.is_ok()].iter().filter(|ok| **ok).count(), 1, "{x:?} {y:?}");
+    assert_eq!(
+        [x.is_ok(), y.is_ok()].iter().filter(|ok| **ok).count(),
+        1,
+        "{x:?} {y:?}"
+    );
     let loser = if x.is_ok() { y } else { x };
     assert!(matches!(loser, Err(ExecError::UndoInProgress)), "{loser:?}");
     assert_eq!(*f.undo.restored.lock().unwrap(), vec!["0".to_string()]);
@@ -598,7 +749,10 @@ async fn undo_unknown_change_is_plain_words() {
         other => panic!("{other:?}"),
     }
     let plain = f.exec.history().last().unwrap().change_id;
-    assert!(matches!(f.exec.undo_change(plain).await, Err(ExecError::UnknownChange)));
+    assert!(matches!(
+        f.exec.undo_change(plain).await,
+        Err(ExecError::UnknownChange)
+    ));
     assert_eq!(f.undo.restore_count.load(SeqCst), 0);
 }
 
@@ -616,7 +770,10 @@ async fn a_change_put_back_by_plain_undo_is_already_undone_by_id() {
     let f = fixture();
     let a = change(&f).await;
     f.exec.undo_last().await.unwrap();
-    assert!(matches!(f.exec.undo_change(a).await, Err(ExecError::AlreadyUndone)));
+    assert!(matches!(
+        f.exec.undo_change(a).await,
+        Err(ExecError::AlreadyUndone)
+    ));
     assert_eq!(f.undo.restore_count.load(SeqCst), 1);
 }
 
@@ -633,7 +790,10 @@ async fn an_older_system_change_is_not_rolled_back_past_newer_ones() {
     // The newest one can, and then A can too.
     f.exec.undo_change(b).await.unwrap();
     f.exec.undo_change(a).await.unwrap();
-    assert_eq!(*f.undo.restored.lock().unwrap(), vec!["1".to_string(), "0".to_string()]);
+    assert_eq!(
+        *f.undo.restored.lock().unwrap(),
+        vec!["1".to_string(), "0".to_string()]
+    );
 }
 
 #[tokio::test]
@@ -646,8 +806,16 @@ async fn loaded_history_gets_fresh_change_ids() {
         kind: SnapshotKind::Files { staged: vec![] },
     };
     f.exec.load_history(vec![
-        ("one".into(), SystemTime::now() - Duration::from_secs(60), snap("p")),
-        ("two".into(), SystemTime::now() - Duration::from_secs(30), snap("q")),
+        (
+            "one".into(),
+            SystemTime::now() - Duration::from_secs(60),
+            snap("p"),
+        ),
+        (
+            "two".into(),
+            SystemTime::now() - Duration::from_secs(30),
+            snap("q"),
+        ),
     ]);
     let h = f.exec.history();
     assert_eq!(h.len(), 2);
@@ -676,15 +844,30 @@ async fn just_does_it_takes_no_snapshot_for_non_setting_actions() {
     struct JoinWifi(Arc<AtomicUsize>);
     #[async_trait]
     impl Tool for JoinWifi {
-        fn name(&self) -> &'static str { "wifi.join" }
-        fn action(&self) -> &'static str { "network.wifi.join" }
-        fn schema(&self) -> Value { json!({"type":"object"}) }
+        fn name(&self) -> &'static str {
+            "wifi.join"
+        }
+        fn action(&self) -> &'static str {
+            "network.wifi.join"
+        }
+        fn schema(&self) -> Value {
+            json!({"type":"object"})
+        }
         async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-            Ok(ActionPlan { action: "network.wifi.join".into(), summary: "Join".into(), details: vec![], needs_undo: false, approve_label: None })
+            Ok(ActionPlan {
+                action: "network.wifi.join".into(),
+                summary: "Join".into(),
+                details: vec![],
+                needs_undo: false,
+                approve_label: None,
+            })
         }
         async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
             self.0.fetch_add(1, SeqCst);
-            Ok(Outcome::Done { message: "joined".into(), result: None })
+            Ok(Outcome::Done {
+                message: "joined".into(),
+                result: None,
+            })
         }
     }
     let applied = Arc::new(AtomicUsize::new(0));
@@ -706,11 +889,16 @@ async fn a_slow_read_of_the_previous_value_gives_up_quickly_and_still_changes() 
     f.undo.before_delay_ms.store(5_000, SeqCst);
     let started = std::time::Instant::now();
     match f.exec.submit(call("audio.set_volume"), false).await {
-        Submit::Done { change_id, .. } => assert_eq!(change_id, None, "no undo without the old value"),
+        Submit::Done { change_id, .. } => {
+            assert_eq!(change_id, None, "no undo without the old value")
+        }
         other => panic!("{other:?}"),
     }
     let took = started.elapsed();
-    assert!(took >= Duration::from_millis(900) && took < Duration::from_millis(2_500), "{took:?}");
+    assert!(
+        took >= Duration::from_millis(900) && took < Duration::from_millis(2_500),
+        "{took:?}"
+    );
     assert_eq!(f.applied.load(SeqCst), 1, "the change still happened");
 }
 
@@ -720,7 +908,10 @@ async fn asks_first_keeps_waiting_for_a_slow_snapshot() {
     let id = pending_id(&f).await;
     f.undo.before_delay_ms.store(1_500, SeqCst);
     let (_, change_id) = f.exec.approve(id).await.unwrap();
-    assert!(change_id.is_some(), "an approved change waits for its restore point");
+    assert!(
+        change_id.is_some(),
+        "an approved change waits for its restore point"
+    );
 }
 
 #[tokio::test]
@@ -731,10 +922,18 @@ async fn undo_last_waits_for_a_system_restore_in_flight() {
     let _b = change(&f).await;
     f.undo.restore_delay_ms.store(150, SeqCst);
     let (x, y) = tokio::join!(f.exec.undo_last(), f.exec.undo_last());
-    assert_eq!([x.is_ok(), y.is_ok()].iter().filter(|ok| **ok).count(), 1, "{x:?} {y:?}");
+    assert_eq!(
+        [x.is_ok(), y.is_ok()].iter().filter(|ok| **ok).count(),
+        1,
+        "{x:?} {y:?}"
+    );
     let loser = if x.is_ok() { y } else { x };
     assert!(matches!(loser, Err(ExecError::UndoInProgress)), "{loser:?}");
-    assert_eq!(*f.undo.restored.lock().unwrap(), vec!["1".to_string()], "snapper never runs twice at once");
+    assert_eq!(
+        *f.undo.restored.lock().unwrap(),
+        vec!["1".to_string()],
+        "snapper never runs twice at once"
+    );
 }
 
 #[tokio::test]
@@ -743,15 +942,24 @@ async fn history_says_a_put_back_change_is_no_longer_undoable() {
     let a = change(&f).await;
     let _b = change(&f).await;
     f.exec.undo_change(a).await.unwrap();
-    let states: Vec<(uuid::Uuid, bool)> =
-        f.exec.history_with_state().into_iter().map(|(h, undoable)| (h.change_id, undoable)).collect();
+    let states: Vec<(uuid::Uuid, bool)> = f
+        .exec
+        .history_with_state()
+        .into_iter()
+        .map(|(h, undoable)| (h.change_id, undoable))
+        .collect();
     assert_eq!(states[0], (a, false));
     assert!(states[1].1);
 }
 
 /// The value a remembered-setting fake was put back to last.
 fn last_restored_value(f: &Fixture) -> Option<usize> {
-    f.undo.restored.lock().unwrap().last().map(|id| id.parse::<usize>().unwrap() * 10)
+    f.undo
+        .restored
+        .lock()
+        .unwrap()
+        .last()
+        .map(|id| id.parse::<usize>().unwrap() * 10)
 }
 
 #[tokio::test]
@@ -764,11 +972,19 @@ async fn one_setting_is_never_restored_twice_at_once() {
     let _b = change(&f).await; // remembers 10
     f.undo.restore_delay_ms.store(150, SeqCst);
     let (x, y) = tokio::join!(f.exec.undo_last(), f.exec.undo_last());
-    assert_eq!([x.is_ok(), y.is_ok()].iter().filter(|ok| **ok).count(), 1, "{x:?} {y:?}");
+    assert_eq!(
+        [x.is_ok(), y.is_ok()].iter().filter(|ok| **ok).count(),
+        1,
+        "{x:?} {y:?}"
+    );
     let loser = if x.is_ok() { y } else { x };
     assert!(matches!(loser, Err(ExecError::UndoInProgress)), "{loser:?}");
     assert_eq!(f.undo.restore_count.load(SeqCst), 1);
-    assert_eq!(last_restored_value(&f), Some(10), "B was put back, to the value between A and B");
+    assert_eq!(
+        last_restored_value(&f),
+        Some(10),
+        "B was put back, to the value between A and B"
+    );
 
     // Undo by id, newer first then older, at the same moment.
     let f = fixture();
@@ -792,17 +1008,34 @@ async fn one_setting_is_never_restored_twice_at_once() {
     assert!(x.is_ok(), "{x:?}");
     assert!(matches!(y, Err(ExecError::UndoInProgress)), "{y:?}");
     assert_eq!(f.undo.restore_count.load(SeqCst), 1);
-    assert_eq!(last_restored_value(&f), Some(0), "the value from before both changes");
-    assert!(matches!(f.exec.undo_change(b).await, Err(ExecError::AlreadyUndone)));
-    assert!(matches!(f.exec.undo_last().await, Err(ExecError::NothingToUndo)));
+    assert_eq!(
+        last_restored_value(&f),
+        Some(0),
+        "the value from before both changes"
+    );
+    assert!(matches!(
+        f.exec.undo_change(b).await,
+        Err(ExecError::AlreadyUndone)
+    ));
+    assert!(matches!(
+        f.exec.undo_last().await,
+        Err(ExecError::NothingToUndo)
+    ));
 }
 
 #[tokio::test]
 async fn different_settings_can_be_restored_together() {
     let applied = Arc::new(AtomicUsize::new(0));
     let mut reg = Registry::new();
-    for (name, action) in [("audio.set_volume", "audio.volume"), ("display.set_brightness", "display.brightness")] {
-        reg.register(Box::new(CountingTool { name, action, applied: applied.clone() }));
+    for (name, action) in [
+        ("audio.set_volume", "audio.volume"),
+        ("display.set_brightness", "display.brightness"),
+    ] {
+        reg.register(Box::new(CountingTool {
+            name,
+            action,
+            applied: applied.clone(),
+        }));
     }
     let undo = FakeUndo::new();
     undo.setting.store(true, SeqCst);
@@ -811,7 +1044,9 @@ async fn different_settings_can_be_restored_together() {
     for tool in ["audio.set_volume", "display.set_brightness"] {
         match exec.submit(call(tool), false).await {
             Submit::Done { change_id, .. } => ids.push(change_id.unwrap()),
-            Submit::NeedsApproval { id, .. } => ids.push(exec.approve(id).await.unwrap().1.unwrap()),
+            Submit::NeedsApproval { id, .. } => {
+                ids.push(exec.approve(id).await.unwrap().1.unwrap())
+            }
             other => panic!("{other:?}"),
         }
     }
@@ -831,7 +1066,10 @@ async fn dropped_undo_future_releases_its_claim() {
     let a = change(&f).await;
     f.undo.restore_delay_ms.store(10_000, SeqCst);
     let cut = tokio::time::timeout(Duration::from_millis(50), f.exec.undo_change(a)).await;
-    assert!(cut.is_err(), "the undo was still running when it was dropped");
+    assert!(
+        cut.is_err(),
+        "the undo was still running when it was dropped"
+    );
     f.undo.restore_delay_ms.store(0, SeqCst);
     let again = f.exec.undo_change(a).await;
     assert!(again.is_ok(), "{again:?}");
@@ -866,18 +1104,33 @@ struct RaisingTool(Arc<AtomicUsize>);
 
 #[async_trait]
 impl Tool for RaisingTool {
-    fn name(&self) -> &'static str { "audio.rewrite" }
-    fn action(&self) -> &'static str { "audio.volume" }
-    fn schema(&self) -> Value { json!({"type":"object"}) }
+    fn name(&self) -> &'static str {
+        "audio.rewrite"
+    }
+    fn action(&self) -> &'static str {
+        "audio.volume"
+    }
+    fn schema(&self) -> Value {
+        json!({"type":"object"})
+    }
     fn raise_action(&self, _: &Value, ctx: &ToolContext) -> Option<&'static str> {
         ctx.will_use_cloud.then_some("online.send")
     }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "audio.volume".into(), summary: "Rewrite".into(), details: vec![], needs_undo: false, approve_label: None })
+        Ok(ActionPlan {
+            action: "audio.volume".into(),
+            summary: "Rewrite".into(),
+            details: vec![],
+            needs_undo: false,
+            approve_label: None,
+        })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
         self.0.fetch_add(1, SeqCst);
-        Ok(Outcome::Done { message: "done".into(), result: Some(json!({"ok": true})) })
+        Ok(Outcome::Done {
+            message: "done".into(),
+            result: Some(json!({"ok": true})),
+        })
     }
 }
 
@@ -887,17 +1140,41 @@ async fn raise_action_makes_a_just_does_it_tool_ask_first() {
     let mut reg = Registry::new();
     reg.register(Box::new(RaisingTool(ran.clone())));
     let ex = Executor::new(Policy::defaults(), reg, Box::new(FakeUndo::new()));
-    let call = || ToolCall { tool: "audio.rewrite".into(), args: json!({}) };
+    let call = || ToolCall {
+        tool: "audio.rewrite".into(),
+        args: json!({}),
+    };
 
     // Not using the cloud: it just runs, and its result comes back.
-    match ex.submit_with(call(), false, &ToolContext { will_use_cloud: false }).await {
-        Submit::Done { outcome: Outcome::Done { result, .. }, .. } => assert_eq!(result, Some(json!({"ok": true}))),
+    match ex
+        .submit_with(
+            call(),
+            false,
+            &ToolContext {
+                will_use_cloud: false,
+            },
+        )
+        .await
+    {
+        Submit::Done {
+            outcome: Outcome::Done { result, .. },
+            ..
+        } => assert_eq!(result, Some(json!({"ok": true}))),
         other => panic!("{other:?}"),
     }
     assert_eq!(ran.load(SeqCst), 1);
 
     // Using the cloud: it asks first, and runs once when approved.
-    let Submit::NeedsApproval { id, .. } = ex.submit_with(call(), false, &ToolContext { will_use_cloud: true }).await else {
+    let Submit::NeedsApproval { id, .. } = ex
+        .submit_with(
+            call(),
+            false,
+            &ToolContext {
+                will_use_cloud: true,
+            },
+        )
+        .await
+    else {
         panic!("expected an approval")
     };
     assert_eq!(ran.load(SeqCst), 1);
@@ -910,6 +1187,14 @@ async fn raise_action_makes_a_just_does_it_tool_ask_first() {
     let mut reg = Registry::new();
     reg.register(Box::new(RaisingTool(ran.clone())));
     let ex = Executor::new(policy, reg, Box::new(FakeUndo::new()));
-    let off = ex.submit_with(call(), false, &ToolContext { will_use_cloud: true }).await;
+    let off = ex
+        .submit_with(
+            call(),
+            false,
+            &ToolContext {
+                will_use_cloud: true,
+            },
+        )
+        .await;
     assert!(matches!(off, Submit::Refused(_)), "{off:?}");
 }

@@ -113,7 +113,13 @@ mod tests {
             denied(GreeterPowerAction::Restart, &others),
             "Other people are signed in (Asha, Ravi). Sign in as one of them to restart."
         );
-        assert_eq!(denied(GreeterPowerAction::Sleep, &others), "This computer can't sleep right now.");
-        assert_eq!(denied(GreeterPowerAction::ShutDown, &[]), "This computer can't shut down right now.");
+        assert_eq!(
+            denied(GreeterPowerAction::Sleep, &others),
+            "This computer can't sleep right now."
+        );
+        assert_eq!(
+            denied(GreeterPowerAction::ShutDown, &[]),
+            "This computer can't shut down right now."
+        );
     }
 }

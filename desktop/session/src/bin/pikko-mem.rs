@@ -18,7 +18,8 @@ use pikko_shell_core::mem::{
     words,
 };
 
-const USAGE: &str = "usage: pikko-mem [--json] [--idle <s>] [--gate shell+compositor=<MB> | --gate system=<MB>]";
+const USAGE: &str =
+    "usage: pikko-mem [--json] [--idle <s>] [--gate shell+compositor=<MB> | --gate system=<MB>]";
 
 const DEFAULT_IDLE_S: u64 = 120;
 

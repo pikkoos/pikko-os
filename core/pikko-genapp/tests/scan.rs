@@ -59,27 +59,49 @@ fn network_and_dynamic_code_refused() {
     ];
     let mut cases: Vec<Files> = vec![];
     for h in html {
-        cases.push(Files { index_html: h.into(), ..plain() });
+        cases.push(Files {
+            index_html: h.into(),
+            ..plain()
+        });
     }
     for c in css {
-        cases.push(Files { app_css: c.into(), ..plain() });
+        cases.push(Files {
+            app_css: c.into(),
+            ..plain()
+        });
     }
     for j in js {
-        cases.push(Files { app_js: j.into(), ..plain() });
+        cases.push(Files {
+            app_js: j.into(),
+            ..plain()
+        });
     }
     for (i, f) in cases.iter().enumerate() {
-        assert!(matches!(scan(f), Err(ScanError::Refused(_))), "case {i} passed: {f:?}");
+        assert!(
+            matches!(scan(f), Err(ScanError::Refused(_))),
+            "case {i} passed: {f:?}"
+        );
     }
     // Comparisons are not assignments.
-    let ok = Files { app_js: "if (location == 1 || x.location === 2) {}".into(), ..plain() };
+    let ok = Files {
+        app_js: "if (location == 1 || x.location === 2) {}".into(),
+        ..plain()
+    };
     assert_eq!(scan(&ok), Ok(()));
 }
 
 #[test]
 fn files_total_at_most_one_megabyte() {
-    let big = Files { app_js: "a".repeat(1024 * 1024 + 1), ..plain() };
+    let big = Files {
+        app_js: "a".repeat(1024 * 1024 + 1),
+        ..plain()
+    };
     assert_eq!(scan(&big), Err(ScanError::TooBig));
-    let edge = Files { index_html: String::new(), app_css: String::new(), app_js: "a".repeat(1024 * 1024) };
+    let edge = Files {
+        index_html: String::new(),
+        app_css: String::new(),
+        app_js: "a".repeat(1024 * 1024),
+    };
     assert_eq!(scan(&edge), Ok(()));
 }
 
@@ -119,9 +141,14 @@ fn launcher_written_on_create_and_removed_on_remove() {
     let tmp = tempfile::tempdir().unwrap();
     let apps = tmp.path().join("applications");
     let s = Store::new(tmp.path().join("apps")).with_launchers(apps.clone());
-    s.create(&manifest("tip-calc", "Tip Calc"), &plain()).unwrap();
+    s.create(&manifest("tip-calc", "Tip Calc"), &plain())
+        .unwrap();
     let path = apps.join("pikko-made-tip-calc.desktop");
-    assert!(fs::read_to_string(&path).unwrap().contains("X-Pikko-MadeApp=true"));
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("X-Pikko-MadeApp=true")
+    );
     s.remove("tip-calc").unwrap();
     assert!(!path.exists());
 }
@@ -134,9 +161,18 @@ fn launcher_never_overwrites_a_foreign_file() {
     let path = apps.join("pikko-made-tip-calc.desktop");
     fs::write(&path, "[Desktop Entry]\nName=Mine\n").unwrap();
     let s = Store::new(tmp.path().join("apps")).with_launchers(apps.clone());
-    assert!(matches!(s.create(&manifest("tip-calc", "Tip Calc"), &plain()), Err(StoreError::Launcher(_))));
-    assert_eq!(fs::read_to_string(&path).unwrap(), "[Desktop Entry]\nName=Mine\n");
-    assert!(!s.exists("tip-calc"), "the failed create leaves no app behind");
+    assert!(matches!(
+        s.create(&manifest("tip-calc", "Tip Calc"), &plain()),
+        Err(StoreError::Launcher(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "[Desktop Entry]\nName=Mine\n"
+    );
+    assert!(
+        !s.exists("tip-calc"),
+        "the failed create leaves no app behind"
+    );
     // Removing never touches a file without the key either.
     assert!(!launcher::remove(&apps, "tip-calc"));
     assert!(path.exists());

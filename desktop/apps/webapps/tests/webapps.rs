@@ -93,7 +93,10 @@ fn name_rules() {
     let a = ok("My\nApp\u{7}", "https://example.com");
     assert_eq!(a.name, "MyApp");
     assert_eq!(a.id, "pikko-web-myapp");
-    assert_eq!(ok("Mail & Cal!", "https://example.com").id, "pikko-web-mail-cal");
+    assert_eq!(
+        ok("Mail & Cal!", "https://example.com").id,
+        "pikko-web-mail-cal"
+    );
 }
 
 #[test]
@@ -113,9 +116,17 @@ fn write_never_overwrites_foreign_file() {
     let d = tempfile::tempdir().unwrap();
     let app = ok("Docs", "https://example.com");
     let foreign = d.path().join(format!("{}.desktop", app.id));
-    std::fs::write(&foreign, "[Desktop Entry]\nType=Application\nName=Mine\nExec=true\n").unwrap();
+    std::fs::write(
+        &foreign,
+        "[Desktop Entry]\nType=Application\nName=Mine\nExec=true\n",
+    )
+    .unwrap();
     assert!(write(d.path(), &app, Path::new(FF)).is_err());
-    assert!(std::fs::read_to_string(&foreign).unwrap().contains("Name=Mine"));
+    assert!(
+        std::fs::read_to_string(&foreign)
+            .unwrap()
+            .contains("Name=Mine")
+    );
     // our own file can be rewritten
     let d2 = tempfile::tempdir().unwrap();
     let p = write(d2.path(), &app, Path::new(FF)).unwrap();
@@ -201,9 +212,16 @@ fn icon_file_is_valid_svg_and_named_in_the_entry() {
             continue;
         }
         if let Some(name) = tag.strip_prefix('/') {
-            assert_eq!(stack.pop().as_deref(), Some(name.trim()), "mismatched close");
+            assert_eq!(
+                stack.pop().as_deref(),
+                Some(name.trim()),
+                "mismatched close"
+            );
         } else {
-            let name = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap();
+            let name = tag
+                .split(|c: char| c.is_whitespace() || c == '/')
+                .next()
+                .unwrap();
             if stack.is_empty() {
                 roots += 1;
                 assert_eq!(name, "svg");
@@ -216,7 +234,19 @@ fn icon_file_is_valid_svg_and_named_in_the_entry() {
     assert!(stack.is_empty(), "unclosed: {stack:?}");
     assert_eq!(roots, 1);
     let lower = svg.to_lowercase();
-    for bad in ["<script", "javascript:", "http://", "https://", "xlink:href", "<image", "<foreignobject", "<use", " on", "<style", "url("] {
+    for bad in [
+        "<script",
+        "javascript:",
+        "http://",
+        "https://",
+        "xlink:href",
+        "<image",
+        "<foreignobject",
+        "<use",
+        " on",
+        "<style",
+        "url(",
+    ] {
         let hits = lower.matches(bad).count();
         let allowed = if bad == "http://" { 1 } else { 0 }; // the svg namespace
         assert!(hits <= allowed, "svg contains {bad}");

@@ -18,10 +18,19 @@ pub enum ScanError {
 
 /// (what it would do, pattern). All case-insensitive.
 const RULES: &[(&str, &str)] = &[
-    ("load a script from somewhere else", r"<\s*script[^>]*\bsrc\s*="),
-    ("load something from the web", r#"<\s*link[^>]*\bhref\s*=\s*["']?\s*(?:https?:|//)"#),
+    (
+        "load a script from somewhere else",
+        r"<\s*script[^>]*\bsrc\s*=",
+    ),
+    (
+        "load something from the web",
+        r#"<\s*link[^>]*\bhref\s*=\s*["']?\s*(?:https?:|//)"#,
+    ),
     ("embed another page", r"<\s*iframe"),
-    ("send a form to the web", r#"<\s*form[^>]*\baction\s*=\s*["']?\s*(?:https?:|//)"#),
+    (
+        "send a form to the web",
+        r#"<\s*form[^>]*\baction\s*=\s*["']?\s*(?:https?:|//)"#,
+    ),
     ("use the network (fetch)", r"\bfetch\s*\("),
     ("use the network (XMLHttpRequest)", r"XMLHttpRequest"),
     ("use the network (WebSocket)", r"WebSocket"),
@@ -31,11 +40,26 @@ const RULES: &[(&str, &str)] = &[
     ("run text as code (eval)", r"\beval\s*\("),
     ("run text as code (Function)", r"\bnew\s+Function\b"),
     ("open a window", r"\bwindow\s*\.\s*open\b"),
-    ("send the page somewhere else", r"\blocation\s*(?:\.\s*href\s*)?=[^=]"),
-    ("send the page somewhere else", r"\blocation\s*\.\s*(?:assign|replace)\s*\("),
-    ("load a web address", r#"\b(?:src|href)\s*=\s*["']?\s*(?:https?|data|file):"#),
-    ("load a web address", r#"url\(\s*["']?\s*(?:https?|data|file):"#),
-    ("load a web address", r#"@import\s+(?:url\(\s*)?["']?\s*(?:https?|data|file):"#),
+    (
+        "send the page somewhere else",
+        r"\blocation\s*(?:\.\s*href\s*)?=[^=]",
+    ),
+    (
+        "send the page somewhere else",
+        r"\blocation\s*\.\s*(?:assign|replace)\s*\(",
+    ),
+    (
+        "load a web address",
+        r#"\b(?:src|href)\s*=\s*["']?\s*(?:https?|data|file):"#,
+    ),
+    (
+        "load a web address",
+        r#"url\(\s*["']?\s*(?:https?|data|file):"#,
+    ),
+    (
+        "load a web address",
+        r#"@import\s+(?:url\(\s*)?["']?\s*(?:https?|data|file):"#,
+    ),
     ("run a script link", r"javascript\s*:"),
 ];
 
@@ -44,7 +68,12 @@ fn rules() -> &'static [(&'static str, Regex)] {
     R.get_or_init(|| {
         RULES
             .iter()
-            .map(|(what, pat)| (*what, Regex::new(&format!("(?is){pat}")).expect("fixed pattern")))
+            .map(|(what, pat)| {
+                (
+                    *what,
+                    Regex::new(&format!("(?is){pat}")).expect("fixed pattern"),
+                )
+            })
             .collect()
     })
 }

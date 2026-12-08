@@ -84,5 +84,8 @@ pub fn has_stripped(raw: &str) -> bool {
 /// Drops control and bidi-control characters, then keeps at most `max_chars`
 /// characters (no ellipsis).
 pub fn clean_plain(raw: &str, max_chars: usize) -> String {
-    raw.chars().filter(|c| !is_stripped(*c)).take(max_chars).collect()
+    raw.chars()
+        .filter(|c| !is_stripped(*c))
+        .take(max_chars)
+        .collect()
 }

@@ -97,12 +97,26 @@ pub struct AppMenuClient {
 
 async fn call(conn: &Connection, method: &str, args: &[&str]) -> zbus::Result<()> {
     let reply = match args {
-        [a] => conn
-            .call_method(Some(BUS_NAME), SERVER_PATH, Some(SERVER_INTERFACE), method, &(*a,))
-            .await,
-        [a, b] => conn
-            .call_method(Some(BUS_NAME), SERVER_PATH, Some(SERVER_INTERFACE), method, &(*a, *b))
-            .await,
+        [a] => {
+            conn.call_method(
+                Some(BUS_NAME),
+                SERVER_PATH,
+                Some(SERVER_INTERFACE),
+                method,
+                &(*a,),
+            )
+            .await
+        }
+        [a, b] => {
+            conn.call_method(
+                Some(BUS_NAME),
+                SERVER_PATH,
+                Some(SERVER_INTERFACE),
+                method,
+                &(*a, *b),
+            )
+            .await
+        }
         _ => return Err(zbus::Error::Failure("bad call".into())),
     };
     reply.map(|_| ())

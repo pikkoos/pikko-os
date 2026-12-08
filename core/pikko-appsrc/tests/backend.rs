@@ -46,7 +46,10 @@ fn error_display_is_plain_words() {
 fn error_kinds_are_stable_words() {
     assert_eq!(SourceError::Offline.kind(), "offline");
     assert_eq!(SourceError::DiskFull.kind(), "disk_full");
-    assert_eq!(SourceError::SnapdReadyAppFailed.kind(), "snapd_ready_app_failed");
+    assert_eq!(
+        SourceError::SnapdReadyAppFailed.kind(),
+        "snapd_ready_app_failed"
+    );
     assert_eq!(SourceError::Unavailable(Source::Snap).kind(), "unavailable");
 }
 
@@ -73,7 +76,10 @@ impl SourceBackend for Fake {
         })
     }
     fn install(&self, _a: &AppRef, p: &mut dyn FnMut(Progress)) -> Result<(), SourceError> {
-        p(Progress { step: "x".into(), percent: Some(50) });
+        p(Progress {
+            step: "x".into(),
+            percent: Some(50),
+        });
         Ok(())
     }
     fn uninstall(&self, _a: &AppRef) -> Result<(), SourceError> {
@@ -90,6 +96,7 @@ fn the_trait_can_be_used_as_an_object_and_a_fake_works() {
     let app = AppRef::parse(Source::Flatpak, "org.example.App").unwrap();
     assert_eq!(b.plan(&app).unwrap().installed_size, 2);
     let mut seen = 0;
-    b.install(&app, &mut |p| seen += p.percent.unwrap_or(0) as u32).unwrap();
+    b.install(&app, &mut |p| seen += p.percent.unwrap_or(0) as u32)
+        .unwrap();
     assert_eq!(seen, 50);
 }

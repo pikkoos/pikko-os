@@ -2,12 +2,12 @@
 //! own namespace's calls. Task 10 adds the typed preferences ([`prefs`]).
 
 pub mod about;
-pub mod accounts;
 pub mod access;
+pub mod accounts;
 pub mod ai;
+pub mod appearance;
 pub mod apps;
 pub mod bluetooth;
-pub mod appearance;
 pub mod developers;
 pub mod displays;
 pub mod input;
@@ -17,8 +17,8 @@ pub mod net_sys;
 pub mod notifications;
 pub mod power;
 pub mod power_sys;
-pub mod print;
 pub mod prefs;
+pub mod print;
 pub mod security;
 pub mod sound;
 pub mod sound_sys;

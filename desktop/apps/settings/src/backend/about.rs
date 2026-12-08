@@ -80,10 +80,9 @@ impl About {
 
     fn disk(&self) -> String {
         let root = gio::File::for_path("/");
-        let Ok(info) = root.query_filesystem_info(
-            "filesystem::size,filesystem::free",
-            gio::Cancellable::NONE,
-        ) else {
+        let Ok(info) =
+            root.query_filesystem_info("filesystem::size,filesystem::free", gio::Cancellable::NONE)
+        else {
             return String::new();
         };
         disk_words(
@@ -100,7 +99,9 @@ impl About {
             &read(&self.meminfo).unwrap_or_default(),
             read(&self.product).as_deref(),
         );
-        let uid = std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
+        let uid = std::fs::metadata("/proc/self")
+            .map(|m| m.uid())
+            .unwrap_or(0);
         let memory_words = words(&summarize(&read_procs(&self.proc_root, uid), None));
         let reply = AboutInfoReply {
             title: self.title(&os),

@@ -2,8 +2,8 @@
 //! and reports loudness. Nothing is recorded or kept; the level goes only to
 //! the Camera's own page.
 
-use gstreamer as gst;
 use gst::prelude::*;
+use gstreamer as gst;
 
 /// Listening while this is alive; dropping it lets the microphone go.
 pub struct Meter {
@@ -21,9 +21,17 @@ impl Meter {
         on_missing: impl Fn() + 'static,
     ) -> Option<Meter> {
         gst::init().ok()?;
-        let source = if test { "audiotestsrc is-live=true" } else { "pulsesrc" };
-        let desc = format!("{source} ! level post-messages=true interval=100000000 ! fakesink sync=false");
-        let pipeline = gst::parse::launch(&desc).ok()?.downcast::<gst::Pipeline>().ok()?;
+        let source = if test {
+            "audiotestsrc is-live=true"
+        } else {
+            "pulsesrc"
+        };
+        let desc =
+            format!("{source} ! level post-messages=true interval=100000000 ! fakesink sync=false");
+        let pipeline = gst::parse::launch(&desc)
+            .ok()?
+            .downcast::<gst::Pipeline>()
+            .ok()?;
         let bus = pipeline.bus()?;
         let missing = std::cell::Cell::new(false);
         let watch = bus
@@ -51,7 +59,10 @@ impl Meter {
             let _ = pipeline.set_state(gst::State::Null);
             return None;
         }
-        Some(Meter { pipeline, _watch: watch })
+        Some(Meter {
+            pipeline,
+            _watch: watch,
+        })
     }
 }
 
@@ -64,7 +75,10 @@ impl Drop for Meter {
 /// `level` reports decibels per channel; the loudest becomes 0.0 to 1.0.
 fn level_of(s: &gst::StructureRef) -> Option<f32> {
     let rms = s.get::<gst::glib::ValueArray>("rms").ok()?;
-    let db = rms.iter().filter_map(|v| v.get::<f64>().ok()).fold(f64::NEG_INFINITY, f64::max);
+    let db = rms
+        .iter()
+        .filter_map(|v| v.get::<f64>().ok())
+        .fold(f64::NEG_INFINITY, f64::max);
     if !db.is_finite() {
         return Some(0.0);
     }

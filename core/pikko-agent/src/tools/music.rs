@@ -11,8 +11,15 @@ use serde_json::{Value, json};
 use crate::tool::{ActionPlan, Outcome, Registry, Tool, ToolError};
 
 /// The seven mix names, exactly as `org.pikkoos.Music1.PlayMix` accepts them.
-pub const MIXES: [&str; 7] =
-    ["recently_added", "on_repeat", "focus", "evening", "workout", "tamil", "hindi"];
+pub const MIXES: [&str; 7] = [
+    "recently_added",
+    "on_repeat",
+    "focus",
+    "evening",
+    "workout",
+    "tamil",
+    "hindi",
+];
 
 pub const BUS_NAME: &str = "org.pikkoos.Music1";
 pub const OBJECT_PATH: &str = "/org/pikkoos/Music1";
@@ -124,9 +131,15 @@ impl MusicBus for SessionMusicBus {
 
         let call = async {
             let conn = zbus::Connection::session().await?;
-            conn.call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), METHOD, &(mix,))
-                .await
-                .map(|_| ())
+            conn.call_method(
+                Some(BUS_NAME),
+                OBJECT_PATH,
+                Some(INTERFACE),
+                METHOD,
+                &(mix,),
+            )
+            .await
+            .map(|_| ())
         };
         match tokio::time::timeout(Duration::from_secs(15), call).await {
             Ok(Ok(())) => Ok(()),

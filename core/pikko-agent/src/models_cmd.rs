@@ -28,7 +28,9 @@ pub fn parse_key(name: &str) -> Result<ModelKey, String> {
     match name {
         "cloud_vision_model" => Ok(ModelKey::CloudVision),
         "local_vision_model" => Err("The on-device model arrives in an update.".into()),
-        _ => Err("I only know cloud_vision_model. Try: pikko models set cloud_vision_model <id>".into()),
+        _ => Err(
+            "I only know cloud_vision_model. Try: pikko models set cloud_vision_model <id>".into(),
+        ),
     }
 }
 
@@ -63,8 +65,18 @@ pub fn read_models(file: &Path) -> Result<ModelsFile, String> {
         Err(_) => return Err(format!("I couldn't open {}.", file.display())),
     };
     let table = parse_text(file, &text)?;
-    let get = |k: &str| table.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    Ok(ModelsFile { cloud_vision_model: get("cloud_vision_model"), local_vision_model: get("local_vision_model") })
+    let get = |k: &str| {
+        table
+            .get(k)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    Ok(ModelsFile {
+        cloud_vision_model: get("cloud_vision_model"),
+        local_vision_model: get("local_vision_model"),
+    })
 }
 
 /// Sets one model, keeping every other line (comments included) as it was.
@@ -73,7 +85,9 @@ pub fn set_model(file: &Path, key: ModelKey, id: &str) -> Result<(), String> {
         return Err("A model id has no spaces in it, for example: openai/gpt-4o-mini".into());
     }
     if id.chars().count() > MAX_ID_LEN {
-        return Err(format!("That model id is too long (the limit is {MAX_ID_LEN} characters)."));
+        return Err(format!(
+            "That model id is too long (the limit is {MAX_ID_LEN} characters)."
+        ));
     }
     let existing = match std::fs::read_to_string(file) {
         Ok(t) => t,
@@ -87,7 +101,9 @@ pub fn set_model(file: &Path, key: ModelKey, id: &str) -> Result<(), String> {
     let mut out = String::new();
     for line in existing.split_inclusive('\n') {
         let t = line.trim_start();
-        let is_key = t.strip_prefix(name).is_some_and(|rest| rest.trim_start().starts_with('='));
+        let is_key = t
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.trim_start().starts_with('='));
         if is_key && !replaced {
             out.push_str(&new_line);
             out.push('\n');
@@ -118,7 +134,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_file_name(name);
     let _ = std::fs::remove_file(&tmp);
     {
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
     }
@@ -182,13 +202,21 @@ pub async fn list_image_models(client: &dyn HttpGet, key_present: bool) -> Vec<I
     if !key_present {
         return Vec::new();
     }
-    let Ok(body) = client.get(IMAGE_MODELS_URL).await else { return Vec::new() };
-    let Ok(reply) = serde_json::from_str::<ListReply>(&body) else { return Vec::new() };
+    let Ok(body) = client.get(IMAGE_MODELS_URL).await else {
+        return Vec::new();
+    };
+    let Ok(reply) = serde_json::from_str::<ListReply>(&body) else {
+        return Vec::new();
+    };
     reply
         .data
         .into_iter()
         .map(|e| ImageModel {
-            name: if e.name.is_empty() { e.id.clone() } else { e.name },
+            name: if e.name.is_empty() {
+                e.id.clone()
+            } else {
+                e.name
+            },
             prompt_price: e.pricing.and_then(|p| p.prompt).unwrap_or_default(),
             id: e.id,
         })

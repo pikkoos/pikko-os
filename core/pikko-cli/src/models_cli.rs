@@ -1,7 +1,9 @@
 //! `pikko models`: the screen-reading model and the image-capable list.
 
 use pikko_agent::model::OPENROUTER_KEY;
-use pikko_agent::models_cmd::{ReqwestGet, default_models_file, list_image_models, parse_key, read_models, set_model};
+use pikko_agent::models_cmd::{
+    ReqwestGet, default_models_file, list_image_models, parse_key, read_models, set_model,
+};
 use pikko_agent::secrets::SecretStore;
 use pikko_agent::text::strip_control;
 
@@ -10,7 +12,9 @@ fn key_present() -> bool {
     let store = pikko_agent::secrets::MacKeychainStore;
     #[cfg(target_os = "linux")]
     let store = pikko_agent::secrets::KeyringStore;
-    store.get(OPENROUTER_KEY).is_some_and(|k| !k.trim().is_empty())
+    store
+        .get(OPENROUTER_KEY)
+        .is_some_and(|k| !k.trim().is_empty())
 }
 
 pub fn show() -> u8 {
@@ -27,13 +31,18 @@ pub fn show() -> u8 {
     };
     match &models.cloud_vision_model {
         Some(m) => println!("cloud_vision_model  {}", strip_control(m, false)),
-        None => println!("cloud_vision_model  not chosen yet (choose with: pikko models set cloud_vision_model <id>)"),
+        None => println!(
+            "cloud_vision_model  not chosen yet (choose with: pikko models set cloud_vision_model <id>)"
+        ),
     }
     if !key_present() {
         println!("Add your OpenRouter key in Settings to see which models can read images.");
         return 0;
     }
-    let list = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+    let list = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt.block_on(list_image_models(&ReqwestGet, true)),
         Err(_) => Vec::new(),
     };
@@ -43,7 +52,12 @@ pub fn show() -> u8 {
     }
     println!("Models that can read images:");
     for m in list {
-        println!("  {}  {}  ${} per token", strip_control(&m.id, false), strip_control(&m.name, false), strip_control(&m.prompt_price, false));
+        println!(
+            "  {}  {}  ${} per token",
+            strip_control(&m.id, false),
+            strip_control(&m.name, false),
+            strip_control(&m.prompt_price, false)
+        );
     }
     0
 }

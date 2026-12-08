@@ -183,7 +183,9 @@ pub fn surface_origin(win: &gtk4::Window) -> Option<Point> {
             if &other == win || !other.is_mapped() {
                 continue;
             }
-            let Some(o) = layer_spec(&other) else { continue };
+            let Some(o) = layer_spec(&other) else {
+                continue;
+            };
             if o.exclusive <= 0 || layer_monitor(&other).as_ref() != Some(&monitor) {
                 continue;
             }
