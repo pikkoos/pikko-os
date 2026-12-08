@@ -66,7 +66,9 @@
          gives it back). -->
     <keybind key="W-S-d"><action name="Execute" command="/usr/bin/pikko-shellctl focus-desktop" /></keybind>
     <!-- Super+P puts the keyboard in the card a newly plugged screen asks
-         with (Esc closes it); with no card up it does nothing. -->
+         with (Esc closes it); with no card up and two screens or more, it
+         opens that card for the monitor: Extend, Mirror or Use only the
+         monitor, at any time. -->
     <keybind key="W-p"><action name="Execute" command="/usr/bin/pikko-shellctl focus-card" /></keybind>
     <!-- Super+E opens the home folder; Ctrl+Alt+T a terminal (pikko-shellctl
          starts it itself, so it works with the shell down). -->

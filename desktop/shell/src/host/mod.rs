@@ -2998,8 +2998,11 @@ impl Host {
     /// (the host's Esc closes it), or, while the card holds it, comes
     /// back. Nothing when no card is up. The card never takes the keyboard
     /// by itself (a plugged screen never takes the typing).
-    pub fn focus_card(&self) {
+    pub fn focus_card(self: &Rc<Self>) {
         let Some(w) = self.card_window.borrow().clone() else {
+            // No card up: with two screens or more, Super+P asks about the
+            // monitor now (Extend, Mirror, Use only the monitor), as a plug does.
+            self.open_project_card();
             return;
         };
         if !w.is_visible() {
@@ -3015,6 +3018,29 @@ impl Host {
         w.set_keyboard_mode(KeyboardMode::Exclusive);
         if let Some(child) = w.child() {
             child.grab_focus();
+        }
+    }
+
+    /// Super+P with no card up: the card about the monitor opens on the main
+    /// display (a mirroring monitor shows the main display, so the card is
+    /// seen either way) and takes the keyboard at once, since a key asked
+    /// for it. Closing it (Esc) changes nothing.
+    fn open_project_card(self: &Rc<Self>) {
+        let target = self.screens.borrow().as_ref().and_then(Screens::project_target);
+        let (Some(head), Some(main)) = (target, self.main_monitor()) else {
+            return;
+        };
+        if self.screens.borrow().as_ref().and_then(|s| s.view(&head)).is_none() {
+            return;
+        }
+        *self.card_head.borrow_mut() = Some(head);
+        self.open_card(&main);
+        let card = self.card_window.borrow().clone();
+        if let Some(w) = card {
+            self.release_dock_keyboard();
+            self.release_menubar_keyboard();
+            self.release_desktop_keyboard();
+            w.set_keyboard_mode(KeyboardMode::Exclusive);
         }
     }
 

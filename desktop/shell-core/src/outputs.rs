@@ -1332,6 +1332,23 @@ impl Screens {
         })
     }
 
+    /// The screen Super+P asks about when no card is up: the first monitor
+    /// (not the laptop's own panel) that is connected and on, else any screen
+    /// that is on but not the main display. `None` with a single screen.
+    pub fn project_target(&self) -> Option<String> {
+        if self.heads.len() < 2 {
+            return None;
+        }
+        let l = self.applied.as_ref()?;
+        let on = |h: &&Head| l.enabled(&h.name);
+        self.heads
+            .iter()
+            .filter(on)
+            .find(|h| !is_internal(&h.name))
+            .or_else(|| self.heads.iter().filter(on).find(|h| l.main() != Some(h.name.as_str())))
+            .map(|h| h.name.clone())
+    }
+
     /// The card asked about now.
     pub fn card(&self) -> Option<FirstPlugView> {
         self.view(self.asking.as_deref()?)
