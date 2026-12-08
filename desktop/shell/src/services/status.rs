@@ -15,7 +15,9 @@ use futures_util::{FutureExt, StreamExt};
 use gtk4::glib;
 use pikko_bridge::{BatteryView, NetworkKind, WifiView};
 use pikko_shell_core::agent::Backoff;
-use pikko_shell_core::menubar::{battery_view, network_kind, wifi_view, with_connectivity};
+use pikko_shell_core::menubar::{
+    battery_view, network_kind, offline_or_connecting, wifi_view, with_connectivity,
+};
 use zbus::message::Type as MessageType;
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath};
@@ -50,6 +52,9 @@ trait Device {
 trait NetworkManager {
     #[zbus(property)]
     fn primary_connection(&self) -> zbus::Result<OwnedObjectPath>;
+    /// The connection being joined now ("/" when none).
+    #[zbus(property)]
+    fn activating_connection(&self) -> zbus::Result<OwnedObjectPath>;
     /// `NMConnectivityState`: 1 none, 2 portal, 3 limited, 4 full.
     #[zbus(property)]
     fn connectivity(&self) -> zbus::Result<u32>;
@@ -154,9 +159,18 @@ pub async fn battery(conn: &Connection) -> Option<BatteryView> {
 /// NetworkManager or without a connection.
 pub async fn network(conn: &Connection) -> Status {
     let Some(active) = primary(conn).await else {
+        // Nothing in use: joining a network shows Connecting, with the Wi-Fi
+        // network's name once its access point is known.
+        let joining = activating(conn).await;
+        let wifi = match &joining {
+            Some(a) if a.kind().await.ok().as_deref() == Some("802-11-wireless") => {
+                wifi(conn, a).await
+            }
+            _ => None,
+        };
         return Status::Network {
-            kind: NetworkKind::Offline,
-            wifi: None,
+            kind: offline_or_connecting(joining.is_some()),
+            wifi,
         };
     };
     // A connection whose type can't be read is still a connection.
@@ -213,12 +227,29 @@ async fn primary(conn: &Connection) -> Option<ActiveConnectionProxy<'static>> {
         .build()
         .await
         .ok()?;
-    let primary = nm.primary_connection().await.ok()?;
-    if primary.as_str() == "/" {
+    active(conn, nm.primary_connection().await.ok()?).await
+}
+
+/// The connection NetworkManager is joining now, if any.
+async fn activating(conn: &Connection) -> Option<ActiveConnectionProxy<'static>> {
+    let nm = NetworkManagerProxy::builder(conn)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+        .ok()?;
+    active(conn, nm.activating_connection().await.ok()?).await
+}
+
+/// An active connection's proxy ("/" is none).
+async fn active(
+    conn: &Connection,
+    path: OwnedObjectPath,
+) -> Option<ActiveConnectionProxy<'static>> {
+    if path.as_str() == "/" {
         return None;
     }
     ActiveConnectionProxy::builder(conn)
-        .path(primary)
+        .path(path)
         .cache_properties(CacheProperties::No)
         .build()
         .await

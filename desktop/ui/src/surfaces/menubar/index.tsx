@@ -463,6 +463,14 @@ function MenuBar() {
             <Icon name="link" />
           </MenuButton>
         );
+      case "connecting": {
+        const label = bar.wifi?.ssid ? `Connecting to ${bar.wifi.ssid}…` : "Connecting…";
+        return (
+          <MenuButton class="wifi connecting" aria-label={label} title={label} onClick={panel}>
+            <WifiIcon signal={bar.wifi?.strength ?? "unknown"} />
+          </MenuButton>
+        );
+      }
       case "offline":
         return (
           <MenuButton class="wifi off" aria-label="Wi-Fi: not connected" onClick={panel}>

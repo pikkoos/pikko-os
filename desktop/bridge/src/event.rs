@@ -330,6 +330,9 @@ pub enum NetworkKind {
     Portal,
     /// Connected, but without internet.
     Limited,
+    /// Not connected yet: NetworkManager is joining a network (Wi-Fi with
+    /// its name when known).
+    Connecting,
 }
 
 /// The battery, for the menu bar (none on a computer without one).

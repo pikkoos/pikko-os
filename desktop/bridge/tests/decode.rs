@@ -1172,7 +1172,15 @@ fn shell_targets_and_power_actions_are_closed_sets() {
     );
     assert_eq!(
         wire(NetworkKind::inline(&Config::new())),
-        ["cable", "limited", "offline", "other", "portal", "wifi"]
+        [
+            "cable",
+            "connecting",
+            "limited",
+            "offline",
+            "other",
+            "portal",
+            "wifi"
+        ]
     );
     assert_eq!(
         wire(PowerAction::inline(&Config::new())),

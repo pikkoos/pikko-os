@@ -2,8 +2,8 @@ use pikko_bridge::NetworkKind;
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::menubar::{
     ABOUT_NAME, ClockFormat, FrontTracker, LocalTime, MAX_APP_NAME, MAX_DETAIL, MAX_SSID,
-    ask_placeholder, battery_view, clock_text, front_app, network_kind, plain_text, wifi_view,
-    with_connectivity,
+    ask_placeholder, battery_view, clock_text, front_app, network_kind, offline_or_connecting,
+    plain_text, wifi_view, with_connectivity,
 };
 use pikko_shell_core::toplevel::Toplevel;
 use unicode_segmentation::UnicodeSegmentation;
@@ -356,4 +356,17 @@ fn connectivity_marks_a_sign_in_or_no_internet() {
         with_connectivity(NetworkKind::Offline, 3),
         NetworkKind::Offline
     );
+}
+
+#[test]
+fn joining_a_network_shows_connecting_until_it_is_in_use() {
+    assert_eq!(offline_or_connecting(true), NetworkKind::Connecting);
+    assert_eq!(offline_or_connecting(false), NetworkKind::Offline);
+    // No connectivity verdict applies to a network not joined yet.
+    for c in 0..=4 {
+        assert_eq!(
+            with_connectivity(NetworkKind::Connecting, c),
+            NetworkKind::Connecting
+        );
+    }
 }

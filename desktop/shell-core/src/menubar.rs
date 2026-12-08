@@ -249,6 +249,16 @@ pub fn network_kind(conn_type: Option<&str>) -> NetworkKind {
     }
 }
 
+/// What the menu bar shows with no connection in use: Connecting while
+/// NetworkManager is joining one (`activating`), else Offline.
+pub fn offline_or_connecting(activating: bool) -> NetworkKind {
+    if activating {
+        NetworkKind::Connecting
+    } else {
+        NetworkKind::Offline
+    }
+}
+
 /// NetworkManager's `Connectivity` for a network that wants a sign-in, and
 /// for one with no way out to the internet.
 const CONNECTIVITY_PORTAL: u32 = 2;
@@ -258,7 +268,7 @@ const CONNECTIVITY_LIMITED: u32 = 3;
 /// `Connectivity` is known: a sign-in page, or no internet. Without a
 /// connection, or with any other state (unknown, none, full), `kind` stays.
 pub fn with_connectivity(kind: NetworkKind, connectivity: u32) -> NetworkKind {
-    if kind == NetworkKind::Offline {
+    if matches!(kind, NetworkKind::Offline | NetworkKind::Connecting) {
         return kind;
     }
     match connectivity {

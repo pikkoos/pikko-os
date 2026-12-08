@@ -375,6 +375,23 @@ test("any other connection reads Connected", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Wi-Fi: not connected" })).toBeVisible();
 });
 
+test("joining a network reads Connecting until it is in use", async ({ page }) => {
+  const bar = (data: Partial<Extract<Event, { event: "menu_bar" }>["data"]>): Event => ({
+    event: "menu_bar",
+    data: { front_app: null, front_detail: null, clock: "Fri 27 Nov  10:42", wifi: null, network: "offline", battery: null, looking: false, ...data },
+  });
+  await open(page, bar({ network: "connecting", wifi: { ssid: "Office", strength: 70 } }));
+  const joining = page.getByRole("button", { name: "Connecting to Office…" });
+  await expect(joining).toBeVisible();
+  await expect(joining).toHaveClass(/connecting/);
+  // Before the access point is known, no name.
+  await emit(page, bar({ network: "connecting", wifi: null }));
+  await expect(page.getByRole("button", { name: "Connecting…", exact: true })).toBeVisible();
+  await emit(page, bar({ network: "wifi", wifi: { ssid: "Office", strength: 70 } }));
+  await expect(page.getByRole("button", { name: "Wi-Fi: Office" })).toBeVisible();
+  await expect(page.locator(".wifi.connecting")).toHaveCount(0);
+});
+
 test("the focus ring stays inside the 32 px bar", async ({ page }) => {
   await open(page);
   const names: string[] = [];

@@ -176,6 +176,20 @@
 .wifi.off {
   color: #C9D6E0;
 }
+/* Joining a network: the icon breathes until it is in use. */
+.wifi.connecting .icon {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+[data-reduce-motion] .wifi.connecting .icon {
+  animation: none;
+  opacity: 0.6;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wifi.connecting .icon {
+    animation: none;
+    opacity: 0.6;
+  }
+}
 
 .battery {
   display: inline-flex;
