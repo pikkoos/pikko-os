@@ -1,5 +1,7 @@
 [Unit]
 Description=Remember that the computer was shut down properly
+# Image only: Task 27 creates this marker, so on a converted machine the unit does nothing.
+ConditionPathExists=/var/lib/pikko/snapup/enabled
 Documentation=file:///usr/share/doc/pikko-os/README
 DefaultDependencies=no
 After=local-fs.target

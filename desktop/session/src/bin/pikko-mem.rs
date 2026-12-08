@@ -1,18 +1,26 @@
 //! `pikko-mem`: how much memory Pikko's desktop is using, in plain words.
 //!
-//!     pikko-mem [--json] [--gate shell+compositor=<MB>]
+//!     pikko-mem [--json] [--gate shell+compositor=<MB> | --gate system=<MB>]
 //!
 //! Reads `/proc/*/smaps_rollup` (PSS) for this user's processes and prints one
 //! sentence (or, with `--json`, the numbers). With `--gate`, exits 1 when the
 //! shell and compositor together use more than `<MB>`, or when no shell is
-//! running. Exits 2 on a usage error. Reads only; changes nothing.
+//! running. `--gate system=<MB>` instead compares the whole machine's use
+//! (`MemTotal - MemAvailable`, read once) after waiting 120 s so the machine
+//! has sat idle; `--idle <s>` or `PIKKO_MEM_IDLE=<s>` changes the wait (0 skips
+//! it, for callers that already waited). Exits 2 on a usage error. Reads only; changes nothing.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use pikko_shell_core::mem::{gate, parse_gate, read_procs, summarize, to_json, words};
+use pikko_shell_core::mem::{
+    GateSpec, gate, gate_system, parse_gate_spec, read_procs, summarize, system_used_mb, to_json,
+    words,
+};
 
-const USAGE: &str = "usage: pikko-mem [--json] [--gate shell+compositor=<MB>]";
+const USAGE: &str = "usage: pikko-mem [--json] [--idle <s>] [--gate shell+compositor=<MB> | --gate system=<MB>]";
+
+const DEFAULT_IDLE_S: u64 = 120;
 
 fn usage(msg: &str) -> ExitCode {
     eprintln!("pikko-mem: {msg}\n{USAGE}");
@@ -22,6 +30,10 @@ fn usage(msg: &str) -> ExitCode {
 fn main() -> ExitCode {
     let mut json = false;
     let mut limit = None;
+    let mut idle_s = std::env::var("PIKKO_MEM_IDLE")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_IDLE_S);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let value = match arg.as_str() {
@@ -33,19 +45,32 @@ fn main() -> ExitCode {
                 println!("{USAGE}");
                 return ExitCode::SUCCESS;
             }
+            "--idle" => {
+                match args.next().and_then(|v| v.parse::<u64>().ok()) {
+                    Some(n) => idle_s = n,
+                    None => return usage("--idle needs a number of seconds"),
+                }
+                continue;
+            }
             "--gate" => match args.next() {
                 Some(v) => v,
-                None => return usage("--gate needs shell+compositor=<MB>"),
+                None => return usage("--gate needs shell+compositor=<MB> or system=<MB>"),
             },
             a => match a.strip_prefix("--gate=") {
                 Some(v) => v.to_string(),
                 None => return usage(&format!("unknown argument {a:?}")),
             },
         };
-        match parse_gate(&value) {
-            Ok(mb) => limit = Some(mb),
+        match parse_gate_spec(&value) {
+            Ok(spec) => limit = Some(spec),
             Err(e) => return usage(&e),
         }
+    }
+
+    // The system figure only means something once the machine has sat idle.
+    if matches!(limit, Some(GateSpec::System(_))) && idle_s > 0 {
+        eprintln!("pikko-mem: waiting {idle_s} s for the machine to settle (--idle 0 skips)");
+        std::thread::sleep(std::time::Duration::from_secs(idle_s));
     }
 
     // SAFETY: getuid has no preconditions and cannot fail.
@@ -56,9 +81,21 @@ fn main() -> ExitCode {
     } else {
         println!("{}", words(&summary));
     }
-    if let Some(limit) = limit
-        && let Err(e) = gate(&summary, limit)
-    {
+    let result = match limit {
+        None => Ok(()),
+        Some(GateSpec::Desktop(mb)) => gate(&summary, mb),
+        Some(GateSpec::System(mb)) => {
+            let used = std::fs::read_to_string("/proc/meminfo")
+                .ok()
+                .as_deref()
+                .and_then(system_used_mb);
+            if let Some(x) = used {
+                println!("The whole system is using {x} MB.");
+            }
+            gate_system(used, mb)
+        }
+    };
+    if let Err(e) = result {
         eprintln!("{e}");
         return ExitCode::from(1);
     }

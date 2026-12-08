@@ -1,5 +1,7 @@
 [Unit]
 Description=Tell the boot loader this start worked, so an update becomes the version to return to
+# Image only: Task 27 creates this marker, so on a converted machine the unit does nothing.
+ConditionPathExists=/var/lib/pikko/snapup/enabled
 Documentation=file:///usr/share/doc/pikko-os/README
 After=greetd.service
 Requires=greetd.service
