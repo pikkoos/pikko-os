@@ -61,6 +61,9 @@ cp -R "$PWD/desktop/session/data/labwc/." "$LABWC_DIR/"
 grep -q '<keybind key="Print"><action name="Execute" command="/usr/bin/pikko-shellctl screenshot" /></keybind>' \
   "$LABWC_DIR/rc.xml" || rig_assert_eq "missing" "Print" "the shipped rc.xml binds Print"
 sed -i "s#command=\"/usr/bin/pikko-shellctl #command=\"$SHELLCTL #" "$LABWC_DIR/rc.xml"
+# The file-type index real installs keep (dpkg and Flatpak run this): GLib
+# 2.88 registers an app's MimeType= types from mimeinfo.cache.
+update-desktop-database "$XDG_DATA_HOME/applications"
 rig_up --labwc-config "$LABWC_DIR"
 
 rig_mock_systemd

@@ -90,6 +90,9 @@ for b in 'W-m:focus-menu-bar' 'W-d:focus-dock' 'W-e:open-home' 'C-A-t:open-termi
     "$LABWC_DIR/rc.xml" || rig_assert_eq "missing" "${b%%:*}" "the shipped rc.xml binds ${b#*:}"
 done
 sed -i "s#command=\"/usr/bin/pikko-shellctl #command=\"$SHELLCTL #" "$LABWC_DIR/rc.xml"
+# The file-type index real installs keep (dpkg and Flatpak run this): GLib
+# 2.88 registers an app's MimeType= types from mimeinfo.cache.
+update-desktop-database "$XDG_DATA_HOME/applications"
 rig_up --labwc-config "$LABWC_DIR"
 
 # logind (this is the rig's session 3) and systemd's user manager: a
