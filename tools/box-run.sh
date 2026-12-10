@@ -34,6 +34,12 @@ DEST="pikko-box/$NAME"
 ssh -o BatchMode=yes -o ConnectTimeout=10 "$BOX" true 2>/dev/null ||
   { echo "box-run: can't reach '$BOX' over SSH with a key (is it on, and set up with tools/box-setup.sh?)" >&2; exit 3; }
 
+# Never sync under a running job (bash reads its script as it goes): wait for the
+# box's lock first. (A job starting in the moment between is the only gap.)
+if ! ssh "$BOX" "mkdir -p ~/pikko-box && flock -n ~/pikko-box/.lock true"; then
+  echo "==> $BOX is busy with another run; waiting for it to finish"
+  ssh "$BOX" "flock ~/pikko-box/.lock true"
+fi
 echo "==> sync $NAME to $BOX:~/$DEST"
 ssh "$BOX" "mkdir -p ~/$DEST"
 # Build output and dependencies are the box's own (different OS); never sent, never deleted.
