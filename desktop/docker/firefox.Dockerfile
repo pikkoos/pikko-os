@@ -13,7 +13,7 @@ WORKDIR /src/core
 RUN cargo build --release --locked -p pikko-browser-host
 
 FROM ubuntu:26.04 AS test
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates gnupg dpkg-dev zip python3 python3-websocket && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates gnupg dpkg-dev zip unzip python3 python3-websocket && rm -rf /var/lib/apt/lists/*
 # Mozilla's apt repository, with the key whose fingerprint is pinned in the repository
 # (as the image does: os/image/build-iso.sh, os/packaging/build-debs.sh).
 # Firefox ESR, not the release Firefox the image ships: the add-ons here are unsigned

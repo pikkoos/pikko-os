@@ -68,16 +68,17 @@ class Bidi:
 
 
 def policy_schema():
-    """The policy names this Firefox accepts, from the schema in its omni.ja."""
+    """The policy names this Firefox accepts, from the schema in its omni.ja.
+    omni.ja is an optimised jar (its directory comes first), which Python's
+    zipfile can't open; unzip reads it (with a warning, so its status is ignored)."""
     import glob
     import re
-    import zipfile
     for omni in glob.glob("/usr/lib/firefox*/omni.ja"):
-        with zipfile.ZipFile(omni) as z:
-            for name in z.namelist():
-                if name.endswith("policies/schema.sys.mjs") or name.endswith("policies/schema.json"):
-                    text = z.read(name).decode("utf-8", "replace")
-                    return set(re.findall(r'^ {4}"?([A-Za-z0-9]+)"?: \{', text, re.M))
+        for member in ("modules/policies/schema.sys.mjs", "modules/policies/schema.json"):
+            text = subprocess.run(["unzip", "-p", omni, member], capture_output=True).stdout.decode("utf-8", "replace")
+            names = set(re.findall(r'^ {4}"?([A-Za-z0-9]+)"?: \{', text, re.M))
+            if names:
+                return names
     raise RuntimeError("no policy schema in Firefox's omni.ja")
 
 
