@@ -29,14 +29,16 @@ TOKEN_FILE="$HOME/pikko-box/.runner-token"
 # From the Mac: the same commands, done on the box over SSH (Host pikko-box, or
 # PIKKO_BOX). A fresh runner token goes straight from GitHub (gh) to the box, this
 # script is copied there, and it runs there; you type the box's password for sudo.
-#   bash tools/box-setup.sh                  (on the Mac)
-#   bash tools/box-setup.sh --remove-runner  (on the Mac: also deletes the registration)
+#   bash tools/box-setup.sh                  (on the Mac: SSH, Docker, KVM; no runner)
+#   bash tools/box-setup.sh --runner         (on the Mac: also the GitHub runner; needs .github/workflows/box.yml back)
+#   bash tools/box-setup.sh --remove-runner  (on the Mac: removes it, and its registration)
 if [ "$(uname -s)" = Darwin ]; then
   BOX="${PIKKO_BOX:-pikko-box}"
   REPO=pikkoos/pikko-os
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$BOX" true ||
     { echo "box-setup: can't reach $BOX over SSH with the Mac's key (run ssh-copy-id $BOX first)." >&2; exit 3; }
-  if [ "${1:-}" != "--remove-runner" ]; then
+  # The runner only on request (--runner); a plain run sets up SSH and Docker only.
+  if [ "${1:-}" = "--runner" ]; then
     echo "==> Mac: a fresh runner token to $BOX (never shown)"
     gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token |
       ssh "$BOX" 'umask 077; mkdir -p ~/pikko-box && cat > ~/pikko-box/.runner-token'
@@ -80,7 +82,7 @@ if [ "${1:-}" = "--remove-runner" ]; then
   remove_runner
   exit 0
 fi
-[ $# -eq 0 ] || { echo "usage: bash box-setup.sh [--remove-runner]" >&2; exit 2; }
+[ $# -eq 0 ] || [ "$1" = "--runner" ] || { echo "usage: bash box-setup.sh [--runner | --remove-runner]" >&2; exit 2; }
 [ "$(uname -m)" = x86_64 ] || echo "box-setup: note: not x86_64; ISO tests will be emulated and slow." >&2
 
 echo "==> Packages (SSH server, Docker, QEMU/KVM, UEFI firmware, rsync)"
@@ -170,7 +172,7 @@ if [ -s "$TOKEN_FILE" ]; then
 elif sudo test -f "$RUNNER_DIR/.runner"; then
   echo "==> GitHub runner: already registered (remove it with: bash box-setup.sh --remove-runner)"
 else
-  echo "==> GitHub runner: not yet (the Mac sends its token over SSH once SSH works; then run this again)"
+  echo "==> GitHub runner: none (from the Mac, bash tools/box-setup.sh --runner adds one)"
 fi
 
 if [ -e /dev/kvm ]; then echo "KVM: usable"; else echo "KVM: NOT usable (turn on virtualisation (VT-x) in the BIOS setup)"; fi
