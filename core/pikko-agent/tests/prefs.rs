@@ -26,8 +26,13 @@ fn bad_model_id_refused() {
             "{bad:?}"
         );
     }
-    prefs::apply(&mut p, AiPref::CloudModel("openrouter/auto".into())).unwrap();
-    assert_eq!(p.cloud_model, "openrouter/auto");
+    // A router alias picks the model per request, so it is refused too.
+    assert!(matches!(
+        prefs::apply(&mut p, AiPref::CloudModel("openrouter/auto".into())),
+        Err(PrefError::BadModel)
+    ));
+    prefs::apply(&mut p, AiPref::CloudModel("mistralai/mistral-small".into())).unwrap();
+    assert_eq!(p.cloud_model, "mistralai/mistral-small");
     prefs::apply(
         &mut p,
         AiPref::CloudModel("anthropic/claude-3.5:beta".into()),
