@@ -95,7 +95,7 @@ st_apps-package() {
 }
 st_packaging-scripts() {
   docker run --rm ${DMEM[@]+"${DMEM[@]}"} -v "$PWD":/src -w /src ubuntu:26.04 bash -c '
-    apt-get -qq update >/dev/null && apt-get -qq install -y shellcheck apt-utils dpkg-dev gnupg curl ca-certificates >/dev/null &&
+    apt-get -qq update >/dev/null && apt-get -qq install -y shellcheck apt-utils dpkg-dev gnupg curl ca-certificates jq >/dev/null &&
     shellcheck -s sh core/packaging/brew/*.sh core/packaging/release/*.sh &&
     for t in core/packaging/brew/bump-formula-test.sh core/packaging/brew/verify-formula-test.sh \
       core/packaging/release/check-tag-test.sh core/packaging/release/phase-percent-test.sh \

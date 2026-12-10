@@ -12,7 +12,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential ca-certificates curl pkg-config \
       libgtk-4-dev libgtk4-layer-shell-dev libwebkitgtk-6.0-dev libflatpak-dev \
-      libpam0g-dev libclang-dev \
+      libpam0g-dev libclang-dev libgcr-3-dev \
       nodejs npm \
  && rm -rf /var/lib/apt/lists/*
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
