@@ -35,6 +35,15 @@ export PIKKO_SESSION_START="$BIN/pikko-session-start"
 export PIKKO_SESSION_NO_SYSTEMD=1
 # GNOME settings in a private keyfile; a forced GTK theme must not reach labwc.
 export GSETTINGS_BACKEND=keyfile GTK_THEME=forced-by-the-login
+# GNOME's interface schema with Pikko's shipped override applied, as the
+# package installs it beside the system schemas (the cursor theme).
+SCHEMAS="$RT/schemas"
+mkdir -p "$SCHEMAS"
+cp /usr/share/glib-2.0/schemas/org.gnome.desktop.interface.gschema.xml \
+  /usr/share/glib-2.0/schemas/org.gnome.desktop.enums.xml \
+  "$PWD/desktop/session/data/schema-overrides/90_pikko.gschema.override" "$SCHEMAS/"
+glib-compile-schemas --strict "$SCHEMAS"
+export GSETTINGS_SCHEMA_DIR="$SCHEMAS${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}"
 TRUSTED="$RT/pikko/trusted.env"
 CALLS="$RT/pikko/systemd.calls"
 

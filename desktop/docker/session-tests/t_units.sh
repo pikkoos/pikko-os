@@ -86,7 +86,7 @@ import xml.etree.ElementTree as ET
 VERBS = {"focus-ask-bar", "toggle-control-centre", "toggle-notifications", "volume-up", "volume-down",
          "mute-toggle", "brightness-up", "brightness-down", "toggle-command-bar", "open-terminal",
          "focus-menu-bar", "focus-dock", "open-home", "screenshot", "lock", "close-top-surface",
-         "log-out", "focus-desktop", "focus-card", "toggle-overview"}
+         "log-out", "focus-desktop", "focus-card", "toggle-overview", "screenshot-bar"}
 local = lambda tag: tag.rsplit("}", 1)[-1]
 rc = ET.parse(sys.argv[1]).getroot()
 for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):
