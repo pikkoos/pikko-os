@@ -43,7 +43,9 @@ fi
 echo "==> sync $NAME to $BOX:~/$DEST"
 ssh "$BOX" "mkdir -p ~/$DEST"
 # Build output and dependencies are the box's own (different OS); never sent, never deleted.
-rsync -az --delete \
+# Whatever .gitignore ignores is skipped too, and so kept on the box (build
+# output the containers write as root can't be deleted by the sync anyway).
+rsync -az --delete --filter=':- .gitignore' \
   --exclude '/.git' --exclude 'target/' --exclude 'node_modules/' \
   --exclude '/test-artifacts/' --exclude '/os/target/' --exclude '/os/pikko-labwc/out/' --exclude '.DS_Store' \
   --filter 'P /.git' --filter 'P target/' --filter 'P node_modules/' --filter 'P /test-artifacts/' --filter 'P /os/target/' --filter 'P /os/pikko-labwc/out/' \
