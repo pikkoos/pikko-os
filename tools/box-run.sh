@@ -45,8 +45,8 @@ ssh "$BOX" "mkdir -p ~/$DEST"
 # Build output and dependencies are the box's own (different OS); never sent, never deleted.
 rsync -az --delete \
   --exclude '/.git' --exclude 'target/' --exclude 'node_modules/' \
-  --exclude '/test-artifacts/' --exclude '/os/target/' --exclude '.DS_Store' \
-  --filter 'P /.git' --filter 'P target/' --filter 'P node_modules/' --filter 'P /test-artifacts/' --filter 'P /os/target/' \
+  --exclude '/test-artifacts/' --exclude '/os/target/' --exclude '/os/pikko-labwc/out/' --exclude '.DS_Store' \
+  --filter 'P /.git' --filter 'P target/' --filter 'P node_modules/' --filter 'P /test-artifacts/' --filter 'P /os/target/' --filter 'P /os/pikko-labwc/out/' \
   "$ROOT/" "$BOX:$DEST/"
 # Scripts that ask git (the generated-file checks, no-attribution's origin/main..HEAD)
 # get a real repository on the box: its own clone from GitHub, set to this checkout's

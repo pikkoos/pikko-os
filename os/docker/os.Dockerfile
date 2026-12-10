@@ -24,6 +24,7 @@ RUN apt-get update \
       cryptsetup-bin efibootmgr grub-efi-amd64-bin grub-pc-bin shim-signed \
       grub-efi-amd64-signed snapper parted fdisk minisign apt-utils dpkg-dev \
       shellcheck systemd jq gnupg gpgv python3-minimal \
+      libgtk-4-dev libgtk4-layer-shell-dev \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=kernel /opt/pikko-test /opt/pikko-test
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo

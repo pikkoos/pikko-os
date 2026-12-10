@@ -71,29 +71,31 @@ st_cc() {
     RIG_OUT=/src/test-artifacts/rig-cc $RIG desktop/docker/cc-tests/run.sh
 }
 st_office() {
-  $RIG bash -c 'cd /src && cargo build --release --locked --manifest-path core/Cargo.toml -p pikko-export' &&
-    docker build -q -f core/docker/office.Dockerfile -t pikko-office . >/dev/null &&
+  # Built in the rig's target volume, which the office container can't see: copy it out.
+  $RIG bash -c 'cd /src && cargo build --release --locked --manifest-path core/Cargo.toml -p pikko-export &&
+    install -m 755 core/target/release/pikko-export test-artifacts/full/pikko-export' &&
+    docker build --progress=plain -f core/docker/office.Dockerfile -t pikko-office . &&
     docker run --rm ${DMEM[@]+"${DMEM[@]}"} --network none -v "$PWD":/src -w /src pikko-office \
-      core/fidelity/run.sh --junit /src/test-artifacts/full/fidelity-junit.xml /src/core/target/release/pikko-export \
+      core/fidelity/run.sh --junit /src/test-artifacts/full/fidelity-junit.xml /src/test-artifacts/full/pikko-export \
       | tee "$OUT/fidelity.txt" && sh core/fidelity/gate.sh "$OUT/fidelity.txt" 60
 }
 st_appsrc() {
-  docker build -q -f core/docker/appsrc.Dockerfile -t pikko-appsrc . >/dev/null &&
+  docker build --progress=plain -f core/docker/appsrc.Dockerfile -t pikko-appsrc . &&
     docker run --rm ${DMEM[@]+"${DMEM[@]}"} --network none pikko-appsrc | tee "$OUT/appsrc.txt" && grep -qx 'APPSRC TEST OK' "$OUT/appsrc.txt"
 }
 st_core-package() {
-  docker build -q -f core/docker/package.Dockerfile -t pikko-pkg . >/dev/null && docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-pkg
+  docker build --progress=plain -f core/docker/package.Dockerfile -t pikko-pkg . && docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-pkg
 }
 st_desktop-package() {
-  docker build -q -f desktop/docker/package.Dockerfile -t pikko-desktop-pkg . >/dev/null &&
+  docker build --progress=plain -f desktop/docker/package.Dockerfile -t pikko-desktop-pkg . &&
     docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-desktop-pkg && docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-desktop-pkg bash /pikko-greeter-package-test.sh
 }
 st_apps-package() {
-  docker build -q -f desktop/docker/apps-package.Dockerfile -t pikko-apps-pkg . >/dev/null && docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-apps-pkg
+  docker build --progress=plain -f desktop/docker/apps-package.Dockerfile -t pikko-apps-pkg . && docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-apps-pkg
 }
 st_packaging-scripts() {
   docker run --rm ${DMEM[@]+"${DMEM[@]}"} -v "$PWD":/src -w /src ubuntu:26.04 bash -c '
-    apt-get -qq update >/dev/null && apt-get -qq install -y shellcheck apt-utils dpkg-dev gnupg >/dev/null &&
+    apt-get -qq update >/dev/null && apt-get -qq install -y shellcheck apt-utils dpkg-dev gnupg curl ca-certificates >/dev/null &&
     shellcheck -s sh core/packaging/brew/*.sh core/packaging/release/*.sh &&
     for t in core/packaging/brew/bump-formula-test.sh core/packaging/brew/verify-formula-test.sh \
       core/packaging/release/check-tag-test.sh core/packaging/release/phase-percent-test.sh \
