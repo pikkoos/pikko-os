@@ -3,8 +3,4 @@
 /**
  * Whether a note may be sent to the cloud when Summarise is pressed.
  */
-export type AiNotesCloud = 
-/**
- * Not chosen yet: Summarise asks first and sends nothing until answered.
- */
-"ask" | "allow" | "never";
+export type AiNotesCloud = "ask" | "allow" | "never";

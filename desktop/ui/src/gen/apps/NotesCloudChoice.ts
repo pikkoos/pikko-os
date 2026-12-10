@@ -3,12 +3,4 @@
 /**
  * What the person chose about sending notes to the cloud.
  */
-export type NotesCloudChoice = 
-/**
- * Allow notes to be sent when Summarise is pressed.
- */
-"allow" | 
-/**
- * Never send a note; Summarise stays on this device.
- */
-"never";
+export type NotesCloudChoice = "allow" | "never";
