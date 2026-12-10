@@ -1,6 +1,6 @@
 name: Box
 # The full test runs on Pikko's own test box (a self-hosted runner labelled
-# pikko-box, set up with tools/box-setup.sh and tools/box-runner.sh): every
+# pikko-box, set up with tools/box-setup.sh; temporary, until the system is stable): every
 # session and app test, the UI tests, and the stub ISO built and booted under
 # KVM. Docker's named volumes on the box keep crates and build output between
 # runs, so no actions/cache is needed.

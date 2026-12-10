@@ -1,17 +1,55 @@
 #!/usr/bin/env bash
-# One-time setup of an Ubuntu (or Pikko OS) computer as Pikko's test box (see tools/box-run.sh).
-# Run it ON the Ubuntu computer, as the person who will own the test runs:
-#   bash box-setup.sh
-# It asks for your password once (sudo). It installs the SSH server, Docker,
-# QEMU/KVM with UEFI firmware and rsync; puts you in the docker and kvm
-# groups; turns off SSH password sign-in once a key is in place; and makes
-# ~/pikko-box, where test runs go. It opens no other port and adds no GitHub
-# runner. Safe to run again.
+# Setup of an Ubuntu (or Pikko OS) computer as Pikko's test box (see tools/box-run.sh).
+# Run it ON that computer, as yourself (it asks for your password once, for sudo):
+#
+#   bash box-setup.sh                  set up (safe to run again)
+#   bash box-setup.sh --remove-runner  take the GitHub runner off again
+#
+# Set up: the SSH server, Docker, QEMU/KVM with UEFI firmware and rsync; you in the
+# docker and kvm groups; SSH password sign-in turned off once a key is in place;
+# ~/pikko-box, where test runs go.
+#
+# The GitHub runner (temporary, until the system is stable): when the Mac has put a
+# registration token in ~/pikko-box/.runner-token over SSH (it is never typed or
+# shown), this computer is registered as a runner for pikkoos/pikko-os, labelled
+# pikko-box, used only by .github/workflows/box.yml (pushes to the repository's
+# branches, manual runs, nightly; never pull requests). It runs as its own system
+# user, pikko-runner (home /opt/pikko-runner), not as you, so it cannot read your
+# files; it is in the docker and kvm groups, which amounts to administrator rights
+# here, so only trusted workflows may use it (the repository requires approval for
+# every outside contributor's workflows). --remove-runner stops it, removes its
+# service, user and files; the Mac then deletes its registration on GitHub.
 set -euo pipefail
+
+RUNNER_USER=pikko-runner
+RUNNER_HOME=/opt/pikko-runner
+RUNNER_DIR="$RUNNER_HOME/runner"
+TOKEN_FILE="$HOME/pikko-box/.runner-token"
 
 [ "$(id -u)" -ne 0 ] || { echo "box-setup: run it as yourself, not root (it uses sudo where needed)." >&2; exit 2; }
 # Ubuntu itself, or Pikko OS (ID=pikko, ID_LIKE=ubuntu).
 grep -Eq '^ID=ubuntu|^ID_LIKE=.*ubuntu' /etc/os-release || { echo "box-setup: this is for Ubuntu or Pikko OS." >&2; exit 2; }
+
+remove_runner() {
+  echo "==> Remove the GitHub runner"
+  if [ -f "$RUNNER_DIR/svc.sh" ]; then
+    (cd "$RUNNER_DIR" && sudo ./svc.sh stop >/dev/null 2>&1 || true)
+    (cd "$RUNNER_DIR" && sudo ./svc.sh uninstall >/dev/null 2>&1 || true)
+  fi
+  if id "$RUNNER_USER" >/dev/null 2>&1; then
+    sudo pkill -u "$RUNNER_USER" 2>/dev/null || true
+    sudo userdel "$RUNNER_USER"
+  fi
+  sudo rm -rf "$RUNNER_HOME"
+  rm -f "$TOKEN_FILE"
+  echo "Runner removed from this computer. (Its registration on GitHub is deleted from the Mac.)"
+}
+
+if [ "${1:-}" = "--remove-runner" ]; then
+  remove_runner
+  exit 0
+fi
+[ $# -eq 0 ] || { echo "usage: bash box-setup.sh [--remove-runner]" >&2; exit 2; }
 [ "$(uname -m)" = x86_64 ] || echo "box-setup: note: not x86_64; ISO tests will be emulated and slow." >&2
 
 echo "==> Packages (SSH server, Docker, QEMU/KVM, UEFI firmware, rsync)"
@@ -21,7 +59,7 @@ WAIT=(-o DPkg::Lock::Timeout=1200)
 echo "    (if updates are installing in the background, this waits for them)"
 sudo apt-get "${WAIT[@]}" update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get "${WAIT[@]}" install -y -qq \
-  openssh-server docker.io docker-buildx qemu-system-x86 qemu-utils ovmf rsync git
+  openssh-server docker.io docker-buildx qemu-system-x86 qemu-utils ovmf rsync git curl
 
 echo "==> Groups: docker (run containers), kvm (fast VMs). Takes effect at the next sign-in."
 sudo usermod -aG docker,kvm "$USER"
@@ -30,7 +68,7 @@ echo "==> Services"
 sudo systemctl enable --now ssh docker
 
 mkdir -p "$HOME/pikko-box" "$HOME/.ssh"
-chmod 700 "$HOME/.ssh"
+chmod 700 "$HOME/.ssh" "$HOME/pikko-box"
 touch "$HOME/.ssh/authorized_keys"
 chmod 600 "$HOME/.ssh/authorized_keys"
 
@@ -45,7 +83,59 @@ else
   echo "==> SSH: password sign-in stays on until the Mac's key is added; run this script again after ssh-copy-id."
 fi
 
+setup_runner() {
+  local token release version sum tarball tmp
+  token="$(cat "$TOKEN_FILE")"
+  rm -f "$TOKEN_FILE"
+
+  echo "==> GitHub runner: user $RUNNER_USER (docker, kvm)"
+  if ! id "$RUNNER_USER" >/dev/null 2>&1; then
+    sudo useradd --system --create-home --home-dir "$RUNNER_HOME" --shell /usr/sbin/nologin "$RUNNER_USER"
+  fi
+  sudo usermod -aG docker,kvm "$RUNNER_USER"
+  sudo chmod 750 "$RUNNER_HOME"
+
+  if [ ! -x "$RUNNER_DIR/config.sh" ]; then
+    echo "==> GitHub runner: download (latest release, checksum checked)"
+    release="$(curl -fsSL https://api.github.com/repos/actions/runner/releases/latest)"
+    version="$(printf '%s' "$release" | sed -n 's/.*"tag_name": *"v\([0-9.]*\)".*/\1/p' | head -1)"
+    sum="$(printf '%s' "$release" | tr -d '\n' | sed -n 's/.*BEGIN SHA linux-x64 -->\([0-9a-f]\{64\}\)<!-- END SHA linux-x64.*/\1/p')"
+    [ -n "$version" ] && [ -n "$sum" ] || { echo "box-setup: could not read the runner release." >&2; exit 1; }
+    tarball="actions-runner-linux-x64-$version.tar.gz"
+    tmp="$(mktemp -d)"
+    curl -fsSL -o "$tmp/$tarball" "https://github.com/actions/runner/releases/download/v$version/$tarball"
+    echo "$sum  $tmp/$tarball" | sha256sum -c --quiet
+    chmod 755 "$tmp"
+    chmod 644 "$tmp/$tarball"
+    sudo -u "$RUNNER_USER" mkdir -p "$RUNNER_DIR"
+    sudo -u "$RUNNER_USER" tar -xzf "$tmp/$tarball" -C "$RUNNER_DIR"
+    rm -rf "$tmp"
+    sudo "$RUNNER_DIR/bin/installdependencies.sh" >/dev/null
+  fi
+
+  echo "==> GitHub runner: register (label pikko-box)"
+  if [ -f "$RUNNER_DIR/.service" ]; then
+    (cd "$RUNNER_DIR" && sudo ./svc.sh stop >/dev/null 2>&1 || true)
+  fi
+  (cd "$RUNNER_DIR" && sudo -u "$RUNNER_USER" ./config.sh --unattended --replace \
+    --url https://github.com/pikkoos/pikko-os --token "$token" \
+    --name "$(hostname)-pikko-box" --labels pikko-box --work _work >/dev/null)
+  token=""
+
+  echo "==> GitHub runner: service (starts at boot)"
+  (cd "$RUNNER_DIR" && { [ -f .service ] || sudo ./svc.sh install "$RUNNER_USER" >/dev/null; } && sudo ./svc.sh start >/dev/null)
+  echo "    Runner registered and running as $RUNNER_USER. Remove it later with: bash box-setup.sh --remove-runner"
+}
+
+if [ -s "$TOKEN_FILE" ]; then
+  setup_runner
+elif [ -f "$RUNNER_DIR/.runner" ]; then
+  echo "==> GitHub runner: already registered (remove it with: bash box-setup.sh --remove-runner)"
+else
+  echo "==> GitHub runner: not yet (the Mac sends its token over SSH once SSH works; then run this again)"
+fi
+
 if [ -e /dev/kvm ]; then echo "KVM: usable"; else echo "KVM: NOT usable (turn on virtualisation (VT-x) in the BIOS setup)"; fi
 echo
-echo "Done. This computer's name on the network: $(hostname).local"
+echo "Done. This computer's name on the network: $(hostname).local   Your user name: $(id -un)"
 echo "Sign out and back in (or reboot) so the docker and kvm groups apply."
