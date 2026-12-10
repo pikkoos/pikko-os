@@ -127,5 +127,8 @@ fcitx5-frontend-gtk4
 fcitx5-m17n
 m17n-db
 fcitx5-hangul
+# Chinese, Japanese and Korean text (Noto Sans and Serif CJK, one file per style covering all
+# four scripts; about 60 MB). Without it every CJK character, Hangul typing's included, is a box.
+fonts-noto-cjk
 # notify-send, used by the first-boot driver install to tell the person the result.
 libnotify-bin
