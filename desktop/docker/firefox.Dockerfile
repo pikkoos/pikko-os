@@ -4,7 +4,7 @@
 #   docker build -f desktop/docker/firefox.Dockerfile -t pikko-firefox . && docker run --rm pikko-firefox
 FROM ubuntu:26.04 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl build-essential pkg-config libxkbcommon-dev libflatpak-dev && rm -rf /var/lib/apt/lists/*
-RUN curl -sSf https://sh.rustup.rs -o /tmp/rustup.sh && sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.93.1
+RUN curl -sSf --retry 5 --retry-all-errors --connect-timeout 30 https://sh.rustup.rs -o /tmp/rustup.sh && sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.93.1
 ENV PATH=/root/.cargo/bin:$PATH
 # The tree keeps its layout (the input helper's bindings read the protocols folder).
 COPY os/pikko-labwc/protocols/ /src/os/pikko-labwc/protocols/

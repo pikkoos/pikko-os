@@ -15,7 +15,7 @@ RUN apt-get update \
       libpam0g-dev libclang-dev libgcr-3-dev \
       nodejs npm \
  && rm -rf /var/lib/apt/lists/*
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh \
+RUN curl --proto '=https' --tlsv1.2 -sSf --retry 5 --retry-all-errors --connect-timeout 30 https://sh.rustup.rs -o /tmp/rustup.sh \
       && sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.93.1
 ENV PATH=/root/.cargo/bin:$PATH
 RUN cargo install cargo-deb --version ~2.12 --locked

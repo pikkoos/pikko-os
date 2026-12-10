@@ -69,7 +69,7 @@ RUN printf '%s\n' \
 # toolchain lives outside /root and cargo's home belongs to that user.
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
 ENV PATH=/usr/local/cargo/bin:$PATH
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh \
+RUN curl --proto '=https' --tlsv1.2 -sSf --retry 5 --retry-all-errors --connect-timeout 30 https://sh.rustup.rs -o /tmp/rustup.sh \
       && sh /tmp/rustup.sh -y --no-modify-path --profile minimal --default-toolchain 1.93.1 \
            --component rustfmt,clippy \
  && chown -R ubuntu:ubuntu "$CARGO_HOME"

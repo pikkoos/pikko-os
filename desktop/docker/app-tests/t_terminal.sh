@@ -54,7 +54,7 @@ rig_bus_has session org.pikkoos.Terminal || { echo "org.pikkoos.Terminal is not 
 
 # The first State(): every field, with its initial value.
 rig_assert_eq "$(term_json 'sorted(s.keys())')" \
-  "['bar', 'cols', 'commands_run', 'decorated', 'guard_timeouts', 'integration', 'last_line', 'last_title', 'marks', 'panes', 'pids', 'pty_bytes_fed', 'rows', 'tabs']" \
+  "['bar', 'bars', 'broadcast', 'card', 'cols', 'commands_run', 'decorated', 'guard_timeouts', 'integration', 'last_line', 'last_title', 'marks', 'panes', 'pids', 'pty_bytes_fed', 'rows', 'tabs']" \
   "State() has every field"
 rig_assert_eq "$(term_json '(s["tabs"], s["panes"], s["decorated"], s["integration"], s["marks"], s["last_line"], s["commands_run"], s["pty_bytes_fed"], s["guard_timeouts"], s["bar"])')" \
   "(1, 1, False, [False], [], '', 0, 0, 0, None)" "initial State() values"
