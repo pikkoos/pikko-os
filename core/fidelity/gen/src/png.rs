@@ -1,8 +1,5 @@
 //! A tiny deterministic PNG writer for the corpus pictures (flat bands and a diagonal).
 
-use flate2::{Compression, write::ZlibEncoder};
-use std::io::Write;
-
 fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(kind);
@@ -36,9 +33,8 @@ pub fn picture(seed: u8, w: u32, h: u32) -> Vec<u8> {
             }
         }
     }
-    let mut z = ZlibEncoder::new(Vec::new(), Compression::best());
-    z.write_all(&raw).expect("memory write");
-    let idat = z.finish().expect("memory write");
+    // miniz_oxide itself, level 9: the same bytes whatever backend flate2 has.
+    let idat = miniz_oxide::deflate::compress_to_vec_zlib(&raw, 9);
     let mut ihdr = Vec::new();
     ihdr.extend_from_slice(&w.to_be_bytes());
     ihdr.extend_from_slice(&h.to_be_bytes());

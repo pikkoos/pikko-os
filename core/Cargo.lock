@@ -2805,6 +2805,7 @@ version = "0.4.0"
 dependencies = [
  "crc32fast",
  "flate2",
+ "miniz_oxide 0.9.1",
  "pikko-doc",
  "serde",
  "serde_json",
