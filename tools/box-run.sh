@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Runs a command from this checkout on Pikko's test box (an Ubuntu computer set up
+# with tools/box-setup.sh) over SSH, instead of on this machine.
+#   tools/box-run.sh [--fetch] -- COMMAND...
+#   e.g. tools/box-run.sh -- desktop/docker/rig-run.sh desktop/docker/session-tests/run.sh lock
+#
+# The working tree (committed or not) is copied with rsync to ~/pikko-box/<checkout
+# name> on the box; build output, node_modules and caches stay on the box between
+# runs, so only changed files travel. The command runs from the repository root
+# there, one run at a time (a second run waits), and its output streams back.
+# --fetch copies test-artifacts/ back here afterwards. Exits with the command's status.
+#
+# Environment: PIKKO_BOX, the SSH destination (default "pikko-box": a Host entry
+# in ~/.ssh/config, e.g.  Host pikko-box / HostName <name>.local / User <you>).
+set -euo pipefail
+
+# Remote paths are built here on purpose (DEST is local; ~ expands on the box).
+# shellcheck disable=SC2029
+BOX="${PIKKO_BOX:-pikko-box}"
+FETCH=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --fetch) FETCH=1; shift ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+[ $# -gt 0 ] || { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+NAME="$(basename "$ROOT")"
+DEST="pikko-box/$NAME"
+
+ssh -o BatchMode=yes -o ConnectTimeout=10 "$BOX" true 2>/dev/null ||
+  { echo "box-run: can't reach '$BOX' over SSH with a key (is it on, and set up with tools/box-setup.sh?)" >&2; exit 3; }
+
+echo "==> sync $NAME to $BOX:~/$DEST"
+ssh "$BOX" "mkdir -p ~/$DEST"
+# Build output and dependencies are the box's own (different OS); never sent, never deleted.
+rsync -az --delete \
+  --exclude '/.git/' --exclude 'target/' --exclude 'node_modules/' \
+  --exclude '/test-artifacts/' --exclude '/os/target/' --exclude '.DS_Store' \
+  --filter 'P target/' --filter 'P node_modules/' --filter 'P /test-artifacts/' --filter 'P /os/target/' \
+  "$ROOT/" "$BOX:$DEST/"
+# Some scripts ask git for the commit; send HEAD's id without the whole history.
+git -C "$ROOT" rev-parse HEAD | ssh "$BOX" "cat > ~/$DEST/.box-head"
+
+printf -v CMD '%q ' "$@"
+echo "==> run on $BOX: $CMD"
+status=0
+# flock: one run at a time on the box; -t so Ctrl-C here stops the run there.
+ssh -t "$BOX" "cd ~/$DEST && flock ~/pikko-box/.lock bash -lc $(printf '%q' "$CMD")" || status=$?
+
+if [ "$FETCH" = 1 ]; then
+  echo "==> fetch test-artifacts/"
+  mkdir -p "$ROOT/test-artifacts"
+  rsync -az "$BOX:$DEST/test-artifacts/" "$ROOT/test-artifacts/" 2>/dev/null || true
+fi
+exit "$status"
