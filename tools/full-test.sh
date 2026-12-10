@@ -16,6 +16,8 @@ export PIKKO_DOCKER_MEMORY="${PIKKO_DOCKER_MEMORY-16g}"
 # The rig's containers run under the pikko-rig AppArmor profile (user
 # namespaces for WebKit's sandbox; load it once with tools/box-apparmor.sh).
 export PIKKO_RIG_APPARMOR="${PIKKO_RIG_APPARMOR-pikko-rig}"
+# The box has KVM: the image tests boot their VMs with it (TCG is many times slower).
+export QEMU_ALLOW_KVM="${QEMU_ALLOW_KVM-1}"
 DMEM=(); [ -n "$PIKKO_DOCKER_MEMORY" ] && DMEM=(--memory "$PIKKO_DOCKER_MEMORY" --memory-swap "$PIKKO_DOCKER_MEMORY")
 
 ALL=(attribution fmt core desktop-logic notices ui session cc office appsrc
