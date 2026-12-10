@@ -23,8 +23,12 @@ fn copy_of_agentd(dir: &Path) -> PathBuf {
 }
 
 fn spawn(exe: &Path, socket: &Path) -> Guard {
-    Guard(
-        Command::new(exe)
+    // A test running beside this one may fork while the copy's write handle
+    // is still open, and that child holds it until it execs: "Text file
+    // busy" for a moment. Starting again is the usual cure.
+    let mut tries = 0;
+    loop {
+        match Command::new(exe)
             .arg("--socket")
             .arg(socket)
             .arg("--fake-system")
@@ -32,8 +36,15 @@ fn spawn(exe: &Path, socket: &Path) -> Guard {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .unwrap(),
-    )
+        {
+            Ok(child) => return Guard(child),
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => panic!("agentd did not start: {e}"),
+        }
+    }
 }
 
 fn wait_for(socket: &Path) {

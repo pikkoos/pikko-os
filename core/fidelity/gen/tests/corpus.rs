@@ -101,7 +101,11 @@ fn entries(zip: &[u8]) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i + 30 <= zip.len() && zip[i..i + 4] == [0x50, 0x4b, 0x03, 0x04] {
-        assert_eq!(u16_at(i + 6) & 0x08, 0, "a data descriptor: sizes not in the header");
+        assert_eq!(
+            u16_at(i + 6) & 0x08,
+            0,
+            "a data descriptor: sizes not in the header"
+        );
         let method = u16_at(i + 8);
         let size = u32_at(i + 18);
         let (name_len, extra_len) = (u16_at(i + 26), u16_at(i + 28));

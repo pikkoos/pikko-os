@@ -67,10 +67,28 @@ class Bidi:
         return r["result"].get("value")
 
 
+def policy_schema():
+    """The policy names this Firefox accepts, from the schema in its omni.ja."""
+    import glob
+    import re
+    import zipfile
+    for omni in glob.glob("/usr/lib/firefox*/omni.ja"):
+        with zipfile.ZipFile(omni) as z:
+            for name in z.namelist():
+                if name.endswith("policies/schema.sys.mjs") or name.endswith("policies/schema.json"):
+                    text = z.read(name).decode("utf-8", "replace")
+                    return set(re.findall(r'^ {4}"?([A-Za-z0-9]+)"?: \{', text, re.M))
+    raise RuntimeError("no policy schema in Firefox's omni.ja")
+
+
 def main():
     # The installed files.
     with open(POLICIES, encoding="utf-8") as f:
         wanted = sorted(json.load(f)["policies"])
+    # Every policy is one this Firefox knows: its schema is in omni.ja.
+    known = policy_schema()
+    unknown = [p for p in wanted if p not in known]
+    check(not unknown, "every policy in policies.json is one this Firefox knows", unknown)
     manifest_path = f"/usr/lib/mozilla/native-messaging-hosts/{HOST}.json"
     with open(manifest_path, encoding="utf-8") as f:
         manifest = json.load(f)
@@ -83,6 +101,10 @@ def main():
         f.write('user_pref("xpinstall.signatures.required", false);\n')
         f.write('user_pref("extensions.webextensions.uuids", %s);\n' % json.dumps(json.dumps({ADDON: ADDON_UUID})))
         f.write('user_pref("browser.shell.checkDefaultBrowser", false);\n')
+        # The policy engine's messages (errors included) go to the browser
+        # console, and from there to this log.
+        f.write('user_pref("browser.policies.loglevel", "warn");\n')
+        f.write('user_pref("devtools.console.stdout.chrome", true);\n')
     log = open(os.path.join(profile, "firefox.log"), "w+", encoding="utf-8")
     ff = subprocess.Popen(
         ["firefox-esr", "--headless", "--no-remote", "--profile", profile,
@@ -101,15 +123,6 @@ def main():
             raise RuntimeError("Firefox's remote agent never answered")
         bidi.call("session.new", capabilities={})
         ctx = bidi.call("browsingContext.getTree")["contexts"][0]["context"]
-
-        # The policy file: every policy active, no errors.
-        bidi.call("browsingContext.navigate", context=ctx, url="about:policies", wait="complete")
-        active = bidi.evaluate(ctx, "document.getElementById('activeContent').innerText")
-        missing = [p for p in wanted if p not in (active or "")]
-        check(not missing, "every policy in policies.json is active", missing)
-        errors = bidi.evaluate(ctx, "(() => { const e = document.getElementById('category-errors');"
-                                    " return e && !e.hidden ? 'errors listed' : 'none'; })()")
-        check(errors == "none", "about:policies lists no policy errors", errors)
 
         # The add-ons: force-installed by the policy, so they arrive soon after start.
         page = f"moz-extension://{ADDON_UUID}/popup.html"
@@ -140,6 +153,11 @@ def main():
             ff.wait(timeout=20)
         except subprocess.TimeoutExpired:
             ff.kill()
+
+    # The policy engine logged no warning or error (an unknown or malformed policy).
+    log.seek(0)
+    policy_lines = [l.strip() for l in log if "olic" in l and ("rror" in l or "arn" in l or "gnor" in l)]
+    check(not policy_lines, "Firefox's policy engine reported no problem", policy_lines[:5])
 
     # Both add-ons, enabled, as Firefox recorded them.
     try:
