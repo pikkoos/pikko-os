@@ -38,18 +38,29 @@ echo "==> sync $NAME to $BOX:~/$DEST"
 ssh "$BOX" "mkdir -p ~/$DEST"
 # Build output and dependencies are the box's own (different OS); never sent, never deleted.
 rsync -az --delete \
-  --exclude '/.git/' --exclude 'target/' --exclude 'node_modules/' \
+  --exclude '/.git' --exclude 'target/' --exclude 'node_modules/' \
   --exclude '/test-artifacts/' --exclude '/os/target/' --exclude '.DS_Store' \
-  --filter 'P target/' --filter 'P node_modules/' --filter 'P /test-artifacts/' --filter 'P /os/target/' \
+  --filter 'P /.git' --filter 'P target/' --filter 'P node_modules/' --filter 'P /test-artifacts/' --filter 'P /os/target/' \
   "$ROOT/" "$BOX:$DEST/"
-# Some scripts ask git for the commit; send HEAD's id without the whole history.
-git -C "$ROOT" rev-parse HEAD | ssh "$BOX" "cat > ~/$DEST/.box-head"
+# Scripts that ask git (the generated-file checks, no-attribution's origin/main..HEAD)
+# get a real repository on the box: its own clone from GitHub, set to this checkout's
+# commit without touching the synced files, so `git diff` there shows exactly what is
+# uncommitted here. A commit not pushed yet leaves the box's git where it was (warned).
+HEAD_SHA="$(git -C "$ROOT" rev-parse HEAD)"
+URL="$(git -C "$ROOT" remote get-url origin | sed -E 's#^git@github.com:#https://github.com/#')"
+echo "$HEAD_SHA" | ssh "$BOX" "cat > ~/$DEST/.box-head"
+ssh "$BOX" "cd ~/$DEST && { [ -d .git ] || { git init -q && git remote add origin $(printf '%q' "$URL"); }; } &&
+  { grep -qx .box-head .git/info/exclude 2>/dev/null || echo .box-head >> .git/info/exclude; } &&
+  git fetch -q origin main && git update-ref refs/remotes/origin/main FETCH_HEAD &&
+  if git fetch -q origin $HEAD_SHA 2>/dev/null; then git reset -q $HEAD_SHA; else
+    echo 'box-run: note: $HEAD_SHA is not on GitHub yet; git on the box is at an older commit' >&2; fi"
 
 printf -v CMD '%q ' "$@"
 echo "==> run on $BOX: $CMD"
 status=0
 # flock: one run at a time on the box; -t so Ctrl-C here stops the run there.
-ssh -t "$BOX" "cd ~/$DEST && flock ~/pikko-box/.lock bash -lc $(printf '%q' "$CMD")" || status=$?
+TTY=(); [ -t 0 ] && TTY=(-t)
+ssh ${TTY[@]+"${TTY[@]}"} "$BOX" "cd ~/$DEST && flock ~/pikko-box/.lock bash -lc $(printf '%q' "$CMD")" || status=$?
 
 if [ "$FETCH" = 1 ]; then
   echo "==> fetch test-artifacts/"
