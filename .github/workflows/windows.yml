@@ -33,7 +33,7 @@ jobs:
       # founder has a certificate, replace `false` and add the secret named below.
       - name: Sign the exe (FOUNDER-TODO-WINDOWS-SIGNING, off until a certificate exists)
         if: ${{ false }}
-        run: echo "signing placeholder: add the signing step and its secret here"
+        run: 'echo "signing placeholder: add the signing step and its secret here"'
       - uses: actions/upload-artifact@v4
         with:
           name: pikko-assistant-unsigned

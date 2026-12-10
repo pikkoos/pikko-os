@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # Pikko's own test box (tools/box-setup.sh; .github/workflows/box.yml).
+  labels:
+    - pikko-box

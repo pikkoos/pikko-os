@@ -151,10 +151,11 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      UI_CACHE_DIR: ${{ runner.temp }}/ui-cache
     steps:
       - uses: actions/checkout@v4
+      # The cache folders (runner.temp isn't available in a job's env).
+      - run: |
+          echo "UI_CACHE_DIR=$RUNNER_TEMP/ui-cache" >> "$GITHUB_ENV"
       # The UI image runs as its own user, which writes dist/ and test-results/.
       - uses: ./.github/actions/image
         with:
@@ -185,11 +186,12 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    env:
-      RIG_CACHE_DIR: ${{ runner.temp }}/rig-cache
-      UI_CACHE_DIR: ${{ runner.temp }}/ui-cache
     steps:
       - uses: actions/checkout@v4
+      # The cache folders (runner.temp isn't available in a job's env).
+      - run: |
+          echo "RIG_CACHE_DIR=$RUNNER_TEMP/rig-cache" >> "$GITHUB_ENV"
+          echo "UI_CACHE_DIR=$RUNNER_TEMP/ui-cache" >> "$GITHUB_ENV"
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       # WebKit's bubblewrap sandbox needs unprivileged user namespaces, which
@@ -359,11 +361,12 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
-    env:
-      RIG_CACHE_DIR: ${{ runner.temp }}/rig-cache
-      UI_CACHE_DIR: ${{ runner.temp }}/ui-cache
     steps:
       - uses: actions/checkout@v4
+      # The cache folders (runner.temp isn't available in a job's env).
+      - run: |
+          echo "RIG_CACHE_DIR=$RUNNER_TEMP/rig-cache" >> "$GITHUB_ENV"
+          echo "UI_CACHE_DIR=$RUNNER_TEMP/ui-cache" >> "$GITHUB_ENV"
       - name: Free disk space
         if: matrix.arch == 'amd64'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
