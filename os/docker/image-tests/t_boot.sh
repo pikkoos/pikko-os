@@ -8,8 +8,8 @@
 #   /work/boot-tests/iso. Never touches a real disk: image files only.
 # run phase (run role, QEMU TCG, UEFI + Secure Boot with Microsoft's keys in OVMF, the ISO as a
 #   snapshot-mode USB stick so it is never written): the ISO's own GRUB menu is driven by key
-#   presses to "More ways to start" > "showing start-up messages" (the entry whose last console
-#   is the serial port), then the test waits for PIKKO LIVE READY.
+#   presses to "More ways to start" > "text console on the serial port (for tests)" (the entry
+#   whose last console is the serial port), then the test waits for PIKKO LIVE READY.
 set -uo pipefail
 PHASE="${1:?phase: build or run (use os-run.sh --both)}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,7 +62,11 @@ t0="$(date +%s)"
 # firmware and shim hand over to GRUB.
 GRACE="${T_BOOT_GRUB_WAIT:-90}"
 while [ $(($(date +%s) - t0)) -lt "$GRACE" ]; do key up; sleep 2; done
-for k in down down down ret ret; do key "$k"; sleep 1; done # More ways to start > start-up messages
+# "More ways to start" is the last entry of the menu, and "text console on the serial port
+# (for tests)" the last of its submenu: the one whose last console= is ttyS0, so
+# /dev/console (where PIKKO LIVE READY is written) is the serial port. End jumps to the
+# last entry, whatever the count (GRUB doesn't wrap; counted "down"s landed on basic graphics).
+for k in end ret end ret; do key "$k"; sleep 2; done
 
 if qemu_serial_wait 'PIKKO LIVE READY' "${T_BOOT_TIMEOUT:-1500}"; then
   echo "image_boots_uefi_secure_boot_to_live_ready: ok ($(($(date +%s) - t0)) s)"

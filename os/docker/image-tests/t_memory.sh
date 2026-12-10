@@ -37,7 +37,11 @@ qemu_start --name mem --secureboot --mem 8192 --usb-disk "$ISO" || { echo "FAIL 
 t0="$(date +%s)"
 GRACE="${T_BOOT_GRUB_WAIT:-90}"
 while [ $(($(date +%s) - t0)) -lt "$GRACE" ]; do key up; sleep 2; done
-for k in down down down ret ret; do key "$k"; sleep 1; done
+# "More ways to start" is the last entry of the menu, and "text console on the serial port
+# (for tests)" the last of its submenu: the one whose last console= is ttyS0, so
+# /dev/console (where PIKKO LIVE READY is written) is the serial port. End jumps to the
+# last entry, whatever the count (GRUB doesn't wrap; counted "down"s landed on basic graphics).
+for k in end ret end ret; do key "$k"; sleep 2; done
 
 qemu_serial_wait 'PIKKO LIVE READY' "${T_BOOT_TIMEOUT:-1500}" || {
   tail -n 40 "$QEMU_OUT/serial-mem.log" >&2
