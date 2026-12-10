@@ -274,15 +274,28 @@ def fonts(path):
     return 1 if bad else 0
 
 
+def cluster_norm(s):
+    """Drops a space that follows a combining mark. pdftotext puts one inside some
+    Indic clusters ("कृपया" comes out as "कृ पया") although the PDF shows one word;
+    done to both sides, so only those spaces stop counting."""
+    import unicodedata
+    out = []
+    for i, ch in enumerate(s):
+        if ch == " " and i and unicodedata.category(s[i - 1]) in ("Mn", "Mc"):
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
 def probes(manifest, sid, txt):
     exp = load_expect(manifest, sid)
     text = open(txt, encoding="utf-8", errors="replace").read()
     bad = []
     if "�" in text:
         bad.append("the text has the replacement character U+FFFD")
-    flat = norm(text)
+    flat = cluster_norm(norm(text))
     for p in exp["text_probes"]:
-        if norm(p) not in flat:
+        if cluster_norm(norm(p)) not in flat:
             bad.append("missing: " + p)
     for b in bad:
         print("  " + b)
