@@ -175,6 +175,14 @@ rig_assert_eq "$(shows 'pretend cloud reply' && echo yes || echo no)" no "nothin
 rig_key shift+Tab
 rig_key shift+Tab
 rig_key Return
+# The first Summarise asks before the note goes anywhere (b3fd2d8): Allow,
+# Never send notes, Not now, just after the bar. Focus stays on Summarise, so
+# Tab passes Delete note and reaches Allow.
+rig_wait 'shows "Send this note to the cloud?"' 10 || rig_assert_eq "no question" "Send this note to the cloud?" "the first Summarise asks before sending"
+rig_assert_eq "$(shows 'pretend cloud reply' && echo yes || echo no)" no "nothing is sent until the question is answered"
+rig_key Tab
+rig_key Tab
+rig_key Return
 rig_wait 'shows "(pretend cloud reply)"' 30 || {
   names >&2 || true
   cat "$RIG_OUT/agentd.log" >&2 || true

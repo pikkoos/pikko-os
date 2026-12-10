@@ -398,6 +398,11 @@ impl AppWindow {
             let (Some(win), Some(env)) = (weak.upgrade(), weak_env.upgrade()) else {
                 return;
             };
+            // Hiding ends the web process on purpose (`release_view(true)`):
+            // that is not a crash, and a hidden app keeps no view.
+            if reason == webkit6::WebProcessTerminationReason::TerminatedByApi || env.hidden.get() {
+                return;
+            }
             let now = std::time::Instant::now();
             let looping = win
                 .last_death
