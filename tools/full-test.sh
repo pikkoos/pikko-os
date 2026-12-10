@@ -13,6 +13,9 @@ cd "$(dirname "$0")/.." || exit 2
 # At most 16 GB per container (one runs at a time), so the box keeps the rest of
 # its memory; PIKKO_DOCKER_MEMORY changes it ("" for no limit).
 export PIKKO_DOCKER_MEMORY="${PIKKO_DOCKER_MEMORY-16g}"
+# Docker's AppArmor profile off for the rig's containers only (WebKit's sandbox
+# can't start under it on an Ubuntu host; see desktop/docker/rig-run.sh).
+export PIKKO_RIG_APPARMOR_OFF="${PIKKO_RIG_APPARMOR_OFF-1}"
 DMEM=(); [ -n "$PIKKO_DOCKER_MEMORY" ] && DMEM=(--memory "$PIKKO_DOCKER_MEMORY" --memory-swap "$PIKKO_DOCKER_MEMORY")
 
 ALL=(attribution fmt core desktop-logic notices ui session cc office appsrc
@@ -42,7 +45,10 @@ st_core() {
 st_desktop-logic() {
   $RIG bash -c 'cd /src && cargo test --manifest-path desktop/Cargo.toml --locked -p pikko-shell-core -p pikko-apps-core -p pikko-app-bridge &&
     cargo clippy --manifest-path desktop/Cargo.toml --locked -p pikko-shell-core -p pikko-apps-core -p pikko-app-bridge --all-targets -- -D warnings &&
-    git config --global --add safe.directory /src && bash desktop/bridge/run-tests.sh'
+    bash desktop/bridge/run-tests.sh' || return 1
+  # The rig has no git; the committed-copy check of the generated TypeScript runs here.
+  git diff --exit-code -- desktop/ui/src/gen &&
+    [ -z "$(git ls-files --others --exclude-standard -- desktop/ui/src/gen)" ]
 }
 st_notices() {
   ui_deps || return 1

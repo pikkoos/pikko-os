@@ -595,9 +595,13 @@ impl Session {
         }
 
         let screens = h.screens().await?;
-        let verdict = focused
-            .iter()
-            .map(|f| {
+        // The "I can't tell what this key will do" questions come first: when they
+        // tie with a question about the focused element, they win, because what
+        // the key really does may be something else (Enter on an unreadable
+        // dialog may press Delete, not the focused Cancel).
+        let verdict = extra
+            .into_iter()
+            .chain(focused.iter().map(|f| {
                 judge(
                     &action,
                     target.as_ref(),
@@ -605,8 +609,7 @@ impl Session {
                     &screens,
                     &deps.never_show,
                 )
-            })
-            .chain(extra)
+            }))
             // Questions already answered yes are set aside; every other one is asked.
             .filter(|v| !matches!(v, Verdict::AskFirst { preview } if approved.contains(preview)))
             .fold(Verdict::Allow, |worst, v| {

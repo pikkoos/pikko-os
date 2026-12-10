@@ -90,6 +90,13 @@ CONFINE=()
 if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then
   CONFINE=(--security-opt apparmor=unconfined)
 fi
+# The test box (tools/full-test.sh, with its owner's yes, 2026-12-10): an Ubuntu host
+# whose AppArmor stops WebKit's bubblewrap inside the container ("Failed to make /
+# slave"). PIKKO_RIG_APPARMOR_OFF=1 lifts Docker's AppArmor profile for this
+# container only; nothing on the host changes and WebKit's sandbox stays on.
+if [ "${PIKKO_RIG_APPARMOR_OFF:-}" = "1" ]; then
+  CONFINE=(--security-opt apparmor=unconfined)
+fi
 # PIKKO_DOCKER_MEMORY (e.g. 16g): the most memory the container may use, swap
 # included (the test box keeps the rest of its memory for its owner).
 MEM=()
