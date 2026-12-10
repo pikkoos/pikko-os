@@ -1,8 +1,0 @@
-RED 1 (Rust, before the fix): cargo test -p pikko-install --test system snapper
-test snapper_config_is_written_by_hand_when_snapshots_is_mounted ... FAILED
-  panicked at install/tests/system.rs:421:5: create-config must not run
-test result: FAILED. 15 passed; 1 failed
-RED 2 (real programs): task-27-run1.txt, os-run.sh --privileged t_configure.sh: 17 failed
-  (test script's spy called /usr/sbin/chroot, absent in the rig; fixed to the real chroot on PATH)
-RED 3: task-27-run2.txt: 1 failed (initrd_made_in_boot: the test image had no initrd for update-initramfs -u to rebuild)
-GREEN: task-27-green.txt, "== t_configure: all ok", exit 0

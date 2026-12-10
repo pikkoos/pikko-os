@@ -13,9 +13,9 @@ cd "$(dirname "$0")/.." || exit 2
 # At most 16 GB per container (one runs at a time), so the box keeps the rest of
 # its memory; PIKKO_DOCKER_MEMORY changes it ("" for no limit).
 export PIKKO_DOCKER_MEMORY="${PIKKO_DOCKER_MEMORY-16g}"
-# Docker's AppArmor profile off for the rig's containers only (WebKit's sandbox
-# can't start under it on an Ubuntu host; see desktop/docker/rig-run.sh).
-export PIKKO_RIG_APPARMOR_OFF="${PIKKO_RIG_APPARMOR_OFF-1}"
+# The rig's containers run under the pikko-rig AppArmor profile (user
+# namespaces for WebKit's sandbox; load it once with tools/box-apparmor.sh).
+export PIKKO_RIG_APPARMOR="${PIKKO_RIG_APPARMOR-pikko-rig}"
 DMEM=(); [ -n "$PIKKO_DOCKER_MEMORY" ] && DMEM=(--memory "$PIKKO_DOCKER_MEMORY" --memory-swap "$PIKKO_DOCKER_MEMORY")
 
 ALL=(attribution fmt core desktop-logic notices ui session cc office appsrc
