@@ -76,7 +76,13 @@ shell_start() {
   # the first-plug card) are off unless a test asks (PIKKO_TEST_NO_WALLPAPER=0,
   # PIKKO_TEST_NO_MENUBAR=0, PIKKO_TEST_NO_DOCK=0, PIKKO_TEST_NO_DISPLAYS=0):
   # other tests count surfaces and plug screens in. Test hooks only.
-  PIKKO_TEST_NO_WALLPAPER="${PIKKO_TEST_NO_WALLPAPER-1}" \
+  # The disk the shell watches is a roomy 100 GiB with half free unless a test
+  # sets PIKKO_TOTAL_BYTES/PIKKO_FREE_BYTES (empty = the real disk): the rig
+  # sees the host's /, and a full host would put the low-disk notice (a
+  # banner with Free up space) into every test.
+  PIKKO_TOTAL_BYTES="${PIKKO_TOTAL_BYTES-107374182400}" \
+    PIKKO_FREE_BYTES="${PIKKO_FREE_BYTES-53687091200}" \
+    PIKKO_TEST_NO_WALLPAPER="${PIKKO_TEST_NO_WALLPAPER-1}" \
     PIKKO_TEST_NO_MENUBAR="${PIKKO_TEST_NO_MENUBAR-1}" \
     PIKKO_TEST_NO_DOCK="${PIKKO_TEST_NO_DOCK-1}" \
     PIKKO_TEST_NO_DISPLAYS="${PIKKO_TEST_NO_DISPLAYS-1}" \
