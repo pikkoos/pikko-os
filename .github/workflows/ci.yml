@@ -25,8 +25,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.93.1
         with:
           components: clippy
-      # pikko-appsrc-helper links libflatpak on Linux.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libflatpak-dev
+      # pikko-appsrc-helper links libflatpak and pikko-input-helper libxkbcommon on Linux.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libflatpak-dev libxkbcommon-dev
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core

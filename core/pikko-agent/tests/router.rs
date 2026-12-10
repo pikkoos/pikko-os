@@ -87,8 +87,12 @@ fn only_real_make_something_requests_go_to_the_cloud() {
     ] {
         assert_eq!(route(text, false), Route::Cloud, "{text}");
     }
+    // Text size has its own direct tool (first-run, Dec 4): never the cloud.
+    assert!(matches!(
+        route("make the text bigger", false),
+        Route::Direct(ToolCall { ref tool, .. }) if tool == "display.adjust_text_scale"
+    ));
     for text in [
-        "make the text bigger",
         "uninstall this app",
         "why is the app slow",
         "open the document I was reading",
