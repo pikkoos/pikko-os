@@ -21,7 +21,7 @@ export QEMU_ALLOW_KVM="${QEMU_ALLOW_KVM-1}"
 DMEM=(); [ -n "$PIKKO_DOCKER_MEMORY" ] && DMEM=(--memory "$PIKKO_DOCKER_MEMORY" --memory-swap "$PIKKO_DOCKER_MEMORY")
 
 ALL=(attribution fmt core desktop-logic notices ui session cc office appsrc
-  core-package desktop-package apps-package packaging-scripts image)
+  core-package desktop-package apps-package firefox packaging-scripts image)
 STAGES=("$@")
 [ ${#STAGES[@]} -gt 0 ] || STAGES=("${ALL[@]}")
 
@@ -94,6 +94,10 @@ st_desktop-package() {
 }
 st_apps-package() {
   docker build --progress=plain -f desktop/docker/apps-package.Dockerfile -t pikko-apps-pkg . && docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-apps-pkg
+}
+st_firefox() {
+  docker build --progress=plain -f desktop/docker/firefox.Dockerfile -t pikko-firefox . &&
+    docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-firefox
 }
 st_packaging-scripts() {
   docker run --rm ${DMEM[@]+"${DMEM[@]}"} -v "$PWD":/src -w /src ubuntu:26.04 bash -c '

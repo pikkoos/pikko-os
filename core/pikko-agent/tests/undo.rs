@@ -348,11 +348,14 @@ async fn system_actions_use_snapper() {
     let tmp = tempfile::tempdir().unwrap();
     let runner = FakeRunner::new("42");
     let store = routed(&runner, tmp.path());
-    assert!(store.can_undo("apps.install"));
+    assert!(store.can_undo("system.update"));
     assert!(store.can_undo("storage.delete"));
     assert!(!store.can_undo("online.send"));
+    // Installing or removing an app is taken back through its source, not a
+    // system snapshot (and with no sources set up, not at all).
+    assert!(!store.can_undo("apps.install"));
     let snap = store
-        .before(&plan("apps.install", "Install X", vec![]))
+        .before(&plan("system.update", "Update the system", vec![]))
         .await
         .unwrap();
     store.restore(&snap).await.unwrap();
