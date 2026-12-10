@@ -275,7 +275,20 @@ fn expect_for(c: &Container, lines: &[String]) -> Expect {
             e.images = d.slides.iter().filter(|s| s.image.is_some()).count() as u32;
             e.pages_min = e.slides;
             e.pages_max = e.slides;
-            e.text_probes = probes(lines, 18);
+            // The probes are looked for in the PDF, which shows no speaker notes.
+            let shown: Vec<String> = d
+                .slides
+                .iter()
+                .flat_map(|s| {
+                    let mut l = vec![join_runs(&s.title)];
+                    l.extend(s.body.iter().map(|p| join_runs(p)));
+                    l.extend(s.right.iter().map(|p| join_runs(p)));
+                    l.sort();
+                    l
+                })
+                .filter(|l| !l.is_empty())
+                .collect();
+            e.text_probes = probes(&shown, 18);
         }
     }
     e
