@@ -15,8 +15,12 @@ grep -Eq '^ID=ubuntu|^ID_LIKE=.*ubuntu' /etc/os-release || { echo "box-setup: th
 [ "$(uname -m)" = x86_64 ] || echo "box-setup: note: not x86_64; ISO tests will be emulated and slow." >&2
 
 echo "==> Packages (SSH server, Docker, QEMU/KVM, UEFI firmware, rsync)"
-sudo apt-get update -qq
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+# Automatic updates or a first-boot driver install may hold apt's lock: wait for
+# it (up to 20 minutes) instead of failing with "Could not get lock".
+WAIT=(-o DPkg::Lock::Timeout=1200)
+echo "    (if updates are installing in the background, this waits for them)"
+sudo apt-get "${WAIT[@]}" update -qq
+sudo DEBIAN_FRONTEND=noninteractive apt-get "${WAIT[@]}" install -y -qq \
   openssh-server docker.io docker-buildx qemu-system-x86 qemu-utils ovmf rsync git
 
 echo "==> Groups: docker (run containers), kvm (fast VMs). Takes effect at the next sign-in."
