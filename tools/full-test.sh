@@ -10,6 +10,10 @@
 #   core-package desktop-package apps-package packaging-scripts image
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
+# At most 16 GB per container (one runs at a time), so the box keeps the rest of
+# its memory; PIKKO_DOCKER_MEMORY changes it ("" for no limit).
+export PIKKO_DOCKER_MEMORY="${PIKKO_DOCKER_MEMORY-16g}"
+DMEM=(); [ -n "$PIKKO_DOCKER_MEMORY" ] && DMEM=(--memory "$PIKKO_DOCKER_MEMORY" --memory-swap "$PIKKO_DOCKER_MEMORY")
 
 ALL=(attribution fmt core desktop-logic notices ui session cc office appsrc
   core-package desktop-package apps-package packaging-scripts image)
@@ -63,26 +67,26 @@ st_cc() {
 st_office() {
   $RIG bash -c 'cd /src && cargo build --release --locked --manifest-path core/Cargo.toml -p pikko-export' &&
     docker build -q -f core/docker/office.Dockerfile -t pikko-office . >/dev/null &&
-    docker run --rm --network none -v "$PWD":/src -w /src pikko-office \
+    docker run --rm ${DMEM[@]+"${DMEM[@]}"} --network none -v "$PWD":/src -w /src pikko-office \
       core/fidelity/run.sh --junit /src/test-artifacts/full/fidelity-junit.xml /src/core/target/release/pikko-export \
       | tee "$OUT/fidelity.txt" && sh core/fidelity/gate.sh "$OUT/fidelity.txt" 60
 }
 st_appsrc() {
   docker build -q -f core/docker/appsrc.Dockerfile -t pikko-appsrc . >/dev/null &&
-    docker run --rm --network none pikko-appsrc | tee "$OUT/appsrc.txt" && grep -qx 'APPSRC TEST OK' "$OUT/appsrc.txt"
+    docker run --rm ${DMEM[@]+"${DMEM[@]}"} --network none pikko-appsrc | tee "$OUT/appsrc.txt" && grep -qx 'APPSRC TEST OK' "$OUT/appsrc.txt"
 }
 st_core-package() {
-  docker build -q -f core/docker/package.Dockerfile -t pikko-pkg . >/dev/null && docker run --rm pikko-pkg
+  docker build -q -f core/docker/package.Dockerfile -t pikko-pkg . >/dev/null && docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-pkg
 }
 st_desktop-package() {
   docker build -q -f desktop/docker/package.Dockerfile -t pikko-desktop-pkg . >/dev/null &&
-    docker run --rm pikko-desktop-pkg && docker run --rm pikko-desktop-pkg bash /pikko-greeter-package-test.sh
+    docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-desktop-pkg && docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-desktop-pkg bash /pikko-greeter-package-test.sh
 }
 st_apps-package() {
-  docker build -q -f desktop/docker/apps-package.Dockerfile -t pikko-apps-pkg . >/dev/null && docker run --rm pikko-apps-pkg
+  docker build -q -f desktop/docker/apps-package.Dockerfile -t pikko-apps-pkg . >/dev/null && docker run --rm ${DMEM[@]+"${DMEM[@]}"} pikko-apps-pkg
 }
 st_packaging-scripts() {
-  docker run --rm -v "$PWD":/src -w /src ubuntu:26.04 bash -c '
+  docker run --rm ${DMEM[@]+"${DMEM[@]}"} -v "$PWD":/src -w /src ubuntu:26.04 bash -c '
     apt-get -qq update >/dev/null && apt-get -qq install -y shellcheck apt-utils dpkg-dev gnupg >/dev/null &&
     shellcheck -s sh core/packaging/brew/*.sh core/packaging/release/*.sh &&
     for t in core/packaging/brew/bump-formula-test.sh core/packaging/brew/verify-formula-test.sh \

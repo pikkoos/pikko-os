@@ -46,6 +46,10 @@ hash_of() {
 }
 
 WANT="$(hash_of "$DOCKERFILE")"
+# PIKKO_DOCKER_MEMORY (e.g. 16g): the most memory the container may use, swap
+# included (the test box keeps the rest of its memory for its owner).
+MEM=()
+[ -n "${PIKKO_DOCKER_MEMORY:-}" ] && MEM=(--memory "$PIKKO_DOCKER_MEMORY" --memory-swap "$PIKKO_DOCKER_MEMORY")
 case "$(uname -m)" in x86_64 | amd64) AMD64_HOST=1 ;; *) AMD64_HOST=0 ;; esac
 
 ensure_image() { # role
@@ -75,7 +79,7 @@ run_in() { # role cmd...
   [ "$PRIV" = 1 ] && opts+=(--privileged)
   if [ -t 0 ] && [ -t 1 ]; then tty=(-it); fi
   mkdir -p "$OS_WORK"
-  docker run --rm ${tty[@]+"${tty[@]}"} ${opts[@]+"${opts[@]}"} \
+  docker run --rm ${MEM[@]+"${MEM[@]}"} ${tty[@]+"${tty[@]}"} ${opts[@]+"${opts[@]}"} \
     -e "QEMU_ALLOW_KVM=${QEMU_ALLOW_KVM:-0}" -e "OS_ROLE=$role" \
     -v "$REPO:/src" \
     -v "pikko-os-target-$role$SUFFIX:/src/os/target" \

@@ -90,7 +90,11 @@ CONFINE=()
 if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then
   CONFINE=(--security-opt apparmor=unconfined)
 fi
-exec docker run --rm ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} ${CONFINE[@]+"${CONFINE[@]}"} \
+# PIKKO_DOCKER_MEMORY (e.g. 16g): the most memory the container may use, swap
+# included (the test box keeps the rest of its memory for its owner).
+MEM=()
+[ -n "${PIKKO_DOCKER_MEMORY:-}" ] && MEM=(--memory "$PIKKO_DOCKER_MEMORY" --memory-swap "$PIKKO_DOCKER_MEMORY")
+exec docker run --rm ${MEM[@]+"${MEM[@]}"} ${TTY[@]+"${TTY[@]}"} ${ENVS[@]+"${ENVS[@]}"} ${CONFINE[@]+"${CONFINE[@]}"} \
   --security-opt seccomp=unconfined \
   --security-opt systempaths=unconfined \
   --security-opt no-new-privileges \
