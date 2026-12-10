@@ -68,18 +68,22 @@ class Bidi:
 
 
 def policy_schema():
-    """The policy names this Firefox accepts, from the schema in its omni.ja.
+    """The policy names this Firefox accepts: the properties of the policy schema
+    (modules/policies/policies-schema.json) in its omni.ja. The browser's own
+    omni.ja (browser/omni.ja) holds it; the top-level one is looked in too.
     omni.ja is an optimised jar (its directory comes first), which Python's
     zipfile can't open; unzip reads it (with a warning, so its status is ignored)."""
     import glob
-    import re
-    for omni in glob.glob("/usr/lib/firefox*/omni.ja"):
-        for member in ("modules/policies/schema.sys.mjs", "modules/policies/schema.json"):
-            text = subprocess.run(["unzip", "-p", omni, member], capture_output=True).stdout.decode("utf-8", "replace")
-            names = set(re.findall(r'^ {4}"?([A-Za-z0-9]+)"?: \{', text, re.M))
-            if names:
-                return names
-    raise RuntimeError("no policy schema in Firefox's omni.ja")
+    jars = glob.glob("/usr/lib/firefox*/browser/omni.ja") + glob.glob("/usr/lib/firefox*/omni.ja")
+    for omni in jars:
+        out = subprocess.run(["unzip", "-p", omni, "modules/policies/policies-schema.json"],
+                             capture_output=True).stdout
+        if not out:
+            continue
+        names = set(json.loads(out).get("properties", {}))
+        if names:
+            return names
+    raise RuntimeError("no policy schema in Firefox's omni.ja (looked in %s)" % ", ".join(jars))
 
 
 def main():
