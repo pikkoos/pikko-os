@@ -415,7 +415,8 @@ jobs:
         run: os/pikko-labwc/build-run.sh --test-hooks
       - run: chmod -R a+rwX desktop/ui && mkdir -m 777 test-artifacts
       - run: desktop/docker/ui-run.sh npm ci
-      - run: desktop/docker/ui-run.sh npm run build
+      # The cc-tests start the rig's shell, which opens the test page.
+      - run: desktop/docker/ui-run.sh npm run build:test
       # Every cc-test, on the test-hook build.
       - run: RIG_OUT=/src/test-artifacts/rig desktop/docker/rig-run.sh desktop/docker/cc-tests/run.sh
       # What is kept for the next run: downloaded crates and compiled

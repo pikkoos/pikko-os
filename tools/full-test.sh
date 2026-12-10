@@ -69,7 +69,7 @@ st_session() {
     RIG_OUT=/src/test-artifacts/rig-apps $RIG desktop/docker/app-tests/run.sh
 }
 st_cc() {
-  os/pikko-labwc/build-run.sh --test-hooks && ui_deps && $UI npm run build &&
+  os/pikko-labwc/build-run.sh --test-hooks && ui_deps && $UI npm run build:test &&
     RIG_OUT=/src/test-artifacts/rig-cc $RIG desktop/docker/cc-tests/run.sh
 }
 st_office() {
