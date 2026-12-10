@@ -22,8 +22,8 @@ RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.s
       nodejs npm \
  && apt-get build-dep -y labwc \
  && rm -rf /var/lib/apt/lists/*
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --profile minimal --default-toolchain 1.93.1
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh \
+      && sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.93.1
 ENV PATH=/root/.cargo/bin:$PATH
 RUN cargo install cargo-deb --version ~2.12 --locked
 WORKDIR /src

@@ -29,8 +29,8 @@ RUN apt-get update \
 COPY --from=kernel /opt/pikko-test /opt/pikko-test
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
 ENV PATH=/usr/local/cargo/bin:$PATH
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.93.1 \
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh \
+      && sh /tmp/rustup.sh -y --no-modify-path --profile minimal --default-toolchain 1.93.1 \
            --component rustfmt,clippy \
  && cargo install cargo-deb --version '~2.12' --locked \
  && rm -rf /usr/local/cargo/registry
@@ -52,8 +52,8 @@ RUN apt-get update \
 COPY --from=kernel /opt/pikko-test /opt/pikko-test
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
 ENV PATH=/usr/local/cargo/bin:$PATH
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.93.1 \
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh \
+      && sh /tmp/rustup.sh -y --no-modify-path --profile minimal --default-toolchain 1.93.1 \
            --component rustfmt,clippy
 WORKDIR /src
 CMD ["bash"]

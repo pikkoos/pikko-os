@@ -1,7 +1,7 @@
 # Builds the pikko .deb inside Ubuntu 26.04, then installs and tests it in a clean image.
 FROM ubuntu:26.04 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl build-essential pkg-config libxkbcommon-dev libflatpak-dev && rm -rf /var/lib/apt/lists/*
-RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.93.1
+RUN curl -sSf https://sh.rustup.rs -o /tmp/rustup.sh && sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.93.1
 ENV PATH=/root/.cargo/bin:$PATH
 RUN cargo install cargo-deb --version ~2.12 --locked
 # The helper's Wayland bindings read os/pikko-labwc/protocols/*.xml, so the

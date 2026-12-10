@@ -57,8 +57,8 @@ ssh "$BOX" "mkdir -p ~/$DEST"
 # output the containers write as root can't be deleted by the sync anyway).
 rsync -az --delete --filter=':- .gitignore' \
   --exclude '/.git' --exclude 'target/' --exclude 'node_modules/' \
-  --exclude '/test-artifacts/' --exclude '/os/target/' --exclude '/os/pikko-labwc/out/' --exclude '.DS_Store' \
-  --filter 'P /.git' --filter 'P target/' --filter 'P node_modules/' --filter 'P /test-artifacts/' --filter 'P /os/target/' --filter 'P /os/pikko-labwc/out/' \
+  --exclude '/test-artifacts/' --exclude '/os/target/' --exclude '/os/pikko-labwc/out/' --exclude '/core/fidelity/check_ooxml/obj/' --exclude '/core/fidelity/check_ooxml/bin/' --exclude '.DS_Store' \
+  --filter 'P /.git' --filter 'P target/' --filter 'P node_modules/' --filter 'P /test-artifacts/' --filter 'P /os/target/' --filter 'P /os/pikko-labwc/out/' --filter 'P /core/fidelity/check_ooxml/obj/' --filter 'P /core/fidelity/check_ooxml/bin/' \
   "$ROOT/" "$BOX:$DEST/"
 # Scripts that ask git (the generated-file checks, no-attribution's origin/main..HEAD)
 # get a real repository on the box: its own clone from GitHub, set to this checkout's
