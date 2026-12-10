@@ -34,11 +34,21 @@ DEST="pikko-box/$NAME"
 ssh -o BatchMode=yes -o ConnectTimeout=10 "$BOX" true 2>/dev/null ||
   { echo "box-run: can't reach '$BOX' over SSH with a key (is it on, and set up with tools/box-setup.sh?)" >&2; exit 3; }
 
-# Never sync under a running job (bash reads its script as it goes): wait for the
-# box's lock first. (A job starting in the moment between is the only gap.)
-if ! ssh "$BOX" "mkdir -p ~/pikko-box && flock -n ~/pikko-box/.lock true"; then
+# One run at a time on the box, for the whole run: the sync, the git step and the
+# command (a sync under a running job would change the scripts it reads as it
+# goes). The lock is held by an ssh session that lives until this script exits.
+LOCKDIR="$(mktemp -d)"
+mkfifo "$LOCKDIR/in" "$LOCKDIR/out"
+ssh "$BOX" 'mkdir -p ~/pikko-box && flock ~/pikko-box/.lock sh -c "echo locked; cat >/dev/null"' \
+  <"$LOCKDIR/in" >"$LOCKDIR/out" &
+LOCKPID=$!
+# Both ends stay open until exit (in first: the ssh opens its stdin first).
+exec 7>"$LOCKDIR/in"
+exec 8<"$LOCKDIR/out"
+trap 'exec 7>&- 8<&-; wait "$LOCKPID" 2>/dev/null; rm -rf "$LOCKDIR"' EXIT
+if ! read -r -t 2 _ <&8; then
   echo "==> $BOX is busy with another run; waiting for it to finish"
-  ssh "$BOX" "flock ~/pikko-box/.lock true"
+  read -r _ <&8 || { echo "box-run: could not take $BOX's lock" >&2; exit 1; }
 fi
 echo "==> sync $NAME to $BOX:~/$DEST"
 ssh "$BOX" "mkdir -p ~/$DEST"
@@ -66,9 +76,9 @@ ssh "$BOX" "cd ~/$DEST && { [ -d .git ] || { git init -q && git remote add origi
 printf -v CMD '%q ' "$@"
 echo "==> run on $BOX: $CMD"
 status=0
-# flock: one run at a time on the box; -t so Ctrl-C here stops the run there.
+# The box's lock is already held (above); -t so Ctrl-C here stops the run there.
 TTY=(); [ -t 0 ] && TTY=(-t)
-ssh ${TTY[@]+"${TTY[@]}"} "$BOX" "cd ~/$DEST && flock ~/pikko-box/.lock bash -lc $(printf '%q' "$CMD")" || status=$?
+ssh ${TTY[@]+"${TTY[@]}"} "$BOX" "cd ~/$DEST && bash -lc $(printf '%q' "$CMD")" || status=$?
 
 if [ "$FETCH" = 1 ]; then
   echo "==> fetch test-artifacts/"
