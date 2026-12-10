@@ -113,7 +113,10 @@ def main():
     log = open(os.path.join(profile, "firefox.log"), "w+", encoding="utf-8")
     ff = subprocess.Popen(
         ["firefox-esr", "--headless", "--no-remote", "--profile", profile,
-         f"--remote-debugging-port={PORT}", "about:blank"],
+         f"--remote-debugging-port={PORT}",
+         # Lets the remote agent open the add-on's own (moz-extension://) page,
+         # which it refuses otherwise. Test-only: Pikko never starts Firefox so.
+         "--remote-allow-system-access", "about:blank"],
         stdout=log, stderr=subprocess.STDOUT,
     )
     try:
