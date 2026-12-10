@@ -40,7 +40,8 @@ def check(ok, what, got=None):
 
 class Bidi:
     def __init__(self, url):
-        self.ws = websocket.create_connection(url, timeout=60)
+        # No Origin header: Firefox's remote agent refuses one that isn't its own.
+        self.ws = websocket.create_connection(url, timeout=60, suppress_origin=True)
         self.next = 0
 
     def call(self, method, **params):

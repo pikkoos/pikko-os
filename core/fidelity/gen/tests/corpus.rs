@@ -78,12 +78,50 @@ fn committed_corpus_matches_the_generator() {
     for s in &samples {
         let on_disk =
             std::fs::read(dir.join(&s.file)).unwrap_or_else(|_| panic!("missing {}", s.file));
+        // The entries' names and uncompressed bytes: deflate's output differs
+        // between compression backends (miniz_oxide, zlib) for the same input.
         assert_eq!(
-            on_disk, s.bytes,
+            entries(&on_disk),
+            entries(&s.bytes),
             "{} is stale: run cargo run -p pikko-fidelity-gen -- core/fidelity/corpus",
             s.file
         );
     }
     let manifest = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
     assert_eq!(manifest, pikko_fidelity_gen::manifest(&samples));
+}
+
+/// A zip's entries in order, as (name, uncompressed bytes), read from the local
+/// file headers (the generator writes sizes there, stored or deflated).
+fn entries(zip: &[u8]) -> Vec<(String, Vec<u8>)> {
+    use std::io::Read;
+    let u16_at = |i: usize| u16::from_le_bytes([zip[i], zip[i + 1]]) as usize;
+    let u32_at =
+        |i: usize| u32::from_le_bytes([zip[i], zip[i + 1], zip[i + 2], zip[i + 3]]) as usize;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 30 <= zip.len() && zip[i..i + 4] == [0x50, 0x4b, 0x03, 0x04] {
+        assert_eq!(u16_at(i + 6) & 0x08, 0, "a data descriptor: sizes not in the header");
+        let method = u16_at(i + 8);
+        let size = u32_at(i + 18);
+        let (name_len, extra_len) = (u16_at(i + 26), u16_at(i + 28));
+        let name = String::from_utf8_lossy(&zip[i + 30..i + 30 + name_len]).into_owned();
+        let start = i + 30 + name_len + extra_len;
+        let data = &zip[start..start + size];
+        let bytes = match method {
+            0 => data.to_vec(),
+            8 => {
+                let mut v = Vec::new();
+                flate2::read::DeflateDecoder::new(data)
+                    .read_to_end(&mut v)
+                    .unwrap();
+                v
+            }
+            m => panic!("{name}: compression method {m}"),
+        };
+        out.push((name, bytes));
+        i = start + size;
+    }
+    assert!(!out.is_empty(), "not a zip");
+    out
 }
