@@ -116,8 +116,9 @@ fi
 
 setup_runner() {
   local token release version sum tarball tmp
+  # The token stays in its file until the runner is registered, so a failed run
+  # can simply be run again (it expires an hour after the Mac sent it).
   token="$(cat "$TOKEN_FILE")"
-  rm -f "$TOKEN_FILE"
 
   echo "==> GitHub runner: user $RUNNER_USER (docker, kvm)"
   if ! id "$RUNNER_USER" >/dev/null 2>&1; then
@@ -141,8 +142,13 @@ setup_runner() {
     sudo -u "$RUNNER_USER" mkdir -p "$RUNNER_DIR"
     sudo -u "$RUNNER_USER" tar -xzf "$tmp/$tarball" -C "$RUNNER_DIR"
     rm -rf "$tmp"
-    sudo "$RUNNER_DIR/bin/installdependencies.sh" >/dev/null
   fi
+  # The runner's own dependency installer uses apt without waiting for its lock
+  # (background updates); wait here first, and don't stop if it still complains:
+  # config.sh below says plainly if a library is really missing.
+  sudo apt-get "${WAIT[@]}" install -y -qq libicu-dev libkrb5-3 zlib1g >/dev/null 2>&1 || true
+  sudo "$RUNNER_DIR/bin/installdependencies.sh" >/dev/null 2>&1 ||
+    echo "    (the runner's dependency check complained; carrying on)"
 
   echo "==> GitHub runner: register (label pikko-box)"
   if [ -f "$RUNNER_DIR/.service" ]; then
@@ -152,6 +158,7 @@ setup_runner() {
     --url https://github.com/pikkoos/pikko-os --token "$token" \
     --name "$(hostname)-pikko-box" --labels pikko-box --work _work >/dev/null)
   token=""
+  rm -f "$TOKEN_FILE"
 
   echo "==> GitHub runner: service (starts at boot)"
   (cd "$RUNNER_DIR" && { [ -f .service ] || sudo ./svc.sh install "$RUNNER_USER" >/dev/null; } && sudo ./svc.sh start >/dev/null)
@@ -160,7 +167,7 @@ setup_runner() {
 
 if [ -s "$TOKEN_FILE" ]; then
   setup_runner
-elif [ -f "$RUNNER_DIR/.runner" ]; then
+elif sudo test -f "$RUNNER_DIR/.runner"; then
   echo "==> GitHub runner: already registered (remove it with: bash box-setup.sh --remove-runner)"
 else
   echo "==> GitHub runner: not yet (the Mac sends its token over SSH once SSH works; then run this again)"
