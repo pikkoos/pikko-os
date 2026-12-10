@@ -132,15 +132,19 @@ def main():
         # The add-ons: force-installed by the policy, so they arrive soon after start.
         page = f"moz-extension://{ADDON_UUID}/popup.html"
         loaded = False
+        last = None
         for _ in range(30):
             try:
                 bidi.call("browsingContext.navigate", context=ctx, url=page, wait="complete")
-                if bidi.evaluate(ctx, "typeof browser") == "object":
+                last = "typeof browser: " + repr(bidi.evaluate(ctx, "typeof browser"))
+                if last.endswith("'object'"):
                     loaded = True
                     break
-            except RuntimeError:
-                pass
+            except RuntimeError as e:
+                last = str(e)
             time.sleep(1)
+        if not loaded:
+            print("     last answer:", last)
         check(loaded, "Pikko page tools is installed and its popup page loads")
         if loaded:
             status = bidi.evaluate(ctx, f"browser.runtime.sendNativeMessage('{HOST}', {{type: 'status'}})"
