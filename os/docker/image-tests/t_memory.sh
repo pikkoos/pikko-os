@@ -51,6 +51,22 @@ qemu_serial_wait 'PIKKO LIVE READY' "${T_BOOT_TIMEOUT:-1500}" || {
 log "idle for ${IDLE} s"
 sleep "$IDLE"
 
+# The serial console has a login prompt: sign in as the live user, which has no password
+# (os/image/preview/greetd-live-preview.toml). An empty answer covers a Password: prompt.
+serial_tail() { tr -d '\r' <"$QEMU_OUT/serial-mem.log" 2>/dev/null | tail -c 400; }
+qemu_serial_send ""
+sleep 2
+if serial_tail | grep -q 'login: *$'; then
+  log "signing in on the serial console as the live user"
+  qemu_serial_send "pikko"
+  for _ in $(seq 1 20); do
+    serial_tail | grep -qiE 'password: *$' && { qemu_serial_send ""; break; }
+    serial_tail | grep -qE '[$#] *$' && break
+    sleep 1
+  done
+  for _ in $(seq 1 30); do serial_tail | grep -qE '[$#] *$' && break; sleep 1; done
+fi
+
 # Marker lines so the answer can be told from the console's own echo of the command.
 qemu_serial_send "awk '/^MemTotal:/{t=\$2} /^MemAvailable:/{a=\$2} END{ if (t && a) print \"MEMGATE-USED-MB \" int((t-a)/1024+0.5); else print \"MEMGATE-USED-MB none\" }' /proc/meminfo"
 used=""
