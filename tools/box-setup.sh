@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Setup of an Ubuntu (or Pikko OS) computer as Pikko's test box (see tools/box-run.sh).
-# Run it ON that computer, as yourself (it asks for your password once, for sudo):
+# Run it ON that computer as yourself, or from the Mac (below); it asks for the box password once, for sudo:
 #
 #   bash box-setup.sh                  set up (safe to run again)
 #   bash box-setup.sh --remove-runner  take the GitHub runner off again
@@ -25,6 +25,37 @@ RUNNER_USER=pikko-runner
 RUNNER_HOME=/opt/pikko-runner
 RUNNER_DIR="$RUNNER_HOME/runner"
 TOKEN_FILE="$HOME/pikko-box/.runner-token"
+
+# From the Mac: the same commands, done on the box over SSH (Host pikko-box, or
+# PIKKO_BOX). A fresh runner token goes straight from GitHub (gh) to the box, this
+# script is copied there, and it runs there; you type the box's password for sudo.
+#   bash tools/box-setup.sh                  (on the Mac)
+#   bash tools/box-setup.sh --remove-runner  (on the Mac: also deletes the registration)
+if [ "$(uname -s)" = Darwin ]; then
+  BOX="${PIKKO_BOX:-pikko-box}"
+  REPO=pikkoos/pikko-os
+  ssh -o BatchMode=yes -o ConnectTimeout=10 "$BOX" true ||
+    { echo "box-setup: can't reach $BOX over SSH with the Mac's key (run ssh-copy-id $BOX first)." >&2; exit 3; }
+  if [ "${1:-}" != "--remove-runner" ]; then
+    echo "==> Mac: a fresh runner token to $BOX (never shown)"
+    gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token |
+      ssh "$BOX" 'umask 077; mkdir -p ~/pikko-box && cat > ~/pikko-box/.runner-token'
+  fi
+  echo "==> Mac: copy this script to $BOX and run it there"
+  scp -q "$0" "$BOX:box-setup.sh"
+  status=0
+  ssh -t "$BOX" "bash ~/box-setup.sh $*" || status=$?
+  if [ "$status" = 0 ] && [ "${1:-}" = "--remove-runner" ]; then
+    echo "==> Mac: delete the runner's registration on GitHub"
+    for id in $(gh api "repos/$REPO/actions/runners" --jq '.runners[] | select(.labels[].name == "pikko-box") | .id' | sort -u); do
+      gh api -X DELETE "repos/$REPO/actions/runners/$id" && echo "    removed runner $id"
+    done
+  elif [ "$status" = 0 ]; then
+    echo "==> Mac: runners on GitHub"
+    gh api "repos/$REPO/actions/runners" --jq '.runners[] | "    \(.name): \(.status)"'
+  fi
+  exit "$status"
+fi
 
 [ "$(id -u)" -ne 0 ] || { echo "box-setup: run it as yourself, not root (it uses sudo where needed)." >&2; exit 2; }
 # Ubuntu itself, or Pikko OS (ID=pikko, ID_LIKE=ubuntu).
