@@ -11,7 +11,7 @@
 # - Only the command bar searches, and only its menus are followed
 #   (surface_menu from the dock is refused). Results are opened only by the tokens
 #   the host issued with its latest results; Open with names only an app
-#   the host listed for that result. Lock runs the shell's lock (swaylock);
+#   the host listed for that result. Lock runs the shell's lock (pikko-lock.service);
 #   the calculator answers.
 # - The view is kept a while after the first open, then freed: with
 #   PIKKO_CMDBAR_KEEP_S=10 (test hooks only; 5 min otherwise), 15 s after
@@ -175,15 +175,19 @@ rig_assert_eq "$(err_of "$reply")" "Those results are out of date. Search again.
 rig_assert_eq "$(grep -c 'StartTransientUnit' "$RIG_SYSTEMD_CALLS")" 1 "nothing else was started"
 reply="$(call command_bar "{\"call\":\"search_open\",\"args\":{\"token\":\"$(token_of "$lock" Lock)\"}}")"
 rig_assert_eq "$(err_of "$reply")" None "Lock"
-# Lock goes through the shell's own lock (Task 23): LockedHint first, then
-# swaylock. Unlocked again (swaylock's own SIGUSR1) so the keys below work.
-rig_wait '[ "$(lock_screens | wc -l)" = 1 ]' 15 ||
-  rig_assert_eq "$(lock_screens | wc -l)" 1 "the command bar's Lock runs swaylock"
+# Lock goes through the shell's lock manager (design 9.1.5): LockedHint on
+# this session first, then systemd starts pikko-lock.service (mocked here:
+# nothing covers the screen, so the keys below still work).
+rig_wait 'grep -q "StartUnit \"pikko-lock.service\" \"replace\"" "$RIG_SYSTEMD_CALLS"' 15 ||
+  rig_assert_eq "$(grep StartUnit "$RIG_SYSTEMD_CALLS" || true)" 'StartUnit "pikko-lock.service" "replace"' \
+    "the command bar's Lock starts the lock screen"
 grep -q "CALL SetLockedHint /org/freedesktop/login1/session/_3 true$" "$RIG_OUT/mock-logind.calls" ||
   rig_assert_eq "$(cat "$RIG_OUT/mock-logind.calls")" "CALL SetLockedHint …/session/_3 true" "LockedHint on this session"
-kill -USR1 "$(lock_screens)"
-rig_wait 'grep -q "CALL SetLockedHint /org/freedesktop/login1/session/_3 false$" "$RIG_OUT/mock-logind.calls"' 15 ||
-  rig_assert_eq "locked" "unlocked" "unlocking clears LockedHint"
+# The shell never clears the hint; pikko-lock does after a real unlock (as here).
+grep -q "CALL SetLockedHint /org/freedesktop/login1/session/_3 false$" "$RIG_OUT/mock-logind.calls" &&
+  rig_assert_eq "set false" "left alone" "the shell never sets LockedHint false"
+gdbus call --system -d org.freedesktop.login1 -o /org/freedesktop/login1/session/_3 \
+  -m org.freedesktop.login1.Session.SetLockedHint false >/dev/null
 answer="$(call command_bar '{"call":"search_query","args":{"text":"15% of 2400","mode":"all"}}')"
 rig_assert_eq "$(json_get "$answer" '[(g["kind"], g["items"][0]["title"]) for g in j["ok"]["groups"]][0]')" \
   "('calculator', '360')" "the calculator answers"

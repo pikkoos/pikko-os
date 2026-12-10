@@ -11,20 +11,21 @@
 #   socket, as a transient systemd service of its own.
 # - `pikko-shellctl close-top-surface` closes the command bar.
 # - pikko-shellctl refuses an unknown verb (or none) with exit 2.
-# - Super+L (ruling P6): logind's LockedHint goes true on this session
-#   first, then swaylock runs (one lock screen); banners are held;
-#   agentd (real, watching logind) reports locked and refuses an ask. A
-#   second lock request starts nothing more. Unlocking (swaylock exits 0)
-#   sets LockedHint false, and banners and agentd come back.
-# - Session.Lock from anywhere (logind's Lock signal) and the menu bar's
-#   Lock lock the same way.
-# - Fail closed: swaylock killed (a crash) leaves LockedHint true and is
-#   started again; a swaylock that can't lock (another lock screen holds
-#   the screen) leaves LockedHint true.
-# - swaylock runs under pikko-lock-stopgap, its child subreaper (the shell
-#   never is one): after every unlock, crash and failed lock no zombie is
-#   left (no swaylock, no helper, no child of the shell), and the helper is
-#   gone. SIGTERM to the helper ends and reaps its lock screen first.
+# - Super+L (ruling P6, design 9.1.5): the lock manager sets logind's
+#   LockedHint on this session (session/_3) first, then asks systemd to
+#   start pikko-lock.service (mocked: the test plays systemd and pikko-lock).
+#   Banners are held; agentd (real, watching logind) reports locked and
+#   refuses an ask. A second request while the lock screen runs starts
+#   nothing more. The shell never sets the hint false: pikko-lock does,
+#   after a real unlock, and then banners and agentd come back.
+# - logind's Lock signal (loginctl lock-session) and the menu bar's Lock
+#   lock the same way.
+# - Fail closed: a lock screen that ended without an unlock (the unit
+#   failed, the hint still true) is reset and started again on the next
+#   request; nothing sets the hint false.
+# - A lock screen the shell didn't start that covers the session
+#   (org.pikkoos.Lock1.Covered) with no hint: the hint goes true and the
+#   unit starts.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -268,48 +269,73 @@ hint() {
   gdbus call --system -d org.freedesktop.login1 -o /org/freedesktop/login1/session/_3 \
     -m org.freedesktop.DBus.Properties.Get org.freedesktop.login1.Session LockedHint
 }
-locks() { lock_screens | wc -l; }
-# One lock screen, settled: swaylock -f's first process has gone.
-one_lock() { [ "$(locks)" = 1 ] && sleep 0.5 && [ "$(locks)" = 1 ]; }
-unlock() { kill -USR1 "$(lock_screens)"; } # swaylock's own unlock
 held() { shell_json 's["held"]'; }
 banners() { shell_json 's["banners"]'; }
-# Zombies the lock could leave (as "pid comm"): the shell's own children
-# (a helper) and the helpers' children (swaylock's); none is ever left. The
-# test's own swaylock below belongs to the container's first process.
-zombies() {
-  local parents
-  parents=" $SHELL_PID $(pgrep -x pikko-lock-stop | tr '\n' ' ')"
-  ps -eo stat=,pid=,ppid=,comm= | awk -v parents="$parents" \
-    '$1 ~ /^Z/ && index(parents, " " $3 " ") {print $2, $4}'
-}
-helpers() { pgrep -x pikko-lock-stop | wc -l; }
-reaped() { [ -z "$(zombies)" ] && [ "$(helpers)" = 0 ]; }
-expect_reaped() { # WHAT
-  rig_wait reaped 10 || rig_assert_eq "$(zombies) helpers=$(helpers)" " helpers=0" "$1"
-}
 hints_set() { grep -c "CALL SetLockedHint /org/freedesktop/login1/session/_3 $1" "$LOGIND_CALLS" || true; }
+starts() { grep -c 'StartUnit "pikko-lock.service" "replace"' "$RIG_SYSTEMD_CALLS" || true; }
+resets() { grep -c 'ResetFailedUnit "pikko-lock.service"' "$RIG_SYSTEMD_CALLS" || true; }
+# When the last of each was logged (the mocks' own clocks: seconds since the epoch).
+last_hint_true() { grep "CALL SetLockedHint /org/freedesktop/login1/session/_3 true" "$LOGIND_CALLS" | tail -1 | cut -d' ' -f1; }
+last_start() { grep 'StartUnit "pikko-lock.service" "replace"' "$RIG_SYSTEMD_CALLS" | tail -1 | cut -d' ' -f1; }
+before() { python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= float(sys.argv[2]) else 1)' "$1" "$2"; }
+# pikko-lock.service as systemd reports it (GetUnit, then the unit's
+# ActiveState). The test plays systemd: it says the lock screen runs once
+# the shell started it, and that it ended.
+LOCK_UNIT_PATH=/org/freedesktop/systemd1/unit/pikko_2dlock_2eservice
+python3 - "$LOCK_UNIT_PATH" <<'PY'
+import sys
+
+import dbus
+
+path = sys.argv[1]
+mock = dbus.Interface(dbus.SessionBus().get_object("org.freedesktop.systemd1", "/org/freedesktop/systemd1"),
+                      "org.freedesktop.DBus.Mock")
+mock.AddMethod("org.freedesktop.systemd1.Manager", "GetUnit", "s", "o",
+               f"ret = '{path}' if args[0] == 'pikko-lock.service' else '/org/freedesktop/systemd1/unit/none'")
+mock.AddObject(path, "org.freedesktop.systemd1.Unit",
+               dbus.Dictionary({"ActiveState": dbus.String("inactive")}, signature="sv"),
+               dbus.Array([], signature="(ssss)"))
+PY
+unit_is() { # active | inactive | failed
+  gdbus call --session -d org.freedesktop.systemd1 -o "$LOCK_UNIT_PATH" \
+    -m org.freedesktop.DBus.Properties.Set org.freedesktop.systemd1.Unit ActiveState "<'$1'>" >/dev/null
+}
+# What pikko-lock does after a real unlock: the hint goes false, and it ends.
+pikko_lock_unlocks() {
+  gdbus call --system -d org.freedesktop.login1 -o /org/freedesktop/login1/session/_3 \
+    -m org.freedesktop.login1.Session.SetLockedHint false >/dev/null
+  unit_is inactive
+}
+expect_locked() { # STARTS WHAT
+  rig_wait "[ \"\$(hint)\" = '(<true>,)' ] && [ \"\$(starts)\" = $1 ]" 15 || {
+    tail -20 "$RIG_OUT/shell.log" >&2
+    rig_assert_eq "$(hint) starts=$(starts)" "(<true>,) starts=$1" "$2"
+  }
+}
+# Unlocked: agentd says so, and the lock no longer holds banners (one held
+# while locked stays held, in the notification centre; a new one isn't).
+expect_unlocked() { # WHAT
+  rig_wait '[ "$(agent_locked)" = False ]' 15 || rig_assert_eq "agentd locked=$(agent_locked)" "agentd locked=False" "$1"
+  local h
+  h="$(held)"
+  rig_wait 'notify-send -a Mail "Unlocked" "Shown" && sleep 0.5 && [ "$(held)" = "$h" ]' 10 ||
+    rig_assert_eq "held=$(held)" "held=$h" "$1: a new notification isn't held"
+}
 
 rig_wait '[ "$(agent_locked)" = False ]' 30 || {
   cat "$RIG_OUT/agentd.log" >&2
   rig_assert_eq "$(agent_locked)" False "agentd reads this session's LockedHint (unlocked)"
 }
-rig_assert_eq "$(locks)" 0 "no lock screen yet"
+rig_assert_eq "$(starts)" 0 "no lock screen started yet"
 
 rig_key super+l
-rig_wait one_lock 15 || {
-  tail -20 "$RIG_OUT/shell.log" >&2
-  rig_assert_eq "$(locks)" 1 "Super+L runs swaylock"
-}
-rig_assert_eq "$(hint)" "(<true>,)" "LockedHint is true while swaylock runs"
-rig_assert_eq "$(hints_set true)" 1 "SetLockedHint(true) on this session, once"
-pid="$(lock_screens)"
-rig_assert_eq "$(ps -o comm= -p "$(ps -o ppid= -p "$pid" | tr -d ' ')")" pikko-lock-stop \
-  "the lock screen is the helper's child, not the shell's"
-rig_assert_eq "$(helpers)" 1 "one helper"
-rig_assert_eq "$(tr '\0' ' ' <"/proc/$pid/cmdline")" \
-  "/usr/bin/swaylock -f -c 0B1520 --inside-color 0B1520CC --ring-color 9FD3FF --key-hl-color FF8A66 --text-color EAF0F5 --font Inter " \
-  "swaylock's fixed command line"
+expect_locked 1 "Super+L sets LockedHint and starts pikko-lock.service"
+rig_assert_eq "$(hints_set true)" 1 "SetLockedHint(true) on this session (session/_3), once"
+before "$(last_hint_true)" "$(last_start)" ||
+  rig_assert_eq "start $(last_start) before the hint $(last_hint_true)" "the hint first" \
+    "LockedHint goes true before the lock screen is started"
+rig_assert_eq "$(resets)" 0 "nothing to reset on a first lock"
+unit_is active
 rig_wait '[ "$(agent_locked)" = True ]' 15 || rig_assert_eq "$(agent_locked)" True "agentd's locked mode engages"
 reply="$(agentd '{"type":"ask","text":"free up space"}')"
 rig_assert_eq "$(json_get "$reply" 'j["type"]')" refused "an ask is refused while locked"
@@ -319,96 +345,69 @@ notify-send -a Mail "While locked" "Hidden"
 rig_wait '[ "$(held)" -gt "$h0" ]' 10 || rig_assert_eq "$(held)" "more than $h0" "the lock holds banners"
 rig_assert_eq "$(banners)" 0 "no banner while locked"
 
-# Another request while locked (Session.Lock from anywhere, or pikko-shellctl
-# lock) starts nothing more.
+# Another request while the lock screen runs (logind's Lock signal, or
+# pikko-shellctl lock) starts nothing more.
 gdbus call --system -d org.freedesktop.login1 -o /org/freedesktop/login1/session/_3 \
   -m org.freedesktop.login1.Session.Lock >/dev/null
 "$SHELLCTL" lock
-sleep 1
-rig_assert_eq "$(locks)" 1 "one lock screen at a time"
+sleep 2
+rig_assert_eq "$(starts) $(resets) $(hints_set true)" "1 0 1" "one lock screen at a time"
 
-# The user unlocks: swaylock exits 0 (SIGUSR1 is swaylock's own unlock).
-unlock
-rig_wait '[ "$(locks)" = 0 ] && [ "$(hint)" = "(<false>,)" ]' 15 || {
-  tail -20 "$RIG_OUT/shell.log" >&2
-  rig_assert_eq "$(locks) $(hint)" "0 (<false>,)" "unlocking clears LockedHint"
-}
-rig_wait '[ "$(agent_locked)" = False ]' 15 || rig_assert_eq "$(agent_locked)" False "agentd unlocks too"
-expect_reaped "after an unlock, everything the lock started is reaped"
+# The shell never unlocks: only pikko-lock clears the hint.
+rig_assert_eq "$(hints_set false)" 0 "the shell never sets LockedHint false"
+pikko_lock_unlocks
+expect_unlocked "after pikko-lock's unlock, agentd and banners come back"
 rig_wait 'notify-send -a Mail "Unlocked" "Shown" && rig_wait "[ \"\$(banners)\" -ge 1 ]" 1' 10 ||
   rig_assert_eq "$(banners)" "1 or more" "banners show again once unlocked"
 
-# --------------------------------------------- Session.Lock from anywhere
+# --------------------------------------------- logind's Lock signal (loginctl lock-session)
 gdbus call --system -d org.freedesktop.login1 -o /org/freedesktop/login1/session/_3 \
   -m org.freedesktop.login1.Session.Lock >/dev/null
-rig_wait one_lock 15 || rig_assert_eq "$(locks)" 1 "logind's Lock signal runs swaylock"
-rig_assert_eq "$(hint)" "(<true>,)" "LockedHint true"
-unlock
-rig_wait '[ "$(locks)" = 0 ] && [ "$(hint)" = "(<false>,)" ]' 15 || rig_assert_eq "$(hint)" "(<false>,)" "unlocked"
+expect_locked 2 "logind's Lock signal locks the same way"
+unit_is active
+pikko_lock_unlocks
+expect_unlocked "unlocked after logind's Lock"
 
 # --------------------------------------------- the menu bar's Lock
 reply="$(shell_call_as menu_bar '{"id":1,"body":{"call":"power_request","args":{"action":"lock"}}}')"
 rig_assert_eq "$(json_get "$reply" 'j.get("err")')" None "the menu bar's Lock"
-rig_wait one_lock 15 || rig_assert_eq "$(locks)" 1 "the menu bar's Lock runs swaylock"
+expect_locked 3 "the menu bar's Lock locks the same way"
+unit_is active
 
-# --------------------------------------------- fail closed: a crash
-falses="$(hints_set false)"
-first="$(lock_screens)"
-kill -KILL "$first"
-rig_wait 'one_lock && [ "$(lock_screens)" != "$first" ]' 15 ||
-  rig_assert_eq "$(lock_screens)" "a new one" "a crashed lock screen is started again"
-rig_assert_eq "$(hint)" "(<true>,)" "a crash leaves LockedHint true"
-rig_assert_eq "$(hints_set false)" "$falses" "nothing set LockedHint false"
+# --------------------------------------------- fail closed: the lock screen ended without an unlock
+# A crash: systemd reports the unit failed while the hint is still true.
+# The next request resets the failed unit and starts it again; nothing
+# sets the hint false, and agentd stays locked.
+unit_is failed
+"$SHELLCTL" lock
+rig_wait '[ "$(starts)" = 4 ]' 15 || rig_assert_eq "$(starts)" 4 "a lock screen that ended is started again"
+rig_assert_eq "$(resets)" 1 "after ResetFailedUnit"
+grep 'pikko-lock.service' "$RIG_SYSTEMD_CALLS" | tail -2 | grep -q '^[0-9.]* ResetFailedUnit' ||
+  rig_assert_eq "$(grep 'pikko-lock.service' "$RIG_SYSTEMD_CALLS" | tail -2 | tr '\n' ' ')" "ResetFailedUnit, then StartUnit" \
+    "the failed unit is reset before it starts"
+rig_assert_eq "$(hint)" "(<true>,)" "LockedHint stays true"
+rig_assert_eq "$(hints_set false)" 2 "nothing but pikko-lock set LockedHint false"
 rig_assert_eq "$(agent_locked)" True "agentd stays locked"
-rig_wait '[ -z "$(zombies)" ]' 10 || rig_assert_eq "$(zombies)" "" "the crashed lock screen is reaped"
-unlock
-rig_wait '[ "$(locks)" = 0 ] && [ "$(hint)" = "(<false>,)" ]' 15 || rig_assert_eq "$(hint)" "(<false>,)" "unlocked after the relaunch"
-expect_reaped "after a crash and a relaunch, everything is reaped"
+unit_is active
+pikko_lock_unlocks
+expect_unlocked "unlocked after the relaunch"
 
-# --------------------------------------------- fail closed: can't lock
-# Another lock screen holds the screen: the shell's swaylock can't lock.
-WAYLAND_DISPLAY="$(rig_real_display)" swaylock -f -c 000000
-rig_assert_eq "$(locks)" 1 "a lock screen of the test's own"
-other="$(lock_screens)"
-falses="$(hints_set false)"
-trues="$(hints_set true)"
-"$SHELLCTL" lock
-rig_wait '[ "$(hints_set true)" -gt "$trues" ]' 10 || rig_assert_eq "$(hints_set true)" "more than $trues" "LockedHint true first"
-sleep 3
-rig_assert_eq "$(lock_screens)" "$other" "the shell's swaylock couldn't lock"
-rig_assert_eq "$(hint)" "(<true>,)" "a lock that failed leaves LockedHint true (fail closed)"
-rig_assert_eq "$(hints_set false)" "$falses" "nothing set LockedHint false"
-expect_reaped "a lock that failed leaves nothing behind"
-kill -USR1 "$other"
-rig_wait '[ "$(locks)" = 0 ]' 10 || rig_assert_eq "$(locks)" 0 "the test's lock screen goes"
-sleep 1
-rig_assert_eq "$(hint)" "(<true>,)" "still true: the shell never saw an unlock"
-# The next lock and unlock set it right again.
-"$SHELLCTL" lock
-rig_wait one_lock 15 || rig_assert_eq "$(locks)" 1 "locks again"
-unlock
-rig_wait '[ "$(locks)" = 0 ] && [ "$(hint)" = "(<false>,)" ]' 15 || rig_assert_eq "$(hint)" "(<false>,)" "unlocked again"
-expect_reaped "after the last unlock"
-
-# --------------------------------------------- the helper stopped
-# SIGTERM to pikko-lock-stopgap (systemd stopping the shell, or the shell's
-# own backstop): it ends swaylock and reaps it before it exits, so no lock
-# screen is left behind that the shell no longer follows. The lock screen
-# ended without an unlock, so the shell starts it again (fail closed).
-"$SHELLCTL" lock
-rig_wait one_lock 15 || rig_assert_eq "$(locks)" 1 "locks for the stop check"
-helper="$(pgrep -x pikko-lock-stop)"
-first="$(lock_screens)"
-kill -TERM "$helper"
-gone() { ! kill -0 "$1" 2>/dev/null; }
-rig_wait 'gone "$first" && gone "$helper"' 10 ||
-  rig_assert_eq "$(ps -o stat=,comm= -p "$first" | tr -s ' ' || true)" "" \
-    "the stopped helper ended and reaped its lock screen"
-rig_wait 'one_lock && [ "$(lock_screens)" != "$first" ]' 15 ||
-  rig_assert_eq "$(lock_screens)" "a new one" "the shell starts the lock screen again"
-rig_assert_eq "$(hint)" "(<true>,)" "still marked locked"
-unlock
-rig_wait '[ "$(locks)" = 0 ] && [ "$(hint)" = "(<false>,)" ]' 15 || rig_assert_eq "$(hint)" "(<false>,)" "unlocked after the stop"
-expect_reaped "after the helper was stopped"
+# --------------------------------------------- a lock screen the shell didn't start
+# pikko-lock covers the session (org.pikkoos.Lock1.Covered) with no hint
+# set: the session counts as locked, so the shell sets the hint and, the
+# unit not running, starts it.
+rig_spawn python3 -m dbusmock --session org.pikkoos.Lock1 /org/pikkoos/Lock1 org.pikkoos.Lock1 \
+  >"$RIG_OUT/mock-lock1.log" 2>&1
+rig_wait 'rig_bus_has session org.pikkoos.Lock1' 10 || rig_assert_eq "not on the bus" "on the bus" "the Lock1 mock"
+gdbus call --session -d org.pikkoos.Lock1 -o /org/pikkoos/Lock1 \
+  -m org.freedesktop.DBus.Mock.AddProperty org.pikkoos.Lock1 Covered "<false>" >/dev/null
+gdbus call --session -d org.pikkoos.Lock1 -o /org/pikkoos/Lock1 \
+  -m org.freedesktop.DBus.Properties.Set org.pikkoos.Lock1 Covered "<true>" >/dev/null
+expect_locked 5 "a covering lock screen with no hint: the hint goes true and the unit starts"
+rig_assert_eq "$(hints_set true)" 4 "the hint set once more"
+gdbus call --session -d org.pikkoos.Lock1 -o /org/pikkoos/Lock1 \
+  -m org.freedesktop.DBus.Properties.Set org.pikkoos.Lock1 Covered "<false>" >/dev/null
+pikko_lock_unlocks
+expect_unlocked "unlocked after the covering lock screen"
 
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"
