@@ -228,11 +228,13 @@ impl BlockBook {
         self.blocks.get(i + 1).map_or(open_end, |b| b.prompt)
     }
 
-    /// The output of a finished block as (first line, last line, column on the last line).
-    pub fn output_range(&self, i: usize) -> Option<(i64, i64, i64)> {
+    /// The output of a finished block as whole lines, first to last. It ends on the line
+    /// above where the command was reported done: that line holds the next prompt, which is
+    /// not output. (Text printed with no final newline shares the prompt's line and is left out.)
+    pub fn output_range(&self, i: usize) -> Option<(i64, i64)> {
         let b = self.blocks.get(i)?;
-        let (start, end) = (b.cmd_line?, b.done_line?);
-        (end >= start).then_some((start, end, b.done_col))
+        let (start, last) = (b.cmd_line?, b.done_line? - 1);
+        (last >= start).then_some((start, last))
     }
 
     pub fn selected(&self) -> Option<&Block> {
@@ -317,7 +319,12 @@ mod tests {
         assert_eq!(blk.command, "node server.js");
         assert_eq!(blk.branch.as_deref(), Some("main"));
         assert_eq!(blk.cmd_line, Some(1));
-        assert_eq!(b.output_range(0), Some((1, 3, 0)));
+        assert_eq!(b.output_range(0), Some((1, 2)));
+        // A command with no output has no range.
+        b.on_prompt(4, 2);
+        b.on_command(5, "true".into(), None, None);
+        b.on_done(5, 0, 0, 3);
+        assert_eq!(b.output_range(1), None);
     }
 
     #[test]

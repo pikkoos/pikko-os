@@ -309,10 +309,12 @@ impl Pane {
                 // The typed text is not kept by the guard; the block keeps the command line.
                 m.last_line.borrow_mut().clear();
                 m.last_truncated.set(false);
-                let command = self.typed_command(text_len, line);
+                let (command, out_line) = self.typed_command(text_len, line);
                 let cwd = m.shell_cwd.borrow().clone();
                 let branch = m.shell_branch.borrow().clone();
-                m.book.borrow_mut().on_command(line, command, cwd, branch);
+                m.book
+                    .borrow_mut()
+                    .on_command(out_line, command, cwd, branch);
                 // A new command: the old fix card is about the old one.
                 self.fix.hide();
             }
@@ -338,7 +340,7 @@ impl Pane {
     /// What was typed at the last prompt, read from the screen: the shell never sends
     /// command text. Only the rows the typed length can fill are read, so output that
     /// already arrived is never mistaken for the command.
-    fn typed_command(&self, text_len: u32, cmd_line: i64) -> String {
+    fn typed_command(&self, text_len: u32, cmd_line: i64) -> (String, i64) {
         let Some((row, col)) = self
             .marks
             .book
@@ -346,14 +348,12 @@ impl Pane {
             .last()
             .map(|b| (b.prompt, b.prompt_col))
         else {
-            return String::new();
+            return (String::new(), cmd_line);
         };
         let cols = self.term.column_count().max(1);
         let len = i64::from(text_len.clamp(1, 4000));
-        let last = (row + (col + len - 1) / cols)
-            .min(cmd_line - 1)
-            .min(row + 40)
-            .max(row);
+        let typed_last = row + (col + len - 1) / cols;
+        let last = typed_last.min(cmd_line - 1).min(row + 40).max(row);
         let (text, _) = self.term.text_range_format(
             vte4::Format::Text,
             row as _,
@@ -363,7 +363,10 @@ impl Pane {
         );
         let text = text.map(|t| t.to_string()).unwrap_or_default();
         let one: String = text.split('\n').collect::<Vec<_>>().join("");
-        pikko_apps_core::term::blocks::clean_command(&one)
+        // The output starts on the row under the typed line. The cursor is not used for this:
+        // the command's own output may already have moved it.
+        let out_line = (typed_last + 1).min(cmd_line).max(row + 1);
+        (pikko_apps_core::term::blocks::clean_command(&one), out_line)
     }
 
     fn window_focused(&self) -> bool {
@@ -433,10 +436,11 @@ impl Pane {
 
     /// The output of block `i`, read from the screen and scrollback.
     pub fn block_output_text(&self, i: usize) -> Option<String> {
-        let (start, end, end_col) = self.marks.book.borrow().output_range(i)?;
+        let (start, end) = self.marks.book.borrow().output_range(i)?;
+        let cols = self.term.column_count();
         let (text, _) =
             self.term
-                .text_range_format(vte4::Format::Text, start as _, 0, end as _, end_col as _);
+                .text_range_format(vte4::Format::Text, start as _, 0, end as _, cols as _);
         let text = text?.to_string();
         let text = text.trim_end_matches(['\n', '\r']).to_string();
         (!text.is_empty()).then_some(text)
