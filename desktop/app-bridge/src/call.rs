@@ -55,6 +55,10 @@ pub enum AppId {
     Camera,
     /// Settings (the backend library is `pikko-settings`).
     Settings,
+    /// Office: one window with a Home page and a tab per open document,
+    /// spreadsheet or presentation (`pikko-app office`). `pikko-app docs`,
+    /// `sheets` and `slides` are aliases that run this app.
+    Office,
 }
 
 impl AppId {
@@ -76,6 +80,7 @@ impl AppId {
             AppId::MadeApp => "org.pikkoos.MadeApp",
             AppId::Camera => "org.pikkoos.Camera",
             AppId::Settings => "org.pikkoos.Settings",
+            AppId::Office => "org.pikkoos.Office",
         }
     }
 }
@@ -114,7 +119,16 @@ pub struct AppEnvelope {
     /// Chosen by the page; the reply carries it back.
     pub id: u32,
     pub body: AppCall,
+    /// Office only: which tab's editor sent this (the Office page relays its
+    /// editors' calls and says whose they are). No other app may send it. At most [`MAX_OFFICE_TABS`] tabs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tab: Option<u8>,
 }
+
+/// The most editor tabs one Office window may have. A tab is an editor with
+/// its own session in the host, so this bounds memory on small machines too.
+pub const MAX_OFFICE_TABS: u8 = 24;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
@@ -631,6 +645,21 @@ pub enum AppCall {
     },
     /// Slides: the slideshow is over (the shell is told `SetPresenting(false)`).
     SlidesEndPresent,
+    /// Office Home: the recent Pikko documents, spreadsheets and
+    /// presentations (newest first, at most 24), each with a token for the file
+    /// and its kind. The reply is `{ files: [{ token, name, kind, modified }] }`
+    /// (`kind` is `doc`, `sheet` or `slides`; `modified` is Unix seconds).
+    OfficeRecent,
+    /// Office Home: the open dialog for any file Office opens. The reply is
+    /// `{ token, name, kind }` (`kind` is `doc`, `sheet`, `slides` or null for
+    /// a file Office doesn't open), or `{ cancelled: true }`.
+    OfficePickOpen,
+    /// Office: how many tabs have unsaved changes. While it is above 0 the
+    /// host asks the page before it closes the window (the `close_requested`
+    /// event) instead of closing it.
+    OfficeDirty {
+        count: u8,
+    },
     /// Photos: the library's groups, newest or biggest first (`{ groups: [{
     /// key, title, count, cover }], scan }`). `by` is place or month; a place
     /// group holds only photos with GPS near a known city, named from the
@@ -1683,6 +1712,9 @@ pub enum AppNs {
     Docs,
     Sheets,
     Slides,
+    /// Office's own calls: the Home page's recent files and the window's
+    /// unsaved count. Its editors' calls stay in `Docs`, `Sheets`, `Slides`.
+    Office,
     Photos,
     Music,
     MadeApp,
@@ -1851,6 +1883,9 @@ impl AppCall {
             | AppCall::SlidesFromDocument { .. }
             | AppCall::SlidesPresent { .. }
             | AppCall::SlidesEndPresent => AppNs::Slides,
+            AppCall::OfficeRecent
+            | AppCall::OfficePickOpen
+            | AppCall::OfficeDirty { .. } => AppNs::Office,
             AppCall::PhotosGroups { .. }
             | AppCall::PhotosList { .. }
             | AppCall::PhotosOpen { .. }
@@ -2014,6 +2049,13 @@ pub fn allowed(a: AppId, ns: AppNs) -> bool {
         AppId::Docs => matches!(ns, AppNs::App | AppNs::Docs),
         AppId::Sheets => matches!(ns, AppNs::App | AppNs::Sheets),
         AppId::Slides => matches!(ns, AppNs::App | AppNs::Slides),
+        // Office is the union of Docs, Sheets and Slides and its own calls:
+        // nothing else, and still no `Agent`. (The host further holds each
+        // tab to the one editor namespace it first used.)
+        AppId::Office => matches!(
+            ns,
+            AppNs::App | AppNs::Office | AppNs::Docs | AppNs::Sheets | AppNs::Slides
+        ),
         AppId::Photos => matches!(ns, AppNs::App | AppNs::Photos),
         AppId::Music => matches!(ns, AppNs::App | AppNs::Music),
         AppId::MadeApp => matches!(ns, AppNs::App | AppNs::MadeApp),

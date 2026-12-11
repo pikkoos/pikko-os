@@ -79,6 +79,16 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     if raw.len() > MAX_MESSAGE_BYTES && !matches!(env.body, AppCall::MadeDataSet { .. }) {
         return Err(AppError::TooLarge);
     }
+    if let Some(t) = env.tab
+        && (a != AppId::Office || t >= crate::call::MAX_OFFICE_TABS)
+    {
+        return Err(AppError::Malformed("no such tab".into()));
+    }
+    if let AppCall::OfficeDirty { count } = &env.body
+        && *count > crate::call::MAX_OFFICE_TABS
+    {
+        return Err(AppError::Malformed("too many tabs".into()));
+    }
     let ns = env.body.namespace();
     if !allowed(a, ns) {
         return Err(AppError::NotAllowed(ns));

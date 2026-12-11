@@ -8,7 +8,7 @@ use pikko_shell_core::agent::{AgentDown, AgentSignal, UNREADABLE_REPLY};
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::dock::{
     ALREADY_ANSWERED, ALREADY_UNDONE, ChatAnswer, DEFAULT_PINNED, DOCK_HEIGHT, DockAgent,
-    MAX_UNANSWERED, NOT_OFFERED, app_scope_name, card_for, card_text, dock_apps,
+    MAX_UNANSWERED, NOT_OFFERED, app_scope_name, canonical_pin, card_for, card_text, dock_apps,
 };
 use pikko_shell_core::shellctl::{self, Shell1, Verb};
 use pikko_shell_core::toplevel::Toplevel;
@@ -65,6 +65,7 @@ fn default_pins_are_the_briefed_list() {
             "firefox_firefox.desktop",
             "firefox.desktop",
             "org.pikkoos.Notes.desktop",
+            "org.pikkoos.Office.desktop",
             "org.pikkoos.Calculator.desktop"
         ]
     );
@@ -882,4 +883,34 @@ fn unanswered_approvals_are_replayed_to_a_new_dock_page() {
         Some(&("pushed", 100 + MAX_UNANSWERED as u128 + 2))
     );
     assert!(!r.contains(&("queued", 4)), "the oldest went first");
+}
+
+#[test]
+fn a_pinned_docs_sheets_or_slides_is_the_one_office_pin() {
+    let apps = vec![
+        app("org.pikkoos.Files.desktop", "Files"),
+        app("org.pikkoos.Office.desktop", "Office"),
+        app("org.pikkoos.Docs.desktop", "Docs"),
+        app("org.pikkoos.Sheets.desktop", "Sheets"),
+    ];
+    let launchable: Vec<String> = apps.iter().map(|a| a.id.clone()).collect();
+    // Pins from before Office: the three old apps, in a person's own order.
+    let pinned: Vec<String> = [
+        "org.pikkoos.Docs.desktop",
+        "org.pikkoos.Files.desktop",
+        "org.pikkoos.Sheets.desktop",
+        "org.pikkoos.Slides.desktop",
+        "org.pikkoos.Office.desktop",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let (pins, _) = dock_apps(&pinned, &apps, &launchable, &[]);
+    assert_eq!(
+        ids(&pins),
+        [Some("org.pikkoos.Office.desktop"), Some("org.pikkoos.Files.desktop")]
+    );
+    assert_eq!(pins[0].name, "Office");
+    assert_eq!(canonical_pin("org.pikkoos.Slides.desktop"), "org.pikkoos.Office.desktop");
+    assert_eq!(canonical_pin("org.pikkoos.Notes.desktop"), "org.pikkoos.Notes.desktop");
 }
