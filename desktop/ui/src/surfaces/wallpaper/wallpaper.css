@@ -1,0 +1,111 @@
+/* The wallpaper picker: a panel centred on the surface (which covers its
+   screen's free area), over windows, so a solid ink tint (no blur). Each
+   screen has a row of four thumbnails; the one it shows is ringed in sky.
+   Everything else is a transparent click catcher. */
+
+body {
+  color: var(--mist);
+  font: 400 0.8125rem var(--font-ui);
+}
+
+.catcher {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+}
+
+.panel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 600px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(11, 21, 32, var(--tint-opacity));
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
+}
+.panel:focus {
+  outline: none;
+}
+[data-hc] .panel {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+
+.panel-title {
+  margin: 0;
+  font: 600 1rem var(--font-heading);
+}
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.screen-title {
+  margin: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 0.6875rem var(--font-mono);
+  letter-spacing: 0.02em;
+  color: #c9d6e0;
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 4px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--mist);
+  font: 500 0.75rem var(--font-ui);
+  cursor: pointer;
+}
+.choice:hover .thumb {
+  filter: brightness(1.08);
+}
+.thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.13);
+}
+.choice[aria-pressed="true"] .thumb {
+  box-shadow: 0 0 0 3px var(--sky);
+}
+.choice[aria-pressed="true"] .choice-name {
+  color: var(--sky);
+}
+[data-hc] .choice[aria-pressed="true"] .choice-name {
+  color: var(--mist);
+  text-decoration: underline;
+}
+
+.notice {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--peach);
+}
+.notice:empty {
+  display: none;
+}

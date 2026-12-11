@@ -10,6 +10,22 @@ apt-get install -y -qq "$DEB" >/tmp/install.log 2>&1 || { cat /tmp/install.log; 
 [ -x /usr/bin/agentd ] || fail "agentd missing"
 [ -x /usr/bin/pikko ] || fail "pikko missing"
 pikko --help >/dev/null || fail "pikko --help"
+
+# The computer-control helper ships beside agentd, with no service, no socket
+# and no file under /home.
+[ -x /usr/bin/pikko-input-helper ] || fail "pikko-input-helper missing"
+CODE=0
+HOUT=$(env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE pikko-input-helper --selftest 2>&1) || CODE=$?
+[ "$CODE" = 1 ] || fail "pikko-input-helper --selftest exited $CODE, not 1: $HOUT"
+echo "$HOUT" | grep -q "I need the Pikko desktop session" || fail "selftest without a display did not say what it needs: $HOUT"
+[ "$(ls /lib/systemd/system /usr/lib/systemd/user | grep -c input-helper)" = 0 ] || fail "the helper shipped a unit or socket"
+[ "$(dpkg-deb -c "$DEB" | grep -c -E ' \./home/| home/')" = 0 ] || fail "the deb has a file under /home"
+# R25: no test seam in a shipped binary.
+for bin in /usr/bin/pikko-input-helper /usr/bin/agentd; do
+    for s in fake-guard PIKKO_HELPER_DELAY_BEFORE_COPY_MS fake-vision-dump fake-vision-script PIKKO_CC_IDLE_CLOSE_MS; do
+        ! strings -a "$bin" | grep -q -- "$s" || fail "$bin contains the test seam $s"
+    done
+done
 [ "$(systemctl --global is-enabled pikko-agentd.service 2>/dev/null)" = "enabled" ] || fail "user service not enabled"
 
 useradd -m tester
@@ -37,6 +53,12 @@ ID=$(as_tester 'pikko --socket /tmp/pk/a.sock ask "free up space"' | grep -o -E 
 [ -n "$ID" ] || fail "no approval id"
 as_tester "pikko --socket /tmp/pk/a.sock approve $ID" >/dev/null || fail "approve"
 PID=$(pgrep -u tester -x agentd)
+# The pretend cloud exists in test builds only: the packaged agentd refuses it.
+CODE=0
+as_tester 'mkdir -p /tmp/pf && agentd --socket /tmp/pf/a.sock --fake-system --fake-cloud' >/tmp/pf.log 2>&1 || CODE=$?
+[ "$CODE" = 2 ] || fail "the packaged agentd accepted --fake-cloud (exit $CODE): $(cat /tmp/pf.log)"
+grep -q "only available in test builds" /tmp/pf.log || fail "no plain refusal of --fake-cloud: $(cat /tmp/pf.log)"
+[ ! -e /tmp/pf/a.sock ] || fail "a refused agentd still opened its socket"
 
 # Upgrade/reinstall while running must not kill the daemon.
 apt-get install -y -qq --reinstall "$DEB" >/dev/null 2>&1 || fail "reinstall"
@@ -60,7 +82,7 @@ BEFORE=$(cd /home/tester && find .local/share/pikko .config/pikko -type f 2>/dev
 apt-get purge -y -qq pikko >/dev/null 2>&1 || fail "purge"
 AFTER=$(cd /home/tester && find .local/share/pikko .config/pikko -type f 2>/dev/null -exec sha256sum {} + | sort)
 [ "$BEFORE" = "$AFTER" ] || fail "purge changed user data"
-[ ! -e /usr/bin/agentd ] && [ ! -e /usr/bin/pikko ] || fail "binaries left after purge"
+[ ! -e /usr/bin/agentd ] && [ ! -e /usr/bin/pikko ] && [ ! -e /usr/bin/pikko-input-helper ] || fail "binaries left after purge"
 [ ! -e "$DROPIN" ] && [ ! -e "$DROPIN.disabled" ] || fail "purge left the auto-updates drop-in"
 
 # Without brightnessctl and with real tools, the answer is plain words, not a crash.

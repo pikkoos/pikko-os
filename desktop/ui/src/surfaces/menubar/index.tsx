@@ -1,0 +1,673 @@
+// The menu bar, one per screen: the Pikko menu, the app in front, "Ask to
+// change", then the AI indicator, Wi-Fi, battery, clock and the control
+// centre. The host sends its state (`menu_bar`, `indicator`, `a11y`,
+// `present` events) once this page says it is ready; names of apps,
+// windows and networks are outside text and go into the page as text nodes
+// only. While two screens extend the desktop the Pikko menu has "Present"
+// (this screen, or the other one from the main display's bar), which turns
+// into "Stop presenting". With more than one keyboard layout set, a short
+// name (EN, TA, AR) shows the one typing now and opens a list to pick from
+// (`keyboard_layout` events; Alt+Shift switches in the compositor).
+//
+// The surface is 32 px tall. While the menu or the About card is open it
+// asks the host for room below the bar and takes clicks only on the bar and
+// the popup; when they close it gives the room and the clicks back.
+//
+// Super+M has the host give the bar the keyboard outright (`keyboard_focus`):
+// it goes on the Pikko menu. Until it is given back (`surface_release_keyboard`:
+// Esc, a click anywhere outside the bar, or choosing something that opens
+// elsewhere; or the host takes it back itself: `keyboard_released`), the
+// surface covers the screen with a clear layer that takes that click, as the
+// dock does: windows can't take the keyboard while the bar holds it.
+import { render } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import "../../lib/base.css";
+import "./menubar.css";
+import { call, on } from "../../lib/bridge";
+import type { Event } from "../../gen/Event";
+import type { IndicatorView } from "../../gen/IndicatorView";
+import type { KeyboardLayoutView } from "../../gen/KeyboardLayoutView";
+import type { Rect } from "../../gen/Rect";
+import type { ShellTarget } from "../../gen/ShellTarget";
+import { INDICATOR_OFF, Indicator } from "../../lib/components/Indicator";
+import { Icon, PikkoMark, WifiIcon } from "../../lib/components/Icon";
+import { Menu } from "../../lib/components/Menu";
+import { MenuButton } from "../../lib/components/MenuButton";
+import type { MenuGroup } from "../../gen/MenuGroup";
+import type { MenuItem } from "../../gen/MenuItem";
+import { AppMenuList } from "./AppMenuList";
+
+type BarState = Extract<Event, { event: "menu_bar" }>["data"];
+type Popup =
+  | { kind: "menu"; start: "first" | "last" }
+  /** One of the front app's menus (`index` into its groups), dropped from
+   * its name in the bar, at `left` px. */
+  | { kind: "appmenu"; index: number; start: "first" | "last"; left: number }
+  | { kind: "about"; name: string; version: string }
+  /** The keyboard layout picker. */
+  | { kind: "layouts" }
+  /** The host's refusal, in its own plain words. */
+  | { kind: "notice"; text: string };
+
+const BAR_HEIGHT = 32;
+/** The most room asked for while holding the keyboard (the host limits it
+ * to the screen). */
+const ALL_THE_ROOM = 4096;
+/** How long a refusal stays on screen. */
+const NOTICE_MS = 5000;
+const MENU_ID = "pikko-menu";
+const LAYOUT_MENU_ID = "pikko-layout-menu";
+
+/** No layouts known (or only one): the bar shows no indicator. */
+const NO_LAYOUTS: KeyboardLayoutView = { names: [], labels: [], current: 0 };
+
+/** The front app's published menus (none: the bar shows its name only). */
+interface AppMenus {
+  appId: string;
+  groups: MenuGroup[];
+}
+const NO_MENUS: AppMenus = { appId: "", groups: [] };
+
+const EMPTY: BarState = {
+  front_app: null,
+  front_detail: null,
+  clock: "",
+  wifi: null,
+  network: "offline",
+  battery: null,
+  looking: false,
+};
+
+/** The glass behind the bar: this screen's blurred wallpaper slice, at the
+ * host's latest `glass` version (a new version is a new picture). */
+function glassUrl(version: number): string | null {
+  const output = new URLSearchParams(location.search).get("output");
+  if (!output || !/^[A-Za-z0-9_-]{1,64}$/.test(output)) return null;
+  const url = `../glass/${output}/menubar.png`;
+  return version > 0 ? `${url}?v=${version}` : url;
+}
+
+/** What a call came back with: its value, or the host's refusal in words. */
+type Outcome = { ok: unknown } | { err: string };
+
+function settle(p: Promise<unknown>): Promise<Outcome> {
+  return p.then(
+    (ok) => ({ ok }),
+    (e: unknown) => ({ err: e instanceof Error ? e.message : String(e) }),
+  );
+}
+
+function MenuBar() {
+  const [bar, setBar] = useState<BarState>(EMPTY);
+  const [indicator, setIndicator] = useState<IndicatorView>(INDICATOR_OFF);
+  const [popup, setPopup] = useState<Popup | null>(null);
+  const [appMenus, setAppMenus] = useState<AppMenus>(NO_MENUS);
+  const groupRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [glassVersion, setGlassVersion] = useState(0);
+  const [present, setPresent] = useState({ available: false, on: false });
+  const [layouts, setLayouts] = useState<KeyboardLayoutView>(NO_LAYOUTS);
+  /** The host's Switch user item (null: hidden, fewer than two people). */
+  const [switchLabel, setSwitchLabel] = useState<string | null>(null);
+  const markRef = useRef<HTMLButtonElement>(null);
+  const layoutRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const grown = useRef(false);
+  /** The host gave the bar the keyboard; it must be given back. */
+  const [engaged, setEngaged] = useState(false);
+  const engagedRef = useRef(false);
+  engagedRef.current = engaged;
+  const [viewHeight, setViewHeight] = useState(window.innerHeight);
+
+  useEffect(() => {
+    const offs = [
+      on("menu_bar", setBar),
+      on("indicator", (d) => setIndicator(d.state)),
+      on("app_menu", (d) => setAppMenus({ appId: d.app_id, groups: d.groups })),
+      on("glass", (d) => setGlassVersion(d.version)),
+      on("present", setPresent),
+      on("keyboard_layout", setLayouts),
+      on("keyboard_focus", () => {
+        engagedRef.current = true;
+        setEngaged(true);
+        markRef.current?.focus();
+      }),
+      // The host took the keyboard back (Esc, seen there first; Super+M
+      // again): an open menu goes too, so the Esc that follows finds
+      // nothing to close and focus stays off the bar.
+      on("keyboard_released", () => {
+        if (engagedRef.current) setPopup(null);
+        letGo();
+      }),
+    ];
+    call({ call: "surface_ready" }).catch(() => undefined);
+    return () => offs.forEach((off) => off());
+  }, []);
+
+  // A menu that is open when the app in front changes, or when its menus
+  // change under it, closes (the page never keeps an item the app has taken
+  // back).
+  useLayoutEffect(() => {
+    setPopup((p) => (p?.kind === "appmenu" ? null : p));
+    if (engagedRef.current && appMenus.groups.length === 0) markRef.current?.focus();
+  }, [appMenus]);
+
+  // Any change away from the menu ends what the menu started (About).
+  const menuToken = useRef(0);
+  useLayoutEffect(() => {
+    if (popup?.kind !== "menu") menuToken.current++;
+  }, [popup]);
+
+  // The window grows while the bar holds the keyboard: every click, all
+  // the way down.
+  useEffect(() => {
+    const resized = () => setViewHeight(window.innerHeight);
+    window.addEventListener("resize", resized);
+    return () => window.removeEventListener("resize", resized);
+  }, []);
+
+  // Room and clicks for the popup while it is open; the bar alone after.
+  // While the bar holds the keyboard: the whole screen.
+  useLayoutEffect(() => {
+    const barRect: Rect = { x: 0, y: 0, width: window.innerWidth, height: BAR_HEIGHT };
+    const el = popupRef.current;
+    if (engaged) {
+      grown.current = true;
+      void call({ call: "surface_request_height", args: { px: ALL_THE_ROOM } }).catch(() => undefined);
+      void call({
+        call: "surface_set_input_rects",
+        args: { rects: [{ x: 0, y: 0, width: window.innerWidth, height: viewHeight }] },
+      }).catch(() => undefined);
+    } else if (popup && el) {
+      const r = el.getBoundingClientRect();
+      const popupRect: Rect = {
+        x: Math.floor(r.left),
+        y: Math.floor(r.top),
+        width: Math.ceil(r.width),
+        height: Math.ceil(r.height),
+      };
+      grown.current = true;
+      void call({ call: "surface_request_height", args: { px: Math.ceil(r.bottom) + 16 } }).catch(() => undefined);
+      void call({ call: "surface_set_input_rects", args: { rects: [barRect, popupRect] } }).catch(() => undefined);
+    } else if (grown.current) {
+      grown.current = false;
+      void call({ call: "surface_set_input_rects", args: { rects: [barRect] } }).catch(() => undefined);
+      void call({ call: "surface_request_height", args: { px: BAR_HEIGHT } }).catch(() => undefined);
+    }
+  }, [popup, engaged, viewHeight]);
+
+  // A click anywhere else on the bar, Escape, or the surface losing focus
+  // closes it. Set up as soon as it is drawn, so no key slips past.
+  useLayoutEffect(() => {
+    if (!popup) return;
+    const outside = (e: PointerEvent) => {
+      const t = e.target as Node;
+      // The app's menu names toggle their own menu (a click on the open one
+      // closes it).
+      const onName = t instanceof Element && t.closest(".appmenus") !== null;
+      if (!popupRef.current?.contains(t) && !markRef.current?.contains(t) && !layoutRef.current?.contains(t) && !onName) {
+        setPopup(null);
+      }
+    };
+    const blur = () => setPopup(null);
+    // Escape closes it wherever focus is (a click on a button may leave
+    // focus on the page itself).
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setPopup(null);
+        // Held by the host: Esc gives the keyboard back too. Else a notice
+        // never took focus; the menu and the card give it back.
+        if (engagedRef.current) release();
+        else if (popup.kind !== "notice") markRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    window.addEventListener("blur", blur);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("blur", blur);
+    };
+  }, [popup]);
+
+  // Esc gives back the keyboard the host gave, with or without a popup.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && engagedRef.current) {
+        e.preventDefault();
+        release();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  /** The page stops holding the keyboard (the host has it back). */
+  function letGo() {
+    if (!engagedRef.current) return;
+    engagedRef.current = false;
+    setEngaged(false);
+    const a = document.activeElement;
+    if (a instanceof HTMLElement) a.blur();
+  }
+
+  /** Gives the keyboard the host gave back. */
+  function release() {
+    if (!engagedRef.current) return;
+    letGo();
+    void call({ call: "surface_release_keyboard" }).catch(() => undefined);
+  }
+
+  const close = () => {
+    setPopup(null);
+    markRef.current?.focus();
+  };
+
+  // The menu closes itself on Esc (and Tab), which never reaches the
+  // listeners above: while the bar holds the keyboard, Esc gives it back.
+  const closeMenu = (key?: "Escape" | "Tab") => {
+    if (engagedRef.current && key === "Escape") {
+      setPopup(null);
+      release();
+    } else {
+      close();
+    }
+  };
+
+  // A refusal is shown, never swallowed; it goes by itself after a while.
+  const noticeTimer = useRef<number | undefined>(undefined);
+  const notice = (text: string) => {
+    window.clearTimeout(noticeTimer.current);
+    setPopup({ kind: "notice", text });
+    noticeTimer.current = window.setTimeout(
+      () => setPopup((p) => (p?.kind === "notice" ? null : p)),
+      NOTICE_MS,
+    );
+  };
+
+  const open = async (target: ShellTarget) => {
+    // What opens takes the keyboard (About stays in the bar).
+    if (target !== "about") release();
+    const r = await settle(call({ call: "shell_open", args: { target } }));
+    if ("err" in r) notice(r.err);
+    return r;
+  };
+
+  // The menu stays until the reply is here, then turns into the card: the
+  // surface never shrinks and grows again in between. A reply that comes
+  // after the menu was dismissed (or replaced) is dropped.
+  const about = async () => {
+    const token = ++menuToken.current;
+    const r = await open("about");
+    if (token !== menuToken.current) return;
+    const info = "ok" in r ? (r.ok as { name?: unknown; version?: unknown } | null) : null;
+    if (typeof info?.name === "string" && typeof info.version === "string") {
+      setPopup({ kind: "about", name: info.name, version: info.version });
+    } else if ("ok" in r) {
+      close();
+    }
+  };
+
+  const lock = async () => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "power_request", args: { action: "lock" } }));
+    if ("err" in r) notice(r.err);
+  };
+
+  const presentSet = async (on: boolean) => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "present_set", args: { on } }));
+    if ("err" in r) notice(r.err);
+  };
+
+  // Log out, Restart and Shut down: the host asks apps to close first and
+  // lists the ones still open; the page only names the action.
+  const power = async (action: "log_out" | "restart" | "shut_down" | "switch_user") => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "power_request", args: { action } }));
+    if ("err" in r) notice(r.err);
+  };
+
+  // The picker closes first; the host switches and tells every bar which
+  // layout types now (`keyboard_layout`), so nothing is guessed here.
+  const pickLayout = async (index: number) => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "keyboard_layout_set", args: { index } }));
+    if ("err" in r) notice(r.err);
+  };
+
+  const onMarkKey = (e: KeyboardEvent) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setPopup({ kind: "menu", start: e.key === "ArrowDown" ? "first" : "last" });
+    } else if (e.key === "ArrowRight" && appMenus.groups.length > 0) {
+      e.preventDefault();
+      groupRefs.current[0]?.focus();
+    }
+  };
+
+  /** Drops group `index` of the front app's menu from its name. */
+  const openGroup = (index: number, start: "first" | "last") => {
+    const el = groupRefs.current[index];
+    if (!el) return;
+    setPopup({ kind: "appmenu", index, start, left: Math.max(6, Math.floor(el.getBoundingClientRect().left)) });
+  };
+
+  /** Focus on a group's name in the bar, `by` places along (wrapping off
+   * the ends onto the Pikko menu's mark at the left end). */
+  const onGroupKey = (e: KeyboardEvent, index: number) => {
+    const n = appMenus.groups.length;
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      groupRefs.current[(index + 1) % n]?.focus();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (index === 0) markRef.current?.focus();
+      else groupRefs.current[index - 1]?.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      openGroup(index, e.key === "ArrowDown" ? "first" : "last");
+    }
+  };
+
+  /** An item of the app's menu was chosen: only its id goes to the host,
+   * which hands it to the app that published the menu. The keyboard goes
+   * back to the app's window either way. */
+  const chooseItem = async (item: MenuItem) => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "shell_app_menu_activate", args: { item: item.id } }));
+    if ("err" in r) notice(r.err);
+  };
+
+  /** The open app menu closes; Esc while the host holds the keyboard gives
+   * it back (focus returns to the app's window), else focus returns to the
+   * name it dropped from. */
+  const closeAppMenu = (key: "Escape" | "Tab") => {
+    const index = popup?.kind === "appmenu" ? popup.index : 0;
+    setPopup(null);
+    if (engagedRef.current && key === "Escape") release();
+    else groupRefs.current[index]?.focus();
+  };
+
+  /** Left or Right inside an open menu: the next one along, opened. */
+  const sideGroup = (from: number, by: -1 | 1) => {
+    const n = appMenus.groups.length;
+    if (n === 0) return;
+    const to = (((from + by) % n) + n) % n;
+    openGroup(to, "first");
+    groupRefs.current[to]?.focus();
+  };
+
+  const menuOpen = popup?.kind === "menu";
+
+  // Asked each time the menu opens; the host decides whether the item shows
+  // and what it says (Switch user, or Log out to switch).
+  useEffect(() => {
+    if (!menuOpen) return;
+    let live = true;
+    setSwitchLabel(null);
+    void settle(call({ call: "power_switch_item" })).then((r) => {
+      if (!live) return;
+      const item = "ok" in r ? (r.ok as { label?: unknown } | null) : null;
+      setSwitchLabel(typeof item?.label === "string" ? item.label : null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [menuOpen]);
+  const layoutsOpen = popup?.kind === "layouts";
+  const layoutNow = layouts.names[layouts.current] ?? "";
+  const glass = glassUrl(glassVersion);
+  const front = bar.front_app ?? "Desktop";
+  const network = (() => {
+    const panel = () => void open("control_centre");
+    switch (bar.network) {
+      case "cable":
+        return (
+          <MenuButton class="wired" aria-label="Connected by cable" onClick={panel}>
+            <Icon name="cable" />
+          </MenuButton>
+        );
+      case "wifi":
+        // Wi-Fi with its access point named; else just connected.
+        return bar.wifi ? (
+          <MenuButton class="wifi" aria-label={`Wi-Fi: ${bar.wifi.ssid || "hidden network"}`} title={bar.wifi.ssid || undefined} onClick={panel}>
+            <WifiIcon signal={bar.wifi.strength} />
+          </MenuButton>
+        ) : (
+          <MenuButton class="wifi" aria-label="Connected" onClick={panel}>
+            <WifiIcon signal="unknown" />
+          </MenuButton>
+        );
+      case "portal":
+        return (
+          <MenuButton class="wifi" aria-label="Sign in to this network" title="Sign in to this network" onClick={panel}>
+            <WifiIcon signal={bar.wifi?.strength ?? "unknown"} />
+          </MenuButton>
+        );
+      case "limited":
+        return (
+          <MenuButton class="wifi" aria-label="Connected, no internet" title="Connected, no internet" onClick={panel}>
+            <WifiIcon signal={bar.wifi?.strength ?? "unknown"} />
+          </MenuButton>
+        );
+      case "other":
+        return (
+          <MenuButton class="linked" aria-label="Connected" onClick={panel}>
+            <Icon name="link" />
+          </MenuButton>
+        );
+      case "connecting": {
+        const label = bar.wifi?.ssid ? `Connecting to ${bar.wifi.ssid}…` : "Connecting…";
+        return (
+          <MenuButton class="wifi connecting" aria-label={label} title={label} onClick={panel}>
+            <WifiIcon signal={bar.wifi?.strength ?? "unknown"} />
+          </MenuButton>
+        );
+      }
+      case "offline":
+        return (
+          <MenuButton class="wifi off" aria-label="Wi-Fi: not connected" onClick={panel}>
+            <WifiIcon signal="off" />
+          </MenuButton>
+        );
+    }
+  })();
+
+  return (
+    <>
+      {engaged && (
+        <div
+          class="catcher"
+          data-part="catcher"
+          aria-hidden="true"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            setPopup(null);
+            release();
+          }}
+        />
+      )}
+      <header class="bar">
+        <div class="glass" aria-hidden="true" style={glass ? { backgroundImage: `url(${glass})` } : undefined} />
+        <div class="side left">
+          <MenuButton
+            class="mark"
+            btnRef={markRef}
+            aria-label="Pikko menu"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen ? "true" : "false"}
+            aria-controls={menuOpen ? MENU_ID : undefined}
+            onClick={() => setPopup(menuOpen ? null : { kind: "menu", start: "first" })}
+            onKeyDown={onMarkKey}
+          >
+            <PikkoMark />
+          </MenuButton>
+          <h1 class="front" data-part="front-app" dir="auto" title={bar.front_detail ?? undefined}>
+            {front}
+          </h1>
+          {appMenus.groups.length > 0 && (
+            <nav class="appmenus" data-part="app-menus" aria-label={`${front} menus`}>
+              {appMenus.groups.map((g, i) => {
+                const isOpen = popup?.kind === "appmenu" && popup.index === i;
+                return (
+                  <MenuButton
+                    key={g.label}
+                    btnRef={(el) => {
+                      groupRefs.current[i] = el;
+                    }}
+                    aria-haspopup="menu"
+                    aria-expanded={isOpen ? "true" : "false"}
+                    aria-controls={isOpen ? `app-menu-${i}` : undefined}
+                    onClick={() => (isOpen ? closeAppMenu("Escape") : openGroup(i, "first"))}
+                    onKeyDown={(e: KeyboardEvent) => onGroupKey(e, i)}
+                  >
+                    <span dir="auto">{g.label}</span>
+                  </MenuButton>
+                );
+              })}
+            </nav>
+          )}
+          <MenuButton onClick={() => void open("ask_bar")}>Ask to change</MenuButton>
+        </div>
+        <div class="side right">
+          {bar.looking && (
+            <span class="looking" data-part="looking" role="img" aria-label="Pikko is looking at your screen" title="Pikko is looking at your screen" />
+          )}
+          <Indicator state={indicator} />
+          {layouts.names.length > 1 && (
+            <MenuButton
+              class="layout"
+              btnRef={layoutRef}
+              data-part="layout"
+              aria-label={`Keyboard layout: ${layouts.labels[layouts.current] ?? layoutNow}`}
+              title="Keyboard layout (Alt+Shift switches)"
+              aria-haspopup="menu"
+              aria-expanded={layoutsOpen ? "true" : "false"}
+              aria-controls={layoutsOpen ? LAYOUT_MENU_ID : undefined}
+              onClick={() => setPopup(layoutsOpen ? null : { kind: "layouts" })}
+            >
+              {layoutNow}
+            </MenuButton>
+          )}
+          {network}
+          {bar.battery && (
+            <span
+              class="battery"
+              data-part="battery"
+              role="img"
+              aria-label={`Battery ${bar.battery.percent}%${bar.battery.charging ? ", charging" : ""}`}
+            >
+              {bar.battery.charging && <Icon name="bolt" size={12} />}
+              {`${bar.battery.percent}%`}
+            </span>
+          )}
+          <MenuButton class="clock" aria-label={`${bar.clock}, notifications`} onClick={() => void open("notifications")}>
+            {bar.clock}
+          </MenuButton>
+          <MenuButton aria-label="Control centre" onClick={() => void open("control_centre")}>
+            <Icon name="control" />
+          </MenuButton>
+        </div>
+      </header>
+      {popup && (
+        <div
+          class={popup.kind === "notice" || popup.kind === "layouts" ? "popup end" : "popup"}
+          ref={popupRef}
+          style={popup.kind === "appmenu" ? { left: `${popup.left}px` } : undefined}
+        >
+          {popup.kind === "notice" ? (
+            <p class="notice" role="alert">
+              {popup.text}
+            </p>
+          ) : popup.kind === "layouts" ? (
+            <Menu
+              id={LAYOUT_MENU_ID}
+              label="Keyboard layout"
+              start="first"
+              onClose={(key) => {
+                setPopup(null);
+                if (engagedRef.current && key === "Escape") release();
+                else layoutRef.current?.focus();
+              }}
+              items={layouts.labels.map((label, i) => ({
+                label: i === layouts.current ? `\u2713 ${label}` : label,
+                onSelect: () => void pickLayout(i),
+              }))}
+            />
+          ) : popup.kind === "appmenu" ? (
+            appMenus.groups[popup.index] ? (
+              <AppMenuList
+                key={popup.index}
+                id={`app-menu-${popup.index}`}
+                group={appMenus.groups[popup.index] as MenuGroup}
+                start={popup.start}
+                onChoose={(item) => void chooseItem(item)}
+                onSide={(by) => sideGroup(popup.index, by)}
+                onClose={closeAppMenu}
+              />
+            ) : null
+          ) : popup.kind === "menu" ? (
+            <Menu
+              id={MENU_ID}
+              label="Pikko menu"
+              start={popup.start}
+              onClose={closeMenu}
+              items={[
+                { label: "About", onSelect: () => void about() },
+                ...(present.available
+                  ? [
+                      present.on
+                        ? { label: "Stop presenting", onSelect: () => void presentSet(false) }
+                        : { label: "Present", onSelect: () => void presentSet(true) },
+                    ]
+                  : []),
+                { label: "Lock", onSelect: () => void lock() },
+                ...(switchLabel
+                  ? [{ label: switchLabel, onSelect: () => void power("switch_user") }]
+                  : []),
+                { label: "Log out", onSelect: () => void power("log_out") },
+                { label: "Restart", onSelect: () => void power("restart") },
+                { label: "Shut down", onSelect: () => void power("shut_down") },
+              ]}
+            />
+          ) : (
+            <AboutCard name={popup.name} version={popup.version} onClose={close} />
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function AboutCard({ name, version, onClose }: { name: string; version: string; onClose(): void }) {
+  const done = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => done.current?.focus(), []);
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+    }
+  };
+  return (
+    <div class="about" role="dialog" aria-label="About Pikko OS" onKeyDown={onKeyDown}>
+      <PikkoMark size={40} />
+      <p class="about-name">{name}</p>
+      <p class="about-version">{`Version ${version}`}</p>
+      <button type="button" class="about-done" ref={done} onClick={onClose}>
+        Done
+      </button>
+    </div>
+  );
+}
+
+const root = document.getElementById("root");
+if (root) {
+  render(<MenuBar />, root);
+}

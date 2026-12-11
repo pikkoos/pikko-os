@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Installs the pikko, pikko-desktop and pikko-apps .debs into a clean Ubuntu
+# 26.04 and checks the packaging promises (plan: Global Constraints,
+# Packaging):
+# - the binaries, the desktop entries, the default-app list and the Terminal's
+#   shell integration are at their fixed paths, and every entry validates;
+# - no test hook is built into a shipped binary (test-hooks is never packaged);
+# - no maintainer scripts at all, so nothing touches a home folder;
+# - the package does not depend on snapd, snap or flatpak;
+# - reinstalling (an upgrade) leaves a running pikko-app alone;
+# - purge removes the package's own files and leaves /home as it was;
+# - lintian finds no errors.
+# Run by desktop/docker/apps-package.Dockerfile (as root, debs in /debs).
+# Prints APPS PACKAGE TEST OK.
+set -euo pipefail
+
+fail() {
+  echo "FAIL: $*"
+  exit 1
+}
+
+PIKKO_DEB="$(ls /debs/pikko_*.deb)"
+DESKTOP_DEB="$(ls /debs/pikko-desktop_*.deb)"
+DEB="$(ls /debs/pikko-apps_*.deb)"
+
+out="$(lintian --fail-on error --tag-display-limit 0 "$DEB" 2>&1)" || {
+  echo "$out"
+  fail "lintian reports errors"
+}
+echo "lintian (no errors):"
+echo "${out:-  nothing to report}"
+
+apt-get update -qq >/dev/null
+apt-get install -y -qq "$PIKKO_DEB" "$DESKTOP_DEB" "$DEB" >/tmp/install.log 2>&1 || {
+  cat /tmp/install.log
+  fail "install pikko, pikko-desktop and pikko-apps"
+}
+
+for f in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
+  [ -x "$f" ] || fail "$f is missing or not executable"
+done
+ENTRIES="Calculator Files Notes Terminal Viewer"
+for a in $ENTRIES; do
+  f="/usr/share/applications/org.pikkoos.$a.desktop"
+  [ -f "$f" ] || fail "$f is missing"
+  out="$(desktop-file-validate "$f" 2>&1)" || fail "desktop-file-validate $f: $out"
+  [ -z "$out" ] || fail "desktop-file-validate $f is not silent: $out"
+  # The Apps grid's "Built in" section lists only entries with this key.
+  grep -qx 'X-Pikko-Builtin=true' "$f" || fail "$f is not marked X-Pikko-Builtin=true, so the Apps grid hides it"
+done
+for f in /usr/share/applications/pikko-mimeapps.list /usr/share/pikko/terminal/bashrc \
+  /usr/share/pikko/terminal/zdotdir/.zshrc /usr/share/pikko/terminal/zdotdir/.zshenv /usr/share/pikko/terminal/integration.bash \
+  /usr/share/pikko/terminal/integration.zsh; do
+  [ -f "$f" ] || fail "$f is missing"
+done
+# The default handlers (ruling 16).
+grep -qx 'inode/directory=org.pikkoos.Files.desktop' /usr/share/applications/pikko-mimeapps.list ||
+  fail "pikko-mimeapps.list: inode/directory"
+grep -qx 'application/pdf=org.pikkoos.Viewer.desktop' /usr/share/applications/pikko-mimeapps.list ||
+  fail "pikko-mimeapps.list: application/pdf"
+grep -qx 'text/plain=org.pikkoos.Viewer.desktop' /usr/share/applications/pikko-mimeapps.list ||
+  fail "pikko-mimeapps.list: text/plain"
+# Every entry runs a program the packages ship.
+grep -qx 'Exec=pikko-app calculator' /usr/share/applications/org.pikkoos.Calculator.desktop ||
+  fail "the Calculator entry's Exec"
+# The shell's default pins name entries that exist.
+for id in org.pikkoos.Files.desktop org.pikkoos.Terminal.desktop org.pikkoos.Notes.desktop \
+  org.pikkoos.Calculator.desktop; do
+  [ -f "/usr/share/applications/$id" ] || fail "the dock's default pin $id is not installed"
+done
+
+for b in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
+  out="$(ldd "$b" 2>&1)" || fail "ldd $b: $out"
+  ! grep -q 'not found' <<<"$out" || fail "$b misses a library: $out"
+done
+
+# No test hook in any shipped binary (AppTest1 and TerminalTest1 are the
+# test interfaces; the others are switches that only a test build reads).
+HOOKS='AppTest1|TerminalTest1|PIKKO_APP_TEST|PIKKO_TERMINAL_DATA|PIKKO_NOTIFY_AFTER_S|PIKKO_TEST|PIKKO_TEST_APPS_DIR|PIKKO_HIDE_AFTER_S|PIKKO_UI_TESTPAGE|Pikko test app'
+for b in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
+  n="$(strings "$b" | grep -cE -- "$HOOKS" || true)"
+  [ "$n" = 0 ] || fail "$b contains $n test hook strings: $(strings "$b" | grep -oE -- "$HOOKS" | sort -u | tr '\n' ' ')"
+done
+n="$(strings /usr/bin/pikko-app | grep -c AppTest1 || true)"
+[ "$n" = 0 ] || fail "strings /usr/bin/pikko-app | grep -c AppTest1 is $n, not 0"
+# The pattern itself catches every hook a test build has.
+for s in AppTest1 TerminalTest1 PIKKO_APP_TEST_PAGE PIKKO_TERMINAL_DATA PIKKO_TEST_APPS_DIR PIKKO_HIDE_AFTER_S; do
+  grep -qE -- "$HOOKS" <<<"$s" || fail "the hook pattern misses $s"
+done
+# The shell (pikko-desktop) never reads the hide wait from the environment.
+[ "$(strings /usr/bin/pikko-shell | grep -c PIKKO_HIDE_AFTER_S || true)" = 0 ] ||
+  fail "pikko-shell reads PIKKO_HIDE_AFTER_S"
+
+# No maintainer scripts: nothing runs on install, upgrade or removal.
+for s in preinst postinst prerm postrm config triggers; do
+  [ ! -e "/var/lib/dpkg/info/pikko-apps.$s" ] || fail "pikko-apps ships a $s script"
+done
+# snapd is never a dependency (it is installed on the first Snap install,
+# after asking); flatpak is (the App Store's Flathub source).
+deps="$(dpkg-query -W -f='${Depends}\n' pikko-apps)"
+! grep -Eq '(^|[ ,|])(snapd|snap)([ ,|(]|$)' <<<"$deps" || fail "pikko-apps depends on snapd: $deps"
+for want in pikko-desktop libwebkitgtk-6.0-4 libgtk4-layer-shell0 gvfs-backends udisks2 fonts-inter fonts-sora fonts-ibm-plex libvte-2.91-gtk4-0; do
+  grep -q "$want" <<<"$deps" || fail "pikko-apps does not depend on $want: $deps"
+done
+
+# The default-app list parses: a [section] header, then key=value lines only.
+awk 'NF == 0 || /^#/ { next } /^\[[A-Za-z ]+\]$/ { next } /^[A-Za-z0-9.+\/-]+=[A-Za-z0-9.;_-]+$/ { next } { bad = 1; print "bad line: " $0 } END { exit bad }' \
+  /usr/share/applications/pikko-mimeapps.list || fail "pikko-mimeapps.list does not parse"
+
+# The terminal's shell integration is in the package itself, not made later.
+for f in bashrc integration.bash integration.zsh zdotdir/.zshrc zdotdir/.zshenv; do
+  dpkg-query -L pikko-apps | grep -qx "/usr/share/pikko/terminal/$f" || fail "pikko-apps does not own /usr/share/pikko/terminal/$f"
+done
+
+# No snapd and no outside-archive dependency in any relationship field: snapd
+# comes only with the first Snap install (founder, 30 Nov). flatpak is from
+# Ubuntu's archive and the App store's Flathub source needs it (SP7).
+for field in Pre-Depends Depends Recommends Suggests; do
+  v="$(dpkg-query -W -f="\${$field}\n" pikko-apps)"
+  ! grep -Eq '(^|[ ,|])(snapd|snap)([ ,|(]|$)' <<<"$v" || fail "pikko-apps $field names snapd: $v"
+  ! grep -Eq '://' <<<"$v" || fail "pikko-apps $field names an address: $v"
+done
+# Every package it depends on (other than Pikko's own) comes from Ubuntu's archive.
+for d in $(dpkg-query -W -f='${Depends}\n' pikko-apps | tr ',|' '\n\n' | sed 's/(.*//' | tr -d ' ' | grep -v '^$' | sort -u); do
+  case "$d" in pikko*) continue ;; esac
+  pol="$(apt-cache policy "$d")"
+  grep -Eq 'archive\.ubuntu\.com|security\.ubuntu\.com|ports\.ubuntu\.com|/var/lib/dpkg/status' <<<"$pol" || fail "$d does not come from Ubuntu's archive: $pol"
+done
+
+# A user with a home folder and a running app.
+useradd -m -s /bin/bash tester
+su tester -c 'mkdir -p ~/.config/pikko ~/.local/share/pikko ~/.local/state/pikko/apps &&
+  echo "{\"history\":[\"6*7\"]}" >~/.local/state/pikko/apps/calculator.json &&
+  echo "a note" >~/.local/share/pikko/note.txt'
+home_hash() {
+  (cd /home/tester && find . -printf '%p %y %m %s\n' -type f -exec sha256sum {} + | LC_ALL=C sort | sha256sum)
+}
+BEFORE="$(home_hash)"
+APP_PID="$(su tester -c '(exec -a pikko-app sleep 600) >/dev/null 2>&1 & echo $!')"
+sleep 0.5
+[ "$(tr '\0' ' ' </proc/"$APP_PID"/cmdline)" = "pikko-app 600 " ] || fail "the stand-in app did not start"
+
+# An upgrade (a reinstall) never restarts a running app.
+apt-get install -y -qq --reinstall "$DEB" >/tmp/reinstall.log 2>&1 || {
+  cat /tmp/reinstall.log
+  fail "reinstall"
+}
+kill -0 "$APP_PID" 2>/dev/null || fail "the reinstall stopped the running pikko-app"
+[ "$(home_hash)" = "$BEFORE" ] || fail "the reinstall changed /home/tester"
+
+# Purge: the package's files go, the home folder stays as it was.
+FILES="$(dpkg-query -L pikko-apps | while read -r f; do [ -f "$f" ] && echo "$f"; done)"
+apt-get purge -y -qq pikko-apps >/tmp/purge.log 2>&1 || {
+  cat /tmp/purge.log
+  fail "purge"
+}
+[ ! -e /usr/bin/pikko-app ] || fail "purge left /usr/bin/pikko-app"
+while read -r f; do
+  [ ! -e "$f" ] || fail "purge left $f"
+done <<<"$FILES"
+[ "$(home_hash)" = "$BEFORE" ] || fail "purge changed /home/tester"
+kill -0 "$APP_PID" 2>/dev/null || fail "the purge stopped the running pikko-app"
+kill "$APP_PID"
+# pikko-desktop is still there: removing the apps never takes the shell.
+[ -x /usr/bin/pikko-shell ] || fail "purging pikko-apps removed pikko-desktop's shell"
+
+# The unsaved-notes notice (Task 25): a user oneshot, started by the session
+# target through a drop-in (no maintainer script, no symlink).
+U=/usr/lib/systemd/user
+[ -f $U/pikko-drafts.service ] || fail "pikko-drafts.service is missing"
+grep -qx 'ExecStart=/usr/bin/pikko-drafts --scan' $U/pikko-drafts.service || fail "pikko-drafts.service ExecStart"
+grep -qx 'Wants=pikko-drafts.service' $U/pikko-session.target.d/pikko-drafts.conf || fail "pikko-session.target drop-in"
+out="$(systemd-analyze verify --user $U/pikko-drafts.service 2>&1)" || fail "systemd-analyze verify pikko-drafts.service: $out"
+
+echo "APPS PACKAGE TEST OK"

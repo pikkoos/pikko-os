@@ -1,0 +1,68 @@
+/* Accessibility. Plain rows, switches and sliders; nothing loads from
+   anywhere else. */
+.access {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1rem 1.5rem 2rem;
+  overflow-y: auto;
+  max-width: 44rem;
+}
+.access h2 {
+  font-family: var(--font-heading);
+  font-size: 1.125rem;
+  margin: 0 0 0.5rem;
+}
+.access-note {
+  color: var(--grey);
+  font-size: 0.875rem;
+  margin: 0.25rem 0.75rem 0.5rem;
+}
+.access-note-inline {
+  display: block;
+  color: var(--grey);
+  font-size: 0.75rem;
+}
+.access-error {
+  color: var(--peach);
+  font-size: 0.875rem;
+}
+.access-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.5rem;
+  background: rgba(234, 240, 245, 0.06);
+  margin-bottom: 0.25rem;
+}
+.access-name {
+  flex: 1;
+  min-width: 10rem;
+  unicode-bidi: isolate;
+}
+.access-value {
+  min-width: 3.5rem;
+  text-align: right;
+  color: var(--grey);
+  font-size: 0.875rem;
+}
+.access input[type="checkbox"],
+.access input[type="range"] {
+  accent-color: var(--coral);
+}
+.access input[type="checkbox"] {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.access input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .access * {
+    transition: none;
+  }
+}

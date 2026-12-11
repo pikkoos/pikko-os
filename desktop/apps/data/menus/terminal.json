@@ -1,0 +1,118 @@
+[
+ {
+  "label": "File",
+  "items": [
+   {
+    "id": "file.new_tab",
+    "label": "New tab",
+    "shortcut": "Ctrl+Shift+T",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "file.new_window",
+    "label": "New window",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "file.sep1",
+    "label": "",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": true
+   },
+   {
+    "id": "file.close",
+    "label": "Close",
+    "shortcut": "Ctrl+Shift+W",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "Edit",
+  "items": [
+   {
+    "id": "edit.copy",
+    "label": "Copy",
+    "shortcut": "Ctrl+Shift+C",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.paste",
+    "label": "Paste",
+    "shortcut": "Ctrl+Shift+V",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.find",
+    "label": "Find",
+    "shortcut": "Ctrl+Shift+F",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "View",
+  "items": [
+   {
+    "id": "view.split_right",
+    "label": "Split right",
+    "shortcut": "Ctrl+Shift+E",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.split_down",
+    "label": "Split down",
+    "shortcut": "Ctrl+Shift+O",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.zoom",
+    "label": "Zoom",
+    "shortcut": "Ctrl++",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "Terminal",
+  "items": [
+   {
+    "id": "terminal.copy_last_output",
+    "label": "Copy last output",
+    "shortcut": "Ctrl+Shift+Y",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.broadcast",
+    "label": "Broadcast typing",
+    "shortcut": "Ctrl+Shift+B",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ }
+]

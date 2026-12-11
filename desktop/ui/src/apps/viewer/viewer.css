@@ -1,0 +1,135 @@
+/* The Viewer, in a 960 x 640 window (board: AppViewer). Ink behind, mist text,
+   coral for the one thing to do. The text is IBM Plex Mono, wrapped, and its
+   size is the base size times --zoom. All type is in rem so the text scale
+   applies. */
+
+.viewer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  --zoom: 1;
+  --soft: #c9d6e0;
+  --line: rgba(255, 255, 255, 0.16);
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+button {
+  font: 500 0.875rem var(--font-ui);
+  color: var(--mist);
+  cursor: pointer;
+}
+button:focus-visible,
+input:focus-visible,
+.scroll:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px;
+}
+
+/* Each line takes its own direction (Tamil, emoji and right-to-left text read
+   correctly); long lines wrap instead of scrolling sideways. */
+.text {
+  margin: 0;
+  font: 400 calc(0.9375rem * var(--zoom)) / 1.55 var(--font-mono);
+  color: var(--mist);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
+.notice {
+  margin: 0;
+  padding: 24px 20px;
+  color: var(--soft);
+  font: 400 1rem var(--font-ui);
+}
+
+.find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--line);
+}
+.find input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--mist);
+  font: 400 0.875rem var(--font-ui);
+}
+.find input::placeholder {
+  color: var(--grey);
+}
+.find button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.09);
+}
+.find button:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.count {
+  min-width: 5rem;
+  color: var(--soft);
+  font: 400 0.8125rem var(--font-ui);
+  text-align: end;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 8px 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+  font: 400 0.875rem var(--font-ui);
+}
+.primary {
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--coral);
+  color: var(--ink);
+  font-weight: 600;
+}
+.primary:hover {
+  background: #ffa085;
+}
+.primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.lossy {
+  color: var(--grey);
+}
+.error {
+  color: var(--coral);
+}

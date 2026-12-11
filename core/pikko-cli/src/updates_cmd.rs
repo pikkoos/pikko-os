@@ -52,13 +52,35 @@ fn ubuntu(on: Option<bool>) -> u8 {
     };
     println!("Automatic updates: {state}");
     println!("Version: {VERSION}");
-    let stamp = std::fs::metadata("/var/lib/apt/periodic/unattended-upgrades-stamp").and_then(|m| m.modified());
-    match stamp.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
+    let snapup = if cfg!(debug_assertions)
+        && let Some(p) = std::env::var_os("PIKKO_SNAPUP_STATUS").filter(|p| !p.is_empty())
+    {
+        PathBuf::from(p)
+    } else {
+        PathBuf::from(updates::SNAPUP_STATUS_PATH)
+    };
+    match updates::snapup_status(&snapup) {
+        Some(s) => {
+            println!("{}", s.safety_line());
+            if s.warn_security_pause {
+                println!("No security update has been installed for over 14 days.");
+            }
+        }
+        None => println!("Safety: Pikko packages only"),
+    }
+    let stamp = std::fs::metadata("/var/lib/apt/periodic/unattended-upgrades-stamp")
+        .and_then(|m| m.modified());
+    match stamp
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+    {
         Some(t) => println!("Last automatic update run: {}", ago(t.as_secs())),
         None => println!("Last automatic update run: not yet"),
     }
     if !std::path::Path::new("/usr/bin/unattended-upgrade").exists() {
-        println!("unattended-upgrades isn't installed, so nothing updates on its own. Install it with: sudo apt install unattended-upgrades");
+        println!(
+            "unattended-upgrades isn't installed, so nothing updates on its own. Install it with: sudo apt install unattended-upgrades"
+        );
     } else if let Some(period) = periodic_setting()
         && period != "1"
     {
@@ -73,11 +95,17 @@ fn ubuntu(on: Option<bool>) -> u8 {
 /// APT::Periodic::Unattended-Upgrade from `apt-config dump` ("0" when unset),
 /// or None if apt-config can't be run.
 fn periodic_setting() -> Option<String> {
-    let out = std::process::Command::new("/usr/bin/apt-config").arg("dump").output().ok()?;
+    let out = std::process::Command::new("/usr/bin/apt-config")
+        .arg("dump")
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
-    Some(updates::unattended_upgrade_period(&String::from_utf8_lossy(&out.stdout)).unwrap_or_else(|| "0".into()))
+    Some(
+        updates::unattended_upgrade_period(&String::from_utf8_lossy(&out.stdout))
+            .unwrap_or_else(|| "0".into()),
+    )
 }
 
 fn mac(on: Option<bool>) -> u8 {
@@ -100,7 +128,11 @@ fn mac(on: Option<bool>) -> u8 {
         );
         return 0;
     }
-    let state = if updates::load_auto_updates(&settings) { "on" } else { "off" };
+    let state = if updates::load_auto_updates(&settings) {
+        "on"
+    } else {
+        "off"
+    };
     println!("Automatic updates: {state}");
     println!("Version: {VERSION}");
     match updates::status_path().and_then(|p| updates::load_status(&p)) {

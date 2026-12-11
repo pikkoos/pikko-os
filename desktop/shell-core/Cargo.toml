@@ -1,0 +1,26 @@
+[package]
+name = "pikko-shell-core"
+description = "Pikko shell: pure, GTK-free logic (tests on any host)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+chrono = { workspace = true }
+chrono-tz = "0.10"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+pikko-bridge = { path = "../bridge" }
+pikko-ipc = { path = "../../core/pikko-ipc" }
+pikko-syscore = { path = "../syscore" }
+# Paste writers: non-blocking writes with a deadline.
+rustix = { version = "1", features = ["event", "fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+unicode-segmentation = "1"
+uuid = { version = "~1.29", features = ["serde", "v4"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }

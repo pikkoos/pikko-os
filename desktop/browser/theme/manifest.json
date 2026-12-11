@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Pikko theme",
+  "version": "1.0.0",
+  "description": "Pikko OS colours for Firefox.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "theme@pikkoos.org",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "theme": {
+    "colors": {
+      "frame": "#0B1520",
+      "frame_inactive": "#0B1520",
+      "toolbar": "#101E2C",
+      "toolbar_text": "#EAF0F5",
+      "tab_background_text": "#EAF0F5",
+      "tab_selected": "#1B2D3F",
+      "tab_text": "#EAF0F5",
+      "tab_line": "#FF8A66",
+      "toolbar_field": "#0B1520",
+      "toolbar_field_text": "#EAF0F5",
+      "toolbar_field_border": "#1B2D3F",
+      "toolbar_field_focus": "#0B1520",
+      "toolbar_field_text_focus": "#EAF0F5",
+      "toolbar_field_border_focus": "#9FD3FF",
+      "toolbar_vertical_separator": "#1B2D3F",
+      "icons": "#EAF0F5",
+      "icons_attention": "#FF8A66",
+      "popup": "#101E2C",
+      "popup_text": "#EAF0F5",
+      "popup_border": "#1B2D3F",
+      "popup_highlight": "#1B2D3F",
+      "popup_highlight_text": "#EAF0F5",
+      "sidebar": "#101E2C",
+      "sidebar_text": "#EAF0F5",
+      "ntp_background": "#0B1520",
+      "ntp_text": "#EAF0F5"
+    }
+  }
+}

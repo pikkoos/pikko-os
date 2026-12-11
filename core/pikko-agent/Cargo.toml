@@ -6,6 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+pikko-ipc = { path = "../pikko-ipc" }
+pikko-doc = { path = "../pikko-doc" }
+pikko-genapp = { path = "../pikko-genapp" }
+pikko-appsrc = { path = "../pikko-appsrc" }
 image = { version = "~0.25", default-features = false, features = ["png"] }
 async-trait = "~0.1"
 base64 = "~0.22"
@@ -26,6 +30,7 @@ wiremock = "~0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 secret-service = { version = "~6.0", features = ["crypto-rust"] }
+zbus = { version = "~6.5", default-features = false, features = ["tokio", "proxy"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "~3.7"
