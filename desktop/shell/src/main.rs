@@ -115,6 +115,7 @@ fn main() -> glib::ExitCode {
         shell.start_bin_purge();
         shell.start_menu_bar_state();
         shell.start_keyboard_layout();
+        shell.start_background();
         shell.start_app_menus();
         shell.start_control_state();
         shell.arrange_screens(displays);

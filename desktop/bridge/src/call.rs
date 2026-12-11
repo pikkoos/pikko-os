@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
+use crate::event::MediaAction;
 use crate::surface::Namespace;
 
 /// One request from a surface: `{"id": 1, "body": {"call": "...", "args": {...}}}`.
@@ -129,6 +130,28 @@ pub enum Call {
     /// passes it to the app that published that menu, and only to it.
     ShellAppMenuActivate {
         item: String,
+    },
+
+    /// A button of the now-playing popover (menu bar only). The host acts
+    /// on the player it chose for the bar; the call names no player.
+    BackgroundMedia {
+        action: MediaAction,
+    },
+    /// A tray icon was clicked (menu bar only): the app's own Activate.
+    /// `id` is one from the `Background` event.
+    BackgroundTrayActivate {
+        id: String,
+    },
+    /// A tray icon's menu was asked for (right-click, or its arrow key):
+    /// answered with the rows (`TrayMenuRow`), made plain by the host.
+    BackgroundTrayMenu {
+        id: String,
+    },
+    /// A row of the menu last sent for that tray icon was chosen: the host
+    /// sends the app a "clicked" for it, and only for a row it sent.
+    BackgroundTrayChoose {
+        id: String,
+        row: i32,
     },
 
     /// Log out, lock, restart, shut down or sleep. The host decides how
@@ -684,6 +707,10 @@ impl Call {
             | Call::AgentTiers
             | Call::AgentHistory => Namespace::Agent,
             Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } => Namespace::Shell,
+            Call::BackgroundMedia { .. }
+            | Call::BackgroundTrayActivate { .. }
+            | Call::BackgroundTrayMenu { .. }
+            | Call::BackgroundTrayChoose { .. } => Namespace::Background,
             Call::PowerRequest { .. }
             | Call::PowerSwitchItem
             | Call::PowerConfirm
