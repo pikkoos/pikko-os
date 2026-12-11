@@ -6,6 +6,7 @@ pub mod agent;
 pub mod appmatch;
 pub mod appstart;
 pub mod autostart;
+pub mod background;
 pub mod bin;
 pub mod calc;
 pub mod callername;

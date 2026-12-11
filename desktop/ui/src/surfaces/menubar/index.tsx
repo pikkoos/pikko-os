@@ -1,6 +1,6 @@
-// The menu bar, one per screen: the Pikko menu, the app in front, "Ask to
-// change", then the AI indicator, Wi-Fi, battery, clock and the control
-// centre. The host sends its state (`menu_bar`, `indicator`, `a11y`,
+// The menu bar, one per screen: the Pikko menu, the app in front and its
+// menus; at the right (a Mac's order) the AI indicator, keyboard layout,
+// network, battery, Ask (a magnifier), the control centre and the clock. The host sends its state (`menu_bar`, `indicator`, `a11y`,
 // `present` events) once this page says it is ready; names of apps,
 // windows and networks are outside text and go into the page as text nodes
 // only. While two screens extend the desktop the Pikko menu has "Present"
@@ -30,12 +30,13 @@ import type { KeyboardLayoutView } from "../../gen/KeyboardLayoutView";
 import type { Rect } from "../../gen/Rect";
 import type { ShellTarget } from "../../gen/ShellTarget";
 import { INDICATOR_OFF, Indicator } from "../../lib/components/Indicator";
-import { Icon, PikkoMark, WifiIcon } from "../../lib/components/Icon";
+import { BatteryIcon, Icon, PikkoMark, WifiIcon } from "../../lib/components/Icon";
 import { Menu } from "../../lib/components/Menu";
 import { MenuButton } from "../../lib/components/MenuButton";
 import type { MenuGroup } from "../../gen/MenuGroup";
 import type { MenuItem } from "../../gen/MenuItem";
 import { AppMenuList } from "./AppMenuList";
+import { BackgroundItems } from "./BackgroundItems";
 
 type BarState = Extract<Event, { event: "menu_bar" }>["data"];
 type Popup =
@@ -50,6 +51,8 @@ type Popup =
   | { kind: "notice"; text: string };
 
 const BAR_HEIGHT = 32;
+/** Tapping Super (labwc's rc.xml) gives the keyboard to the ask bar. */
+const ASK_LABEL = "Ask Pikko (Super)";
 /** The most room asked for while holding the keyboard (the host limits it
  * to the screen). */
 const ALL_THE_ROOM = 4096;
@@ -534,9 +537,9 @@ function MenuBar() {
               })}
             </nav>
           )}
-          <MenuButton onClick={() => void open("ask_bar")}>Ask to change</MenuButton>
         </div>
         <div class="side right">
+          <BackgroundItems />
           {bar.looking && (
             <span class="looking" data-part="looking" role="img" aria-label="Pikko is looking at your screen" title="Pikko is looking at your screen" />
           )}
@@ -566,13 +569,17 @@ function MenuBar() {
             >
               {bar.battery.charging && <Icon name="bolt" size={12} />}
               {`${bar.battery.percent}%`}
+              <BatteryIcon percent={bar.battery.percent} />
             </span>
           )}
-          <MenuButton class="clock" aria-label={`${bar.clock}, notifications`} onClick={() => void open("notifications")}>
-            {bar.clock}
+          <MenuButton class="ask" data-part="ask" aria-label={ASK_LABEL} title={ASK_LABEL} onClick={() => void open("ask_bar")}>
+            <Icon name="search" />
           </MenuButton>
           <MenuButton aria-label="Control centre" onClick={() => void open("control_centre")}>
             <Icon name="control" />
+          </MenuButton>
+          <MenuButton class="clock" aria-label={`${bar.clock}, notifications`} onClick={() => void open("notifications")}>
+            {bar.clock}
           </MenuButton>
         </div>
       </header>
