@@ -1883,9 +1883,9 @@ impl AppCall {
             | AppCall::SlidesFromDocument { .. }
             | AppCall::SlidesPresent { .. }
             | AppCall::SlidesEndPresent => AppNs::Slides,
-            AppCall::OfficeRecent
-            | AppCall::OfficePickOpen
-            | AppCall::OfficeDirty { .. } => AppNs::Office,
+            AppCall::OfficeRecent | AppCall::OfficePickOpen | AppCall::OfficeDirty { .. } => {
+                AppNs::Office
+            }
             AppCall::PhotosGroups { .. }
             | AppCall::PhotosList { .. }
             | AppCall::PhotosOpen { .. }

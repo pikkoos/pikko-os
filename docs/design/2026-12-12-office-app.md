@@ -70,7 +70,6 @@ Unchanged: `default-src pikko:; connect-src 'none'`. Frames are covered by `defa
 - **Autosave is the editors'**: Docs keeps a draft as you type, Sheets and Slides keep theirs, per session number, so every tab has its own draft and a draft is found again by the same tab after the window was away.
 - **Closing a tab** with unsaved changes asks "Save changes to …?": Save (Ctrl+S in that editor, the tab closes when it says it is saved; if the person cancels Save As, it stays), Don't save, Cancel.
 - **Closing the window** with unsaved tabs: the page tells the host how many tabs are unsaved (`office_dirty`); the host does not close the window but asks the page (`close_requested`), which asks "Close Office?": Review (shows the first unsaved tab) or Close without saving. If the page does not answer in 4 seconds the window closes as any would, so a stuck page can't hold it.
-- A second launch while a close question is open changes nothing about it.
 
 ## 3. The host
 

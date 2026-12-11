@@ -260,7 +260,11 @@ pub fn scan_recent(home: &Path, max: usize) -> Vec<Recent> {
             }
         }
     }
-    out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+    out.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.path.cmp(&b.path))
+    });
     out.truncate(max);
     out
 }
@@ -529,7 +533,12 @@ mod tests {
             let p = dir.join(rel);
             fs::write(&p, b"x").unwrap();
             let t = UNIX_EPOCH + Duration::from_secs(secs);
-            fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
         };
         mk("old.pikkodoc", 1_000);
         mk("Work/new.pikkosheet", 3_000);

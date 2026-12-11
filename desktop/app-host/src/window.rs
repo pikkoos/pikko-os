@@ -22,8 +22,8 @@ use pikko_web_host::view::{self, ShellViews, bridge_attach_raw, refused_with};
 use serde_json::{Value, json};
 use webkit6::prelude::*;
 
-use crate::backend::{AppBackend, AppCtx, AppShared, TokenTarget};
 use crate::apps::office::{self, Kind};
+use crate::backend::{AppBackend, AppCtx, AppShared, TokenTarget};
 use crate::cli::Place;
 use crate::events::{self, EventLog};
 
@@ -427,8 +427,9 @@ impl AppWindow {
             return false;
         }
         self.close_asked.set(Some(std::time::Instant::now()));
-        self.handle()
-            .emit(&json!({"event": "close_requested", "data": {"unsaved": self.dirty.get()}}).to_string());
+        self.handle().emit(
+            &json!({"event": "close_requested", "data": {"unsaved": self.dirty.get()}}).to_string(),
+        );
         true
     }
 

@@ -908,9 +908,18 @@ fn a_pinned_docs_sheets_or_slides_is_the_one_office_pin() {
     let (pins, _) = dock_apps(&pinned, &apps, &launchable, &[]);
     assert_eq!(
         ids(&pins),
-        [Some("org.pikkoos.Office.desktop"), Some("org.pikkoos.Files.desktop")]
+        [
+            Some("org.pikkoos.Office.desktop"),
+            Some("org.pikkoos.Files.desktop")
+        ]
     );
     assert_eq!(pins[0].name, "Office");
-    assert_eq!(canonical_pin("org.pikkoos.Slides.desktop"), "org.pikkoos.Office.desktop");
-    assert_eq!(canonical_pin("org.pikkoos.Notes.desktop"), "org.pikkoos.Notes.desktop");
+    assert_eq!(
+        canonical_pin("org.pikkoos.Slides.desktop"),
+        "org.pikkoos.Office.desktop"
+    );
+    assert_eq!(
+        canonical_pin("org.pikkoos.Notes.desktop"),
+        "org.pikkoos.Notes.desktop"
+    );
 }
