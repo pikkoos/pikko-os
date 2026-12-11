@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <defs>
+    <path id="sq" d="M60 2C104 2 118 16 118 60S104 118 60 118 2 104 2 60 16 2 60 2Z"/>
+    <radialGradient id="sheen" cx="0.3" cy="0.04" r="0.9">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.5" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.22"/>
+    </linearGradient>
+    <linearGradient id="gw" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E2EAF3"/>
+    </linearGradient>
+    <filter id="ds" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000000" flood-opacity="0.28"/>
+    </filter>
+    <linearGradient id="b-store" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#FFB18F"/>
+      <stop offset="1" stop-color="#E0431F"/>
+    </linearGradient>
+    <g id="base-rim">
+      <use href="#sq" fill="url(#floor)"/>
+      <use href="#sq" fill="url(#sheen)"/>
+    </g>
+  </defs>
+  <use href="#sq" fill="url(#b-store)"/>
+  <use href="#base-rim"/>
+  <g filter="url(#ds)">
+    <path d="M47 48v-6a13 13 0 0 1 26 0v6" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="5" stroke-linecap="round" fill="none"/>
+    <path d="M32 46h56l-3.5 38a7 7 0 0 1-7 6.4H42.5a7 7 0 0 1-7-6.4z" fill="url(#gw)"/>
+    <path d="M60 57c1.2 6.2 4.8 9.8 11 11-6.2 1.2-9.8 4.8-11 11-1.2-6.2-4.8-9.8-11-11 6.2-1.2 9.8-4.8 11-11z" fill="#E0431F"/>
+  </g>
+  <use href="#sq" fill="none" stroke="#FFFFFF" stroke-opacity="0.3" stroke-width="1.5"/>
+</svg>

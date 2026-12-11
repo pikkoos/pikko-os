@@ -43,6 +43,7 @@ import type { DockApp } from "../../gen/DockApp";
 import type { Rect } from "../../gen/Rect";
 import type { Where } from "../../gen/Where";
 import { Button } from "../../lib/components/Button";
+import { AppIcon, appIconKey } from "../../lib/components/AppIcon";
 import { Card } from "../../lib/components/Card";
 import { Chip } from "../../lib/components/Chip";
 import { cannedText } from "./canned";
@@ -104,17 +105,6 @@ function toRect(r: DOMRect): Rect {
     width: Math.max(0, Math.ceil(r.width)),
     height: Math.max(0, Math.ceil(r.height)),
   };
-}
-
-const TILES = ["sky", "coral", "peach", "mist"] as const;
-
-/** An app's tile: its first letter on a colour picked from its name. */
-function tile(name: string): { letter: string; tone: (typeof TILES)[number] } {
-  const first = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name)[Symbol.iterator]().next();
-  const letter = first.done ? "?" : first.value.segment.toLocaleUpperCase();
-  let h = 0;
-  for (const c of name) h = (h * 31 + (c.codePointAt(0) ?? 0)) >>> 0;
-  return { letter, tone: TILES[h % TILES.length]! };
 }
 
 const isStartCard = (c: AgentCard) => c.kind === "assistant_off" && c.safe_mode === null;
@@ -676,7 +666,6 @@ function Dock() {
         {apps.length > 0 && <span class="sep" aria-hidden="true" />}
         <ul class="apps" aria-label="Apps">
           {apps.map((app, i) => {
-            const t = tile(app.name);
             const open = app.windows.length > 0;
             return (
               <li key={`${app.desktop_id ?? ""}:${i}`}>
@@ -690,9 +679,7 @@ function Dock() {
                   title={app.detail ?? app.name}
                   onClick={() => openApp(app)}
                 >
-                  <span class={`tile ${t.tone}`} aria-hidden="true">
-                    {t.letter}
-                  </span>
+                  <AppIcon class="tile" name={app.name} icon={appIconKey(app.desktop_id)} />
                   {open && <span class="dot" aria-hidden="true" />}
                 </button>
               </li>
