@@ -60,7 +60,7 @@ export function Home(p: Props) {
     if (text !== "") p.onAsk(text);
   };
   return (
-    <div class="home" role="tabpanel" aria-label="Home" id="office-panel-home">
+    <div class="office-home" role="tabpanel" aria-label="Home" id="office-panel-home">
       <div class="home-head">
         <h1 tabIndex={-1}>What are you making?</h1>
         <button type="button" class="pill" onClick={p.onPick}>

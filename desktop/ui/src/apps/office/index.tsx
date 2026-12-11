@@ -333,7 +333,7 @@ function Office({ app }: { app: AppApi }) {
             tabIndex={st.active === "home" ? 0 : -1}
             onClick={() => change((s) => M.show(s, "home"))}
           >
-            <span class="mark home" aria-hidden="true" />
+            <span class="mark mark-home" aria-hidden="true" />
             <span class="label">Home</span>
           </button>
           {st.tabs.map((t) => (

@@ -85,7 +85,7 @@
   height: 10px;
   border-radius: 3px;
 }
-.mark.home {
+.mark-home {
   background: #fff;
 }
 .label {
@@ -173,7 +173,7 @@
 }
 
 /* Home */
-.home {
+.office-home {
   padding: 26px 40px 32px;
   box-sizing: border-box;
   display: flex;
@@ -181,14 +181,14 @@
   gap: 18px;
   min-height: 100%;
 }
-.home h1 {
+.office-home h1 {
   margin: 0;
   font-family: var(--font-heading);
   font-weight: 600;
   font-size: 1.625rem;
   letter-spacing: -0.01em;
 }
-.home h1:focus {
+.office-home h1:focus {
   outline: none;
 }
 .home-head {
@@ -431,12 +431,12 @@
 .recent-empty[hidden] {
   display: none;
 }
-.home :focus-visible,
+.office-home :focus-visible,
 .bar :focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
 }
-.home :focus-visible {
+.office-home :focus-visible {
   outline-color: #1c5a8a;
 }
 
