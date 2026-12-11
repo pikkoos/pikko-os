@@ -226,7 +226,7 @@ function AppsGrid() {
                 return (
                   <li key={app.desktop_id} class="cell">
                     <button type="button" class="open" onClick={() => launch(app.desktop_id)}>
-                      <AppIcon class="icon" name={app.name} icon={appIconKey(app.desktop_id, app.name)} />
+                      <AppIcon class="icon" name={app.name} icon={appIconKey(app.desktop_id)} />
                       <span class="name" dir="auto">
                         {app.name}
                       </span>

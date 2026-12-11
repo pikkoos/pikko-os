@@ -679,7 +679,7 @@ function Dock() {
                   title={app.detail ?? app.name}
                   onClick={() => openApp(app)}
                 >
-                  <AppIcon class="tile" name={app.name} icon={appIconKey(app.desktop_id, app.name)} />
+                  <AppIcon class="tile" name={app.name} icon={appIconKey(app.desktop_id)} />
                   {open && <span class="dot" aria-hidden="true" />}
                 </button>
               </li>
