@@ -54,9 +54,11 @@ export function appIconKey(desktopId: string | null | undefined, name?: string):
   return null;
 }
 
-/** `#x` and `url(#x)` in an attribute, pointed at this icon's own ids. */
-function local(value: string, prefix: string): string {
-  return value.replace(/url\(#([\w-]+)\)/g, `url(#${prefix}$1)`).replace(/^#([\w-]+)$/, `#${prefix}$1`);
+/** `url(#x)` in any attribute, and `#x` in an href, pointed at this icon's
+ * own ids (a colour such as `#FFFFFF` is left alone). */
+function local(name: string, value: string, prefix: string): string {
+  const v = value.replace(/url\(#([\w-]+)\)/g, `url(#${prefix}$1)`);
+  return name === "href" ? v.replace(/^#([\w-]+)$/, `#${prefix}$1`) : v;
 }
 
 function build(node: IconNode, prefix: string, key?: number, extra?: Record<string, string>): VNode {
@@ -65,7 +67,7 @@ function build(node: IconNode, prefix: string, key?: number, extra?: Record<stri
   for (const [k, v] of Object.entries(attrs)) {
     // An icon's attributes never override what this file adds.
     if (extra && Object.hasOwn(extra, k)) continue;
-    props[k] = k === "id" ? `${prefix}${v}` : local(v, prefix);
+    props[k] = k === "id" ? `${prefix}${v}` : local(k, v, prefix);
   }
   return h(tag, props, ...children.map((c, i) => build(c, prefix, i)));
 }

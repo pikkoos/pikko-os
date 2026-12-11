@@ -65,6 +65,19 @@ async function refsStayInside(page: Page) {
   );
 }
 
+/** Whether every colour in the icons is still a colour (only ids get the
+ * per-icon prefix). */
+async function coloursIntact(page: Page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll(".art > svg *")].every((el) =>
+      ["fill", "stroke", "stop-color", "flood-color"].every((n) => {
+        const v = el.getAttribute(n);
+        return v === null || !v.startsWith("#") || /^#[0-9A-Fa-f]{3,8}$/.test(v);
+      }),
+    ),
+  );
+}
+
 test("dock: built-in apps show their drawn icons, others their letter", async ({ page }) => {
   await mount(page, "dock", [DOCK]);
   const apps = page.locator("ul.apps .app");
@@ -77,6 +90,7 @@ test("dock: built-in apps show their drawn icons, others their letter", async ({
   await expect(apps.first()).toHaveAccessibleName("Files, open");
   expect(await duplicateIds(page)).toBe(0);
   expect(await refsStayInside(page)).toBe(true);
+  expect(await coloursIntact(page)).toBe(true);
   await expect(page.locator("ul.apps")).toHaveScreenshot("appicons-dock.png");
 });
 
@@ -86,6 +100,7 @@ test("Apps grid: every built-in app has its drawn icon", async ({ page }) => {
   await expect(page.locator(".grid .icon.art > svg")).toHaveCount(12);
   expect(await duplicateIds(page)).toBe(0);
   expect(await refsStayInside(page)).toBe(true);
+  expect(await coloursIntact(page)).toBe(true);
   await expect(page.locator(".grid").first()).toHaveScreenshot("appicons-grid.png");
 });
 
