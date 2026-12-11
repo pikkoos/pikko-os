@@ -47,6 +47,45 @@ body {
   max-width: calc(100vw - 32px);
 }
 
+/* Auto-hide: out of sight, the dock sits below the screen's edge, clear.
+   It comes up over 200 ms (ease-out) and goes over 140 ms (ease-in), by
+   transform and opacity only; `visibility` only waits for the fade to end so
+   nothing hidden can be focused or read out. The page starts in the state
+   it is in (no animation on load). */
+.dock[data-autohide="true"] {
+  transition:
+    transform 140ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 140ms cubic-bezier(0.4, 0, 1, 1),
+    visibility 0s linear 140ms;
+}
+.dock[data-autohide="true"][data-shown="false"] {
+  transform: translate(-50%, calc(100% + var(--pill-bottom) + 24px));
+  opacity: 0;
+  visibility: hidden;
+}
+.dock[data-autohide="true"][data-shown="true"] {
+  transition:
+    transform 200ms cubic-bezier(0, 0, 0.2, 1),
+    opacity 200ms cubic-bezier(0, 0, 0.2, 1),
+    visibility 0s;
+}
+/* Reduced motion: no slide, a plain fade. */
+@media (prefers-reduced-motion: reduce) {
+  .dock[data-autohide="true"] {
+    transition:
+      opacity 120ms linear,
+      visibility 0s linear 120ms;
+  }
+  .dock[data-autohide="true"][data-shown="true"] {
+    transition:
+      opacity 120ms linear,
+      visibility 0s;
+  }
+  .dock[data-autohide="true"][data-shown="false"] {
+    transform: translateX(-50%);
+  }
+}
+
 .dock .glass {
   position: absolute;
   inset: 0;

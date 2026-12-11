@@ -116,6 +116,8 @@ struct Inner {
     open_picker: Rc<dyn Fn()>,
     open_bin: Rc<dyn Fn()>,
     detached: Cell<bool>,
+    /// The room the dock takes at the bottom (none while it hides itself).
+    bottom: Cell<u32>,
     /// Super+Shift+D gave the icons the keyboard (their surface is on the
     /// top layer) and they haven't given it back.
     engaged: Cell<bool>,
@@ -156,6 +158,7 @@ impl DesktopIcons {
             open_picker,
             open_bin,
             detached: Cell::new(false),
+            bottom: Cell::new(DOCK_HEIGHT),
             engaged: Cell::new(false),
         });
         surface.set_icons(Some(inner.fixed.upcast_ref()));
@@ -182,6 +185,14 @@ impl DesktopIcons {
         inner.refresh_bin();
         inner.keyboard_on_when_mapped();
         DesktopIcons(inner)
+    }
+
+    /// How much room the dock takes at the bottom of the screen now (its
+    /// height, or nothing while it hides itself): the grid fills the rest.
+    pub fn set_bottom_reserved(&self, px: u32) {
+        if self.0.bottom.replace(px) != px {
+            self.0.relayout();
+        }
     }
 
     /// Takes the icons off their screen: the surface takes no clicks and
@@ -612,7 +623,7 @@ impl Inner {
         let height = self.surface.monitor().geometry().height();
         let top = MENU_BAR_HEIGHT as i32;
         let items = self.items.borrow();
-        let g = icons::grid(items.len(), height, top, DOCK_HEIGHT as i32);
+        let g = icons::grid(items.len(), height, top, self.bottom.get() as i32);
         self.rows.set(g.rows);
         for (i, it) in items.iter().enumerate() {
             let (x, y) = icons::cell_origin(i, g.rows, top);

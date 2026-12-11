@@ -379,6 +379,11 @@ fn dock_events_have_the_documented_shape() {
         serde_json::to_value(Event::KeyboardReleased).unwrap(),
         serde_json::json!({"event":"keyboard_released"})
     );
+    // The dock hides itself, or doesn't (Settings).
+    assert_eq!(
+        serde_json::to_value(Event::DockAutohide { on: true }).unwrap(),
+        serde_json::json!({"event":"dock_autohide","data":{"on":true}})
+    );
     // Super+M (menu bar) and Super+D (dock): the host gave the surface the
     // keyboard, and the page puts it on its first control.
     assert_eq!(

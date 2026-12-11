@@ -30,6 +30,43 @@ use crate::toplevel::Toplevel;
 /// (its exclusive zone), in logical pixels.
 pub const DOCK_HEIGHT: u32 = 96;
 
+/// The thin strip along the bottom edge that takes pointer events while the
+/// dock hides itself (Settings: "Automatically hide and show the dock"), in
+/// logical pixels. The pointer resting on it brings the dock up. The page's
+/// copy is `HOT_STRIP` in `surfaces/dock/index.tsx`.
+pub const DOCK_HOT_STRIP: u32 = 3;
+
+/// What the dock reserves along the bottom edge: its height, or nothing
+/// while it hides itself (windows then use the whole screen).
+pub fn reserved_height(autohide: bool) -> u32 {
+    if autohide { 0 } else { DOCK_HEIGHT }
+}
+
+/// How tall the dock surface's input region is when the page hasn't said
+/// (a keyboard just taken back): the dock's whole strip, or only the hot
+/// strip while it hides itself.
+pub fn resting_input_height(autohide: bool) -> u32 {
+    if autohide {
+        DOCK_HOT_STRIP
+    } else {
+        DOCK_HEIGHT
+    }
+}
+
+/// The dock page's query: the screen's (`?output=<connector>`, possibly
+/// empty) and, while the dock hides itself, `autohide=1`, so the page
+/// starts out of sight instead of showing for a moment.
+pub fn page_query(base: &str, autohide: bool) -> String {
+    if !autohide {
+        return base.to_owned();
+    }
+    if base.is_empty() {
+        "?autohide=1".to_owned()
+    } else {
+        format!("{base}&autohide=1")
+    }
+}
+
 /// `org.pikkoos.shell pinned-apps` by default. Ids that aren't installed
 /// are skipped (Firefox is one or the other of the third and fourth).
 pub const DEFAULT_PINNED: [&str; 6] = [

@@ -7,8 +7,8 @@ use pikko_ipc::{Response, StatusInfo, Where};
 use pikko_shell_core::agent::{AgentDown, AgentSignal, UNREADABLE_REPLY};
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::dock::{
-    ALREADY_ANSWERED, ALREADY_UNDONE, ChatAnswer, DEFAULT_PINNED, DOCK_HEIGHT, DockAgent,
-    MAX_UNANSWERED, NOT_OFFERED, app_scope_name, card_for, card_text, dock_apps,
+    ALREADY_ANSWERED, ALREADY_UNDONE, ChatAnswer, DEFAULT_PINNED, DOCK_HEIGHT, DOCK_HOT_STRIP,
+    DockAgent, MAX_UNANSWERED, NOT_OFFERED, app_scope_name, card_for, card_text, dock_apps,
 };
 use pikko_shell_core::shellctl::{self, Shell1, Verb};
 use pikko_shell_core::toplevel::Toplevel;
@@ -882,4 +882,19 @@ fn unanswered_approvals_are_replayed_to_a_new_dock_page() {
         Some(&("pushed", 100 + MAX_UNANSWERED as u128 + 2))
     );
     assert!(!r.contains(&("queued", 4)), "the oldest went first");
+}
+
+#[test]
+fn a_dock_that_hides_reserves_nothing() {
+    use pikko_shell_core::dock::{page_query, reserved_height, resting_input_height};
+    assert_eq!(reserved_height(false), DOCK_HEIGHT);
+    assert_eq!(reserved_height(true), 0);
+    // The hot strip is thin but never so thin it can't be hit.
+    assert!((2..=4).contains(&DOCK_HOT_STRIP));
+    assert_eq!(resting_input_height(false), DOCK_HEIGHT);
+    assert_eq!(resting_input_height(true), DOCK_HOT_STRIP);
+    assert_eq!(page_query("?output=DP-1", false), "?output=DP-1");
+    assert_eq!(page_query("?output=DP-1", true), "?output=DP-1&autohide=1");
+    assert_eq!(page_query("", true), "?autohide=1");
+    assert_eq!(page_query("", false), "");
 }
