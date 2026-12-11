@@ -7,11 +7,13 @@
 //!   pikko-snapup drop-stale            shutdown hook: forget a prepared update the root has outgrown
 //!   pikko-snapup emergency             emergency.service/rescue.service drop-in: fail a pending try, restart
 //!   pikko-snapup guard                 timer: restart a pending root that never confirmed
-//!   pikko-snapup list [--json] | status [--json]
+//!   pikko-snapup list [--json] | status [--json] | config [--json]
+//!   pikko-snapup set-mode automatic|tell-me-first|manual | set-window <start> <end>   root only (polkit org.pikkoos.snapup); hours 0-23
 //!   pikko-snapup mark-clean-shutdown   system unit ExecStop: write the clean-shutdown marker
 //!   pikko-snapup boot-report           system unit ExecStart: read and remove the marker, write the report
 //!   pikko-snapup boot-note             user unit: send at most one notification from the report
-//! Test overrides: PIKKO_VAR (default /var/lib/pikko) and PIKKO_BOOT_REPORT (default /run/pikko/boot-report.json).
+//! Test overrides: PIKKO_VAR (default /var/lib/pikko), PIKKO_BOOT_REPORT (default /run/pikko/boot-report.json)
+//! and PIKKO_SNAPUP_CONFIG (default /etc/pikko/snapup.toml). pkexec clears all three.
 use pikko_os_core::SystemRunner;
 use pikko_snapup::backend::{self, Ctx, Prepared};
 use pikko_snapup::bootreport::{self, Paths};
@@ -41,6 +43,8 @@ fn main() -> ExitCode {
             | "guard"
             | "drop-stale"
             | "emergency"
+            | "set-mode"
+            | "set-window"
             | "__inner"
     ) {
         return snap_verb(&verb, &rest);
@@ -51,7 +55,7 @@ fn main() -> ExitCode {
     ) {
         return sched_verb(&verb, &rest);
     }
-    if matches!(verb.as_str(), "list" | "status") {
+    if matches!(verb.as_str(), "list" | "status" | "config") {
         return read_verb(&verb, &rest);
     }
     let result = match verb.as_str() {
@@ -199,6 +203,28 @@ fn snap_verb(verb: &str, rest: &[&str]) -> ExitCode {
                 Err(e) => fail(e),
             }
         }
+        ("set-mode", [word]) => {
+            let Some(mode) = modes::Mode::from_word(word) else {
+                return fail(format!(
+                    "{word:?} is not a mode: automatic, tell-me-first or manual"
+                ));
+            };
+            let path = config_path();
+            let mut cfg = modes::Config::load(&path);
+            cfg.mode = mode;
+            cfg.save(&path).map_or_else(fail, |_| ExitCode::SUCCESS)
+        }
+        ("set-window", [start, end]) => {
+            let (Ok(start), Ok(end)) = (start.parse::<u32>(), end.parse::<u32>()) else {
+                return fail("the window is two whole hours, 0 to 23");
+            };
+            let path = config_path();
+            let mut cfg = modes::Config::load(&path);
+            if let Err(e) = cfg.set_window(start, end) {
+                return fail(e);
+            }
+            cfg.save(&path).map_or_else(fail, |_| ExitCode::SUCCESS)
+        }
         ("confirm", []) => backend::confirm(&ctx, &r).map_or_else(fail, |_| ExitCode::SUCCESS),
         ("discard", []) => match backend::discard(&ctx, &r) {
             Ok(Some(id)) => {
@@ -235,7 +261,7 @@ fn snap_verb(verb: &str, rest: &[&str]) -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: pikko-snapup prepare | confirm | discard | rollback <id> | rollback-pikko <version>"
+                "usage: pikko-snapup prepare | confirm | discard | rollback <id> | rollback-pikko <version> | set-mode <mode> | set-window <start> <end>"
             );
             ExitCode::from(2)
         }
@@ -251,6 +277,18 @@ fn read_verb(verb: &str, rest: &[&str]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if verb == "config" {
+        let cfg = modes::Config::load(&config_path());
+        if json {
+            println!("{}", serde_json::to_string(&cfg).unwrap_or_default());
+        } else {
+            println!(
+                "Mode: {:?}. Window: {}:00 to {}:00.",
+                cfg.mode, cfg.window_start_hour, cfg.window_end_hour
+            );
+        }
+        return ExitCode::SUCCESS;
+    }
     let ctx = Ctx::from_env();
     if verb == "list" {
         let rows = backend::list(&ctx);
@@ -342,8 +380,14 @@ fn var_dir() -> PathBuf {
         .unwrap_or_else(|| "/var/lib/pikko".into())
 }
 
+fn config_path() -> PathBuf {
+    std::env::var_os("PIKKO_SNAPUP_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| modes::CONFIG_PATH.into())
+}
+
 fn sched_verb(verb: &str, rest: &[&str]) -> ExitCode {
-    let cfg = modes::Config::load(std::path::Path::new(modes::CONFIG_PATH));
+    let cfg = modes::Config::load(&config_path());
     let on = modes::updates_on(std::path::Path::new(modes::APT_DROPIN));
     match (verb, rest) {
         ("tonight", ["--can"]) => {

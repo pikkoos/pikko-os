@@ -320,6 +320,13 @@ fn prepare_leaves_running_root_untouched() {
     assert_eq!(untouched_hash(&w), before, "the running root changed");
     // the grub files other than the new menu file and next_root are untouched too
     assert_eq!(snap.kind, SnapKind::Update);
+    // the snapshot remembers the root it was made from, and the history says so
+    assert_eq!(snap.from, "@");
+    let row = backend::list(&w.ctx)
+        .into_iter()
+        .find(|h| h.id == snap.id)
+        .unwrap();
+    assert_eq!(row.from, "@");
     assert_eq!(
         grubenv(&w).get("next_root").map(String::as_str),
         Some(snap.id.as_str())

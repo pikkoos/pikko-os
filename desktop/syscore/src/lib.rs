@@ -14,6 +14,7 @@ pub mod rfkill;
 pub mod scanpdf;
 pub mod schedule;
 pub mod shortcuts;
+pub mod snapup;
 pub mod spaces;
 pub mod sun;
 pub mod text;

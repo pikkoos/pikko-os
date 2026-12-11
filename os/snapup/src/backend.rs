@@ -767,6 +767,7 @@ fn build(
             1 => "1 package updated".to_string(),
             n => format!("{n} packages updated"),
         },
+        from: running.to_string(),
     }))
 }
 

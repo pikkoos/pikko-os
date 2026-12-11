@@ -20,6 +20,18 @@ pub enum Mode {
     Manual,
 }
 
+impl Mode {
+    /// The word the config file and `pikko-snapup set-mode` use; nothing else is a mode.
+    pub fn from_word(w: &str) -> Option<Mode> {
+        match w {
+            "automatic" => Some(Mode::Automatic),
+            "tell-me-first" => Some(Mode::TellMeFirst),
+            "manual" => Some(Mode::Manual),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -54,6 +66,38 @@ impl Config {
             c.window_end_hour = d.window_end_hour;
         }
         c
+    }
+
+    /// Writes the file whole: a temporary file beside it, then a rename, so a reader never
+    /// sees half of it. World-readable (Settings shows it); only root can write `/etc/pikko`.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let text = toml::to_string(self).map_err(std::io::Error::other)?;
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let tmp = path.with_extension("toml.tmp");
+        {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o644))?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+        }
+        std::fs::rename(&tmp, path)
+    }
+
+    /// The overnight window in whole hours of one day: the start at least an hour before
+    /// the end, both 0–23. A refused window changes nothing.
+    pub fn set_window(&mut self, start_hour: u32, end_hour: u32) -> Result<(), String> {
+        if start_hour > 23 || end_hour > 23 || end_hour < start_hour + 1 {
+            return Err(
+                "The window must start at least an hour before it ends, within one day.".into(),
+            );
+        }
+        self.window_start_hour = start_hour;
+        self.window_end_hour = end_hour;
+        Ok(())
     }
 
     pub fn window(&self) -> Window {

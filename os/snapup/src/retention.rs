@@ -20,6 +20,9 @@ pub struct HistoryRow {
     pub created_unix: u64,
     pub kernel: String,
     pub summary: String,
+    /// The root this one was made from; "" when unknown.
+    #[serde(default)]
+    pub from: String,
 }
 
 /// STALE_RULE (Spike C): stale when sha256 of /var/lib/dpkg/status now differs from the one
@@ -88,6 +91,7 @@ pub fn history(snaps: &[Snap]) -> Vec<HistoryRow> {
             created_unix: s.created_unix,
             kernel: s.kernel.clone(),
             summary: s.summary.clone(),
+            from: s.from.clone(),
         })
         .collect()
 }

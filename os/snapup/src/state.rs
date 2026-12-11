@@ -25,6 +25,9 @@ pub struct Snap {
     pub kernel: String,
     pub dpkg_status_sha: String,
     pub summary: String,
+    /// The root this one was made from ("" in records written before 0.4.0).
+    #[serde(default)]
+    pub from: String,
 }
 
 /// Most starts a pending root gets before GRUB falls back (Spike C: max 2 tries).
