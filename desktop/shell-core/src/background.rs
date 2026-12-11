@@ -344,12 +344,12 @@ pub fn pixmap_png(pixmaps: &[(i32, i32, Vec<u8>)]) -> Option<Vec<u8>> {
             (1..=MAX_PIXMAP_SIDE).contains(w)
                 && (1..=MAX_PIXMAP_SIDE).contains(h)
                 && data.len() == (*w as usize) * (*h as usize) * 4
-                && data.chunks_exact(4).any(|px| px[0] != 0)
+                && data.as_chunks::<4>().0.iter().any(|px| px[0] != 0)
         })
         .max_by_key(|(w, h, _)| (*w).max(*h))?;
     let (w, h, data) = best;
     let mut rgba = Vec::with_capacity(data.len());
-    for px in data.chunks_exact(4) {
+    for px in data.as_chunks::<4>().0 {
         rgba.extend_from_slice(&[px[1], px[2], px[3], px[0]]);
     }
     let mut out = Vec::new();
@@ -893,6 +893,7 @@ mod tests {
             ],
         );
         let rows = menu_rows(&root);
+        #[allow(clippy::type_complexity)]
         let shape: Vec<(i32, &str, bool, bool, Option<bool>, bool, u8)> = rows
             .iter()
             .map(|r| {
