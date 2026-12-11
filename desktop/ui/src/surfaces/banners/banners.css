@@ -4,7 +4,11 @@
 
 body {
   color: var(--mist);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 
 .stack {

@@ -9,8 +9,11 @@
   max-width: 40rem;
 }
 .wifi h2 {
-  font-family: var(--font-heading);
-  font-size: 1.125rem;
+  font-family: var(--font-ui);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   margin: 0 0 0.5rem;
 }
 .wifi-row {
@@ -46,7 +49,9 @@ button.wifi-name:focus-visible,
 }
 .wifi-note {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .wifi-error {
   color: var(--peach);

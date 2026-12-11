@@ -9,7 +9,11 @@ body {
 }
 body {
   color: var(--mist);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 #root {
   height: 100%;
@@ -36,7 +40,11 @@ body {
 }
 .top h1 {
   margin: 0;
-  font: 600 1.5rem var(--font-heading);
+  font-family: var(--font-heading);
+  font-size: var(--fs-large-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-large-title);
+  letter-spacing: var(--ls-large-title);
 }
 .top h1:focus {
   outline: none;
@@ -48,8 +56,12 @@ body {
 
 h2 {
   margin: 0 0 10px;
-  font: 500 0.6875rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
   letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
   text-transform: uppercase;
   color: #c9d6e0;
 }
@@ -61,7 +73,11 @@ h2 {
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.04);
   color: var(--mist);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   flex: none;
 }
 .btn:hover {
@@ -71,7 +87,7 @@ h2 {
   background: var(--coral);
   border-color: var(--coral);
   color: #1a0e09;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .btn[aria-disabled="true"] {
   opacity: 0.6;
@@ -84,7 +100,11 @@ h2 {
   max-width: 560px;
 }
 .make-label {
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .make-row {
   display: flex;
@@ -99,7 +119,11 @@ h2 {
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.06);
   color: var(--mist);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   user-select: text;
 }
 .make-note {
@@ -153,7 +177,11 @@ h2 {
   align-items: center;
   justify-content: center;
   color: var(--ink);
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
 }
 .icon.sky {
   background: var(--sky);
@@ -173,7 +201,7 @@ h2 {
   text-overflow: ellipsis;
   white-space: nowrap;
   unicode-bidi: plaintext;
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 .cell-actions {
   display: flex;
@@ -222,7 +250,11 @@ h2 {
   border-radius: 8px;
   background: transparent;
   color: #c9d6e0;
-  font: 500 0.75rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
 }
 .remove:hover {
   background: rgba(255, 255, 255, 0.1);
@@ -259,7 +291,11 @@ h2 {
 }
 .ask-text {
   margin: 0;
-  font: 500 0.9375rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   unicode-bidi: plaintext;
 }
 .actions {

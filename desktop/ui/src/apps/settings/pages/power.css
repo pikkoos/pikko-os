@@ -9,18 +9,25 @@
   max-width: 40rem;
 }
 .power h2 {
-  font-family: var(--font-heading);
-  font-size: 1.125rem;
+  font-family: var(--font-ui);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   margin: 0 0 0.5rem;
 }
 .power-note {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   margin: 0.25rem 0.75rem 0.5rem;
 }
 .power-error {
   color: var(--peach);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .power-row {
   display: flex;
@@ -42,7 +49,9 @@
   width: 3rem;
   text-align: right;
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .power-meter {
   flex: 2;
@@ -83,7 +92,7 @@
   border-radius: 0.5rem;
 }
 .power-ask-h {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   margin: 0 0 0.25rem;
 }
 .power-buttons {

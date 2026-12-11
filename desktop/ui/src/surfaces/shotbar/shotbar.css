@@ -9,7 +9,11 @@ body,
 }
 body {
   color: var(--mist);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 
 .backdrop {
@@ -88,6 +92,11 @@ body {
   padding: 2px 8px;
   border-radius: 8px;
   background: rgba(11, 21, 32, 0.94);
-  font: 500 0.6875rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

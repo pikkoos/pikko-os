@@ -21,7 +21,11 @@
 .docs select,
 .docs input,
 .docs textarea {
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 .docs button {
@@ -46,7 +50,7 @@
   border-radius: 10px;
   background: var(--coral);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .docs .primary {
   color: var(--ink);
@@ -75,7 +79,11 @@
 }
 .filebar .doc-name {
   margin: 0 10px 0 4px;
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   color: var(--mist);
   max-width: 24ch;
   overflow: hidden;
@@ -163,7 +171,7 @@
   outline: none;
   min-height: 800px;
   font-family: Carlito, Calibri, "Noto Sans", "Noto Sans Tamil", "Noto Sans Devanagari", "Lohit Tamil", "Lohit Devanagari", sans-serif;
-  font-size: 11pt;
+  font-size: 11pt; /* type-exception: the document's own sizes, in points, as Word has them */
   line-height: 1.4;
   white-space: pre-wrap;
   word-wrap: break-word;
@@ -184,13 +192,13 @@
   margin: 14pt 0 6pt;
 }
 .paper .ProseMirror h1 {
-  font-size: 20pt;
+  font-size: 20pt; /* type-exception: the document's own sizes, in points, as Word has them */
 }
 .paper .ProseMirror h2 {
-  font-size: 16pt;
+  font-size: 16pt; /* type-exception: the document's own sizes, in points, as Word has them */
 }
 .paper .ProseMirror h3 {
-  font-size: 13pt;
+  font-size: 13pt; /* type-exception: the document's own sizes, in points, as Word has them */
 }
 .paper .ProseMirror ul,
 .paper .ProseMirror ol {
@@ -249,7 +257,7 @@
   margin: 0;
 }
 .paper .ProseMirror table.has-header tr:first-child td {
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   background: #eef2f6;
 }
 .paper .ProseMirror .selectedCell::after {
@@ -268,11 +276,16 @@
   gap: 14px;
   padding: 6px 14px;
   border-top: 1px solid var(--line);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   color: var(--soft);
 }
 .footer .state {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
 }
 .footer .problem {
   color: var(--coral);
@@ -296,7 +309,11 @@
 .banner p {
   flex: 1;
   margin: 0;
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 .banner.bad {
@@ -323,12 +340,20 @@
 }
 .sheet h2 {
   margin: 0 0 6px;
-  font: 600 1.125rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
 }
 .sheet p {
   margin: 0 0 14px;
   color: var(--soft);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .sheet .actions {
   display: flex;
@@ -356,11 +381,17 @@
 .ask-head h2,
 .ask-section h3 {
   margin: 0;
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   color: var(--mist);
 }
 .ask-section h3 {
-  font-size: 0.9375rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .ask-section {
   display: flex;
@@ -373,12 +404,16 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 .field-label,
 .hint {
   margin: 0;
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   color: var(--soft);
 }
 .suggestion {
@@ -401,7 +436,11 @@
   word-wrap: break-word;
   max-height: 14rem;
   overflow-y: auto;
-  font: 400 0.9375rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 .suggestion-actions {
@@ -409,7 +448,12 @@
   gap: 8px;
 }
 .where {
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 .where.device {
   color: var(--sky);
@@ -420,7 +464,11 @@
 .problem {
   margin: 0;
   color: var(--coral);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .sources {
   margin: 0;
@@ -440,5 +488,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }

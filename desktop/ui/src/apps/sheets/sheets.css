@@ -16,7 +16,11 @@
 .sheets select,
 .sheets input,
 .sheets textarea {
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 .sheets button {
@@ -41,7 +45,7 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.06);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 .sheets select option {
   color: #111;
@@ -53,7 +57,7 @@
   border-radius: 10px;
   background: var(--coral);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .sheets .primary {
   color: var(--ink);
@@ -84,7 +88,11 @@
 }
 .filebar .book-name {
   margin: 0 10px 0 4px;
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   color: var(--mist);
   max-width: 24ch;
   overflow: hidden;
@@ -117,11 +125,21 @@
   padding: 5px 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  font: 600 0.875rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  font-variant-numeric: tabular-nums;
   text-align: center;
 }
 .fx {
-  font: italic 600 0.875rem var(--font-heading);
+  font-style: italic;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--soft);
 }
 .formula-input {
@@ -132,7 +150,11 @@
 .formula-message {
   flex: 1 0 100%;
   color: var(--coral);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 
 /* ------------------------------------------------------------------- grid */
@@ -149,7 +171,11 @@
   overflow: auto;
   background: #fff;
   color: #111;
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .sizer {
   position: relative;
@@ -188,7 +214,12 @@
   align-items: center;
   justify-content: center;
   border-bottom: 1px solid #d3dae1;
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
   color: #44505c;
 }
 .rowhead.on,
@@ -213,7 +244,12 @@
   align-items: center;
   justify-content: center;
   border-right: 1px solid #d3dae1;
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
   color: #44505c;
 }
 .cell {
@@ -243,7 +279,7 @@
   justify-content: center;
 }
 .cell.bold {
-  font-weight: 700;
+  font-weight: var(--fw-bold);
 }
 .cell.sel {
   outline: 2px solid #1a6fd1;
@@ -267,11 +303,16 @@
   gap: 14px;
   padding: 6px 14px;
   border-top: 1px solid var(--line);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   color: var(--soft);
 }
 .footer .state {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
 }
 .footer .autosave-off {
   color: var(--peach);
@@ -289,7 +330,11 @@
 .banner p {
   flex: 1;
   margin: 0;
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 .banner.bad {
@@ -314,12 +359,20 @@
 }
 .sheet-card h2 {
   margin: 0 0 6px;
-  font: 600 1.125rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
 }
 .sheet-card p {
   margin: 0 0 14px;
   color: var(--soft);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .sheet-card .actions {
   display: flex;
@@ -347,7 +400,11 @@
 .side-head h2,
 .side-section h3 {
   margin: 0;
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   color: var(--mist);
 }
 .side-section {
@@ -361,7 +418,11 @@
 .field-label,
 .hint {
   margin: 0;
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   color: var(--soft);
 }
 .suggestion {
@@ -382,7 +443,11 @@
   margin: 0;
   white-space: pre-wrap;
   word-wrap: break-word;
-  font: 400 0.9375rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .suggestion-actions {
   display: flex;
@@ -397,7 +462,12 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font: 400 0.8125rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
 }
 .diff li {
   display: flex;
@@ -415,10 +485,15 @@
 .diff ins {
   text-decoration: none;
   color: var(--mist);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .where {
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 .where.device {
   color: var(--sky);
@@ -429,7 +504,11 @@
 .problem {
   margin: 0;
   color: var(--coral);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .chart {
   margin: 0;
@@ -438,7 +517,11 @@
   background: rgba(255, 255, 255, 0.07);
 }
 .chart figcaption {
-  font: 600 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   margin-bottom: 4px;
 }
 .chart svg {
