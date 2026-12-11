@@ -1161,6 +1161,7 @@ fn shell_targets_and_power_actions_are_closed_sets() {
         wire(ShellTarget::inline(&Config::new())),
         [
             "about",
+            "app_store",
             "apps_grid",
             "ask_bar",
             "bin_window",
@@ -1168,6 +1169,7 @@ fn shell_targets_and_power_actions_are_closed_sets() {
             "control_centre",
             "notifications",
             "overview",
+            "settings",
             "wallpaper_picker"
         ]
     );
@@ -1757,6 +1759,37 @@ fn every_call_decodes_and_names_its_namespace() {
             Namespace::Power,
         ),
         (
+            serde_json::json!({"call":"shell_open","args":{"target":"settings"}}),
+            Call::ShellOpen {
+                target: ShellTarget::Settings,
+            },
+            Namespace::Shell,
+        ),
+        (
+            serde_json::json!({"call":"shell_open","args":{"target":"app_store"}}),
+            Call::ShellOpen {
+                target: ShellTarget::AppStore,
+            },
+            Namespace::Shell,
+        ),
+        (
+            serde_json::json!({"call":"power_user_name"}),
+            Call::PowerUserName,
+            Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"power_force_quit_list"}),
+            Call::PowerForceQuitList,
+            Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"power_force_quit","args":{"id":"org.pikkoos.Notes.desktop"}}),
+            Call::PowerForceQuit {
+                id: "org.pikkoos.Notes.desktop".into(),
+            },
+            Namespace::Power,
+        ),
+        (
             serde_json::json!({"call":"apps_list"}),
             Call::AppsList,
             Namespace::Apps,
@@ -2187,7 +2220,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 94, "{call_inline}");
+    assert_eq!(variants, 97, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
