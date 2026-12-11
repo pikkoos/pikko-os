@@ -103,6 +103,9 @@ gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
   -m org.freedesktop.DBus.Mock.AddProperty org.freedesktop.systemd1.Manager \
   Environment "<['HOME=$HOME', 'WAYLAND_DISPLAY=wayland-1']>" >/dev/null
 
+# The dock's buttons are read here: keep it always shown (it hides itself by
+# default, and a hidden dock is out of the accessibility tree).
+gsettings set org.pikkoos.appearance dock-autohide false
 PIKKO_TEST_NO_DOCK=0 PIKKO_TEST_NO_WALLPAPER=0 shell_start
 
 shell_names() {
