@@ -103,32 +103,39 @@ echo "WAYLAND_DISPLAY=wayland-1" >"$XDG_RUNTIME_DIR/pikko/apps.env"
 shell_start
 
 # --------------------------------------------- the 40 px title bar
-# bar_check NAME: the screenshot has a column of exact ink pixels that is 40
-# rows tall in at least 20 columns, with no ink in the row above it.
+# bar_check NAME: the screenshot shows labwc's 40 px title bar on the window:
+# the close button (40 px square, the top-right corner of the window) has its
+# glyph centred 20 px below the window's top edge. (The bar's colour can't be
+# told from the page's: the built-in apps' frame is the same ink, so nothing
+# flashes white; the glyph is what marks the bar.)
 bar_check() {
   rig_shot "$1"
   python3 - "$RIG_OUT/$1.png" <<'PY'
 import sys
-from collections import Counter
 from PIL import Image
 
 im = Image.open(sys.argv[1]).convert("RGB")
 w, h = im.size
-ink = (11, 21, 32)
-runs = Counter()
-for x in range(w):
-    col = [im.getpixel((x, y)) == ink for y in range(h)]
-    y = 0
-    while y < h:
-        if col[y]:
-            s = y
-            while y < h and col[y]:
-                y += 1
-            runs[y - s] += 1
-        else:
-            y += 1
-if runs[40] < 20 or any(n > 40 and runs[n] >= 20 for n in runs):
-    print(f"ink runs by length (>= 20 columns): {sorted(n for n in runs if runs[n] >= 20)}", file=sys.stderr)
+px = im.load()
+# The window: everything that isn't the black of the empty screen.
+rows = [y for y in range(h) if any(px[x, y] != (0, 0, 0) for x in range(0, w, 2))]
+if not rows:
+    print("no window on the screen", file=sys.stderr)
+    sys.exit(1)
+top = rows[0]
+# The right edge, on a row inside the bar (below the rounded corner).
+probe = top + 10
+cols = [x for x in range(w) if px[x, probe] != (0, 0, 0)]
+right = cols[-1]
+# The close glyph: the button image colour, active or inactive (themerc).
+glyph = {(234, 240, 245), (143, 160, 178)}
+ys = [y for y in range(top, min(h, top + 60)) for x in range(max(0, right - 40), right + 1) if px[x, y] in glyph]
+if len(ys) < 4:
+    print(f"no close glyph in the window's top-right corner (top {top}, right {right})", file=sys.stderr)
+    sys.exit(1)
+centre = (min(ys) + max(ys)) / 2
+if abs(centre - (top + 20)) > 2 or max(ys) >= top + 40:
+    print(f"close glyph rows {min(ys)}..{max(ys)}, window top {top}: not a 40 px bar", file=sys.stderr)
     sys.exit(1)
 PY
 }
@@ -137,7 +144,7 @@ PY
 term_start
 rig_wait 'term_ready' 30 || { term_state; cat "$RIG_OUT/terminal.log"; exit 1; }
 sleep 1
-bar_check bar-terminal || rig_assert_eq "bad" "40 ink rows" "pikko-terminal has the 40 px title bar"
+bar_check bar-terminal || rig_assert_eq "bad" "a 40 px bar" "pikko-terminal has the 40 px title bar"
 kill "$TERM_PID"
 rig_wait '! kill -0 "$TERM_PID"' 10 || rig_assert_eq "alive" "gone" "the Terminal closes"
 rig_wait '[ "$(shell_json "s[\"toplevels\"]")" = "[]" ]' 10 ||
@@ -147,7 +154,7 @@ app_start calculator
 rig_wait '[ "$(shell_json "len(s[\"toplevels\"])")" = 1 ]' 30 ||
   rig_assert_eq "$(shell_json 's["toplevels"]')" "one window" "the Calculator's window"
 sleep 1
-bar_check bar-calculator || rig_assert_eq "bad" "40 ink rows" "pikko-app calculator has the 40 px title bar"
+bar_check bar-calculator || rig_assert_eq "bad" "a 40 px bar" "pikko-app calculator has the 40 px title bar"
 
 # --------------------------------------------- hidden after PIKKO_HIDE_AFTER_S
 rig_assert_eq "$(shell_json '[t["app_id"] for t in s["toplevels"]]')" "['org.pikkoos.Calculator']" "the app id the shell tracks"
