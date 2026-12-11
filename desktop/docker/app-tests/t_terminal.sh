@@ -57,7 +57,7 @@ rig_assert_eq "$(term_json 'sorted(s.keys())')" \
   "['bar', 'bars', 'broadcast', 'card', 'cols', 'commands_run', 'decorated', 'guard_timeouts', 'integration', 'last_line', 'last_title', 'marks', 'panes', 'pids', 'pty_bytes_fed', 'rows', 'tabs']" \
   "State() has every field"
 rig_assert_eq "$(term_json '(s["tabs"], s["panes"], s["decorated"], s["integration"], s["marks"], s["last_line"], s["commands_run"], s["pty_bytes_fed"], s["guard_timeouts"], s["bar"])')" \
-  "(1, 1, False, [False], [], '', 0, 0, 0, None)" "initial State() values"
+  "(1, 1, False, [True], [0], '', 0, 0, 0, None)" "initial State() values"
 rig_assert_eq "$(term_json 'len(s["pids"]) == 1 and s["pids"][0] > 0 and s["cols"] > 20')" True "a shell pid and a width"
 
 # Typing reaches the shell.

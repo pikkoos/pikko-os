@@ -188,7 +188,7 @@ rig_wait 'shows "(pretend cloud reply)"' 30 || {
   cat "$RIG_OUT/agentd.log" >&2 || true
   rig_assert_eq "no summary" "(pretend cloud reply)" "Summarise shows the pretend cloud's reply"
 }
-rig_assert_eq "$(shows 'in the cloud' && echo yes || echo no)" yes "with its where-tag"
+rig_assert_eq "$(shows 'Sent to the cloud' && echo yes || echo no)" yes "with its where-tag"
 
 # ---- the bridge: a ghost note, refusals, and the same Summarise by CallAs.
 ghost="00000000-0000-4000-8000-0000000000ff"

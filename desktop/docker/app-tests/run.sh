@@ -81,6 +81,10 @@ for name in "${names[@]}"; do
     continue
   fi
   log="$(mktemp "${TMPDIR:-/tmp}/app-test.XXXXXX")"
+  # Each test starts with no settings of its own from before: the Terminal's
+  # XDG_CONFIG_HOME is $RIG_OUT/config (terminal.sh), and a profile one test
+  # writes there (t_terminal's dark ones) changed what the next test saw.
+  rm -rf "${RIG_OUT:-/tmp/rig-out}/config"
   rc=0
   run_one "$file" "$log" || rc=$?
   out="$(cat "$log")"
