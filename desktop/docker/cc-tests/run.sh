@@ -32,12 +32,15 @@ for name in "${names[@]}"; do
     failed=1
     continue
   fi
-  timeout -k 15 "$limit" bash "$HERE/t_$name.sh"
+  # sp1_on_pikko_labwc runs SP1's whole session suite (about 12 minutes on CI).
+  this="$limit"
+  [ "$name" = sp1_on_pikko_labwc ] && this="${CC_SP1_TIMEOUT:-2400}"
+  timeout -k 15 "$this" bash "$HERE/t_$name.sh"
   rc=$?
   if [ "$rc" -eq 0 ]; then
     echo "PASS $name"
   elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-    echo "FAIL $name (timed out after ${limit}s)"
+    echo "FAIL $name (timed out after ${this}s)"
     failed=1
   else
     echo "FAIL $name"
