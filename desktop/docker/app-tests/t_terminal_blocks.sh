@@ -85,6 +85,7 @@ rig_wait '[ "$(integ "i[\"input\"][\"mode\"]")" = command ]' 10 || { term_call I
 rig_type 'ls /no/such/place-xyz'
 rig_key Return
 rig_wait '[ "$(integ "i[\"fix\"] is not None and i[\"fix\"][\"sends\"] is not None")" = True ]' 15 || { term_call Integration; exit 1; }
+echo "--- rows"; term_json 's["rows"]'; echo "--- cols"; term_json 's["cols"]'; term_call Integration
 rig_assert_eq "$(integ 'i["fix"]["sends"]')" \
   "The command \`ls /no/such/place-xyz\` failed with exit code 2. What single command would fix it?" \
   "the card shows the exact question, command and exit code only"
