@@ -20,10 +20,25 @@ if [ "${#names[@]}" -eq 0 ]; then
   done
 fi
 
+# A test that hangs fails after this many seconds instead of holding the job
+# until CI cancels it. timeout signals the test's whole process group, so the
+# rig it started (labwc, buses, windows) goes with it.
+limit="${CC_TEST_TIMEOUT:-600}"
+
 failed=0
 for name in "${names[@]}"; do
-  if [ -f "$HERE/t_$name.sh" ] && bash "$HERE/t_$name.sh"; then
+  if [ ! -f "$HERE/t_$name.sh" ]; then
+    echo "FAIL $name (no such test)"
+    failed=1
+    continue
+  fi
+  timeout -k 15 "$limit" bash "$HERE/t_$name.sh"
+  rc=$?
+  if [ "$rc" -eq 0 ]; then
     echo "PASS $name"
+  elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    echo "FAIL $name (timed out after ${limit}s)"
+    failed=1
   else
     echo "FAIL $name"
     failed=1
