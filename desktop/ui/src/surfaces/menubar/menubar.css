@@ -1,6 +1,6 @@
 /* The menu bar (boards: Main, Screens): dark glass over this screen's
    blurred wallpaper slice, 32 px, Inter 13 px; the app name in Sora, the
-   clock and battery in IBM Plex Mono. Popups below it are a solid ink tint
+   clock and battery in Inter with tabular figures. Popups below it are a solid ink tint
    (they float over windows, where there is no blur). */
 
 .bar {
@@ -12,7 +12,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 0 6px;
+  padding: 0 6px;
   color: var(--mist);
   font: 500 0.8125rem var(--font-ui);
   white-space: nowrap;
@@ -45,11 +45,12 @@
   min-width: 0;
 }
 .side.left {
-  gap: 4px;
+  gap: 2px;
   flex: 1 1 auto;
 }
 .side.right {
   gap: 2px;
+  font-variant-numeric: tabular-nums;
   flex: none;
   padding-left: 16px;
 }
@@ -59,8 +60,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 28px;
-  padding: 4px 8px;
+  min-height: 24px;
+  padding: 0 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -78,8 +79,23 @@
 .mb[aria-expanded="true"] {
   background: rgba(255, 255, 255, 0.12);
 }
-.mb:active {
+/* High contrast: a solid inverted pill, not a tint. */
+[data-hc] .mb:hover,
+[data-hc] .mb[aria-expanded="true"],
+[data-hc] .mb:active {
+  background: var(--mist);
+  color: var(--ink);
+}
+.mb:active,
+.mb[aria-expanded="true"]:active {
   background: rgba(255, 255, 255, 0.18);
+}
+/* Icon-only buttons: square-ish, like a Mac's status items. */
+.mb.ask,
+.mb.wifi,
+.mb.wired,
+.mb.linked {
+  padding: 0 7px;
 }
 .mb.mark {
   padding: 3px 5px;
@@ -90,7 +106,7 @@
 }
 
 .front {
-  margin: 0 8px 0 4px;
+  margin: 0 6px 0 4px;
   max-width: 280px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -112,7 +128,11 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 0 8px;
+}
+/* Resting kinds: the dot alone (its label is the title and accessible name). */
+.indicator.compact {
+  padding: 0 7px;
 }
 .indicator-dot {
   width: 7px;
@@ -194,9 +214,16 @@
 .battery {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 4px 8px;
-  font: 400 0.75rem var(--font-mono);
+  gap: 4px;
+  padding: 0 8px;
+  font: 500 0.8125rem var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+.battery .icon-bolt {
+  margin-inline-end: -2px;
+}
+.battery .icon-battery {
+  margin-inline-start: 1px;
 }
 
 .layout {
@@ -205,7 +232,8 @@
 }
 
 .clock {
-  font: 400 0.75rem var(--font-mono);
+  font: 500 0.8125rem var(--font-ui);
+  font-variant-numeric: tabular-nums;
   white-space: pre;
 }
 
