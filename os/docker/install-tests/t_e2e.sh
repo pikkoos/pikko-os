@@ -264,6 +264,8 @@ scenario_clean() {
   boots_to_login clean
   stub_windows_boots_from_the_menu
   check_after clean_reboots "$W/d.img" "$pr"
+  # The upgrade scenario starts from this installed disk.
+  if want upgrade; then cp --sparse=always "$W/d.img" "$W/installed.img"; fi
   rm -f "$W/d.img"
 }
 
@@ -309,6 +311,71 @@ scenario_cut() {
   rm -f "$W/d.img"
 }
 
+# ---------------------------------------------------------------------- upgrade
+# 6. An installed Pikko OS takes a newer Pikko package overnight and goes back from it, with the
+# real pikko-snapup and the commands Settings' Updates page runs. upgrade-guest.sh drives three
+# starts of the same VM (QEMU_ALLOW_REBOOT): prepare, then the new root, then back on @.
+scenario_upgrade() {
+  log "6. upgrade an installed Pikko OS, then go back"
+  [ -s "$W/installed.img" ] || { bad upgrade_has_an_installed_disk "the clean install did not finish"; return; }
+  local unit dropin b64u b64d
+  unit='[Unit]
+Description=Pikko upgrade end-to-end test driver (test only, handed in by the QEMU command line)
+After=multi-user.target
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+StandardOutput=journal+console
+ExecStart=/bin/sh -c "gzip -dc </run/credentials/@system/pikko.upg.script >/run/pikko-upg.sh && exec /bin/bash /run/pikko-upg.sh"
+'
+  # The installed system starts from its own GRUB, so no kernel argument can pull the unit in:
+  # a drop-in for multi-user.target does, on every start.
+  dropin='[Unit]
+Wants=pikko-upg.service
+'
+  b64u="$(printf '%s' "$unit" | base64 -w0)"
+  b64d="$(printf '%s' "$dropin" | base64 -w0)"
+  QEMU_ALLOW_REBOOT=1 qemu_start --name vm --uefi --mem 4096 --scsi-disk "$W/installed.img" \
+    --smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.pikko-upg.service=$b64u" \
+    --smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target~pikko-upg=$b64d" \
+    --smbios "type=11,value=io.systemd.credential.binary:pikko.upg.script=$(gzip -9c "$HERE/upgrade-guest.sh" | base64 -w0)" \
+    || { bad upgrade_vm_starts "qemu"; return; }
+  SERIAL="$QEMU_OUT/serial-vm.log"
+  if ! qemu_serial_wait 'PIKKO UPG DONE' 7200; then
+    tail -n 40 "$SERIAL"; save_log upgrade; qemu_hard_kill; bad upgrade_guest_finished "no DONE marker"
+  else
+    local n=0
+    while kill -0 "$_QEMU_PID" 2>/dev/null && [ "$n" -lt 300 ]; do sleep 1; n=$((n + 1)); done
+    qemu_stop
+    save_log upgrade
+  fi
+  tr -d '\r' <"$W/logs/upgrade.log" >"$W/logs/upgrade.txt"
+  u() { grep -ao 'PIKKO UPG .*' "$W/logs/upgrade.txt" | sed 's/^PIKKO UPG //' | awk '!seen[$0]++' || true; }
+  u | sed 's/^/  guest: /'
+  local nv new
+  nv="$(u | sed -n 's/^NEWER //p' | head -n 1)"
+  u | grep -q '^SAFETY FullSnapshots' && ok upgrade_installed_system_has_full_snapshots || bad upgrade_installed_system_has_full_snapshots "$(u | grep SAFETY)"
+  u | grep -q '^SETMODE rc=0 mode=tell-me-first' && ok upgrade_settings_set_mode || bad upgrade_settings_set_mode "$(u | grep SETMODE)"
+  u | grep -q '^SETWINDOW rc=0 window=2-4' && ok upgrade_settings_set_window || bad upgrade_settings_set_window "$(u | grep SETWINDOW)"
+  u | grep -Eq '^BADWINDOW rc=[1-9][0-9]* window=2-4' && ok upgrade_settings_refuses_a_bad_window || bad upgrade_settings_refuses_a_bad_window "$(u | grep BADWINDOW)"
+  [ -n "$nv" ] && ok upgrade_newer_package_published || bad upgrade_newer_package_published "$(u | grep -E 'FAIL|NEWER')"
+  u | grep -q '^PREPARE rc=0 Ready for the next restart' && ok upgrade_overnight_step_prepares_the_update || bad upgrade_overnight_step_prepares_the_update "$(u | grep PREPARE)"
+  u | grep -Eq '^WAITING u[0-9]+' && ok upgrade_status_shows_the_waiting_update || bad upgrade_status_shows_the_waiting_update "$(u | grep WAITING)"
+  u | grep -q '^RUNNING-UNCHANGED version=' && ! u | grep -q "^RUNNING-UNCHANGED version=$nv\$" && ok upgrade_running_system_untouched_until_restart || bad upgrade_running_system_untouched_until_restart "$(u | grep RUNNING-UNCHANGED)"
+  new="$(u | grep -E '^NEW root=u[0-9]+ ' | head -n 1)"
+  if [ -n "$nv" ] && [[ $new == *"version=$nv marker=$nv"* ]]; then ok upgrade_restart_starts_the_new_version; else bad upgrade_restart_starts_the_new_version "$new"; fi
+  u | grep -Eq '^BOOTOK (service|driver)' && ok upgrade_new_version_confirmed || bad upgrade_new_version_confirmed "$(u | grep BOOTOK)"
+  u | grep -q '^BOOTOK service' && ok upgrade_new_version_confirmed_by_itself || echo "note: the sign-in screen did not confirm the start by itself here ($(u | grep BOOTOK)); a headless VM may have none"
+  u | grep -q '^FROM @$' && ok upgrade_history_says_made_from_the_installed_version || bad upgrade_history_says_made_from_the_installed_version "$(u | grep FROM)"
+  u | grep -q '^ROLLBACK rc=0' && ok upgrade_go_back_is_accepted || bad upgrade_go_back_is_accepted "$(u | grep ROLLBACK)"
+  if u | grep -q '^BACK root=@ ' && u | grep '^BACK ' | grep -q 'marker=none' && ! u | grep '^BACK ' | grep -q "version=$nv "; then
+    ok upgrade_go_back_starts_the_version_before
+  else
+    bad upgrade_go_back_starts_the_version_before "$(u | grep '^BACK')"
+  fi
+  rm -f "$W/installed.img"
+}
+
 phase_run() {
   [ "${OS_ROLE:-}" = run ] || { echo "FAIL: the run phase needs the run role" >&2; exit 1; }
   [ -s "$W/iso-path" ] || { echo "FAIL: run the build phase first" >&2; exit 1; }
@@ -342,6 +409,7 @@ ExecStart=/bin/sh -c "gzip -dc </run/credentials/@system/pikko.e2e.script >/run/
   want bios && scenario_bios
   want nofree && scenario_nofree
   want clean && scenario_clean
+  want upgrade && scenario_upgrade
   want partitions && scenario_cut partitions partitions "Checks,SavePtable"
   want copy && scenario_cut copy copy "Checks,SavePtable,CreatePartitions,Format,MountTarget"
   want bootloader && scenario_cut bootloader bootloader "Checks,SavePtable,CreatePartitions,Format,MountTarget,CopySystem,Configure"
@@ -351,6 +419,7 @@ ExecStart=/bin/sh -c "gzip -dc </run/credentials/@system/pikko.e2e.script >/run/
   req windows_files_hash_unchanged_after_every_run windows_files_hash_unchanged_after_bios windows_files_hash_unchanged_after_nofree windows_files_hash_unchanged_after_clean windows_files_hash_unchanged_after_cut_ windows_files_hash_unchanged_after_resume_
   req esp_windows_entries_present_after_every_run esp_windows_entries_present_after_bios esp_windows_entries_present_after_nofree esp_windows_entries_present_after_clean esp_windows_entries_present_after_cut_ esp_windows_entries_present_after_resume_
   req resume_after_power_cut_asks_password_again_and_stores_nothing resume_after_power_cut_asks_password_again_and_stores_nothing_ no_password_in_target_esp_journal_or_logs_ no_password_on_the_esp_after_resume no_password_in_the_serial_log_
+  req installed_pikko_upgrades_and_goes_back upgrade_installed_system_has_full_snapshots upgrade_settings_ upgrade_overnight_step_prepares_the_update upgrade_restart_starts_the_new_version upgrade_new_version_confirmed upgrade_history_says upgrade_go_back_
   req bios_live_boot_refuses_install_in_plain_words bios_live_boot_refuses_install_in_plain_words bios_live_boot_reports_bios_boot no_install_mode_runs
   if [ "$FAILS" = 0 ]; then echo "INSTALLER E2E OK"; else echo "INSTALLER E2E RED: $FAILS failed"; exit 1; fi
 }
