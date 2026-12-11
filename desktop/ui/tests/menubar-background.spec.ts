@@ -384,15 +384,14 @@ test("items are keyboard reachable: Tab, arrows, Enter, Down, Escape", async ({ 
   await expect(note).toBeFocused();
 });
 
-test("Tab goes through the bar's items in order", async ({ page }) => {
+test("Tab goes through the items in order, and back", async ({ page }) => {
   await open(page, bg(MEDIA, [tray("t1", "Nextcloud")]));
-  await page.getByRole("button", { name: "Ask to change" }).focus();
-  await page.keyboard.press("Tab");
-  await expect(page.locator('[data-part="bg-media"]')).toBeFocused();
+  const note = page.locator('[data-part="bg-media"]');
+  await note.focus();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Nextcloud" })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.locator('[data-part="indicator"]')).not.toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(note).toBeFocused();
 });
 
 test("the overflow list is keyboard reachable too", async ({ page }) => {
