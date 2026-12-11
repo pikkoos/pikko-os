@@ -288,10 +288,10 @@ pub async fn app_units() -> Result<Vec<String>, String> {
         String,
         String,
         String,
-        zbus::zvariant::OwnedObjectPath,
+        zbus::OwnedObjectPath,
         u32,
         String,
-        zbus::zvariant::OwnedObjectPath,
+        zbus::OwnedObjectPath,
     );
     let rows: Vec<Row> = reply.body().deserialize().map_err(|e| e.to_string())?;
     Ok(rows
