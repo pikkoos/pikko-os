@@ -63,6 +63,13 @@ grep -qx 'text/plain=org.pikkoos.Viewer.desktop' /usr/share/applications/pikko-m
 # Every entry runs a program the packages ship.
 grep -qx 'Exec=pikko-app calculator' /usr/share/applications/org.pikkoos.Calculator.desktop ||
   fail "the Calculator entry's Exec"
+# Every entry's Icon= is a drawing the packages install (no theme name that
+# Pikko has no theme for).
+for f in /usr/share/applications/org.pikkoos.*.desktop; do
+  icon="$(sed -n 's/^Icon=//p' "$f" | head -n 1)"
+  [ -n "$icon" ] || fail "$f has no Icon="
+  [ -f "/usr/share/icons/hicolor/scalable/apps/$icon.svg" ] || fail "$f: icon $icon is not installed"
+done
 # The shell's default pins name entries that exist.
 for id in org.pikkoos.Files.desktop org.pikkoos.Terminal.desktop org.pikkoos.Notes.desktop \
   org.pikkoos.Calculator.desktop; do
