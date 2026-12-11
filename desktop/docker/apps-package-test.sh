@@ -110,10 +110,12 @@ for f in bashrc integration.bash integration.zsh zdotdir/.zshrc zdotdir/.zshenv;
   dpkg-query -L pikko-apps | grep -qx "/usr/share/pikko/terminal/$f" || fail "pikko-apps does not own /usr/share/pikko/terminal/$f"
 done
 
-# No software-store or outside-archive dependency in any relationship field.
+# No snapd and no outside-archive dependency in any relationship field: snapd
+# comes only with the first Snap install (founder, 30 Nov). flatpak is from
+# Ubuntu's archive and the App store's Flathub source needs it (SP7).
 for field in Pre-Depends Depends Recommends Suggests; do
   v="$(dpkg-query -W -f="\${$field}\n" pikko-apps)"
-  ! grep -Eq '(^|[ ,|])(snapd|snap|flatpak)([ ,|(]|$)' <<<"$v" || fail "pikko-apps $field names a software store: $v"
+  ! grep -Eq '(^|[ ,|])(snapd|snap)([ ,|(]|$)' <<<"$v" || fail "pikko-apps $field names snapd: $v"
   ! grep -Eq '://' <<<"$v" || fail "pikko-apps $field names an address: $v"
 done
 # Every package it depends on (other than Pikko's own) comes from Ubuntu's archive.
