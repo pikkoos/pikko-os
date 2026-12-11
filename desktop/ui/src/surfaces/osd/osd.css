@@ -3,7 +3,11 @@
 
 body {
   color: var(--mist);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 
 #root {
@@ -37,7 +41,11 @@ body {
   gap: 7px;
 }
 .osd-label {
-  font: 600 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .osd-bar {
   position: relative;
@@ -63,5 +71,10 @@ body {
   flex: none;
   min-width: 40px;
   text-align: right;
-  font: 500 0.8125rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
 }

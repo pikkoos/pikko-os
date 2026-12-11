@@ -10,12 +10,16 @@
 }
 .sound h2 {
   font-family: var(--font-heading);
-  font-size: 1.125rem;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--ls-title);
   margin: 0 0 0.5rem;
 }
 .sound-note {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .sound-error {
   color: var(--peach);
@@ -42,7 +46,9 @@
   width: 3rem;
   text-align: right;
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .sound-slider {
   flex: 2;

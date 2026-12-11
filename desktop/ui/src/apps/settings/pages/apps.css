@@ -9,17 +9,23 @@
 }
 .apps h2 {
   font-family: var(--font-heading);
-  font-size: 1.125rem;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--ls-title);
   margin: 0 0 0.5rem;
 }
 .apps-note {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   margin: 0.25rem 0.75rem 0.5rem;
 }
 .apps-error {
   color: var(--peach);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .apps-list {
   list-style: none;
@@ -46,7 +52,9 @@
 }
 .apps-what {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .apps select {
   background: rgba(234, 240, 245, 0.1);

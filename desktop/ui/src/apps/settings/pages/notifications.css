@@ -10,17 +10,23 @@
 }
 .notify h2 {
   font-family: var(--font-heading);
-  font-size: 1.125rem;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--ls-title);
   margin: 0 0 0.5rem;
 }
 .notify-note {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   margin: 0.25rem 0.75rem 0.5rem;
 }
 .notify-error {
   color: var(--peach);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .notify-apps {
   list-style: none;
@@ -50,7 +56,9 @@
   align-items: center;
   gap: 0.5rem;
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .notify select,
 .notify input[type="time"] {

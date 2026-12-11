@@ -10,17 +10,23 @@
 }
 .ai h2 {
   font-family: var(--font-heading);
-  font-size: 1.125rem;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--ls-title);
   margin: 0 0 0.5rem;
 }
 .ai-note {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   margin: 0.25rem 0.75rem 0.5rem;
 }
 .ai-error {
   color: var(--peach);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .ai-row {
   display: flex;
@@ -41,7 +47,9 @@
 .ai-value {
   text-align: left;
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .ai select {
   max-width: 16rem;
@@ -71,7 +79,7 @@
   border-radius: 0.5rem;
 }
 .ai-ask-h {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   margin: 0 0 0.25rem;
 }
 .ai-buttons {
@@ -86,13 +94,17 @@
   outline-offset: 2px;
 }
 .ai h3 {
-  font-size: 1rem;
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   margin: 0.75rem 0 0.25rem;
 }
 .ai-note-inline {
   display: block;
   color: var(--grey);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .ai-path {
   overflow-wrap: anywhere;
@@ -111,7 +123,9 @@
   margin: 0.25rem 0.75rem;
   padding-left: 1.25rem;
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   overflow-wrap: anywhere;
 }
 .ai-only-you {
