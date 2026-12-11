@@ -113,8 +113,8 @@ grep -qx 'ExecCondition=/usr/libexec/pikko/pikko-not-in-pikko' \
 python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.argv[1:]]' \
   /usr/share/pikko/labwc/rc.xml /usr/share/pikko/labwc/menu.xml \
   /etc/fonts/conf.d/52-pikko-rendering.conf || fail "rc.xml, menu.xml or the fontconfig file is not XML"
-# Grayscale smoothing with slight hinting reaches fontconfig's answer.
-fc-match -v Inter | grep -q 'rgba: 0' || fail "fontconfig: Inter is not drawn grayscale"
+# Grayscale smoothing (rgba 5 is "none") with slight hinting reaches fontconfig's answer.
+fc-match -v Inter | grep -q 'rgba: 5' || fail "fontconfig: Inter is not drawn grayscale"
 fc-match -v Inter | grep -q 'hintstyle: 1' || fail "fontconfig: Inter is not slight-hinted"
 
 # The lock is pikko-lock's now: no swaylock in the dependencies or in any
