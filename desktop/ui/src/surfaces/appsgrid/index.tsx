@@ -16,6 +16,7 @@
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
+import { tile } from "../../lib/tile";
 import "./appsgrid.css";
 import { call, on } from "../../lib/bridge";
 import type { AppGridItem } from "../../gen/AppGridItem";
@@ -31,17 +32,6 @@ export function removeQuestion(name: string): string {
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
-}
-
-const TONES = ["sky", "coral", "peach", "mist"] as const;
-
-/** An app's tile: its first letter on a colour picked from its name. */
-function tile(name: string): { letter: string; tone: (typeof TONES)[number] } {
-  const first = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name)[Symbol.iterator]().next();
-  const letter = first.done ? "?" : first.value.segment.toLocaleUpperCase();
-  let h = 0;
-  for (const c of name) h = (h * 31 + (c.codePointAt(0) ?? 0)) >>> 0;
-  return { letter, tone: TONES[h % TONES.length]! };
 }
 
 type Section = { id: string; title: string; apps: AppGridItem[]; removable: boolean };

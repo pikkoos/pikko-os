@@ -466,7 +466,7 @@ test("keyboard only: the menu bar's menu, and focus back after Esc", async ({ pa
   await expect(mark).toBeFocused();
   await page.keyboard.press("Enter");
   const menu = page.getByRole("menu", { name: "Pikko menu" });
-  await expect(menu.getByRole("menuitem", { name: "About" })).toBeFocused();
+  await expect(menu.getByRole("menuitem", { name: "About this computer" })).toBeFocused();
   await page.keyboard.press("Enter");
   const card = page.getByRole("dialog", { name: "About Pikko OS" });
   await expect(card).toBeVisible();
@@ -490,8 +490,9 @@ test("keyboard only: the menu bar's menu, and focus back after Esc", async ({ pa
   // Restart from the keyboard asks the host once.
   await clearCalls(page);
   await page.keyboard.press("ArrowDown");
-  await expect(menu.getByRole("menuitem", { name: "About" })).toBeFocused();
-  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "About this computer" })).toBeFocused();
+  // Settings, App store, Force quit, Sleep, then Restart.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: "Restart" })).toBeFocused();
   await page.keyboard.press("Enter");
   expect(await made(page, "power_request")).toEqual([{ call: "power_request", args: { action: "restart" } }]);

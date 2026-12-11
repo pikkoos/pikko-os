@@ -9,6 +9,12 @@
 // name (EN, TA, AR) shows the one typing now and opens a list to pick from
 // (`keyboard_layout` events; Alt+Shift switches in the compositor).
 //
+// The Pikko menu is a Mac's apple menu: About this computer; Settings… and
+// App store (apps the host starts); Force quit an app… (a dialog of the
+// running apps, one confirmation, then the host stops that app's units);
+// Sleep, Restart…, Shut down…; Lock screen (Super L, the one shortcut that
+// is really bound) and Log out {name}… (an ellipsis: a question follows).
+//
 // The surface is 32 px tall. While the menu or the About card is open it
 // asks the host for room below the bar and takes clicks only on the bar and
 // the popup; when they close it gives the room and the clicks back.
@@ -36,6 +42,7 @@ import { MenuButton } from "../../lib/components/MenuButton";
 import type { MenuGroup } from "../../gen/MenuGroup";
 import type { MenuItem } from "../../gen/MenuItem";
 import { AppMenuList } from "./AppMenuList";
+import { ForceQuit, type QuitApp } from "./ForceQuit";
 import { BackgroundItems } from "./BackgroundItems";
 
 type BarState = Extract<Event, { event: "menu_bar" }>["data"];
@@ -45,6 +52,8 @@ type Popup =
    * its name in the bar, at `left` px. */
   | { kind: "appmenu"; index: number; start: "first" | "last"; left: number }
   | { kind: "about"; name: string; version: string }
+  /** Force quit an app…: the apps open now. */
+  | { kind: "forcequit"; apps: QuitApp[] }
   /** The keyboard layout picker. */
   | { kind: "layouts" }
   /** The host's refusal, in its own plain words. */
@@ -59,6 +68,8 @@ const ALL_THE_ROOM = 4096;
 /** How long a refusal stays on screen. */
 const NOTICE_MS = 5000;
 const MENU_ID = "pikko-menu";
+/** The Pikko menu's one bound shortcut: Super+L locks (labwc's rc.xml). */
+const LOCK_KEYS = { hint: "Super L", keys: "Meta+L" };
 const LAYOUT_MENU_ID = "pikko-layout-menu";
 
 /** No layouts known (or only one): the bar shows no indicator. */
@@ -111,6 +122,8 @@ function MenuBar() {
   const [layouts, setLayouts] = useState<KeyboardLayoutView>(NO_LAYOUTS);
   /** The host's Switch user item (null: hidden, fewer than two people). */
   const [switchLabel, setSwitchLabel] = useState<string | null>(null);
+  /** The person's name for "Log out {name}…" (null: not known). */
+  const [userName, setUserName] = useState<string | null>(null);
   const markRef = useRef<HTMLButtonElement>(null);
   const layoutRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
@@ -312,6 +325,38 @@ function MenuBar() {
     }
   };
 
+  // Settings… and App store start those apps (the host starts them as the
+  // dock does).
+  const openApp = async (target: "settings" | "app_store") => {
+    setPopup(null);
+    await open(target);
+  };
+
+  // Force quit an app…: like About, the menu stays until the host's list is
+  // here, then turns into the dialog (the surface never shrinks and grows
+  // again in between).
+  const forceQuit = async () => {
+    const token = ++menuToken.current;
+    const r = await settle(call({ call: "power_force_quit_list" }));
+    if (token !== menuToken.current) return;
+    if ("err" in r) {
+      setPopup(null);
+      release();
+      notice(r.err);
+      return;
+    }
+    setPopup({ kind: "forcequit", apps: quitApps(r.ok) });
+  };
+
+  /** The host's force quit on app `id`; the dialog closes either way, a
+   * refusal in words. */
+  const forceQuitApp = async (id: string) => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "power_force_quit", args: { id } }));
+    if ("err" in r) notice(r.err);
+  };
+
   const lock = async () => {
     setPopup(null);
     release();
@@ -328,7 +373,7 @@ function MenuBar() {
 
   // Log out, Restart and Shut down: the host asks apps to close first and
   // lists the ones still open; the page only names the action.
-  const power = async (action: "log_out" | "restart" | "shut_down" | "switch_user") => {
+  const power = async (action: "log_out" | "restart" | "shut_down" | "switch_user" | "sleep") => {
     setPopup(null);
     release();
     const r = await settle(call({ call: "power_request", args: { action } }));
@@ -419,6 +464,20 @@ function MenuBar() {
       if (!live) return;
       const item = "ok" in r ? (r.ok as { label?: unknown } | null) : null;
       setSwitchLabel(typeof item?.label === "string" ? item.label : null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [menuOpen]);
+  // The person's name for Log out, asked each time the menu opens too.
+  useEffect(() => {
+    if (!menuOpen) return;
+    let live = true;
+    setUserName(null);
+    void settle(call({ call: "power_user_name" })).then((r) => {
+      if (!live) return;
+      const who = "ok" in r ? (r.ok as { name?: unknown } | null) : null;
+      setUserName(typeof who?.name === "string" && who.name !== "" ? who.name : null);
     });
     return () => {
       live = false;
@@ -627,7 +686,10 @@ function MenuBar() {
               start={popup.start}
               onClose={closeMenu}
               items={[
-                { label: "About", onSelect: () => void about() },
+                { label: "About this computer", onSelect: () => void about() },
+                { label: "Settings\u2026", separatorBefore: true, onSelect: () => void openApp("settings") },
+                { label: "App store", onSelect: () => void openApp("app_store") },
+                { label: "Force quit an app\u2026", separatorBefore: true, onSelect: () => void forceQuit() },
                 ...(present.available
                   ? [
                       present.on
@@ -635,15 +697,21 @@ function MenuBar() {
                         : { label: "Present", onSelect: () => void presentSet(true) },
                     ]
                   : []),
-                { label: "Lock", onSelect: () => void lock() },
+                { label: "Sleep", separatorBefore: true, onSelect: () => void power("sleep") },
+                { label: "Restart\u2026", onSelect: () => void power("restart") },
+                { label: "Shut down\u2026", onSelect: () => void power("shut_down") },
+                { label: "Lock screen", separatorBefore: true, ...LOCK_KEYS, onSelect: () => void lock() },
                 ...(switchLabel
                   ? [{ label: switchLabel, onSelect: () => void power("switch_user") }]
                   : []),
-                { label: "Log out", onSelect: () => void power("log_out") },
-                { label: "Restart", onSelect: () => void power("restart") },
-                { label: "Shut down", onSelect: () => void power("shut_down") },
+                {
+                  label: userName ? `Log out ${userName}\u2026` : "Log out\u2026",
+                  onSelect: () => void power("log_out"),
+                },
               ]}
             />
+          ) : popup.kind === "forcequit" ? (
+            <ForceQuit apps={popup.apps} onQuit={(id) => void forceQuitApp(id)} onClose={close} />
           ) : (
             <AboutCard name={popup.name} version={popup.version} onClose={close} />
           )}
@@ -651,6 +719,17 @@ function MenuBar() {
       )}
     </>
   );
+}
+
+/** The host's list of running apps, whatever it sent: rows with an id and a
+ * name only (outside text; the dialog shows names as text nodes). */
+function quitApps(v: unknown): QuitApp[] {
+  const list = (v as { apps?: unknown } | null)?.apps;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((a: unknown) => {
+    const { id, name } = (a ?? {}) as { id?: unknown; name?: unknown };
+    return typeof id === "string" && typeof name === "string" ? [{ id, name }] : [];
+  });
 }
 
 function AboutCard({ name, version, onClose }: { name: string; version: string; onClose(): void }) {
