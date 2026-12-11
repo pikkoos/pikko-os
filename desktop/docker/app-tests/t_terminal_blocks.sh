@@ -107,4 +107,11 @@ rig_wait '[ "$(integ "i[\"fix\"] is not None")" = True ]' 15 || { term_call Inte
 sleep 1
 rig_shot terminal-blocks
 test -s "$RIG_OUT/terminal-blocks.png"
+# The rig's output folder goes with the container, so on a runner the picture is printed
+# (base64, in lines) and rebuilt from the log. Harmless anywhere else.
+if [ -n "${PIKKO_PRINT_SHOT:-}" ]; then
+  echo "SHOT_B64_BEGIN"
+  base64 -w 180 "$RIG_OUT/terminal-blocks.png"
+  echo "SHOT_B64_END"
+fi
 echo "terminal blocks ok"
