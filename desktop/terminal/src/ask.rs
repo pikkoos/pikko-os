@@ -49,6 +49,12 @@ fn client() -> Option<AgentClient> {
     AgentClient::from_env()
 }
 
+/// True while the assistant is running (agentd's socket is there). The fix card and the Ask
+/// switch exist only then. Nothing is sent to find out.
+pub fn assistant_available() -> bool {
+    client().is_some_and(|c| c.socket().exists())
+}
+
 /// Sends the question and waits for the answer. Blocks: run it off the main
 /// thread (`gio::spawn_blocking`). A new request is made only here, only for
 /// a `#` line the user typed and pressed Return on.

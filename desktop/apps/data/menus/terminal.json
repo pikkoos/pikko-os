@@ -106,6 +106,46 @@
     "separator": false
    },
    {
+    "id": "terminal.copy_command",
+    "label": "Copy block command",
+    "shortcut": "Ctrl+Shift+K",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.rerun",
+    "label": "Run block again",
+    "shortcut": "Ctrl+Shift+R",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.prev_block",
+    "label": "Previous block",
+    "shortcut": "Ctrl+Shift+Up",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.next_block",
+    "label": "Next block",
+    "shortcut": "Ctrl+Shift+Down",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.toggle_ask",
+    "label": "Switch Command / Ask",
+    "shortcut": "Ctrl+Shift+Q",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
     "id": "terminal.broadcast",
     "label": "Broadcast typing",
     "shortcut": "Ctrl+Shift+B",
