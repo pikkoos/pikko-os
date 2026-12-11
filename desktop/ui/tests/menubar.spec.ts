@@ -38,6 +38,9 @@ async function open(page: Page, ...events: Event[]) {
   });
 }
 
+/** The kinds where the bar spells the label out; the rest are a dot alone. */
+const SPELLED: IndicatorKind[] = ["working_device", "using_cloud", "thinking"];
+
 const mark = (page: Page) => page.getByRole("button", { name: "Pikko menu" });
 const ind = (page: Page) => page.locator('[data-part="indicator"]');
 const dot = (page: Page) => page.locator('[data-part="indicator-dot"]');
@@ -47,7 +50,10 @@ test("indicator labels follow events", async ({ page }) => {
   for (const kind of Object.keys(LABELS) as IndicatorKind[]) {
     await emit(page, indicator(kind));
     await expect(ind(page)).toHaveAttribute("aria-label", LABELS[kind]);
-    await expect(ind(page)).toHaveText(LABELS[kind]);
+    await expect(ind(page)).toHaveText(SPELLED.includes(kind) ? LABELS[kind] : "");
+    await expect(ind(page)).toHaveAttribute("title", LABELS[kind]);
+    await expect(ind(page)).toHaveAttribute("role", "status");
+    await expect(dot(page)).toBeVisible();
     await expect(ind(page)).toHaveAttribute("data-kind", kind);
   }
 });
@@ -262,7 +268,7 @@ test("ask to change does not call agent", async ({ page }) => {
   await expect(page.locator('[data-part="front-app"]')).toHaveText("Firefox");
   const before = await calls(page);
   await clearCalls(page);
-  await page.getByRole("button", { name: "Ask to change" }).click();
+  await page.getByRole("button", { name: /^Ask Pikko/ }).click();
   // Only shell_open: the app's name stays in the shell (the dock's
   // placeholder) and is never sent anywhere from here.
   expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "ask_bar" } }]);
@@ -284,6 +290,89 @@ test("status items open their panels", async ({ page }) => {
   ]);
   await expect(page.locator('[data-part="battery"]')).toHaveText("82%");
   await expect(page.locator('[data-part="battery"]')).toHaveAttribute("aria-label", "Battery 82%");
+});
+
+test("Ask is an icon button on the right that opens the ask bar", async ({ page }) => {
+  await open(page);
+  const ask = page.locator('[data-part="ask"]');
+  await expect(page.getByRole("button", { name: "Ask to change" })).toHaveCount(0);
+  await expect(ask).toHaveAttribute("aria-label", "Ask Pikko (Super)");
+  await expect(ask).toHaveAttribute("title", "Ask Pikko (Super)");
+  await expect(ask.locator("svg")).toHaveCount(1);
+  await expect(ask).toHaveText("");
+  // On the right side, not the left.
+  expect(await ask.evaluate((el) => el.closest(".side")?.classList.contains("right"))).toBe(true);
+  await clearCalls(page);
+  await ask.click();
+  expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "ask_bar" } }]);
+});
+
+test("the right side runs in a Mac's order, the clock last", async ({ page }) => {
+  await open(page, {
+    event: "keyboard_layout",
+    data: { names: ["us", "in"], labels: ["English", "Tamil"], current: 0 },
+  }, { event: "menu_bar", data: { ...(BAR as Extract<Event, { event: "menu_bar" }>).data, looking: true } });
+  const order = await page.locator(".side.right").evaluate((side) =>
+    [...side.children].map((el) => el.getAttribute("data-part") ?? (el.classList.contains("clock") ? "clock" : (el.getAttribute("aria-label") ?? ""))),
+  );
+  expect(order).toEqual([
+    "looking",
+    "indicator",
+    "layout",
+    "Wi-Fi: Home",
+    "battery",
+    "ask",
+    "Control centre",
+    "clock",
+  ]);
+  // Left edge to right edge, in that order.
+  const lefts = await page.locator(".side.right > *").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left));
+  expect([...lefts].sort((a, b) => a - b)).toEqual(lefts);
+});
+
+test("battery: percent, a glyph filled to the level, and a bolt while charging", async ({ page }) => {
+  const bat = page.locator('[data-part="battery"]');
+  const fill = bat.locator(".battery-fill");
+  const send = (percent: number, charging: boolean) =>
+    emit(page, { event: "menu_bar", data: { ...(BAR as Extract<Event, { event: "menu_bar" }>).data, battery: { percent, charging } } });
+  await open(page);
+  await expect(bat).toHaveText("82%");
+  await expect(bat).toHaveAttribute("aria-label", "Battery 82%");
+  await expect(bat.locator(".icon-bolt")).toHaveCount(0);
+  const w82 = Number(await fill.getAttribute("width"));
+  expect(w82).toBeCloseTo(13 * 0.82, 2);
+  await send(30, true);
+  await expect(bat).toHaveText("30%");
+  await expect(bat).toHaveAttribute("aria-label", "Battery 30%, charging");
+  await expect(bat.locator(".icon-bolt")).toHaveCount(1);
+  expect(Number(await fill.getAttribute("width"))).toBeCloseTo(13 * 0.3, 2);
+  await send(0, false);
+  await expect(bat.locator(".battery-fill")).toHaveCount(0);
+  await send(100, false);
+  expect(Number(await fill.getAttribute("width"))).toBeCloseTo(13, 2);
+});
+
+test("the clock and battery use the UI font with tabular figures", async ({ page }) => {
+  await open(page);
+  for (const sel of ['[data-part="battery"]', ".clock"]) {
+    const css = await page.locator(sel).evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { family: cs.fontFamily, nums: cs.fontVariantNumeric };
+    });
+    expect(css.family, sel).not.toMatch(/mono/i);
+    expect(css.nums, sel).toContain("tabular-nums");
+  }
+});
+
+test("the button whose menu is open keeps its highlight", async ({ page }) => {
+  await open(page);
+  const bg = () => mark(page).evaluate((el) => getComputedStyle(el).backgroundColor);
+  const before = await bg();
+  await mark(page).click();
+  await page.mouse.move(700, 200);
+  await expect(mark(page)).toHaveAttribute("aria-expanded", "true");
+  expect(await bg()).not.toBe(before);
+  expect(await mark(page).evaluate((el) => getComputedStyle(el).borderRadius)).toBe("6px");
 });
 
 test("outside text stays text", async ({ page }) => {
@@ -416,7 +505,7 @@ test("the focus ring stays inside the 32 px bar", async ({ page }) => {
     expect(ring.top, ring.name).toBeGreaterThanOrEqual(0);
     expect(ring.bottom, ring.name).toBeLessThanOrEqual(32);
   }
-  // Every control in the bar: the mark, Ask to change, Wi-Fi, clock, control centre.
+  // Every control in the bar: the mark, Wi-Fi, Ask, control centre, clock.
   expect(names.length).toBe(5);
 });
 
