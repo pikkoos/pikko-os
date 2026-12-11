@@ -6,6 +6,7 @@ Exec=pikko-app viewer %U
 Icon=text-x-generic
 Terminal=false
 Categories=Office;Viewer;
+X-Pikko-Builtin=true
 Keywords=text;view;read;file;
 MimeType=text/plain;application/pdf;
 StartupNotify=true

@@ -45,6 +45,8 @@ for a in $ENTRIES; do
   [ -f "$f" ] || fail "$f is missing"
   out="$(desktop-file-validate "$f" 2>&1)" || fail "desktop-file-validate $f: $out"
   [ -z "$out" ] || fail "desktop-file-validate $f is not silent: $out"
+  # The Apps grid's "Built in" section lists only entries with this key.
+  grep -qx 'X-Pikko-Builtin=true' "$f" || fail "$f is not marked X-Pikko-Builtin=true, so the Apps grid hides it"
 done
 for f in /usr/share/applications/pikko-mimeapps.list /usr/share/pikko/terminal/bashrc \
   /usr/share/pikko/terminal/zdotdir/.zshrc /usr/share/pikko/terminal/zdotdir/.zshenv /usr/share/pikko/terminal/integration.bash \
