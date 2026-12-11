@@ -27,6 +27,9 @@ use crate::input_bar::InputMode;
 use crate::marks_ui::{GUTTER_WIDTH, Phase, SHOW_DURATION_MS};
 use crate::pane::Pane;
 
+/// What a button in the action bar does to the pane.
+type BarAction = Rc<dyn Fn(&Rc<Pane>)>;
+
 const RED: (f64, f64, f64) = (0.89, 0.29, 0.29);
 const GREEN: (f64, f64, f64) = (0.31, 0.72, 0.5);
 const BLUE: (f64, f64, f64) = (0.45, 0.65, 0.95);
@@ -155,7 +158,7 @@ impl Pane {
         m.toolbar_name.set_margin_start(8);
         m.toolbar_name.set_margin_end(4);
         tb.append(&m.toolbar_name);
-        let mk = |label: &str, tip: &str, f: Rc<dyn Fn(&Rc<Pane>)>| {
+        let mk = |label: &str, tip: &str, f: BarAction| {
             let b = gtk4::Button::with_label(label);
             b.add_css_class("flat");
             b.set_tooltip_text(Some(tip));
@@ -384,7 +387,7 @@ impl Pane {
 
             // The chips, right-aligned on the command's row, only where the command leaves room.
             let typed = b.command.chars().count() as i64;
-            if b.prompt_col + typed < i64::from(cols) - 2 {
+            if b.prompt_col + typed < cols - 2 {
                 let min_left = gw + (b.prompt_col + typed) as f64 * cw + 16.0;
                 cr.set_font_size((ch * 0.62).max(9.0));
                 let chip_h = (ch * 0.82).min(22.0);

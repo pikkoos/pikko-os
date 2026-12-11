@@ -17,6 +17,8 @@ pub enum InputMode {
     Ask,
 }
 
+type ModeFn = Box<dyn Fn(InputMode)>;
+
 pub struct InputBar {
     pub root: gtk4::Box,
     folder: gtk4::Label,
@@ -26,7 +28,7 @@ pub struct InputBar {
     ask_btn: gtk4::ToggleButton,
     mode: Cell<InputMode>,
     quiet: Cell<bool>,
-    on_mode: RefCell<Option<Box<dyn Fn(InputMode)>>>,
+    on_mode: RefCell<Option<ModeFn>>,
 }
 
 thread_local! {
