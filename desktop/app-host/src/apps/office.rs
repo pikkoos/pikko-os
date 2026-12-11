@@ -51,24 +51,6 @@ impl Kind {
             Kind::Slides => "slides",
         }
     }
-
-    /// The editor's page folder.
-    pub fn page(self) -> &'static str {
-        match self {
-            Kind::Doc => "docs",
-            Kind::Sheet => "sheets",
-            Kind::Slides => "slides",
-        }
-    }
-
-    /// The namespace of the editor's calls.
-    pub fn ns(self) -> AppNs {
-        match self {
-            Kind::Doc => AppNs::Docs,
-            Kind::Sheet => AppNs::Sheets,
-            Kind::Slides => AppNs::Slides,
-        }
-    }
 }
 
 /// Pikko's own formats first, then what each editor hands off to OnlyOffice.
@@ -292,6 +274,12 @@ pub struct OfficeApp {
 
 fn editor<T: AppBackend + 'static>(made: Result<T, String>) -> Editor {
     made.map(|b| Rc::new(b) as Rc<dyn AppBackend>)
+}
+
+impl Default for OfficeApp {
+    fn default() -> Self {
+        OfficeApp::new()
+    }
 }
 
 impl OfficeApp {

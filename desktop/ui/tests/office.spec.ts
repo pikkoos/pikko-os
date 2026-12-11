@@ -53,6 +53,8 @@ const sheetFrame = (page: Page) => page.frameLocator('iframe[title^="Spreadsheet
 async function newSheet(page: Page) {
   await page.getByRole("button", { name: "New spreadsheet" }).click();
   await expect(sheetFrame(page).getByRole("group", { name: "Formula bar" })).toBeVisible();
+  // The editor has finished starting (it asks about a draft last).
+  await started(page, "sheets_recover_find");
 }
 
 async function openFromHost(page: Page, kind: string, token: string, name: string) {
