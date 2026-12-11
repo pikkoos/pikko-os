@@ -69,6 +69,9 @@ export RIG_OUT
 rm -f "$RIG_OUT/wpctl.volume" "$RIG_OUT/wpctl.muted"
 rig_mock_start_file "$PWD/desktop/docker/rig/logind_mock.py" org.freedesktop.login1
 
+# The dock is checked here as it is when it is shown (it hides itself by
+# default, and a hidden dock is out of the accessibility tree on purpose).
+gsettings set org.pikkoos.appearance dock-autohide false
 PIKKO_TEST_NO_WALLPAPER=0 PIKKO_TEST_NO_MENUBAR=0 PIKKO_TEST_NO_DOCK=0 PIKKO_TEST_NO_DISPLAYS=0 shell_start
 
 visible() { shell_json 'sorted(x["kind"] for x in s["surfaces"] if x["visible"])'; }

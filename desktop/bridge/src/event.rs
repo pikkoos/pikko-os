@@ -585,6 +585,14 @@ pub enum Event {
     /// The host took back the keyboard it gave the dock (Esc, a second
     /// Super tap): the page stops holding it.
     KeyboardReleased,
+    /// Whether the dock hides itself (Settings, Appearance: "Automatically
+    /// hide and show the dock"). Sent to the dock once it is ready and
+    /// again on each change. While it is on the host reserves no room for
+    /// the dock and the page keeps it out of sight, taking pointer events
+    /// only on a thin strip at the bottom edge until the pointer rests there.
+    DockAutohide {
+        on: bool,
+    },
     /// What the lock screen's password check is doing or came to. It never
     /// says why a password was wrong, and never carries the text.
     LockAuth {

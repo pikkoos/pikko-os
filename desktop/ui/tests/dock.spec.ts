@@ -718,3 +718,289 @@ test("canned_text_table_matches_rust_enum", async () => {
   const gen = readFileSync(new URL("../src/gen/CannedAsk.ts", import.meta.url), "utf8");
   expect([...gen.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]).sort()).toEqual(Object.keys(fromRust).sort());
 });
+
+// ------------------------------------------------------------ auto-hide
+// The dock hides itself (Settings: "Automatically hide and show the dock",
+// on by default): out of sight below the screen's edge, a thin strip along
+// the bottom taking the pointer, up while the pointer rests there, gone
+// 500 ms after it leaves. The host's `dock_autohide` event and `?autohide=1`
+// in the page's address say so; the page starts out of sight.
+
+const HIDE: Event = { event: "dock_autohide", data: { on: true } };
+const nav = (page: Page) => page.locator("nav.dock");
+const lastRects = async (page: Page) => {
+  const r = (await named(page, "surface_set_input_rects")).at(-1);
+  return r?.call === "surface_set_input_rects" ? r.args.rects : [];
+};
+const heights = async (page: Page) =>
+  (await named(page, "surface_request_height")).map((c) => (c.call === "surface_request_height" ? c.args.px : 0));
+const STRIP = { x: 0, y: 897, width: 1440, height: 3 };
+
+async function openHiding(page: Page, events: Event[] = [], replies = {}) {
+  await mount(page, "dock", [DOCK, indicator("device"), HIDE, ...events], { replies, query: "?autohide=1" });
+  await expect(nav(page)).toHaveAttribute("data-autohide", "true");
+}
+
+/** The pointer rests on the bottom edge until the dock is up. */
+async function reveal(page: Page) {
+  await page.mouse.move(300, 899);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+}
+
+test("autohide: hidden at rest, only the thin strip takes the pointer", async ({ page }) => {
+  await openHiding(page);
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+  // Out of sight: clear, no longer drawn, and below the screen's edge.
+  await expect(nav(page)).toHaveCSS("opacity", "0");
+  await expect(nav(page)).toHaveCSS("visibility", "hidden");
+  const box = await nav(page).evaluate((el) => el.getBoundingClientRect().top);
+  expect(box).toBeGreaterThanOrEqual(900);
+  // The strip across the bottom edge is the only place that takes the pointer.
+  await expect.poll(() => lastRects(page)).toEqual([STRIP]);
+  // The surface keeps the dock's height; it asks for nothing more.
+  expect(Math.max(...(await heights(page)))).toBe(96);
+});
+
+test("autohide: the hidden dock is neither focused nor read out", async ({ page }) => {
+  await openHiding(page);
+  await expect(nav(page)).toHaveAttribute("aria-hidden", "true");
+  await expect(nav(page)).toHaveJSProperty("inert", true);
+  await expect(page.getByRole("button", { name: "Firefox, open" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Ask the computer" })).toHaveCount(0);
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => document.activeElement?.closest("nav.dock") ?? null)).toBeNull();
+  // Shown again, it is there for the keyboard and for screen readers.
+  await reveal(page);
+  await expect(nav(page)).not.toHaveAttribute("aria-hidden", "true");
+  await expect(page.getByRole("button", { name: "Firefox, open" })).toBeVisible();
+});
+
+test("autohide: resting on the bottom edge brings it up after a short wait, a pass does not", async ({ page }) => {
+  await openHiding(page);
+  // A quick pass to the bottom of a window: no dock.
+  await page.mouse.move(300, 899);
+  await page.waitForTimeout(60);
+  await page.mouse.move(300, 700);
+  await page.waitForTimeout(400);
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+  // Not at once; resting does it.
+  await page.mouse.move(300, 899);
+  await page.waitForTimeout(60);
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await expect(nav(page)).toHaveCSS("opacity", "1");
+  await expect(nav(page)).toHaveCSS("visibility", "visible");
+  // Up, it takes the pointer: the dock down to the edge, and the strip.
+  const rects = await lastRects(page);
+  expect(rects).toHaveLength(2);
+  expect(rects).toContainEqual(STRIP);
+  const dock = rects.find((r) => r.height > 3)!;
+  expect(dock.y + dock.height).toBe(900);
+  expect(dock.y).toBeLessThan(840);
+});
+
+test("autohide: it slides up and fades in over 200 ms, and goes over 140 ms, by transform and opacity", async ({ page }) => {
+  await openHiding(page);
+  const style = () =>
+    nav(page).evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { props: s.transitionProperty, ms: s.transitionDuration, ease: s.transitionTimingFunction };
+    });
+  await reveal(page);
+  const up = await style();
+  expect(up.props).toBe("transform, opacity, visibility");
+  expect(up.ms).toBe("0.2s, 0.2s, 0s");
+  expect(up.ease).toContain("cubic-bezier(0, 0, 0.2, 1)");
+  await page.mouse.move(300, 300);
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+  const down = await style();
+  expect(down.ms).toBe("0.14s, 0.14s, 0s");
+  expect(down.ease).toContain("cubic-bezier(0.4, 0, 1, 1)");
+});
+
+test("autohide: it goes 500 ms after the pointer leaves, and coming back cancels that", async ({ page }) => {
+  await openHiding(page);
+  await reveal(page);
+  await page.mouse.move(300, 300);
+  await page.waitForTimeout(300);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  // Back on the dock before the time is up: it stays.
+  await page.mouse.move(720, 850);
+  await page.waitForTimeout(900);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  // Away for good: gone, and only the strip takes the pointer again.
+  await page.mouse.move(300, 300);
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+  await expect.poll(() => lastRects(page)).toEqual([STRIP]);
+});
+
+test("autohide: the way from the bottom edge up to the dock keeps it", async ({ page }) => {
+  await openHiding(page);
+  await reveal(page);
+  // Down on the dock's column and the edge below it, then back to the dock.
+  await page.mouse.move(720, 850);
+  await page.mouse.move(720, 890);
+  await page.mouse.move(720, 899);
+  await page.waitForTimeout(900);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+});
+
+test("autohide: a card keeps it up and shows it; approvals are never hidden", async ({ page }) => {
+  await openHiding(page);
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+  // agentd asks on its own while the dock is out of sight: it comes up.
+  await emit(page, pushed(APPROVAL));
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await ready(page);
+  await expect(approve(page)).toBeVisible();
+  // The pointer is nowhere near: still there, as long as the question is.
+  await page.mouse.move(300, 300);
+  await page.waitForTimeout(1300);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await expect(card(page)).toContainText("I'll free up 22 GB");
+  await expect(approve(page)).toBeVisible();
+  expect(await named(page, "agent_decline")).toEqual([]);
+  expect(await named(page, "agent_approve")).toEqual([]);
+  // Not now answers it; then the dock goes by itself.
+  await page.getByRole("button", { name: "Not now" }).click();
+  await expect(card(page)).toHaveCount(0);
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+});
+
+test("autohide: a done card, a notice and the chips keep it up", async ({ page }) => {
+  await openHiding(page, [DONE]);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await page.waitForTimeout(900);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+  // The ask bar in use (chips) keeps it too.
+  await reveal(page);
+  await askBar(page).click();
+  await expect(page.getByRole("group", { name: "Suggestions" })).toBeVisible();
+  await page.mouse.move(300, 300);
+  await page.waitForTimeout(900);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  // A notice keeps it too (away from the ask bar first).
+  await page.keyboard.press("Escape");
+  await page.mouse.move(300, 899);
+  await page.mouse.move(720, 850);
+  await page.getByRole("button", { name: "Speak instead" }).click();
+  await expect(page.getByRole("status")).toContainText("Voice is coming soon");
+  await page.mouse.move(310, 310);
+  await page.waitForTimeout(900);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+});
+
+test("autohide: a Super tap brings it up with the keyboard, and it goes when the keyboard is given back", async ({ page }) => {
+  await openHiding(page);
+  await emit(page, { event: "ask_bar_focus", data: { placeholder: "Ask your computer anything" } });
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await expect(askBar(page)).toBeFocused();
+  // Held while the host has given the keyboard: the page takes every click.
+  expect(await lastRects(page)).toEqual([{ x: 0, y: 0, width: 1440, height: 900 }]);
+  await page.waitForTimeout(1300);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  // Esc gives it back; the pointer isn't on the dock, so it goes.
+  await page.keyboard.press("Escape");
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+  expect(await named(page, "surface_release_keyboard")).toHaveLength(1);
+  await expect.poll(() => lastRects(page)).toEqual([STRIP]);
+});
+
+test("autohide: Super+D brings it up on the first app, and the host taking the keyboard back hides it", async ({ page }) => {
+  await openHiding(page);
+  await emit(page, { event: "keyboard_focus" });
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await expect(page.getByRole("button", { name: "Firefox, open" })).toBeFocused();
+  await page.waitForTimeout(1300);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await emit(page, { event: "keyboard_released" });
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+});
+
+test("autohide: a press or a drag keeps it up until it ends", async ({ page }) => {
+  await openHiding(page);
+  await reveal(page);
+  await page.mouse.move(720, 850);
+  await page.mouse.down();
+  await page.mouse.move(300, 300);
+  await page.waitForTimeout(1000);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await page.mouse.up();
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+});
+
+test("autohide: the setting turns it off and on while the page is open", async ({ page }) => {
+  await openHiding(page);
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+  await emit(page, { event: "dock_autohide", data: { on: false } });
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await expect(nav(page)).toHaveAttribute("data-autohide", "false");
+  // Off is today's dock: one rectangle, the dock; no strip.
+  await expect.poll(async () => (await lastRects(page)).length).toBe(1);
+  expect((await lastRects(page))[0]!.height).toBeLessThan(96);
+  await page.waitForTimeout(900);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await emit(page, HIDE);
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+});
+
+test("autohide off is as it was: always shown, one rectangle, no strip", async ({ page }) => {
+  await open(page);
+  await page.waitForTimeout(700);
+  await expect(nav(page)).toHaveAttribute("data-autohide", "false");
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await expect(nav(page)).toHaveCSS("opacity", "1");
+  const rects = await lastRects(page);
+  expect(rects).toHaveLength(1);
+  expect(rects[0]!.y + rects[0]!.height).toBeLessThan(900);
+  await page.mouse.move(300, 300);
+  await page.waitForTimeout(900);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+});
+
+test("autohide: reduced motion is a plain fade of 120 ms, no slide", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openHiding(page);
+  const style = () =>
+    nav(page).evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { props: s.transitionProperty, ms: s.transitionDuration, ty: new DOMMatrix(s.transform).m42 };
+    });
+  // Out of sight it is clear, not moved away.
+  const hidden = await style();
+  expect(hidden.props).toBe("opacity, visibility");
+  expect(hidden.ms).toBe("0.12s, 0s");
+  expect(hidden.ty).toBe(0);
+  await reveal(page);
+  const shown = await style();
+  expect(shown.props).toBe("opacity, visibility");
+  expect(shown.ms).toBe("0.12s, 0s");
+  expect(shown.ty).toBe(0);
+  await expect(nav(page)).toHaveCSS("opacity", "1");
+});
+
+test("autohide: the host's reduce-motion setting shows and hides it at once", async ({ page }) => {
+  await openHiding(page, [
+    { event: "a11y", data: { high_contrast: false, reduce_motion: true, text_scale: 1 } },
+  ]);
+  await expect(nav(page)).toHaveCSS("transition-duration", "0s");
+  await reveal(page);
+  await expect(nav(page)).toHaveCSS("opacity", "1");
+});
+
+test("autohide: it does not break the high-contrast dock or a right-to-left page", async ({ page }) => {
+  await openHiding(page);
+  await page.evaluate(() => {
+    document.documentElement.dir = "rtl";
+    document.documentElement.toggleAttribute("data-hc", true);
+  });
+  await reveal(page);
+  const rects = await lastRects(page);
+  const dock = rects.find((r) => r.height > 3)!;
+  // Still centred, still down to the edge.
+  expect(Math.abs(dock.x + dock.width / 2 - 720)).toBeLessThan(2);
+  expect(dock.y + dock.height).toBe(900);
+  await expect(page.getByRole("button", { name: "Firefox, open" })).toBeVisible();
+});
