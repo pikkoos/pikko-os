@@ -17,11 +17,23 @@
      up), and only through --font-heading, so a later brand pick is a
      one-line change here. IBM Plex Mono is for code only (the terminal, code
      and text previews, formulas), never clocks, numbers or labels: those use
-     Inter with tabular numbers. Scripts Inter does not have fall to Noto, in
-     this order, then to whatever fontconfig finds (it follows the person's
-     locale for Han). */
-  --font-script: "Noto Sans Tamil", "Noto Sans Arabic", "Noto Sans Hebrew", "Noto Sans Devanagari", "Noto Sans CJK SC";
-  --font-heading: "Sora", "Inter", var(--font-script), sans-serif;
+     Inter with tabular numbers. Scripts Inter does not have fall to Noto
+     Sans for that script. Left to itself, fontconfig picks Lohit Tamil for
+     Tamil and the decorative Noto Kufi for Arabic (checked on Ubuntu 26.04),
+     so those are named. Han is not named: Japanese, Korean and Chinese
+     share code points, so Noto Sans CJK is left to fontconfig, which picks
+     the variant for the person's locale (70-fonts-noto-cjk.conf). */
+  --font-script: "Noto Sans Tamil", "Noto Sans Arabic", "Noto Sans Hebrew", "Noto Sans Devanagari", "Noto Sans Bengali";
+  /* Ubuntu's fonts-sora is Sora 2.000 as static files that fontconfig
+     mislabels: asked for family "Sora" at any weight from 200 to 800, WebKit
+     draws ExtraBold (checked on the pikko-ui image; 600 even drew heavier
+     with a synthesised bold on top). Each file is reachable under its own
+     family name, so the heading token names the SemiBold file first and
+     the clock token the Light one; "Sora" follows for a correct (variable)
+     build. base.css turns off weight synthesis so the file is drawn as
+     drawn. A later brand pick replaces these two lines. */
+  --font-heading: "Sora SemiBold", "Sora", "Inter", var(--font-script), sans-serif;
+  --font-clock: "Sora Light", "Sora", "Inter", var(--font-script), sans-serif;
   --font-ui: "Inter", var(--font-script), sans-serif;
   --font-ui-display: "Inter Display", "Inter", var(--font-script), sans-serif;
   --font-mono: "IBM Plex Mono", var(--font-script), monospace;

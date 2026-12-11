@@ -36,7 +36,7 @@ function audit(page: Page, scale = 1): Promise<Offender[]> {
         const first = cs.fontFamily.split(",")[0]!.replace(/["']/g, "").trim();
         if (!steps.some((s: number) => Math.abs(s - px) < 0.05) && px < 100) out.push({ where: name(el), why: `size ${px}px is not a step` });
         if (!weights.includes(Number(cs.fontWeight))) out.push({ where: name(el), why: `weight ${cs.fontWeight}` });
-        if (first === "Sora" && px < 19.95) out.push({ where: name(el), why: `Sora at ${px}px` });
+        if (/^Sora/.test(first) && px < 19.95) out.push({ where: name(el), why: `Sora at ${px}px` });
         if (/Plex Mono|monospace/.test(first) && !el.matches(code)) out.push({ where: name(el), why: "mono outside code" });
       }
       return out;
@@ -123,6 +123,26 @@ test("first run: sizes, weights, fonts, and the body keeps to a readable line", 
   const note = page.locator(".choice-note").first();
   // 65ch of 14px Inter is under 600px; the note never runs wider than a book's line.
   expect((await note.boundingBox())!.width).toBeLessThanOrEqual(600);
+});
+
+test("headings are Sora SemiBold, not the ExtraBold that Ubuntu's plain \"Sora\" gives at every weight", async ({ page }) => {
+  await mount(page, "firstrun", [firstRun()]);
+  const title = page.getByRole("heading", { name: "Where may Pikko's AI run?" });
+  await expect(title).toBeVisible();
+  const [real, extra] = await title.evaluate((h) => {
+    const width = (family: string, weight: string) => {
+      const span = document.createElement("span");
+      const cs = getComputedStyle(h);
+      span.textContent = h.textContent;
+      span.style.cssText = `position:absolute;white-space:nowrap;font-size:${cs.fontSize};letter-spacing:${cs.letterSpacing};font-family:${family};font-weight:${weight}`;
+      document.body.append(span);
+      const w = span.getBoundingClientRect().width;
+      span.remove();
+      return w;
+    };
+    return [width(getComputedStyle(h).fontFamily, "600"), width("Sora", "800")];
+  });
+  expect(real).toBeLessThan(extra - 5);
 });
 
 test("golden settings-wifi", async ({ page }) => {

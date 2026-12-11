@@ -69,7 +69,7 @@
 .time {
   margin: 0;
   /* type-exception: the greeter clock is a picture of the time, not text. */
-  font-family: var(--font-heading);
+  font-family: var(--font-clock);
   font-size: 120px; /* type-exception: a picture of the time */
   font-weight: 300;
   line-height: 120px;
@@ -128,7 +128,7 @@
   place-items: center;
   font-family: var(--font-heading);
   font-size: var(--fs-display);
-  font-weight: var(--fw-regular);
+  font-weight: var(--fw-semibold);
   line-height: 1;
   letter-spacing: var(--ls-display);
 }

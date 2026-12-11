@@ -57,6 +57,34 @@ body {
   letter-spacing: var(--ls-body);
 }
 
+/* Headings, unless a stylesheet says otherwise (zero specificity): a screen's
+   title and the big headings are Sora from 20px up, the rest are Inter
+   semibold. Margins are each page's own. */
+:where(h1) {
+  font-family: var(--font-heading);
+  font-size: var(--fs-large-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-large-title);
+  letter-spacing: var(--ls-large-title);
+}
+:where(h2) {
+  font-family: var(--font-heading);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-title);
+  letter-spacing: var(--ls-title);
+}
+:where(h3) {
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+}
+:where(h4, h5, h6) {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+}
+
 /* Form controls do not inherit type by default; they take the page's. */
 :where(button, input, select, textarea) {
   font: inherit;

@@ -9,17 +9,18 @@
   max-width: 40rem;
 }
 .power h2 {
-  font-family: var(--font-heading);
-  font-size: var(--fs-title);
-  line-height: var(--lh-title);
-  letter-spacing: var(--ls-title);
+  font-family: var(--font-ui);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   margin: 0 0 0.5rem;
 }
 .power-note {
   color: var(--grey);
-  font-size: var(--fs-body);
-  line-height: var(--lh-body);
-  letter-spacing: var(--ls-body);
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   margin: 0.25rem 0.75rem 0.5rem;
 }
 .power-error {
