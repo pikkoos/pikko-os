@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(root.children[0].props.get("label"), Some(&Prop::Str("_Open".into())));
         assert_eq!(root.children[0].props.get("enabled"), Some(&Prop::Bool(true)));
         // Properties that aren't asked for are not kept.
-        assert!(root.children[2].props.get("secret").is_none());
+        assert!(!root.children[2].props.contains_key("secret"));
         assert_eq!(root.children[2].children[0].id, 4);
         assert_eq!(
             root.children[2].children[0].props.get("toggle-state"),
