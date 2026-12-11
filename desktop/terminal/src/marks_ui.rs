@@ -26,6 +26,10 @@ const QUICK: Duration = Duration::from_millis(15);
 /// A Prompt row is read once the screen has been quiet this long, so a
 /// multi-line prompt has finished printing and the cursor is on its last line.
 const SETTLE: Duration = Duration::from_millis(30);
+/// A Command (the typed line is read off the screen) waits this long for a quiet screen, at most
+/// `COMMAND_MAX`, so a command that prints at once is still read.
+const COMMAND_SETTLE: Duration = Duration::from_millis(20);
+const COMMAND_MAX: Duration = Duration::from_millis(120);
 /// Shown in the gutter next to the exit code only above this.
 pub const SHOW_DURATION_MS: u64 = 1000;
 const NOTE_SECONDS: u32 = 6;
@@ -262,6 +266,12 @@ impl Pane {
                 Some(h) => match h.ev {
                     ShellEvent::Prompt => {
                         now.duration_since(h.arrived.max(m.last_change.get())) >= SETTLE
+                    }
+                    // The typed line is read at a Command: wait for its last characters to be
+                    // drawn (the FIFO and the pty are separate paths), but never for long.
+                    ShellEvent::Command { .. } => {
+                        now.duration_since(h.arrived.max(m.last_change.get())) >= COMMAND_SETTLE
+                            || now.duration_since(h.arrived) >= COMMAND_MAX
                     }
                     _ => m.last_change.get() > h.arrived || now.duration_since(h.arrived) >= QUICK,
                 },
