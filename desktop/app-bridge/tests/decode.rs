@@ -445,7 +445,7 @@ fn no_call_takes_a_path_or_command() {
     let call_inline = &types[0].1;
     assert_eq!(
         call_inline.matches("{ \"call\": ").count(),
-        250,
+        253,
         "{call_inline}"
     );
 
@@ -643,4 +643,64 @@ fn notes_may_not_call_the_agent_or_files() {
         decode(AppId::Notes, &raw),
         Err(AppError::NotAllowed(AppNs::Agent))
     );
+}
+
+// ---- Office: the union of Docs, Sheets and Slides, and nothing more ----------
+
+#[test]
+fn office_is_the_union_of_its_editors_and_never_the_agent() {
+    use AppNs::*;
+    assert_eq!(AppId::Office.app_id(), "org.pikkoos.Office");
+    let want = [App, Office, Docs, Sheets, Slides];
+    for ns in [
+        App, Calc, Notes, Files, Viewer, Agent, Convert, HwCheck, Store, Docs, Sheets, Slides,
+        Office, Photos, Music, MadeApp, Camera, Settings, Prefs, Net, Bt, Sound, Display, Power,
+        Notify, Apps, Lang, Wallpaper, Ai, Print, Storage, Account, Sys,
+    ] {
+        assert_eq!(allowed(AppId::Office, ns), want.contains(&ns), "{ns:?}");
+    }
+    // Nobody else may make an Office call, and the editors' own apps are not widened.
+    for app in [
+        AppId::Docs,
+        AppId::Sheets,
+        AppId::Slides,
+        AppId::Notes,
+        AppId::Files,
+    ] {
+        assert!(!allowed(app, Office), "{app:?}");
+    }
+    assert!(!allowed(AppId::Docs, Sheets) && !allowed(AppId::Sheets, Slides));
+}
+
+#[test]
+fn office_calls_decode_and_are_bounded() {
+    let recent = decode(AppId::Office, r#"{"id":1,"body":{"call":"office_recent"}}"#)
+        .or_else(|_| {
+            decode(
+                AppId::Office,
+                r#"{"id":1,"body":{"call":"office_recent","args":null}}"#,
+            )
+        })
+        .unwrap();
+    assert_eq!(recent.body.namespace(), AppNs::Office);
+    assert!(decode(AppId::Office, &call("office_dirty", r#"{"count":3}"#)).is_ok());
+    assert!(decode(AppId::Office, &call("office_dirty", r#"{"count":200}"#)).is_err());
+    assert!(decode(AppId::Docs, &call("office_dirty", r#"{"count":1}"#)).is_err());
+}
+
+#[test]
+fn only_office_may_name_a_tab_and_only_a_real_one() {
+    let with_tab = |tab: u32| format!(r#"{{"id":7,"tab":{tab},"body":{{"call":"docs_new"}}}}"#);
+    let with_tab_null =
+        |tab: u32| format!(r#"{{"id":7,"tab":{tab},"body":{{"call":"docs_new","args":null}}}}"#);
+    let ok = |t: u32| {
+        decode(AppId::Office, &with_tab(t)).is_ok()
+            || decode(AppId::Office, &with_tab_null(t)).is_ok()
+    };
+    assert!(ok(0) && ok(23));
+    assert!(!ok(24) && !ok(255) && !ok(256));
+    assert!(decode(AppId::Docs, &with_tab(0)).is_err());
+    assert!(decode(AppId::Notes, &with_tab_null(0)).is_err());
+    // No tab at all is the usual message.
+    assert!(decode(AppId::Office, &call("app_set_title", r#"{"title":"x"}"#)).is_ok());
 }

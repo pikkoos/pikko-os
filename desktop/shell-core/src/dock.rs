@@ -32,14 +32,34 @@ pub const DOCK_HEIGHT: u32 = 96;
 
 /// `org.pikkoos.shell pinned-apps` by default. Ids that aren't installed
 /// are skipped (Firefox is one or the other of the third and fourth).
-pub const DEFAULT_PINNED: [&str; 6] = [
+pub const DEFAULT_PINNED: [&str; 7] = [
     "org.pikkoos.Files.desktop",
     "org.pikkoos.Terminal.desktop",
     "firefox_firefox.desktop",
     "firefox.desktop",
     "org.pikkoos.Notes.desktop",
+    "org.pikkoos.Office.desktop",
     "org.pikkoos.Calculator.desktop",
 ];
+
+/// The desktop ids of the apps Office replaced. A pin of one is Office's pin:
+/// the old entries still exist (hidden, and they run Office), but the dock
+/// shows and launches Office, so a person's pinned Docs, Sheets or Slides
+/// becomes the one Office icon, and never twice.
+pub const OFFICE_ALIASES: [&str; 3] = [
+    "org.pikkoos.Docs.desktop",
+    "org.pikkoos.Sheets.desktop",
+    "org.pikkoos.Slides.desktop",
+];
+
+/// `id`, or Office's id when it is one of [`OFFICE_ALIASES`].
+pub fn canonical_pin(id: &str) -> &str {
+    if OFFICE_ALIASES.contains(&id) {
+        "org.pikkoos.Office.desktop"
+    } else {
+        id
+    }
+}
 
 /// A card's message (graphemes).
 pub const MAX_CARD_MESSAGE: usize = 2000;
@@ -81,6 +101,7 @@ pub fn dock_apps(
 
     let mut pins: Vec<Group> = Vec::new();
     for id in pinned {
+        let id = &canonical_pin(id).to_owned();
         if !can_launch(id) || pins.iter().any(|g| g.key == Key::App(id.clone())) {
             continue;
         }

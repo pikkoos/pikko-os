@@ -180,7 +180,7 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
     target: "es2023",
   }).outputFiles[0]!.text;
   await page.setViewportSize(
-    app === "notes" ? { width: 960, height: 640 } : app === "settings" ? { width: 900, height: 900 } : { width: 380, height: 600 },
+    app === "notes" ? { width: 960, height: 640 } : app === "office" ? { width: 1200, height: 720 } : app === "settings" ? { width: 900, height: 900 } : { width: 380, height: 600 },
   );
   await page.addInitScript({ content: appMockScript });
   await page.addInitScript(
@@ -232,4 +232,9 @@ export function emitApp(page: Page, event: unknown) {
 /** The calls an app page made so far (bodies, in order). */
 export function appCalls(page: Page) {
   return page.evaluate(() => [...window.__mockApp!.calls]);
+}
+
+/** The tab each call named (Office), in the order the page made the calls. */
+export function appCallTabs(page: Page) {
+  return page.evaluate(() => [...window.__mockApp!.tabs]);
 }
