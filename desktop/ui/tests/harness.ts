@@ -162,6 +162,12 @@ export interface MountAppOptions {
   recovered?: unknown[];
   /** Canned host answers by call name (Settings' pages); `{ err }` refuses. */
   replies?: Record<string, unknown>;
+  /** Settings: the page the host launches it on (`app_ready`'s `launch.page`). */
+  page?: string;
+  /** Settings: a fragment already in the URL ("sound" for `#sound`). */
+  hash?: string;
+  /** Settings: the window's size; the default is 900x900. */
+  size?: { width: number; height: number };
 }
 
 /**
@@ -180,7 +186,7 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
     target: "es2023",
   }).outputFiles[0]!.text;
   await page.setViewportSize(
-    app === "notes" ? { width: 960, height: 640 } : app === "settings" ? { width: 900, height: 900 } : { width: 380, height: 600 },
+    app === "notes" ? { width: 960, height: 640 } : app === "settings" ? (opts.size ?? { width: 900, height: 900 }) : { width: 380, height: 600 },
   );
   await page.addInitScript({ content: appMockScript });
   await page.addInitScript(
@@ -196,10 +202,10 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
       saved: opts.saved ?? null,
       notes: opts.notes ?? [],
       recovered: opts.recovered ?? [],
-      replies: opts.replies ?? {},
+      replies: opts.page ? { app_ready: { state: null, launch: { page: opts.page } }, ...opts.replies } : (opts.replies ?? {}),
     },
   );
-  await page.goto(`${base}/apps/${app}/index.html`);
+  await page.goto(`${base}/apps/${app}/index.html${opts.hash ? `#${opts.hash}` : ""}`);
   await page.waitForFunction(() => window.__mockApp!.calls.some((c) => c.call === "app_ready"));
   if (app === "notes") {
     await page.getByRole("button", { name: "New note" }).waitFor();

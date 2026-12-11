@@ -89,6 +89,20 @@
   /* Reading width: body text blocks stop at about 65 characters. */
   --measure: 65ch;
 
+  /* Settings' sidebar tiles: one colour per kind of setting. The glyph on
+     each is white. A later brand pick changes these lines only. */
+  --tile-coral: var(--coral);
+  --tile-purple: #8a3fb8;
+  --tile-blue: #2d7ff9;
+  --tile-slate: #5e6b78;
+  --tile-indigo: #4b4fc4;
+  --tile-orange: #e0522f;
+  --tile-green: #1f9d61;
+  --tile-magenta: #b0225b;
+  --tile-amber: #e8920f;
+  --tile-teal: #0f7c8c;
+  --tile-navy: #3a4a5c;
+
   --focus-ring: 2px solid var(--sky);
   /* Over windows: a solid tint at about 88% opacity instead of blur. */
   --tint-opacity: 0.88;
