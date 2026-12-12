@@ -32,6 +32,13 @@ body {
 [data-hc] .overview {
   background: var(--ink);
 }
+/* A whole-screen surface only fades (scaling it would show its edges). */
+[data-motion="enter"] .overview {
+  animation: var(--anim-fade-in);
+}
+[data-motion="exit"] .overview {
+  animation: var(--anim-fade-out);
+}
 
 .top {
   display: flex;

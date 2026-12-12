@@ -122,9 +122,10 @@
   background: var(--key);
 }
 .cam-meter-fill {
+  /* As wide as the meter and slid in from the left (the meter clips it). */
   height: 100%;
   background: var(--sky);
-  transition: width 0.1s linear;
+  transition: translate var(--dur-fast) var(--ease-standard);
 }
 .cam-card,
 .cam-notice {

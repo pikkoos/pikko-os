@@ -74,7 +74,7 @@ button.wifi-name:focus-visible,
   height: 1.25rem;
   border-radius: 50%;
   background: var(--ink);
-  transition: transform 0.15s;
+  transition: transform var(--dur-fast) var(--ease-standard);
 }
 .wifi-switch[aria-checked="true"] {
   background: var(--coral);

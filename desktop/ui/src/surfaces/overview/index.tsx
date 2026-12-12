@@ -19,6 +19,7 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
+import { startMotion } from "../../lib/motion";
 import "./overview.css";
 import { call, on } from "../../lib/bridge";
 import type { AgentCard } from "../../gen/AgentCard";
@@ -492,5 +493,7 @@ function Overview() {
   );
 }
 
+// Opens and closes with the host: see lib/motion.ts.
+startMotion();
 const root = document.getElementById("root");
 if (root) render(<Overview />, root);

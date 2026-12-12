@@ -666,7 +666,10 @@ impl Host {
 
     fn toggle_panel(self: &Rc<Self>, surface: Surface, monitor: Option<gdk::Monitor>) {
         match self.panel_entry(surface) {
-            Some((w, _)) if w.is_visible() => self.hide_panel(&w),
+            // A panel that is already playing its exit opens again.
+            Some((w, _)) if w.is_visible() && !self.panel.borrow().is_closing(surface) => {
+                self.hide_panel(&w);
+            }
             _ => self.open_panel(surface, monitor),
         }
     }
@@ -674,10 +677,14 @@ impl Host {
     fn open_panel(self: &Rc<Self>, surface: Surface, monitor: Option<gdk::Monitor>) {
         // One panel at a time: another one open closes.
         for other in panel::PANELS.into_iter().filter(|s| *s != surface) {
+            // At once: the other one's exit would overlap this one's enter
+            // with two exclusive keyboards.
             if let Some((w, _)) = self.panel_entry(other) {
-                self.hide_panel(&w);
+                self.hide_panel_now(&w);
             }
         }
+        // Opened again while it was playing its exit: that is cancelled.
+        self.panel.borrow_mut().cancel_closing(surface);
         // The command bar's view is kept from its first open, not its close.
         if panel::frees_after_close(surface) {
             self.panel.borrow_mut().cancel_free(surface);
@@ -687,8 +694,11 @@ impl Host {
             if here.as_ref() == Some(&monitor) {
                 match view {
                     // Hidden a moment ago: back at once, as it was.
-                    Some(_) => {
+                    Some(view) => {
                         w.present();
+                        // Its page plays the enter again (a stale exit is
+                        // cleared too, so it is never left invisible).
+                        view::motion(&view, view::Motion::Enter);
                         self.panel_opened(surface);
                     }
                     // Freed: the page loads again in the same window.
@@ -809,9 +819,47 @@ impl Host {
         self.panel.borrow_mut().set_free(surface, timer);
     }
 
-    /// The panel closes: hidden now, its view freed after
-    /// [`panel::FREE_AFTER`] unless it opens again first.
+    /// The panel closes: its page plays its exit, then (after
+    /// [`panel::EXIT`]) it is hidden by [`Self::hide_panel_now`]. A panel
+    /// whose page isn't there (freed) or isn't on screen is hidden at once.
     fn hide_panel(self: &Rc<Self>, w: &gtk4::Window) {
+        if !w.is_visible() {
+            return;
+        }
+        let found = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == w)
+            .map(|o| (o.surface, o.view.clone()));
+        let Some((surface, view)) = found else {
+            return;
+        };
+        if self.panel.borrow().is_closing(surface) {
+            return;
+        }
+        let Some(view) = view.filter(|_| w.is_mapped()) else {
+            self.hide_panel_now(w);
+            return;
+        };
+        view::motion(&view, view::Motion::Exit);
+        let host = Rc::downgrade(self);
+        let window = w.downgrade();
+        let timer = glib::timeout_add_local_once(panel::EXIT, move || {
+            if let Some(host) = host.upgrade() {
+                // This timer is done; forget it rather than remove it.
+                let _done = host.panel.borrow_mut().forget_closing(surface);
+                if let Some(w) = window.upgrade() {
+                    host.hide_panel_now(&w);
+                }
+            }
+        });
+        self.panel.borrow_mut().set_closing(surface, timer);
+    }
+
+    /// The panel is hidden now, its view freed after
+    /// [`panel::FREE_AFTER`] unless it opens again first.
+    fn hide_panel_now(self: &Rc<Self>, w: &gtk4::Window) {
         if !w.is_visible() {
             return;
         }
@@ -880,7 +928,9 @@ impl Host {
     /// screens have settled (at the latest after [`PANEL_RETURN`]).
     fn panel_was_lost(self: &Rc<Self>, surface: Surface, w: &gtk4::Window) {
         let from = layer::layer_monitor(w);
-        self.hide_panel(w);
+        // The compositor already took it away: no exit to play.
+        self.panel.borrow_mut().cancel_closing(surface);
+        self.hide_panel_now(w);
         *self.panel_lost.borrow_mut() = Some((surface, from));
         let host = Rc::downgrade(self);
         glib::idle_add_local_once(move || {
