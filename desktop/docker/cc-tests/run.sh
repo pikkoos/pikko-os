@@ -36,12 +36,12 @@ for name in "${names[@]}"; do
   this="$limit"
   [ "$name" = sp1_on_pikko_labwc ] && this="${CC_SP1_TIMEOUT:-2400}"
   # Traced into a file (through BASH_ENV, so stderr stays the test's own and only
-  # this one shell is traced): a test cut off by the limit has nothing else to say
+  # this one shell is traced, on fd 99: the tests use the low ones): a test cut off by the limit has nothing else to say
   # where it was stuck, so the last lines of its trace are printed below.
   trace="${RIG_OUT:-/tmp}/trace-$name.log"
   mkdir -p "$(dirname "$trace")"
   : >"$trace"
-  printf '%s\n' 'exec 9>>"$CC_TRACE_FILE"; BASH_XTRACEFD=9; PS4="+ \${BASH_SOURCE##*/}:\$LINENO "; set -x; unset BASH_ENV' >"$trace.env"
+  printf '%s\n' 'exec 99>>"$CC_TRACE_FILE"; BASH_XTRACEFD=99; PS4="+ \${BASH_SOURCE##*/}:\$LINENO "; set -x; unset BASH_ENV' >"$trace.env"
   CC_TRACE_FILE="$trace" BASH_ENV="$trace.env" timeout -k 15 "$this" bash "$HERE/t_$name.sh"
   rc=$?
   if [ "$rc" -eq 0 ]; then
