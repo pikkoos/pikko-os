@@ -50,9 +50,12 @@ cat >>debian/rules <<'RULES'
 override_dh_auto_configure:
 	dh_auto_configure -- $(PIKKO_MESON_OPTS)
 
-# wlroots is linked in; its headers, library and .pc file are not installed.
+# wlroots is linked in; its headers, static library and .pc file are not shipped.
 override_dh_auto_install:
-	dh_auto_install -- --skip-subprojects
+	dh_auto_install
+	rm -rf debian/pikko-labwc/usr/include debian/pikko-labwc/usr/lib/*/pkgconfig \
+	  debian/pikko-labwc/usr/lib/*/libwlroots* debian/pikko-labwc/usr/lib/libwlroots*
+	rmdir --ignore-fail-on-non-empty -p debian/pikko-labwc/usr/lib/* 2>/dev/null || true
 RULES
 
 # Patches: each patches/*.patch, in the order patches/series lists them.
@@ -89,6 +92,12 @@ DEBFULLNAME="Pikko OS" DEBEMAIL="pikko-os@localhost" \
 
 dpkg-buildpackage -us -uc -b
 cp ../pikko-labwc_"${VERSION}"_*.deb "$PKG/out/"
+# wlroots is built into the binary; nothing of it may be left in the package.
+if dpkg-deb -c ../pikko-labwc_"${VERSION}"_*.deb | grep -q -E '/(include|pkgconfig)/|libwlroots'; then
+  echo "build.sh: the package carries wlroots files" >&2
+  dpkg-deb -c ../pikko-labwc_"${VERSION}"_*.deb | grep -E '/(include|pkgconfig)/|libwlroots' >&2
+  exit 1
+fi
 
 if [ "$TEST_HOOKS" -eq 1 ]; then
   # dpkg-buildpackage unapplies the series after building; apply it again so
