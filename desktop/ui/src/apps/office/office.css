@@ -146,7 +146,7 @@
   flex: 1;
   min-height: 0;
   position: relative;
-  background: #f6f9fc;
+  background: #fbf6ee;
   color: var(--ink);
   border-top-left-radius: 18px;
   border-top-right-radius: 18px;
@@ -397,7 +397,7 @@
   cursor: pointer;
 }
 .recent-row:hover {
-  background: #f3f7fb;
+  background: #f8f1e6;
 }
 .recent-mark {
   flex: none;
