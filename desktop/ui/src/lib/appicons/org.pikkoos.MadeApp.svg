@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <defs>
+    <path id="sq" d="M60 2C104 2 118 16 118 60S104 118 60 118 2 104 2 60 16 2 60 2Z"/>
+    <radialGradient id="sheen" cx="0.3" cy="0.04" r="0.9">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.5" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.22"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.45" stop-color="#FF8A66" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#FF8A66" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orb" cx="0.5" cy="0.5" r="0.55" fx="0.36" fy="0.3">
+      <stop offset="0" stop-color="#FFF3E2"/>
+      <stop offset="0.35" stop-color="#FFB08F"/>
+      <stop offset="0.68" stop-color="#FF7A59"/>
+      <stop offset="1" stop-color="#8C5CFF"/>
+    </radialGradient>
+    <radialGradient id="orb2" cx="0.78" cy="0.82" r="0.5">
+      <stop offset="0" stop-color="#9FD3FF" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#9FD3FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="b-ai" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#22304A"/>
+      <stop offset="1" stop-color="#060A13"/>
+    </linearGradient>
+    <g id="base-rim">
+      <use href="#sq" fill="url(#floor)"/>
+      <use href="#sq" fill="url(#sheen)"/>
+    </g>
+  </defs>
+  <use href="#sq" fill="url(#b-ai)"/>
+  <use href="#base-rim"/>
+  <circle cx="60" cy="60" r="40" fill="url(#halo)"/>
+  <circle cx="60" cy="60" r="26" fill="url(#orb)"/>
+  <circle cx="60" cy="60" r="26" fill="url(#orb2)"/>
+  <path d="M60 47c1.4 7.3 5.7 11.6 13 13-7.3 1.4-11.6 5.7-13 13-1.4-7.3-5.7-11.6-13-13 7.3-1.4 11.6-5.7 13-13z" fill="#FFFFFF"/>
+  <path d="M84 30c.6 3.2 2.4 5 5.6 5.6-3.2.6-5 2.4-5.6 5.6-.6-3.2-2.4-5-5.6-5.6 3.2-.6 5-2.4 5.6-5.6z" fill="#FFE2BE"/>
+  <use href="#sq" fill="none" stroke="#FFFFFF" stroke-opacity="0.3" stroke-width="1.5"/>
+</svg>
