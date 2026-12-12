@@ -4,6 +4,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ESLint } from "eslint";
+import { motionProblems } from "./motion-lint.mjs";
 
 const fixture = "lint-fixtures/banned.tsx";
 const eslint = new ESLint();
@@ -58,7 +59,34 @@ for (const file of cssFiles("src")) {
     }
   });
 }
+// The motion system (src/lib/tokens.css, motion.css): a duration or an easing
+// in a stylesheet is one of the tokens (var(--dur-*), var(--ease-*), or a
+// ready-made var(--anim-*)), or carries "motion-exception: why" on its line or
+// the line above (a loop that pulses a dot, say). Only compositor properties
+// are animated: keyframes may set opacity, transform, scale, translate and
+// rotate and nothing else, and a transition names opacity, those, or a colour
+// on a small control, never a size, a position or `all`. The `animation` and
+// `transition` shorthands and their -duration, -timing-function and -delay
+// longhands are all read.
+for (const file of cssFiles("src")) {
+  if (file === "src/lib/tokens.css" || LEGACY.includes(file)) continue;
+  for (const problem of motionProblems(file, readFileSync(file, "utf8"))) {
+    console.error(problem);
+    failed = true;
+  }
+}
+// The rule itself: lint-fixtures/motion.css marks each line it must flag
+// with "/* flagged */" and none other.
+{
+  const text = readFileSync("lint-fixtures/motion.css", "utf8");
+  const want = text.split("\n").flatMap((l, i) => (/\/\* flagged \*\//.test(l) ? [i + 1] : []));
+  const got = [...new Set(motionProblems("lint-fixtures/motion.css", text).map((p) => Number(p.split(":")[1])))].sort((a, b) => a - b);
+  if (want.length === 0 || JSON.stringify(got) !== JSON.stringify(want)) {
+    console.error(`lint-fixtures/motion.css: flagged lines ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+    failed = true;
+  }
+}
 if (failed) {
   process.exit(1);
 }
-console.log(`lint rule flags all ${want.length} banned lines of ${fixture} and src/ is clean`);
+console.log(`lint rule flags all ${want.length} banned lines of ${fixture}, the motion rule flags its fixture, and src/ is clean`);

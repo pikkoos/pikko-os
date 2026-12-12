@@ -33,6 +33,10 @@ body {
   background: var(--ink);
   border-color: var(--mist);
 }
+/* A dialog lands: it grows a little and settles with one small overshoot. */
+[data-motion="enter"] .card {
+  animation: var(--anim-land-in);
+}
 
 .name {
   margin: 0;
@@ -176,6 +180,13 @@ body {
   background: var(--ink);
   border-color: var(--mist);
 }
+/* A toast comes in from the edge it sits on. */
+[data-motion="enter"] .toast {
+  animation: var(--anim-lift-in);
+}
+[data-motion="enter"] .toast.top {
+  animation: var(--anim-rise-in);
+}
 .toast-text {
   margin: 0;
   min-width: 0;
@@ -220,7 +231,7 @@ body {
 }
 .btn.arming {
   opacity: 0.45;
-  transition: opacity 0.2s;
+  transition: opacity var(--dur-base) var(--ease-standard);
 }
 [data-reduce-motion] .btn.arming {
   transition: none;

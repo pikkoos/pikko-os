@@ -94,11 +94,25 @@ function initScript(): string {
   return `${mockScript}\n${wallpaper}`;
 }
 
+/** Every animation and transition takes no time (a constructed style sheet,
+ * which the CSP allows: it is the CSSOM, not markup). Animations still start
+ * and end, and show their last frame. */
+const NO_MOTION = `
+  document.addEventListener("DOMContentLoaded", () => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync("*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important; }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });`;
+
 export interface MountOptions {
   /** Canned answers by call name (see MockReply). */
   replies?: Record<string, MockReply>;
   /** Query string for the page, e.g. "?output=HEADLESS-1". */
   query?: string;
+  /** Let the page's own motion run (tests/motion.spec.ts). By default every
+   * animation and transition is made instant, so a test never measures or
+   * screenshots a surface half way through its enter. */
+  motion?: boolean;
 }
 
 /**
@@ -109,6 +123,7 @@ export async function mount(page: Page, surface: string, events: Event[] = [], o
   const base = await serve();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript({ content: initScript() });
+  if (!opts.motion) await page.addInitScript({ content: NO_MOTION });
   await page.goto(`${base}/${surface}/index.html${opts.query ?? ""}`);
   await page.evaluate((replies) => {
     Object.assign(window.__mockBridge!.replies, replies);

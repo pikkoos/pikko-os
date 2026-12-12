@@ -36,6 +36,8 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
+import { startMotion } from "../../lib/motion";
+import { usePresence } from "../../lib/presence";
 import "./cmdbar.css";
 import { call, on } from "../../lib/bridge";
 import type { AgentCard } from "../../gen/AgentCard";
@@ -547,6 +549,7 @@ function CommandBar() {
   })();
   const rows: Row[] = shown.flatMap((g) => g.rows);
   const current: Row | undefined = rows[Math.min(sel, rows.length - 1)];
+  const actions = usePresence(menuOpen && current !== undefined);
 
   // ------------------------------------------------------------- keys
 
@@ -964,8 +967,10 @@ function CommandBar() {
             </>
           )}
         </div>
-        {menuOpen && current && (
+        {actions.mounted && current && (
           <Menu
+            key={actions.opens}
+            leaving={actions.leaving}
             id="actions-menu"
             label="Actions"
             items={current.menu()}
@@ -981,6 +986,8 @@ function CommandBar() {
   );
 }
 
+// Opens and closes with the host: see lib/motion.ts.
+startMotion();
 const root = document.getElementById("root");
 if (root) {
   render(<CommandBar />, root);

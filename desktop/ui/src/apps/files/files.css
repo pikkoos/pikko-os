@@ -587,7 +587,7 @@ button:disabled {
   height: 10px;
   border-radius: 50%;
   background: var(--grey);
-  animation: pulse 1.2s ease-in-out infinite;
+  animation: pulse var(--dur-loop) var(--ease-loop) infinite;
 }
 @keyframes pulse {
   50% {

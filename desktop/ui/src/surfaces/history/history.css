@@ -41,6 +41,16 @@ body {
   background: var(--ink);
   border-color: var(--mist);
 }
+/* Grows from its top right corner, under the menu bar's clock. */
+.panel {
+  transform-origin: 100% 0;
+}
+[data-motion="enter"] .panel {
+  animation: var(--anim-panel-in);
+}
+[data-motion="exit"] .panel {
+  animation: var(--anim-panel-out);
+}
 
 .panel-head {
   display: flex;

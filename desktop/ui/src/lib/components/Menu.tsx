@@ -24,12 +24,14 @@ interface Props {
   items: MenuItem[];
   /** Which item has focus when it opens. */
   start: "first" | "last";
+  /** It is closing: its exit plays and it takes no clicks. */
+  leaving?: boolean;
   /** Closes the menu (with the key that closed it); the caller returns
    * focus to its button. */
   onClose(key?: "Escape" | "Tab"): void;
 }
 
-export function Menu({ id, label, items, start, onClose }: Props) {
+export function Menu({ id, label, items, start, leaving, onClose }: Props) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const focusAt = (i: number) => {
@@ -126,7 +128,7 @@ export function Menu({ id, label, items, start, onClose }: Props) {
   }
 
   return (
-    <div class="menu" role="menu" id={id} aria-label={label} onKeyDown={onKeyDown}>
+    <div class={leaving ? "menu leaving" : "menu"} inert={leaving} role="menu" id={id} aria-label={label} onKeyDown={onKeyDown}>
       {parts}
     </div>
   );

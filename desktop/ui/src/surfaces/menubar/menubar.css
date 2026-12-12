@@ -297,6 +297,15 @@
   font-weight: var(--fw-medium);
   line-height: var(--lh-footnote);
   letter-spacing: var(--ls-footnote);
+  /* Grows from the corner under the button that opened it. The popup's
+     wrapper (what the page measures for the host) does not move: only this
+     child scales, so the input region is the final one from the first frame. */
+  transform-origin: 0 0;
+  animation: var(--anim-pop-in);
+}
+.popup.end .menu,
+.popup.end .about {
+  transform-origin: 100% 0;
 }
 .menu {
   width: 220px;

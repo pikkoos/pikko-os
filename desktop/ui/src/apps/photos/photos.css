@@ -243,7 +243,7 @@
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  transition: transform 120ms ease-out;
+  transition: transform var(--dur-fast) var(--ease-standard);
 }
 @media (prefers-reduced-motion: reduce) {
   .ph-view {

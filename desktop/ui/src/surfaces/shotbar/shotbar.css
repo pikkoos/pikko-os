@@ -40,6 +40,14 @@ body {
   background: var(--ink);
   outline: 2px solid var(--mist);
 }
+[data-motion="enter"] .bar {
+  transform-origin: 50% 100%;
+  animation: var(--anim-pop-in);
+}
+[data-motion="exit"] .bar {
+  transform-origin: 50% 100%;
+  animation: var(--anim-pop-out);
+}
 .bar .btn {
   min-height: 36px;
   padding: 7px 16px;

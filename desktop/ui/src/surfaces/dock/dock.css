@@ -334,6 +334,7 @@ body {
 /* ------------------------------------------------------------- cards */
 
 .card {
+  animation: var(--anim-land-in);
   display: flex;
   flex-direction: column;
   gap: 12px;
