@@ -43,7 +43,7 @@ while IFS= read -r p; do
 done < <(grep -v '^[[:space:]]*\(#\|$\)' "$PKG/wlroots-patches/series")
 # Same wlroots features as Ubuntu's package (backends drm, libinput, x11).
 WLR_OPTS=(--force-fallback-for=wlroots-0.19 -Dwlroots:default_library=static
-  -Dwlroots:backends=drm,libinput,x11 -Dwlroots:examples=false -Dwlroots:werror=false)
+  "-Dwlroots:backends=drm,libinput,x11" -Dwlroots:examples=false -Dwlroots:werror=false)
 export PIKKO_MESON_OPTS="${WLR_OPTS[*]}"
 cat >>debian/rules <<'RULES'
 
