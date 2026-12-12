@@ -736,8 +736,10 @@ const heights = async (page: Page) =>
   (await named(page, "surface_request_height")).map((c) => (c.call === "surface_request_height" ? c.args.px : 0));
 const STRIP = { x: 0, y: 897, width: 1440, height: 3 };
 
-async function openHiding(page: Page, events: Event[] = [], replies = {}) {
-  await mount(page, "dock", [DOCK, indicator("device"), HIDE, ...events], { replies, query: "?autohide=1" });
+/** `motion`: let the page's own transitions run (by default the harness makes
+ * them instant); only the tests that read their timing need it. */
+async function openHiding(page: Page, events: Event[] = [], replies = {}, motion = false) {
+  await mount(page, "dock", [DOCK, indicator("device"), HIDE, ...events], { replies, query: "?autohide=1", motion });
   await expect(nav(page)).toHaveAttribute("data-autohide", "true");
 }
 
@@ -800,7 +802,7 @@ test("autohide: resting on the bottom edge brings it up after a short wait, a pa
 });
 
 test("autohide: it slides up and fades in over 200 ms, and goes over 120 ms, by translate and opacity", async ({ page }) => {
-  await openHiding(page);
+  await openHiding(page, [], {}, true);
   const style = () =>
     nav(page).evaluate((el) => {
       const s = getComputedStyle(el);
@@ -919,15 +921,39 @@ test("autohide: Super+D brings it up on the first app, and the host taking the k
   await expect(nav(page)).toHaveAttribute("data-shown", "false");
 });
 
+// Where a press lands decides what keeps the dock up. Pressing the Ask field
+// focuses it, and a focused Ask bar keeps the dock up on its own (the next
+// test), so a press that only keeps the dock up *because it is a press* must
+// land on the dock's own edge, a spot that is never a control. This test used
+// to press at a fixed point (720, 850): with the slide running that point was
+// the dock's padding or the field depending on how far the slide had got when
+// the press came (about one run in twenty each way); with no motion it is
+// always the field.
 test("autohide: a press or a drag keeps it up until it ends", async ({ page }) => {
   await openHiding(page);
   await reveal(page);
-  await page.mouse.move(720, 850);
+  await expect(nav(page)).toHaveCSS("translate", "none");
+  const box = (await nav(page).boundingBox())!;
+  const edge = { x: box.x + 4, y: box.y + box.height / 2 };
+  // The spot is the dock itself, not the field or a button.
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.matches("nav.dock, nav.dock .glass") ?? false, edge)).toBe(true);
+  await page.mouse.move(edge.x, edge.y);
   await page.mouse.down();
   await page.mouse.move(300, 300);
   await page.waitForTimeout(1000);
   await expect(nav(page)).toHaveAttribute("data-shown", "true");
   await page.mouse.up();
+  await expect(nav(page)).toHaveAttribute("data-shown", "false");
+});
+
+test("autohide: a focused Ask field keeps it up until the focus leaves", async ({ page }) => {
+  await openHiding(page);
+  await reveal(page);
+  await page.getByRole("textbox", { name: "Ask the computer" }).click();
+  await page.mouse.move(300, 300);
+  await page.waitForTimeout(900);
+  await expect(nav(page)).toHaveAttribute("data-shown", "true");
+  await page.getByRole("textbox", { name: "Ask the computer" }).blur();
   await expect(nav(page)).toHaveAttribute("data-shown", "false");
 });
 
@@ -962,7 +988,7 @@ test("autohide off is as it was: always shown, one rectangle, no strip", async (
 
 test("autohide: reduced motion is a plain fade of 120 ms, no slide", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await openHiding(page);
+  await openHiding(page, [], {}, true);
   const style = () =>
     nav(page).evaluate((el) => {
       const s = getComputedStyle(el);
@@ -984,9 +1010,12 @@ test("autohide: reduced motion is a plain fade of 120 ms, no slide", async ({ pa
 });
 
 test("autohide: the host's reduce-motion setting shows and hides it at once", async ({ page }) => {
-  await openHiding(page, [
-    { event: "a11y", data: { high_contrast: false, reduce_motion: true, text_scale: 1 } },
-  ]);
+  await openHiding(
+    page,
+    [{ event: "a11y", data: { high_contrast: false, reduce_motion: true, text_scale: 1 } }],
+    {},
+    true,
+  );
   await expect(nav(page)).toHaveCSS("transition-duration", "0s");
   await reveal(page);
   await expect(nav(page)).toHaveCSS("opacity", "1");
