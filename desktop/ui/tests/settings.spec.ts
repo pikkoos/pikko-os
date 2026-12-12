@@ -452,3 +452,19 @@ test("golden settings-rtl", async ({ page }) => {
   await expect(page.getByRole("list", { name: "Wi-Fi networks" })).toBeVisible();
   await expect(page).toHaveScreenshot("settings-rtl.png");
 });
+
+test("Appearance has the switch for the dock hiding itself, and writes only that setting", async ({ page }) => {
+  // The mock answers every prefs_get alike: the dock hides itself (the default).
+  await mountApp(page, "settings", { page: "appearance", replies: { ...BASE, prefs_get: { bool: true }, prefs_set: null } });
+  const sw = page.getByRole("switch", { name: "Automatically hide and show the dock" });
+  await expect(sw).toBeChecked();
+  // Appearance can sit below the test viewport.
+  await sw.dispatchEvent("click");
+  await expect(sw).not.toBeChecked();
+  await expect.poll(() => calls(page, "prefs_set")).toContainEqual({
+    call: "prefs_set",
+    args: { pref: "dock_autohide", value: { bool: false } },
+  });
+  const sets = await calls(page, "prefs_set");
+  expect(sets.filter((c) => c.call === "prefs_set" && c.args.pref === "dock_autohide")).toHaveLength(1);
+});

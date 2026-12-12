@@ -26,7 +26,9 @@ use pikko_shell_core::cc::{BarPress, CcState};
 use pikko_shell_core::clip as clipboard;
 use pikko_shell_core::cmdbar::{ESC_GRACE, EscKeys, Escape, OneSearch, Turn, window_views};
 use pikko_shell_core::control::{ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, tier_summary};
-use pikko_shell_core::dock::{DOCK_HEIGHT, DockAgent};
+use pikko_shell_core::dock::{
+    DOCK_HEIGHT, DockAgent, page_query, reserved_height, resting_input_height,
+};
 use pikko_shell_core::launcher::{self, Act, Candidate, Command, ResultTokens, Sources, Target};
 use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, plain_text};
 use pikko_shell_core::notify::HoldReason;
@@ -108,6 +110,11 @@ pub struct Host {
     wallpaper_settings: RefCell<Option<gio::Settings>>,
     /// Kept: tells the desktop icons when `desktop-icons` changes.
     icons_setting: RefCell<Option<gio::Settings>>,
+    /// The dock hides itself (`dock-autohide`): it reserves no room and its
+    /// page shows it only while the pointer rests at the bottom edge.
+    dock_autohide: Cell<bool>,
+    /// Kept: tells the dock when `dock-autohide` changes.
+    dock_autohide_setting: RefCell<Option<gio::Settings>>,
     /// The lid inhibitor and Battery saver (started with the lid watch).
     lid_policy: RefCell<Option<Rc<lid::Lid>>>,
     /// App windows, as the Wayland worker reports them.
@@ -335,6 +342,8 @@ impl Host {
             icons: RefCell::new(None),
             wallpaper_settings: RefCell::new(None),
             icons_setting: RefCell::new(None),
+            dock_autohide: Cell::new(false),
+            dock_autohide_setting: RefCell::new(None),
             lid_policy: RefCell::new(None),
             windows: RefCell::new(Toplevels::default()),
             hidden: RefCell::new(hidden::tracker()),
@@ -1361,7 +1370,12 @@ impl Host {
         self.wallpapers_on.set(wallpapers);
         self.menubars_on.set(menubars);
         self.docks_on.set(docks);
+        // The glass slice is cut where the dock is drawn when it shows, hidden
+        // or not.
         Wallpapers::set_dock_height(DOCK_HEIGHT);
+        if docks {
+            self.watch_dock_autohide();
+        }
         if wallpapers {
             self.watch_wallpaper_choice();
             self.watch_desktop_icons();
@@ -1473,11 +1487,12 @@ impl Host {
             .connector()
             .map(|c| menubar::query(&c))
             .unwrap_or_default();
+        let autohide = self.dock_autohide.get();
         let window = self.open_web(
             Surface::Dock,
-            &dock::spec(monitor),
+            &dock::spec(monitor, autohide),
             (width, DOCK_HEIGHT as i32),
-            &query,
+            &page_query(&query, autohide),
         );
         // Esc always gives back a keyboard the host gave, even if the page
         // is stuck: seen here first, before the page.
@@ -2103,7 +2118,44 @@ impl Host {
                 host.open_bin_window();
             }
         });
-        *icons = Some(DesktopIcons::attach(&target, open_picker, open_bin));
+        let attached = DesktopIcons::attach(&target, open_picker, open_bin);
+        attached.set_bottom_reserved(reserved_height(self.dock_autohide.get()));
+        *icons = Some(attached);
+    }
+
+    /// Follows `dock-autohide` (Settings, Appearance): reads it now, and when
+    /// it changes the dock's room, its page and the desktop icons follow.
+    fn watch_dock_autohide(self: &Rc<Self>) {
+        let settings = dock::autohide_settings();
+        self.dock_autohide.set(dock::autohide(settings.as_ref()));
+        if let Some(s) = &settings {
+            let host = Rc::downgrade(self);
+            let s2 = s.clone();
+            dock::watch_autohide(s, move || {
+                if let Some(host) = host.upgrade() {
+                    host.set_dock_autohide(dock::autohide(Some(&s2)));
+                }
+            });
+        }
+        *self.dock_autohide_setting.borrow_mut() = settings;
+    }
+
+    /// The dock starts or stops hiding itself: windows get the room back (or
+    /// give it up), the desktop icons use it, and the page is told.
+    fn set_dock_autohide(&self, on: bool) {
+        if self.dock_autohide.replace(on) == on {
+            return;
+        }
+        let reserved = reserved_height(on);
+        if let Some((window, view)) = self.dock_window() {
+            window.set_exclusive_zone(reserved as i32);
+            if let Some(v) = &view {
+                view::emit(v, &Event::DockAutohide { on });
+            }
+        }
+        if let Some(icons) = self.icons.borrow().as_ref() {
+            icons.set_bottom_reserved(reserved);
+        }
     }
 
     /// Puts the desktop icons back or takes them away when Settings
@@ -2640,8 +2692,12 @@ impl Host {
         let glass = Event::Glass {
             version: self.glass_version.get(),
         };
+        let autohide = Event::DockAutohide {
+            on: self.dock_autohide.get(),
+        };
         for o in self.open.borrow().iter().filter(|o| &o.window == window) {
             if let Some(v) = &o.view {
+                view::emit(v, &autohide);
                 view::emit(v, &ev);
                 view::emit(v, &indicator);
                 view::emit(v, &glass);
@@ -2916,13 +2972,17 @@ impl Host {
             release_keyboard(&window);
             let width = window.default_width().max(1);
             window.set_default_size(width, DOCK_HEIGHT as i32);
+            // Until the page says where it is (it will, at once): the dock's
+            // strip, or only the hot strip along the bottom edge while the
+            // dock hides itself.
+            let strip = resting_input_height(self.dock_autohide.get());
             layer::set_input_rects(
                 &window,
                 &[pikko_bridge::Rect {
                     x: 0,
-                    y: 0,
+                    y: DOCK_HEIGHT.saturating_sub(strip) as i32,
                     width: width.unsigned_abs(),
-                    height: DOCK_HEIGHT,
+                    height: strip,
                 }],
             );
             if let Some(v) = &view {
