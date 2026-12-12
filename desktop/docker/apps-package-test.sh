@@ -39,7 +39,7 @@ apt-get install -y -qq "$PIKKO_DEB" "$DESKTOP_DEB" "$DEB" >/tmp/install.log 2>&1
 for f in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
   [ -x "$f" ] || fail "$f is missing or not executable"
 done
-ENTRIES="Calculator Files Notes Terminal Viewer"
+ENTRIES="Calculator Camera Files Notes Terminal Viewer"
 for a in $ENTRIES; do
   f="/usr/share/applications/org.pikkoos.$a.desktop"
   [ -f "$f" ] || fail "$f is missing"
@@ -69,7 +69,43 @@ for id in org.pikkoos.Files.desktop org.pikkoos.Terminal.desktop org.pikkoos.Not
   [ -f "/usr/share/applications/$id" ] || fail "the dock's default pin $id is not installed"
 done
 
-for b in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
+# The Camera (its own window, not a pikko-app page): the binary, the scan
+# helper, the entry that launches it, the GStreamer plugins its pipelines make
+# (JPEG snapshots, VP8 + Opus in WebM, v4l2 and pipewire sources, the GTK
+# preview sink) and the camera portal. Needs no real camera.
+for f in /usr/bin/pikko-camera /usr/libexec/pikko/pikko-scan; do
+  [ -x "$f" ] || fail "$f is missing or not executable"
+done
+grep -qx 'Exec=pikko-camera' /usr/share/applications/org.pikkoos.Camera.desktop ||
+  fail "the Camera entry's Exec"
+grep -qx 'StartupWMClass=org.pikkoos.Camera' /usr/share/applications/org.pikkoos.Camera.desktop ||
+  fail "the Camera entry's StartupWMClass"
+dpkg-query -L pikko-apps | grep -qx /usr/bin/pikko-camera || fail "pikko-apps does not own /usr/bin/pikko-camera"
+dpkg-query -L pikko-apps | grep -qx /usr/share/applications/org.pikkoos.Camera.desktop ||
+  fail "pikko-apps does not own the Camera entry"
+deps_camera="$(dpkg-query -W -f='${Depends}\n' pikko-apps)"
+for want in gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pipewire gstreamer1.0-gtk4 xdg-desktop-portal; do
+  grep -Eq "(^|[ ,])$want([ ,(]|$)" <<<"$deps_camera" || fail "pikko-apps does not depend on $want (Camera): $deps_camera"
+done
+# gst-inspect (test image only: gstreamer1.0-tools is not a dependency) finds
+# every element the Camera's pipelines build, from the Depends alone.
+for el in pipewiresrc v4l2src videotestsrc audiotestsrc pulsesrc videoconvert tee queue level \
+  audioconvert audioresample vp8enc opusenc webmmux filesink gtk4paintablesink; do
+  gst-inspect-1.0 "$el" >/dev/null 2>&1 || fail "GStreamer element $el (Camera) is not installed by pikko-apps' Depends"
+done
+echo "camera: binary, entry, Depends and GStreamer elements OK"
+# A headless smoke test with the same elements the Camera uses: a test picture
+# to JPEG, and a test picture and tone to WebM (VP8 + Opus).
+gst-launch-1.0 -q videotestsrc num-buffers=3 ! videoconvert ! jpegenc ! filesink location=/tmp/cam.jpg ||
+  fail "camera smoke: JPEG"
+[ "$(head -c2 /tmp/cam.jpg | xxd -p)" = ffd8 ] || fail "camera smoke: not a JPEG"
+gst-launch-1.0 -q -e videotestsrc num-buffers=30 ! videoconvert ! vp8enc deadline=1 ! queue ! mux. \
+  audiotestsrc num-buffers=20 ! audioconvert ! audioresample ! opusenc ! queue ! mux. \
+  webmmux name=mux ! filesink location=/tmp/cam.webm || fail "camera smoke: WebM (VP8 + Opus)"
+[ "$(head -c4 /tmp/cam.webm | xxd -p)" = 1a45dfa3 ] || fail "camera smoke: not a WebM"
+echo "camera: JPEG and WebM smoke OK"
+
+for b in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts /usr/bin/pikko-camera /usr/libexec/pikko/pikko-scan; do
   out="$(ldd "$b" 2>&1)" || fail "ldd $b: $out"
   ! grep -q 'not found' <<<"$out" || fail "$b misses a library: $out"
 done
@@ -84,6 +120,10 @@ done
 n="$(strings /usr/bin/pikko-app | grep -c AppTest1 || true)"
 [ "$n" = 0 ] || fail "strings /usr/bin/pikko-app | grep -c AppTest1 is $n, not 0"
 # The pattern itself catches every hook a test build has.
+for b in /usr/bin/pikko-camera /usr/libexec/pikko/pikko-scan; do
+  n="$(strings "$b" | grep -cE -- 'PIKKO_CAMERA_TEST_SOURCE|PIKKO_SCAN_BIN' || true)"
+  [ "$n" = 0 ] || fail "$b contains camera test hook strings"
+done
 for s in AppTest1 TerminalTest1 PIKKO_APP_TEST_PAGE PIKKO_TERMINAL_DATA PIKKO_TEST_APPS_DIR PIKKO_HIDE_AFTER_S; do
   grep -qE -- "$HOOKS" <<<"$s" || fail "the hook pattern misses $s"
 done
