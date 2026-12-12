@@ -365,7 +365,9 @@ rig_key super+m
 sleep 0.5
 rig_key Return
 sleep 0.5
-for _ in 1 2 3; do rig_key Down; done
+# The Pikko menu: About, Settings, App store, Force quit, Sleep, then Restart
+# (no Present item with one screen): five Downs from the first item.
+for _ in 1 2 3 4 5; do rig_key Down; done
 rig_key Return
 expect_shown power_dialog "Super+M, Enter, Down to Restart, Enter asks first"
 check "the power question" "push button:Cancel" "push button:Restart"
