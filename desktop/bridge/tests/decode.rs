@@ -5,15 +5,15 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AccessSetting, AccessView, AgentCard, AppGroup, BatteryView, BinItem, BridgeError, Call,
-    ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event, FirstPlugView,
-    GreeterPowerAction, GreeterState, IndicatorKind, IndicatorView, LockAuthState, LockCard,
-    MAX_MESSAGE_BYTES, MovedItem, Namespace, NativeSlot, NetworkKind, NotificationAction,
-    NotificationView, OpenWithApp, OsdKind, PlugChoice, PowerAction, PowerView, Rect, Reply,
-    ResultAction, ResultGroup, ResultItem, ResultKind, SearchMode, ShellTarget, Side,
-    SleptCardView, SleptKind, SnippetView, SoundOutput, Surface, TextScale, TierGroup, TierKind,
-    ToastChoice, UserTile, WallpaperScreen, WifiNet, WifiView, WindowAction, WindowView, allowed,
-    decode,
+    AccessSetting, AccessView, AgentCard, AppGroup, BackgroundView, BatteryView, BinItem,
+    BridgeError, Call, ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
+    FirstPlugView, GreeterPowerAction, GreeterState, IndicatorKind, IndicatorView, LockAuthState,
+    LockCard, MAX_MESSAGE_BYTES, MediaAction, MediaState, MediaView, MovedItem, Namespace,
+    NativeSlot, NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind,
+    PlugChoice, PowerAction, PowerView, Rect, Reply, ResultAction, ResultGroup, ResultItem,
+    ResultKind, SearchMode, ShellTarget, Side, SleptCardView, SleptKind, SnippetView, SoundOutput,
+    Surface, TextScale, TierGroup, TierKind, ToastChoice, TrayMenuRow, UserTile, WallpaperScreen,
+    WifiNet, WifiView, WindowAction, WindowView, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -35,7 +35,7 @@ const ALL_SURFACES: [Surface; 14] = [
     Surface::TestPage,
 ];
 
-const ALL_NAMESPACES: [Namespace; 22] = [
+const ALL_NAMESPACES: [Namespace; 23] = [
     Namespace::Surface,
     Namespace::Shell,
     Namespace::Agent,
@@ -58,6 +58,7 @@ const ALL_NAMESPACES: [Namespace; 22] = [
     Namespace::Greeter,
     Namespace::FirstRun,
     Namespace::Present,
+    Namespace::Background,
 ];
 
 fn ask(text: &str) -> String {
@@ -1537,7 +1538,7 @@ fn permission_table_matches_spec_7_4() {
     let table: [(Surface, &[Namespace]); 14] = [
         (
             Surface::MenuBar,
-            &[N::Surface, N::Shell, N::Power, N::Present],
+            &[N::Surface, N::Shell, N::Power, N::Present, N::Background],
         ),
         (
             Surface::Dock,
@@ -1951,6 +1952,31 @@ fn every_call_decodes_and_names_its_namespace() {
             Namespace::Present,
         ),
         (
+            serde_json::json!({"call":"background_media","args":{"action":"play_pause"}}),
+            Call::BackgroundMedia {
+                action: MediaAction::PlayPause,
+            },
+            Namespace::Background,
+        ),
+        (
+            serde_json::json!({"call":"background_tray_activate","args":{"id":"t1"}}),
+            Call::BackgroundTrayActivate { id: "t1".into() },
+            Namespace::Background,
+        ),
+        (
+            serde_json::json!({"call":"background_tray_menu","args":{"id":"t1"}}),
+            Call::BackgroundTrayMenu { id: "t1".into() },
+            Namespace::Background,
+        ),
+        (
+            serde_json::json!({"call":"background_tray_choose","args":{"id":"t1","row":3}}),
+            Call::BackgroundTrayChoose {
+                id: "t1".into(),
+                row: 3,
+            },
+            Namespace::Background,
+        ),
+        (
             serde_json::json!({"call":"wallpaper_set","args":{"name":"night","output":"HEADLESS-2"}}),
             Call::WallpaperSet {
                 name: "night".into(),
@@ -2014,7 +2040,7 @@ fn every_call_decodes_and_names_its_namespace() {
             Surface::ComputerControlBar
         } else if ns == Namespace::Displays {
             Surface::Dialog
-        } else if ns == Namespace::Present {
+        } else if matches!(ns, Namespace::Present | Namespace::Background) {
             Surface::MenuBar
         } else if ns == Namespace::Wallpaper {
             Surface::WallpaperPicker
@@ -2161,7 +2187,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 90, "{call_inline}");
+    assert_eq!(variants, 94, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -2645,6 +2671,8 @@ fn bindings_are_current() {
     // The Bin's rows (the shell-core Bin rules still build them).
     BinItem::export_all(&cfg).unwrap();
     MovedItem::export_all(&cfg).unwrap();
+    // The tray menu's rows (a reply to `background_tray_menu`).
+    TrayMenuRow::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen"));
     let committed = read_dir_files(&committed_gen_dir());
@@ -2988,4 +3016,59 @@ fn the_bar_event_carries_kind_text_and_step() {
     assert_eq!(v["event"], "cc_bar");
     assert_eq!(v["data"]["kind"], "working");
     assert_eq!(v["data"]["step"], "Opening Files");
+}
+
+/// The background items are the menu bar's alone: no other surface may
+/// press the player's buttons or click a tray icon, and a call that names
+/// a bus name, a path or an unknown action is refused.
+#[test]
+fn only_the_menu_bar_reaches_the_background_items() {
+    let call = |v: serde_json::Value| serde_json::json!({"id": 1, "body": v}).to_string();
+    let ok = call(serde_json::json!({"call":"background_tray_activate","args":{"id":"t1"}}));
+    assert!(decode(Surface::MenuBar, &ok).is_ok());
+    for s in ALL_SURFACES {
+        if s == Surface::MenuBar {
+            continue;
+        }
+        assert_eq!(
+            decode(s, &ok).map(|e| e.body),
+            Err(BridgeError::NotAllowed(Namespace::Background)),
+            "{s:?}"
+        );
+    }
+    for bad in [
+        serde_json::json!({"call":"background_media","args":{"action":"quit"}}),
+        serde_json::json!({"call":"background_media","args":{"action":"play_pause","player":"org.mpris.MediaPlayer2.x"}}),
+        serde_json::json!({"call":"background_tray_choose","args":{"id":"t1","row":"3"}}),
+        serde_json::json!({"call":"background_tray_choose","args":{"id":"t1","row":3,"path":"/x"}}),
+        serde_json::json!({"call":"background_tray_menu"}),
+    ] {
+        assert!(
+            decode(Surface::MenuBar, &call(bad.clone())).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn the_background_event_has_the_documented_shape() {
+    let v = BackgroundView {
+        media: Some(MediaView {
+            title: "Song".into(),
+            artist: "Band".into(),
+            app: "Pikko Music".into(),
+            icon: None,
+            state: MediaState::Paused,
+            can_play: true,
+            can_pause: true,
+            can_next: false,
+            can_previous: false,
+            can_open: true,
+        }),
+        tray: vec![],
+    };
+    let got = serde_json::to_value(Event::Background(v)).unwrap();
+    assert_eq!(got["event"], "background");
+    assert_eq!(got["data"]["media"]["state"], "paused");
+    assert_eq!(got["data"]["tray"], serde_json::json!([]));
 }

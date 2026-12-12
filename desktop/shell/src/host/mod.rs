@@ -321,7 +321,12 @@ impl Host {
         assets: &'static [scheme::Asset],
     ) -> Result<Rc<Host>, view::InspectorEnabled> {
         let views = ShellViews::new()?;
-        scheme::register(views.context(), assets, Rc::new(Wallpapers::serve));
+        // Keys the embedded assets lack: wallpaper slices and thumbnails, and
+        // the menu bar's background items' icons.
+        let dynamic = |key: &str| {
+            Wallpapers::serve(key).or_else(|| crate::services::background::serve_icon(key))
+        };
+        scheme::register(views.context(), assets, Rc::new(dynamic));
         Ok(Rc::new(Host {
             app: app.clone(),
             views: RefCell::new(views),
@@ -2567,6 +2572,16 @@ impl Host {
         });
     }
 
+    /// Starts following now playing and the tray icons for the menu bars.
+    pub fn start_background(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        crate::services::background::start(move |view| {
+            if let Some(host) = host.upgrade() {
+                host.emit_to(Surface::MenuBar, &Event::Background(view));
+            }
+        });
+    }
+
     /// Sends `ev` to every open surface of kind `surface`.
     fn emit_to(&self, surface: Surface, ev: &Event) {
         for o in self.open.borrow().iter().filter(|o| o.surface == surface) {
@@ -2591,10 +2606,12 @@ impl Host {
         });
         let present = Event::Present { available, on };
         let layouts = crate::services::kblayout::view().map(Event::KeyboardLayout);
+        let background = Event::Background(crate::services::background::view());
         for o in self.open.borrow().iter().filter(|o| &o.window == window) {
             if let Some(v) = &o.view {
                 view::emit(v, &ev);
                 view::emit(v, &app_menu);
+                view::emit(v, &background);
                 view::emit(v, &indicator);
                 view::emit(v, &glass);
                 view::emit(v, &present);
@@ -4542,6 +4559,19 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.app_menu_activate(item)
         }
+        // The background items (now playing, tray icons) are the menu bar's.
+        Call::BackgroundMedia { .. }
+        | Call::BackgroundTrayActivate { .. }
+        | Call::BackgroundTrayMenu { .. }
+        | Call::BackgroundTrayChoose { .. }
+            if surface != Surface::MenuBar =>
+        {
+            Err(NOT_FROM_MENU_BAR.to_owned())
+        }
+        call @ (Call::BackgroundMedia { .. }
+        | Call::BackgroundTrayActivate { .. }
+        | Call::BackgroundTrayMenu { .. }
+        | Call::BackgroundTrayChoose { .. }) => crate::services::background::handle(call).await,
         // Only the menu bar and the command bar ask (the dialog surface
         // answers; it never starts anything).
         Call::PowerRequest { .. } if !matches!(surface, Surface::MenuBar | Surface::CommandBar) => {

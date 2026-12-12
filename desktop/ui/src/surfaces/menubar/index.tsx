@@ -36,6 +36,7 @@ import { MenuButton } from "../../lib/components/MenuButton";
 import type { MenuGroup } from "../../gen/MenuGroup";
 import type { MenuItem } from "../../gen/MenuItem";
 import { AppMenuList } from "./AppMenuList";
+import { BackgroundItems } from "./BackgroundItems";
 
 type BarState = Extract<Event, { event: "menu_bar" }>["data"];
 type Popup =
@@ -538,6 +539,7 @@ function MenuBar() {
           )}
         </div>
         <div class="side right">
+          <BackgroundItems />
           {bar.looking && (
             <span class="looking" data-part="looking" role="img" aria-label="Pikko is looking at your screen" title="Pikko is looking at your screen" />
           )}
