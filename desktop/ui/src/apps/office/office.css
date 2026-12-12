@@ -31,7 +31,7 @@
   width: 14px;
   height: 14px;
   border-radius: 5px;
-  background: conic-gradient(#8e9bff, #3fcb86, #ff9a6b, #8e9bff);
+  background: conic-gradient(#8ccbea, #3fcb86, #c98e62, #8ccbea);
 }
 .tabs {
   flex: 1;
@@ -202,7 +202,7 @@
   margin: 0 0 8px;
   font-size: var(--fs-body);
   font-weight: var(--fw-semibold);
-  color: #22303d;
+  color: #2f2c33;
 }
 .pill {
   display: flex;
@@ -211,7 +211,7 @@
   height: 38px;
   padding: 0 16px;
   border-radius: 999px;
-  border: 1px solid #c4d0dc;
+  border: 1px solid #d4c8bc;
   background: #fff;
   color: var(--ink);
   font: inherit;
@@ -223,7 +223,7 @@
   margin: 0;
   padding: 10px 14px;
   border-radius: 12px;
-  background: #e7f1fb;
+  background: #dbeff7;
   color: #12324d;
   font-size: var(--fs-body);
 }
@@ -243,7 +243,7 @@
   height: 172px;
   padding: 0;
   border-radius: 20px;
-  border: 1px solid #dbe4ec;
+  border: 1px solid #e9e4de;
   background: #fff;
   cursor: pointer;
   overflow: hidden;
@@ -252,10 +252,10 @@
   text-align: left;
   font: inherit;
   color: var(--ink);
-  box-shadow: 0 10px 24px -16px rgba(11, 21, 32, 0.35);
+  box-shadow: 0 10px 24px -16px rgba(46, 43, 51, 0.35);
 }
 .card:hover {
-  border-color: #aebccb;
+  border-color: #cabeaf;
 }
 .card-art {
   height: 108px;
@@ -276,7 +276,7 @@
 }
 .card-hint {
   font-size: var(--fs-footnote);
-  color: #4a5764;
+  color: #57505e;
 }
 .ask {
   display: flex;
@@ -294,7 +294,7 @@
   width: 30px;
   height: 30px;
   border-radius: 999px;
-  background: radial-gradient(circle at 35% 30%, var(--peach), var(--coral) 55%, #8e9bff);
+  background: radial-gradient(circle at 35% 30%, var(--peach), var(--coral) 55%, #8ccbea);
 }
 .ask input {
   flex: 1;
@@ -351,9 +351,9 @@
   height: 28px;
   padding: 0 12px;
   border-radius: 999px;
-  border: 1px solid #c4d0dc;
+  border: 1px solid #d4c8bc;
   background: #fff;
-  color: #22303d;
+  color: #2f2c33;
   font: inherit;
   font-size: var(--fs-footnote);
   cursor: pointer;
@@ -369,13 +369,13 @@
   padding: 0;
   border-radius: 16px;
   background: #fff;
-  border: 1px solid #dbe4ec;
+  border: 1px solid #e9e4de;
 }
 .recent-list:empty {
   display: none;
 }
 .recent-list li + li {
-  border-top: 1px solid #eef2f6;
+  border-top: 1px solid #f1e4d3;
 }
 .recent-row {
   width: 100%;
@@ -399,7 +399,7 @@
   width: 26px;
   height: 26px;
   border-radius: 8px;
-  background: #eef2f6;
+  background: #f1e4d3;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -422,18 +422,18 @@
   flex: none;
   width: 130px;
   font-size: var(--fs-footnote);
-  color: #4a5764;
+  color: #57505e;
 }
 .recent-when {
   flex: none;
   width: 190px;
   font-size: var(--fs-footnote);
-  color: #4a5764;
+  color: #57505e;
 }
 .recent-empty {
   margin: 0;
   font-size: var(--fs-body);
-  color: #4a5764;
+  color: #57505e;
 }
 .recent-empty[hidden] {
   display: none;
@@ -451,7 +451,7 @@
 .office-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(11, 21, 32, 0.55);
+  background: rgba(46, 43, 51, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -475,7 +475,7 @@
 .office-ask p {
   margin: 0 0 16px;
   font-size: var(--fs-body);
-  color: #3a4753;
+  color: #46414c;
 }
 .office-ask-buttons {
   display: flex;
@@ -486,7 +486,7 @@
   height: 36px;
   padding: 0 16px;
   border-radius: 999px;
-  border: 1px solid #c4d0dc;
+  border: 1px solid #d4c8bc;
   background: #fff;
   color: var(--ink);
   font: inherit;
