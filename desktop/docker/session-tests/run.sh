@@ -48,6 +48,11 @@ for name in "${names[@]}"; do
   if [ "$rc" -ne 0 ]; then
     echo "FAIL $name"
     printf '    %s\n' "${out//$'\n'/$'\n'    }"
+    # The compositor's own words (an abort, a wlroots error) are in its log.
+    if [ -s "${RIG_OUT:-/nonexistent}/labwc.log" ]; then
+      echo "    --- $RIG_OUT/labwc.log (last 40 lines)"
+      tail -n 40 "$RIG_OUT/labwc.log" | sed 's/^/    /'
+    fi
     failed=1
   elif [ -n "$skip" ]; then
     reason="${skip#SKIP:}"
