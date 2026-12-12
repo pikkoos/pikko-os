@@ -154,7 +154,10 @@ U=/usr/lib/systemd/user
 [ -f $U/pikko-drafts.service ] || fail "pikko-drafts.service is missing"
 grep -qx 'ExecStart=/usr/bin/pikko-drafts --scan' $U/pikko-drafts.service || fail "pikko-drafts.service ExecStart"
 grep -qx 'Wants=pikko-drafts.service' $U/pikko-session.target.d/pikko-drafts.conf || fail "pikko-session.target drop-in"
-out="$(systemd-analyze verify --user $U/pikko-drafts.service 2>&1)" || fail "systemd-analyze verify pikko-drafts.service: $out"
+# (a user manager needs a runtime folder, as in package-test.sh)
+RUNTIME="$(mktemp -d)"
+chmod 700 "$RUNTIME"
+out="$(XDG_RUNTIME_DIR="$RUNTIME" systemd-analyze verify --user $U/pikko-drafts.service 2>&1)" || fail "systemd-analyze verify pikko-drafts.service: $out"
 
 # Purge: the package's files go, the home folder stays as it was.
 FILES="$(dpkg-query -L pikko-apps | while read -r f; do [ -f "$f" ] && echo "$f"; done)"
