@@ -4282,6 +4282,10 @@ const MAX_DOCK_BACKLOG: usize = 8;
 /// First-run's page closing itself.
 const NO_CLOSE: &str = "First-run closes when its steps are done.";
 /// For things a later part of Pikko adds.
+/// The Settings and App store apps the Pikko menu opens.
+const SETTINGS_APP: &str = "org.pikkoos.Settings.desktop";
+const APP_STORE_APP: &str = "org.pikkoos.AppStore.desktop";
+const FORCE_QUIT_FAILED: &str = "Pikko couldn't force quit that app. Try again.";
 const NOT_YET: &str = "That isn't in this preview of Pikko yet.";
 /// A setting GSettings refused to write.
 const NOT_SAVED: &str = "That couldn't be saved. Try again.";
@@ -4549,6 +4553,28 @@ async fn handle(
             host.cmdbar_shows(surface, SearchMode::Windows, "");
             Ok(json!({ "windows": host.window_list(""), "place": host.can_place.get() }))
         }
+        // The Pikko menu's Settings… and App store: the apps themselves,
+        // started as the dock starts them.
+        Call::ShellOpen {
+            target: target @ (ShellTarget::Settings | ShellTarget::AppStore),
+        } => {
+            let id = match target {
+                ShellTarget::Settings => SETTINGS_APP,
+                _ => APP_STORE_APP,
+            };
+            apps::launch(id)
+                .await
+                .map(|()| {
+                    count_launch(id);
+                    json!(true)
+                })
+                .map_err(|e| {
+                    if let apps::LaunchError::Failed(why) = &e {
+                        eprintln!("pikko-shell: {id} didn't start: {why}");
+                    }
+                    e.words().to_owned()
+                })
+        }
         Call::ShellOpen { target } => shell_open(host.as_ref(), target, window.as_ref()),
         // Only the menu bar chooses from an app's menu (the Shell calls
         // are open to other surfaces too).
@@ -4589,7 +4615,13 @@ async fn handle(
                 lock::lock_now();
                 Ok(json!(true))
             }
-            PowerAction::Sleep => Err(NOT_YET.to_owned()),
+            // The menu bar's Sleep: what the command bar's Sleep does.
+            // logind's Suspend, so the lock before sleep (sleepgate's delay
+            // inhibitor) and every other sleep rule apply as for any sleep.
+            PowerAction::Sleep => logind::suspend()
+                .await
+                .map(|()| json!(true))
+                .map_err(str::to_owned),
             // Switch user: only from the menu bar's own item, only when the
             // item would show (two or more people).
             PowerAction::SwitchUser => {
@@ -4616,6 +4648,58 @@ async fn handle(
                 }
             }
         },
+        // Log out {name}…: the person's name, for the label only.
+        Call::PowerUserName => {
+            if surface != Surface::MenuBar {
+                return Err(power::NOT_FROM_HERE.to_owned());
+            }
+            let name = plain_text(&glib::real_name().to_string_lossy(), 32);
+            // glib answers "Unknown" when the account has no name.
+            let name = (!name.is_empty() && name != "Unknown").then_some(name);
+            Ok(json!({ "name": name }))
+        }
+        // Force quit an app…: only the menu bar's dialog.
+        Call::PowerForceQuitList => {
+            if surface != Surface::MenuBar {
+                return Err(power::NOT_FROM_HERE.to_owned());
+            }
+            let units = systemd::app_units().await.map_err(|e| {
+                eprintln!("pikko-shell: {e}");
+                FORCE_QUIT_FAILED.to_owned()
+            })?;
+            let list = pikko_shell_core::forcequit::running(&units, apps::name_of);
+            Ok(json!({
+                "apps": list
+                    .iter()
+                    .map(|a| json!({ "id": a.id, "name": a.name }))
+                    .collect::<Vec<_>>()
+            }))
+        }
+        Call::PowerForceQuit { id } => {
+            if surface != Surface::MenuBar {
+                return Err(power::NOT_FROM_HERE.to_owned());
+            }
+            // The units are looked up again now: the app may be gone, or a
+            // new one may have the id; only its own units are ever killed.
+            let units = systemd::app_units().await.map_err(|e| {
+                eprintln!("pikko-shell: {e}");
+                FORCE_QUIT_FAILED.to_owned()
+            })?;
+            let targets =
+                pikko_shell_core::forcequit::units_of(&units, &id).map_err(str::to_owned)?;
+            let mut failed = false;
+            for unit in &targets {
+                if let Err(e) = systemd::kill_app_unit(unit).await {
+                    eprintln!("pikko-shell: {e}");
+                    failed = true;
+                }
+            }
+            if failed {
+                Err(FORCE_QUIT_FAILED.to_owned())
+            } else {
+                Ok(json!(true))
+            }
+        }
         Call::PowerSwitchItem => {
             if surface != Surface::MenuBar {
                 return Err(power::NOT_FROM_HERE.to_owned());
@@ -4997,6 +5081,8 @@ fn shell_open(
             host.toggle_apps_grid();
             Ok(json!(true))
         }
+        // Started as apps, in `handle`, which can wait for the launch.
+        ShellTarget::Settings | ShellTarget::AppStore => Err(NOT_YET.to_owned()),
     }
 }
 

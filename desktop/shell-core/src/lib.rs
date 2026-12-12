@@ -15,6 +15,7 @@ pub mod clip;
 pub mod cmdbar;
 pub mod control;
 pub mod dock;
+pub mod forcequit;
 pub mod glass;
 pub mod hidden;
 pub mod icons;
