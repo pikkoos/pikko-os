@@ -16,7 +16,6 @@
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
-import { tile } from "../../lib/tile";
 import "./appsgrid.css";
 import { call, on } from "../../lib/bridge";
 import type { AppGridItem } from "../../gen/AppGridItem";

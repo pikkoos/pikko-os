@@ -11,7 +11,7 @@
 // - Esc closes the dialog (the bar's own listener); Cancel on the question
 //   goes back to the list.
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { tile } from "../../lib/tile";
+import { AppIcon, appIconKey } from "../../lib/components/AppIcon";
 
 export interface QuitApp {
   id: string;
@@ -97,7 +97,6 @@ export function ForceQuit({ apps, onQuit, onClose }: Props) {
           <p class="fq-note">If an app stops responding, pick it and force it to quit.</p>
           <ul class="fq-list" aria-label="Open apps">
             {apps.map((a, i) => {
-              const t = tile(a.name);
               return (
                 <li key={a.id}>
                   <button
@@ -112,9 +111,7 @@ export function ForceQuit({ apps, onQuit, onClose }: Props) {
                     onClick={() => setPicked(a.id)}
                     onKeyDown={(e: KeyboardEvent) => onRowKey(e, i)}
                   >
-                    <span class={`fq-icon ${t.tone}`} aria-hidden="true">
-                      {t.letter}
-                    </span>
+                    <AppIcon class="fq-icon" name={a.name} icon={appIconKey(a.id)} />
                     <span class="fq-name" dir="auto">
                       {a.name}
                     </span>

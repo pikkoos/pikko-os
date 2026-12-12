@@ -775,11 +775,14 @@ test("Force quit an app lists the open apps, one row each, and sends nothing yet
   const dialog = await openForceQuit(page);
   await expect(dialog).toBeVisible();
   const rows = dialog.getByRole("list", { name: "Open apps" }).getByRole("button");
-  await expect(rows).toHaveText(["NNotes", "FFirefox <i>fast</i>"]);
+  await expect(rows).toHaveText(["Notes", "FFirefox <i>fast</i>"]);
   // Names are text, never markup.
   await expect(dialog.locator("i")).toHaveCount(0);
-  // Each row has its tile (the app's first letter).
-  await expect(dialog.locator(".fq-icon")).toHaveText(["N", "F"]);
+  // Pikko's own apps have their drawn icon (as in the dock); any other app
+  // has its first letter.
+  await expect(dialog.locator(".fq-icon.art > svg")).toHaveCount(1);
+  await expect(rows.first().locator(".fq-icon")).toHaveClass(/art/);
+  await expect(rows.nth(1).locator(".fq-icon")).toHaveText("F");
   // Nothing is picked: Force quit waits.
   await expect(dialog.getByRole("button", { name: "Force quit", exact: true })).toBeDisabled();
   expect((await calls(page)).filter((c) => c.call === "power_force_quit")).toEqual([]);
