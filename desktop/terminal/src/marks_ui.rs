@@ -365,7 +365,7 @@ impl Pane {
         else {
             return (String::new(), cmd_line);
         };
-        let cols = i64::from(self.term.column_count().max(1));
+        let cols = self.term.column_count().max(1);
         let last = (cmd_line - 1).min(row + MAX_COMMAND_ROWS).max(row);
         let (text, _) = self.term.text_range_format(
             vte4::Format::Text,
