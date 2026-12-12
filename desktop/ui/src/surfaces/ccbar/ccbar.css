@@ -5,7 +5,11 @@
 
 body {
   color: var(--mist);
-  font: 400 13px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 
 #root {
@@ -64,7 +68,11 @@ body {
 }
 .headline {
   flex: none;
-  font: 600 13px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   white-space: nowrap;
 }
 .step {
@@ -72,7 +80,11 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 400 12px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
   color: #c9d6e0;
 }
 
@@ -84,7 +96,11 @@ body {
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.1);
   color: var(--mist);
-  font: 500 12px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
   cursor: pointer;
 }
 .ccb:hover {
