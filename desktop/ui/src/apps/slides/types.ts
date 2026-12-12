@@ -80,5 +80,5 @@ export const assetUrl = (id: string): string => `pikko://app/slides/asset/${id}`
 export const PALETTE: Record<Theme, { bg: string; ink: string; accent: string }> = {
   Pikko: { bg: "#ffffff", ink: "#16141a", accent: "#8e3b22" },
   Plain: { bg: "#ffffff", ink: "#111111", accent: "#444444" },
-  Dark: { bg: "#16141a", ink: "#f2f6fa", accent: "#7ac2e3" },
+  Dark: { bg: "#16141a", ink: "#F4E6D2", accent: "#8ccbea" },
 };

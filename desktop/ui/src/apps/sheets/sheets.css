@@ -224,7 +224,7 @@
 }
 .rowhead.on,
 .colhead.on {
-  background: #cce8f4;
+  background: #efdcc4;
   color: #16141a;
 }
 .head-cells,
@@ -282,7 +282,7 @@
   font-weight: var(--fw-bold);
 }
 .cell.sel {
-  outline: 2px solid #1a6fd1;
+  outline: 2px solid #8E3B22;
   outline-offset: -2px;
   z-index: 1;
   background: #e8f4fa;

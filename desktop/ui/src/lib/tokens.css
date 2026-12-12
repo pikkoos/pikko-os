@@ -110,14 +110,14 @@
      each is white. A later brand pick changes these lines only. */
   --tile-coral: var(--rust);
   --tile-purple: var(--rust-deep);
-  --tile-blue: #2F6E8C;
+  --tile-blue: #4F7D96;
   --tile-slate: #5B5663;
   --tile-indigo: #3E3A46;
   --tile-orange: #A8532E;
   --tile-green: #1f9d61;
   --tile-magenta: #8A2F45;
   --tile-amber: #e8920f;
-  --tile-teal: #2C7A86;
+  --tile-teal: #7A5C48;
   --tile-navy: #4A4553;
 
   --focus-ring: 2px solid var(--haze);

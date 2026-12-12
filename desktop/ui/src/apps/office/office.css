@@ -28,10 +28,14 @@
   font-weight: var(--fw-semibold);
 }
 .brand-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 5px;
-  background: conic-gradient(#8ccbea, #3fcb86, #c98e62, #8ccbea);
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+.brand-dot svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .tabs {
   flex: 1;
@@ -223,8 +227,8 @@
   margin: 0;
   padding: 10px 14px;
   border-radius: 12px;
-  background: #dbeff7;
-  color: #12324d;
+  background: #f1dcc3;
+  color: #2E2B33;
   font-size: var(--fs-body);
 }
 .home-notice[data-bad="true"] {
@@ -286,28 +290,29 @@
   box-sizing: border-box;
   padding: 0 8px 0 14px;
   border-radius: 999px;
-  background: #0e1b2c;
-  color: #fff;
+  background: var(--moon);
+  color: var(--heart-ice);
 }
 .orb {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 12px;
+  height: 12px;
+  margin-inline: 8px 2px;
   border-radius: 999px;
-  background: radial-gradient(circle at 35% 30%, var(--peach), var(--coral) 55%, #8ccbea);
+  background: var(--haze);
 }
 .ask input {
   flex: 1;
   min-width: 0;
   border: 0;
   background: transparent;
-  color: #fff;
+  color: var(--heart-ice);
   font: inherit;
   font-size: var(--fs-body);
   outline: none;
 }
 .ask input::placeholder {
-  color: rgba(255, 255, 255, 0.7);
+  color: rgba(244, 230, 210, 0.75);
 }
 .ask:focus-within {
   outline: var(--focus-ring);
@@ -444,7 +449,7 @@
   outline-offset: 2px;
 }
 .office-home :focus-visible {
-  outline-color: #1c5a8a;
+  outline-color: #8E3B22;
 }
 
 /* The question before something unsaved is lost. */
@@ -499,6 +504,6 @@
   border-color: var(--coral);
 }
 .office-ask :focus-visible {
-  outline: 2px solid #1c5a8a;
+  outline: 2px solid #8E3B22;
   outline-offset: 2px;
 }

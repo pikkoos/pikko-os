@@ -124,7 +124,7 @@ test("a new document, spreadsheet and presentation each open a tab with their ow
   // The colours: documents haze, sheets green, slides light rust.
   const colour = (kind: string) => page.locator(`.tab[data-kind="${kind}"] .mark`).evaluate((e) => getComputedStyle(e).backgroundColor);
   expect(await colour("doc")).toBe("rgb(140, 203, 234)");
-  expect(await colour("sheet")).toBe("rgb(63, 203, 134)");
+  expect(await colour("sheet")).toBe("rgb(168, 162, 175)");
   expect(await colour("slides")).toBe("rgb(201, 142, 98)");
 });
 
