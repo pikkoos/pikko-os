@@ -939,3 +939,46 @@ fn a_pinned_docs_sheets_or_slides_is_the_one_office_pin() {
         "org.pikkoos.Notes.desktop"
     );
 }
+
+#[test]
+fn the_default_pins_agree_everywhere_and_name_the_one_office_app() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    // The schema's default is the code's default.
+    let schema =
+        std::fs::read_to_string(root.join("session/data/schemas/org.pikkoos.shell.gschema.xml"))
+            .unwrap();
+    let list = DEFAULT_PINNED
+        .iter()
+        .map(|id| format!("'{id}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert!(
+        schema.contains(&format!("<default>[{list}]</default>")),
+        "the schema's pinned-apps default is not DEFAULT_PINNED"
+    );
+    // The live image's own list is the same, with the installer first.
+    let live = std::fs::read_to_string(root.join("../os/live/dconf/pikko.d/00-live")).unwrap();
+    assert!(
+        live.contains(&format!("pinned-apps=['pikko-install.desktop', {list}]")),
+        "the live pins are not DEFAULT_PINNED after the installer"
+    );
+    // Office is pinned, the three old apps are not, and every Pikko pin is a
+    // desktop entry the apps package ships and the Apps grid can show.
+    assert!(DEFAULT_PINNED.contains(&"org.pikkoos.Office.desktop"));
+    for id in DEFAULT_PINNED {
+        assert!(!pikko_shell_core::dock::OFFICE_ALIASES.contains(&id));
+        if id.starts_with("org.pikkoos.") {
+            let entry = std::fs::read_to_string(root.join("apps/data").join(id))
+                .unwrap_or_else(|_| panic!("{id} is not shipped by pikko-apps"));
+            assert!(
+                !entry.contains("NoDisplay=true"),
+                "{id} is hidden from the grid"
+            );
+        }
+    }
+    // Pinning, in either name, is one pin.
+    assert_eq!(
+        canonical_pin("org.pikkoos.Docs.desktop"),
+        "org.pikkoos.Office.desktop"
+    );
+}

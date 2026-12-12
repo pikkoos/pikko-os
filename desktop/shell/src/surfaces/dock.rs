@@ -18,7 +18,7 @@ use gtk4::{gdk, gio};
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use pikko_bridge::Event;
 use pikko_shell_core::appmatch::AppEntry;
-use pikko_shell_core::dock::{DEFAULT_PINNED, dock_apps, reserved_height};
+use pikko_shell_core::dock::{DEFAULT_PINNED, canonical_pin, dock_apps, reserved_height};
 use pikko_shell_core::toplevel::Toplevel;
 use pikko_web_host::layer::{Edges, LayerSpec};
 
@@ -153,11 +153,15 @@ impl DockState {
 pub const NOT_PINNED: &str = "Pikko couldn't pin that app. Try again.";
 
 /// Adds `desktop_id` to the end of the pinned apps in `settings` (the
-/// dock follows the setting). Already pinned: nothing changes.
+/// dock follows the setting). Already pinned: nothing changes. A pin of
+/// Docs, Sheets or Slides counts as Office's (the dock shows it as Office).
 pub fn pin(settings: Option<&gio::Settings>, desktop_id: &str) -> Result<(), &'static str> {
     let s = settings.ok_or(NOT_PINNED)?;
     let mut ids: Vec<String> = s.strv(PINNED_KEY).iter().map(|g| g.to_string()).collect();
-    if ids.iter().any(|i| i == desktop_id) {
+    if ids
+        .iter()
+        .any(|i| canonical_pin(i) == canonical_pin(desktop_id))
+    {
         return Ok(());
     }
     ids.push(desktop_id.to_owned());
@@ -170,16 +174,20 @@ pub fn pin(settings: Option<&gio::Settings>, desktop_id: &str) -> Result<(), &'s
 pub const NOT_UNPINNED: &str = "Pikko couldn't unpin that app. Try again.";
 
 /// Takes `desktop_id` off the pinned apps in `settings` (the dock follows
-/// the setting). Not pinned: nothing changes.
+/// the setting). Not pinned: nothing changes. Unpinning Office also takes off
+/// an old pin of Docs, Sheets or Slides, which the dock shows as Office.
 pub fn unpin(settings: Option<&gio::Settings>, desktop_id: &str) -> Result<(), &'static str> {
     let s = settings.ok_or(NOT_UNPINNED)?;
     let ids: Vec<String> = s.strv(PINNED_KEY).iter().map(|g| g.to_string()).collect();
-    if !ids.iter().any(|i| i == desktop_id) {
+    if !ids
+        .iter()
+        .any(|i| canonical_pin(i) == canonical_pin(desktop_id))
+    {
         return Ok(());
     }
     let refs: Vec<&str> = ids
         .iter()
-        .filter(|i| *i != desktop_id)
+        .filter(|i| canonical_pin(i) != canonical_pin(desktop_id))
         .map(String::as_str)
         .collect();
     s.set_strv(PINNED_KEY, refs.as_slice())
