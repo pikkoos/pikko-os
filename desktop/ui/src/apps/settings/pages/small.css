@@ -120,3 +120,20 @@
   height: 100%;
   background: var(--grey);
 }
+.small select {
+  background: rgba(234, 240, 245, 0.1);
+  border: 1px solid var(--grey);
+  border-radius: 0.375rem;
+  color: var(--mist);
+  font: inherit;
+  padding: 0.375rem 0.5rem;
+  color-scheme: dark;
+}
+.small select option {
+  background: var(--ink);
+  color: var(--mist);
+}
+.small select:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
