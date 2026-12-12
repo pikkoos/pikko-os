@@ -39,7 +39,7 @@ apt-get install -y -qq "$PIKKO_DEB" "$DESKTOP_DEB" "$DEB" >/tmp/install.log 2>&1
 for f in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
   [ -x "$f" ] || fail "$f is missing or not executable"
 done
-ENTRIES="Calculator Files Notes Terminal Viewer"
+ENTRIES="Calculator Files Notes Office Terminal Viewer"
 for a in $ENTRIES; do
   f="/usr/share/applications/org.pikkoos.$a.desktop"
   [ -f "$f" ] || fail "$f is missing"
@@ -53,6 +53,30 @@ for f in /usr/share/applications/pikko-mimeapps.list /usr/share/pikko/terminal/b
   /usr/share/pikko/terminal/integration.zsh; do
   [ -f "$f" ] || fail "$f is missing"
 done
+# Office is the one office app; Docs, Sheets and Slides stay as hidden aliases
+# that run it, so shortcuts, pinned dock items, xdg-open and MIME defaults that
+# name them keep working (docs/design/2026-12-12-office-app.md).
+grep -qx 'Exec=pikko-app office %U' /usr/share/applications/org.pikkoos.Office.desktop ||
+  fail "the Office entry's Exec"
+grep -qx 'NoDisplay=true' /usr/share/applications/org.pikkoos.Office.desktop &&
+  fail "the Office entry is hidden from the Apps grid"
+for a in Docs Sheets Slides; do
+  f="/usr/share/applications/org.pikkoos.$a.desktop"
+  lower="$(tr 'A-Z' 'a-z' <<<"$a")"
+  [ -f "$f" ] || fail "$f is missing (the alias of Office)"
+  out="$(desktop-file-validate "$f" 2>&1)" || fail "desktop-file-validate $f: $out"
+  [ -z "$out" ] || fail "desktop-file-validate $f is not silent: $out"
+  grep -qx "Exec=pikko-app $lower %U" "$f" || fail "$f's Exec is not the alias word"
+  grep -qx 'NoDisplay=true' "$f" || fail "$f is not hidden, so the Apps grid would show it beside Office"
+  grep -qx 'StartupWMClass=org.pikkoos.Office' "$f" || fail "$f's windows are not Office's"
+done
+for m in x-pikko-doc x-pikko-sheet x-pikko-slides; do
+  grep -qx "application/$m=org.pikkoos.Office.desktop" /usr/share/applications/pikko-mimeapps.list ||
+    fail "pikko-mimeapps.list: application/$m is not Office's"
+done
+# The three document types open in Office, whichever entry names them.
+grep -qx 'MimeType=application/x-pikko-doc;application/x-pikko-sheet;application/x-pikko-slides;' \
+  /usr/share/applications/org.pikkoos.Office.desktop || fail "the Office entry's MimeType"
 # The default handlers (ruling 16).
 grep -qx 'inode/directory=org.pikkoos.Files.desktop' /usr/share/applications/pikko-mimeapps.list ||
   fail "pikko-mimeapps.list: inode/directory"
@@ -72,7 +96,7 @@ for f in /usr/share/applications/org.pikkoos.*.desktop; do
 done
 # The shell's default pins name entries that exist.
 for id in org.pikkoos.Files.desktop org.pikkoos.Terminal.desktop org.pikkoos.Notes.desktop \
-  org.pikkoos.Calculator.desktop; do
+  org.pikkoos.Office.desktop org.pikkoos.Calculator.desktop; do
   [ -f "/usr/share/applications/$id" ] || fail "the dock's default pin $id is not installed"
 done
 
