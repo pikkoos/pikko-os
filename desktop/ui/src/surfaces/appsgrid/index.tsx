@@ -16,9 +16,11 @@
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
+import { startMotion } from "../../lib/motion";
 import "./appsgrid.css";
 import { call, on } from "../../lib/bridge";
 import type { AppGridItem } from "../../gen/AppGridItem";
+import { AppIcon, appIconKey } from "../../lib/components/AppIcon";
 import { Button } from "../../lib/components/Button";
 
 export const MAKE_NOT_READY = "Making apps isn't ready yet. It's coming in a later update.";
@@ -31,17 +33,6 @@ export function removeQuestion(name: string): string {
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
-}
-
-const TONES = ["sky", "coral", "peach", "mist"] as const;
-
-/** An app's tile: its first letter on a colour picked from its name. */
-function tile(name: string): { letter: string; tone: (typeof TONES)[number] } {
-  const first = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name)[Symbol.iterator]().next();
-  const letter = first.done ? "?" : first.value.segment.toLocaleUpperCase();
-  let h = 0;
-  for (const c of name) h = (h * 31 + (c.codePointAt(0) ?? 0)) >>> 0;
-  return { letter, tone: TONES[h % TONES.length]! };
 }
 
 type Section = { id: string; title: string; apps: AppGridItem[]; removable: boolean };
@@ -233,13 +224,10 @@ function AppsGrid() {
             <h2 id={`h-${s.id}`}>{s.title}</h2>
             <ul class="grid">
               {s.apps.map((app) => {
-                const t = tile(app.name);
                 return (
                   <li key={app.desktop_id} class="cell">
                     <button type="button" class="open" onClick={() => launch(app.desktop_id)}>
-                      <span class={`icon ${t.tone}`} aria-hidden="true">
-                        {t.letter}
-                      </span>
+                      <AppIcon class="icon" name={app.name} icon={appIconKey(app.desktop_id)} />
                       <span class="name" dir="auto">
                         {app.name}
                       </span>
@@ -301,5 +289,7 @@ function AppsGrid() {
   );
 }
 
+// Opens and closes with the host: see lib/motion.ts.
+startMotion();
 const root = document.getElementById("root");
 if (root) render(<AppsGrid />, root);

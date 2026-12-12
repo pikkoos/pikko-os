@@ -238,6 +238,95 @@ pub struct MenuItem {
     pub separator: bool,
 }
 
+/// Whether the player in the bar is playing or paused (a stopped player
+/// has no item).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum MediaState {
+    Playing,
+    Paused,
+}
+
+/// The player the bar's music-note item stands for (MPRIS). Every text is
+/// outside text, already made plain and short by the host; the page shows
+/// it as text nodes only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct MediaView {
+    pub title: String,
+    pub artist: String,
+    /// The player's name as the desktop shows it ("Pikko Music").
+    pub app: String,
+    /// The player's icon as a host-served picture
+    /// (`bgicon/<n>.png`), when the host could draw one.
+    pub icon: Option<String>,
+    pub state: MediaState,
+    pub can_play: bool,
+    pub can_pause: bool,
+    pub can_next: bool,
+    pub can_previous: bool,
+    /// "Open <app>" works (the player can be raised, or has an app entry).
+    pub can_open: bool,
+}
+
+/// One tray icon an app keeps in the bar (StatusNotifierItem). `id` is the
+/// host's own handle for it (never the app's bus name or path); the texts
+/// are outside text, made plain and short by the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct TrayView {
+    pub id: String,
+    pub title: String,
+    pub tooltip: String,
+    /// A host-served picture (`bgicon/<n>.png`), when the item had a usable
+    /// icon; else the bar draws the title's first letter.
+    pub icon: Option<String>,
+    /// The item asks for attention (a small dot).
+    pub attention: bool,
+    /// The item publishes a menu the bar can show.
+    pub has_menu: bool,
+}
+
+/// Everything apps keep running in the background, for the menu bar: the
+/// player (at most one) and the tray icons, in a stable order. Later phases
+/// add more kinds (privacy dots, a connected phone) as more fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct BackgroundView {
+    pub media: Option<MediaView>,
+    pub tray: Vec<TrayView>,
+}
+
+/// What a button of the player's popover does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum MediaAction {
+    Previous,
+    PlayPause,
+    Next,
+    /// "Open <app>".
+    Open,
+}
+
+/// One row of a tray item's menu (dbusmenu), flattened: a submenu is a
+/// `heading` row followed by its rows one `depth` deeper. `id` is the
+/// dbusmenu's own number for it, valid only for the menu it came in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct TrayMenuRow {
+    pub id: i32,
+    pub label: String,
+    pub separator: bool,
+    pub enabled: bool,
+    /// A toggle: its state; `None` for a plain item.
+    pub checked: Option<bool>,
+    /// A submenu's name (not clickable); its rows follow.
+    pub heading: bool,
+    pub depth: u8,
+}
+
 /// The Wi-Fi network in use, for the menu bar. `ssid` is outside text (any
 /// bytes a network names itself with), already made plain and short by the
 /// host; the UI still shows it as a text node only.
@@ -585,6 +674,14 @@ pub enum Event {
     /// The host took back the keyboard it gave the dock (Esc, a second
     /// Super tap): the page stops holding it.
     KeyboardReleased,
+    /// Whether the dock hides itself (Settings, Appearance: "Automatically
+    /// hide and show the dock"). Sent to the dock once it is ready and
+    /// again on each change. While it is on the host reserves no room for
+    /// the dock and the page keeps it out of sight, taking pointer events
+    /// only on a thin strip at the bottom edge until the pointer rests there.
+    DockAutohide {
+        on: bool,
+    },
     /// What the lock screen's password check is doing or came to. It never
     /// says why a password was wrong, and never carries the text.
     LockAuth {
@@ -708,6 +805,9 @@ pub enum Event {
         available: bool,
         on: bool,
     },
+    /// What apps keep running in the background (now playing, tray
+    /// icons). Sent when a menu bar's page is ready and on every change.
+    Background(BackgroundView),
     /// The menu bar's keyboard layout indicator: the person's layouts in
     /// the order Settings shows them, and which one types now. The bar shows
     /// the indicator only when there is more than one.

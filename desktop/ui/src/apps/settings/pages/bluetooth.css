@@ -11,8 +11,12 @@
 }
 .bt-code {
   margin: 0.5rem 0 1rem;
-  font: 600 2rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-display);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-display);
   letter-spacing: 0.3em;
+  font-variant-numeric: tabular-nums;
   direction: ltr;
 }
 .bt-buttons {

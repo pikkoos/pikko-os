@@ -36,6 +36,8 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
+import { startMotion } from "../../lib/motion";
+import { usePresence } from "../../lib/presence";
 import "./cmdbar.css";
 import { call, on } from "../../lib/bridge";
 import type { AgentCard } from "../../gen/AgentCard";
@@ -49,6 +51,7 @@ import type { SnippetView } from "../../gen/SnippetView";
 import type { Where } from "../../gen/Where";
 import type { WindowAction } from "../../gen/WindowAction";
 import type { WindowView } from "../../gen/WindowView";
+import { AppIcon, appIconKey, letterTile, TONES } from "../../lib/components/AppIcon";
 import { WHERE_TAG } from "../../lib/components/Card";
 import { Menu, type MenuItem } from "../../lib/components/Menu";
 
@@ -119,8 +122,7 @@ const EMPTY: Record<SearchMode, string> = {
   windows: "No windows are open.",
   ai_chat: "",
 };
-const TILES = ["sky", "coral", "peach", "mist"] as const;
-type Tone = (typeof TILES)[number] | "plain";
+type Tone = (typeof TONES)[number] | "plain";
 
 /** One result as the list, the pane and the footer show it, whatever the mode. */
 type Row = {
@@ -129,6 +131,8 @@ type Row = {
   detail: string;
   glyph: string;
   tone: Tone;
+  /** A built-in app's drawn icon (appIconKey), shown instead of the glyph. */
+  icon?: string | null;
   /** What the detail pane calls it. */
   kind: string;
   /** The detail pane's longer text (clipboard text, a snippet). */
@@ -158,15 +162,10 @@ function message(e: unknown): string {
 }
 
 /** A name's tile: its first character on a colour from the name. */
-function tile(name: string): { letter: string; tone: (typeof TILES)[number] } {
-  const first = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name)[Symbol.iterator]().next();
-  const letter = first.done ? "?" : first.value.segment.toLocaleUpperCase();
-  let h = 0;
-  for (const c of name) h = (h * 31 + (c.codePointAt(0) ?? 0)) >>> 0;
-  return { letter, tone: TILES[h % TILES.length]! };
-}
+const tile = letterTile;
 
 function Tile({ row, big }: { row: Row; big?: boolean }) {
+  if (row.icon) return <AppIcon class={`tile${big ? " big" : ""}`} name={row.title} icon={row.icon} />;
   return (
     <span class={`tile ${row.tone}${big ? " big" : ""}`} aria-hidden="true">
       {row.glyph}
@@ -419,6 +418,7 @@ function CommandBar() {
       detail: item.detail,
       glyph: kind === "calculator" ? "=" : kind === "commands" ? "›" : t.letter,
       tone: kind === "apps" ? t.tone : "plain",
+      icon: kind === "apps" ? appIconKey(null, item.title) : null,
       kind: KIND_LABELS[kind],
       openLabel: OPEN_LABELS[kind],
       open: () => {
@@ -515,6 +515,7 @@ function CommandBar() {
       detail: [w.app, ...states].join(" · "),
       glyph: t.letter,
       tone: t.tone,
+      icon: appIconKey(null, w.app),
       kind: w.active ? "Window · In front" : "Window",
       openLabel: "Switch to",
       open: () => winAct("activate"),
@@ -548,6 +549,7 @@ function CommandBar() {
   })();
   const rows: Row[] = shown.flatMap((g) => g.rows);
   const current: Row | undefined = rows[Math.min(sel, rows.length - 1)];
+  const actions = usePresence(menuOpen && current !== undefined);
 
   // ------------------------------------------------------------- keys
 
@@ -965,8 +967,10 @@ function CommandBar() {
             </>
           )}
         </div>
-        {menuOpen && current && (
+        {actions.mounted && current && (
           <Menu
+            key={actions.opens}
+            leaving={actions.leaving}
             id="actions-menu"
             label="Actions"
             items={current.menu()}
@@ -982,6 +986,8 @@ function CommandBar() {
   );
 }
 
+// Opens and closes with the host: see lib/motion.ts.
+startMotion();
 const root = document.getElementById("root");
 if (root) {
   render(<CommandBar />, root);

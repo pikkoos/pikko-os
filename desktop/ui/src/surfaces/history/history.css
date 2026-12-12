@@ -5,7 +5,11 @@
 
 body {
   color: var(--mist);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 
 .catcher {
@@ -37,6 +41,16 @@ body {
   background: var(--ink);
   border-color: var(--mist);
 }
+/* Grows from its top right corner, under the menu bar's clock. */
+.panel {
+  transform-origin: 100% 0;
+}
+[data-motion="enter"] .panel {
+  animation: var(--anim-panel-in);
+}
+[data-motion="exit"] .panel {
+  animation: var(--anim-panel-out);
+}
 
 .panel-head {
   display: flex;
@@ -46,7 +60,11 @@ body {
 }
 .panel-title {
   margin: 0;
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
 }
 .clear {
   min-height: 30px;
@@ -55,7 +73,11 @@ body {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.1);
   color: var(--mist);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   cursor: pointer;
 }
 .clear:hover {
@@ -72,8 +94,12 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 500 0.6875rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
   letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
   color: #c9d6e0;
 }
 
@@ -89,13 +115,17 @@ body {
 .muted {
   margin: 0;
   padding: 8px 2px;
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   color: #c9d6e0;
 }
 
 .notice {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
   color: var(--peach);
 }
 .notice:empty {

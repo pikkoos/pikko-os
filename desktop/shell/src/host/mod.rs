@@ -26,7 +26,9 @@ use pikko_shell_core::cc::{BarPress, CcState};
 use pikko_shell_core::clip as clipboard;
 use pikko_shell_core::cmdbar::{ESC_GRACE, EscKeys, Escape, OneSearch, Turn, window_views};
 use pikko_shell_core::control::{ControlState, DEFAULT_NIGHT_LIGHT_TEMPERATURE, tier_summary};
-use pikko_shell_core::dock::{DOCK_HEIGHT, DockAgent};
+use pikko_shell_core::dock::{
+    DOCK_HEIGHT, DockAgent, page_query, reserved_height, resting_input_height,
+};
 use pikko_shell_core::launcher::{self, Act, Candidate, Command, ResultTokens, Sources, Target};
 use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, plain_text};
 use pikko_shell_core::notify::HoldReason;
@@ -108,6 +110,11 @@ pub struct Host {
     wallpaper_settings: RefCell<Option<gio::Settings>>,
     /// Kept: tells the desktop icons when `desktop-icons` changes.
     icons_setting: RefCell<Option<gio::Settings>>,
+    /// The dock hides itself (`dock-autohide`): it reserves no room and its
+    /// page shows it only while the pointer rests at the bottom edge.
+    dock_autohide: Cell<bool>,
+    /// Kept: tells the dock when `dock-autohide` changes.
+    dock_autohide_setting: RefCell<Option<gio::Settings>>,
     /// The lid inhibitor and Battery saver (started with the lid watch).
     lid_policy: RefCell<Option<Rc<lid::Lid>>>,
     /// App windows, as the Wayland worker reports them.
@@ -321,7 +328,12 @@ impl Host {
         assets: &'static [scheme::Asset],
     ) -> Result<Rc<Host>, view::InspectorEnabled> {
         let views = ShellViews::new()?;
-        scheme::register(views.context(), assets, Rc::new(Wallpapers::serve));
+        // Keys the embedded assets lack: wallpaper slices and thumbnails, and
+        // the menu bar's background items' icons.
+        let dynamic = |key: &str| {
+            Wallpapers::serve(key).or_else(|| crate::services::background::serve_icon(key))
+        };
+        scheme::register(views.context(), assets, Rc::new(dynamic));
         Ok(Rc::new(Host {
             app: app.clone(),
             views: RefCell::new(views),
@@ -330,6 +342,8 @@ impl Host {
             icons: RefCell::new(None),
             wallpaper_settings: RefCell::new(None),
             icons_setting: RefCell::new(None),
+            dock_autohide: Cell::new(false),
+            dock_autohide_setting: RefCell::new(None),
             lid_policy: RefCell::new(None),
             windows: RefCell::new(Toplevels::default()),
             hidden: RefCell::new(hidden::tracker()),
@@ -666,7 +680,10 @@ impl Host {
 
     fn toggle_panel(self: &Rc<Self>, surface: Surface, monitor: Option<gdk::Monitor>) {
         match self.panel_entry(surface) {
-            Some((w, _)) if w.is_visible() => self.hide_panel(&w),
+            // A panel that is already playing its exit opens again.
+            Some((w, _)) if w.is_visible() && !self.panel.borrow().is_closing(surface) => {
+                self.hide_panel(&w);
+            }
             _ => self.open_panel(surface, monitor),
         }
     }
@@ -674,10 +691,14 @@ impl Host {
     fn open_panel(self: &Rc<Self>, surface: Surface, monitor: Option<gdk::Monitor>) {
         // One panel at a time: another one open closes.
         for other in panel::PANELS.into_iter().filter(|s| *s != surface) {
+            // At once: the other one's exit would overlap this one's enter
+            // with two exclusive keyboards.
             if let Some((w, _)) = self.panel_entry(other) {
-                self.hide_panel(&w);
+                self.hide_panel_now(&w);
             }
         }
+        // Opened again while it was playing its exit: that is cancelled.
+        self.panel.borrow_mut().cancel_closing(surface);
         // The command bar's view is kept from its first open, not its close.
         if panel::frees_after_close(surface) {
             self.panel.borrow_mut().cancel_free(surface);
@@ -687,8 +708,11 @@ impl Host {
             if here.as_ref() == Some(&monitor) {
                 match view {
                     // Hidden a moment ago: back at once, as it was.
-                    Some(_) => {
+                    Some(view) => {
                         w.present();
+                        // Its page plays the enter again (a stale exit is
+                        // cleared too, so it is never left invisible).
+                        view::motion(&view, view::Motion::Enter);
                         self.panel_opened(surface);
                     }
                     // Freed: the page loads again in the same window.
@@ -809,9 +833,47 @@ impl Host {
         self.panel.borrow_mut().set_free(surface, timer);
     }
 
-    /// The panel closes: hidden now, its view freed after
-    /// [`panel::FREE_AFTER`] unless it opens again first.
+    /// The panel closes: its page plays its exit, then (after
+    /// [`panel::EXIT`]) it is hidden by [`Self::hide_panel_now`]. A panel
+    /// whose page isn't there (freed) or isn't on screen is hidden at once.
     fn hide_panel(self: &Rc<Self>, w: &gtk4::Window) {
+        if !w.is_visible() {
+            return;
+        }
+        let found = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == w)
+            .map(|o| (o.surface, o.view.clone()));
+        let Some((surface, view)) = found else {
+            return;
+        };
+        if self.panel.borrow().is_closing(surface) {
+            return;
+        }
+        let Some(view) = view.filter(|_| w.is_mapped()) else {
+            self.hide_panel_now(w);
+            return;
+        };
+        view::motion(&view, view::Motion::Exit);
+        let host = Rc::downgrade(self);
+        let window = w.downgrade();
+        let timer = glib::timeout_add_local_once(panel::EXIT, move || {
+            if let Some(host) = host.upgrade() {
+                // This timer is done; forget it rather than remove it.
+                let _done = host.panel.borrow_mut().forget_closing(surface);
+                if let Some(w) = window.upgrade() {
+                    host.hide_panel_now(&w);
+                }
+            }
+        });
+        self.panel.borrow_mut().set_closing(surface, timer);
+    }
+
+    /// The panel is hidden now, its view freed after
+    /// [`panel::FREE_AFTER`] unless it opens again first.
+    fn hide_panel_now(self: &Rc<Self>, w: &gtk4::Window) {
         if !w.is_visible() {
             return;
         }
@@ -880,7 +942,9 @@ impl Host {
     /// screens have settled (at the latest after [`PANEL_RETURN`]).
     fn panel_was_lost(self: &Rc<Self>, surface: Surface, w: &gtk4::Window) {
         let from = layer::layer_monitor(w);
-        self.hide_panel(w);
+        // The compositor already took it away: no exit to play.
+        self.panel.borrow_mut().cancel_closing(surface);
+        self.hide_panel_now(w);
         *self.panel_lost.borrow_mut() = Some((surface, from));
         let host = Rc::downgrade(self);
         glib::idle_add_local_once(move || {
@@ -1356,7 +1420,12 @@ impl Host {
         self.wallpapers_on.set(wallpapers);
         self.menubars_on.set(menubars);
         self.docks_on.set(docks);
+        // The glass slice is cut where the dock is drawn when it shows, hidden
+        // or not.
         Wallpapers::set_dock_height(DOCK_HEIGHT);
+        if docks {
+            self.watch_dock_autohide();
+        }
         if wallpapers {
             self.watch_wallpaper_choice();
             self.watch_desktop_icons();
@@ -1468,11 +1537,12 @@ impl Host {
             .connector()
             .map(|c| menubar::query(&c))
             .unwrap_or_default();
+        let autohide = self.dock_autohide.get();
         let window = self.open_web(
             Surface::Dock,
-            &dock::spec(monitor),
+            &dock::spec(monitor, autohide),
             (width, DOCK_HEIGHT as i32),
-            &query,
+            &page_query(&query, autohide),
         );
         // Esc always gives back a keyboard the host gave, even if the page
         // is stuck: seen here first, before the page.
@@ -2098,7 +2168,44 @@ impl Host {
                 host.open_bin_window();
             }
         });
-        *icons = Some(DesktopIcons::attach(&target, open_picker, open_bin));
+        let attached = DesktopIcons::attach(&target, open_picker, open_bin);
+        attached.set_bottom_reserved(reserved_height(self.dock_autohide.get()));
+        *icons = Some(attached);
+    }
+
+    /// Follows `dock-autohide` (Settings, Appearance): reads it now, and when
+    /// it changes the dock's room, its page and the desktop icons follow.
+    fn watch_dock_autohide(self: &Rc<Self>) {
+        let settings = dock::autohide_settings();
+        self.dock_autohide.set(dock::autohide(settings.as_ref()));
+        if let Some(s) = &settings {
+            let host = Rc::downgrade(self);
+            let s2 = s.clone();
+            dock::watch_autohide(s, move || {
+                if let Some(host) = host.upgrade() {
+                    host.set_dock_autohide(dock::autohide(Some(&s2)));
+                }
+            });
+        }
+        *self.dock_autohide_setting.borrow_mut() = settings;
+    }
+
+    /// The dock starts or stops hiding itself: windows get the room back (or
+    /// give it up), the desktop icons use it, and the page is told.
+    fn set_dock_autohide(&self, on: bool) {
+        if self.dock_autohide.replace(on) == on {
+            return;
+        }
+        let reserved = reserved_height(on);
+        if let Some((window, view)) = self.dock_window() {
+            window.set_exclusive_zone(reserved as i32);
+            if let Some(v) = &view {
+                view::emit(v, &Event::DockAutohide { on });
+            }
+        }
+        if let Some(icons) = self.icons.borrow().as_ref() {
+            icons.set_bottom_reserved(reserved);
+        }
     }
 
     /// Puts the desktop icons back or takes them away when Settings
@@ -2567,6 +2674,16 @@ impl Host {
         });
     }
 
+    /// Starts following now playing and the tray icons for the menu bars.
+    pub fn start_background(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        crate::services::background::start(move |view| {
+            if let Some(host) = host.upgrade() {
+                host.emit_to(Surface::MenuBar, &Event::Background(view));
+            }
+        });
+    }
+
     /// Sends `ev` to every open surface of kind `surface`.
     fn emit_to(&self, surface: Surface, ev: &Event) {
         for o in self.open.borrow().iter().filter(|o| o.surface == surface) {
@@ -2591,10 +2708,12 @@ impl Host {
         });
         let present = Event::Present { available, on };
         let layouts = crate::services::kblayout::view().map(Event::KeyboardLayout);
+        let background = Event::Background(crate::services::background::view());
         for o in self.open.borrow().iter().filter(|o| &o.window == window) {
             if let Some(v) = &o.view {
                 view::emit(v, &ev);
                 view::emit(v, &app_menu);
+                view::emit(v, &background);
                 view::emit(v, &indicator);
                 view::emit(v, &glass);
                 view::emit(v, &present);
@@ -2623,8 +2742,12 @@ impl Host {
         let glass = Event::Glass {
             version: self.glass_version.get(),
         };
+        let autohide = Event::DockAutohide {
+            on: self.dock_autohide.get(),
+        };
         for o in self.open.borrow().iter().filter(|o| &o.window == window) {
             if let Some(v) = &o.view {
+                view::emit(v, &autohide);
                 view::emit(v, &ev);
                 view::emit(v, &indicator);
                 view::emit(v, &glass);
@@ -2899,13 +3022,17 @@ impl Host {
             release_keyboard(&window);
             let width = window.default_width().max(1);
             window.set_default_size(width, DOCK_HEIGHT as i32);
+            // Until the page says where it is (it will, at once): the dock's
+            // strip, or only the hot strip along the bottom edge while the
+            // dock hides itself.
+            let strip = resting_input_height(self.dock_autohide.get());
             layer::set_input_rects(
                 &window,
                 &[pikko_bridge::Rect {
                     x: 0,
-                    y: 0,
+                    y: DOCK_HEIGHT.saturating_sub(strip) as i32,
                     width: width.unsigned_abs(),
-                    height: DOCK_HEIGHT,
+                    height: strip,
                 }],
             );
             if let Some(v) = &view {
@@ -4265,6 +4392,10 @@ const MAX_DOCK_BACKLOG: usize = 8;
 /// First-run's page closing itself.
 const NO_CLOSE: &str = "First-run closes when its steps are done.";
 /// For things a later part of Pikko adds.
+/// The Settings and App store apps the Pikko menu opens.
+const SETTINGS_APP: &str = "org.pikkoos.Settings.desktop";
+const APP_STORE_APP: &str = "org.pikkoos.AppStore.desktop";
+const FORCE_QUIT_FAILED: &str = "Pikko couldn't force quit that app. Try again.";
 const NOT_YET: &str = "That isn't in this preview of Pikko yet.";
 /// A setting GSettings refused to write.
 const NOT_SAVED: &str = "That couldn't be saved. Try again.";
@@ -4532,6 +4663,28 @@ async fn handle(
             host.cmdbar_shows(surface, SearchMode::Windows, "");
             Ok(json!({ "windows": host.window_list(""), "place": host.can_place.get() }))
         }
+        // The Pikko menu's Settings… and App store: the apps themselves,
+        // started as the dock starts them.
+        Call::ShellOpen {
+            target: target @ (ShellTarget::Settings | ShellTarget::AppStore),
+        } => {
+            let id = match target {
+                ShellTarget::Settings => SETTINGS_APP,
+                _ => APP_STORE_APP,
+            };
+            apps::launch(id)
+                .await
+                .map(|()| {
+                    count_launch(id);
+                    json!(true)
+                })
+                .map_err(|e| {
+                    if let apps::LaunchError::Failed(why) = &e {
+                        eprintln!("pikko-shell: {id} didn't start: {why}");
+                    }
+                    e.words().to_owned()
+                })
+        }
         Call::ShellOpen { target } => shell_open(host.as_ref(), target, window.as_ref()),
         // Only the menu bar chooses from an app's menu (the Shell calls
         // are open to other surfaces too).
@@ -4542,6 +4695,19 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.app_menu_activate(item)
         }
+        // The background items (now playing, tray icons) are the menu bar's.
+        Call::BackgroundMedia { .. }
+        | Call::BackgroundTrayActivate { .. }
+        | Call::BackgroundTrayMenu { .. }
+        | Call::BackgroundTrayChoose { .. }
+            if surface != Surface::MenuBar =>
+        {
+            Err(NOT_FROM_MENU_BAR.to_owned())
+        }
+        call @ (Call::BackgroundMedia { .. }
+        | Call::BackgroundTrayActivate { .. }
+        | Call::BackgroundTrayMenu { .. }
+        | Call::BackgroundTrayChoose { .. }) => crate::services::background::handle(call).await,
         // Only the menu bar and the command bar ask (the dialog surface
         // answers; it never starts anything).
         Call::PowerRequest { .. } if !matches!(surface, Surface::MenuBar | Surface::CommandBar) => {
@@ -4559,7 +4725,13 @@ async fn handle(
                 lock::lock_now();
                 Ok(json!(true))
             }
-            PowerAction::Sleep => Err(NOT_YET.to_owned()),
+            // The menu bar's Sleep: what the command bar's Sleep does.
+            // logind's Suspend, so the lock before sleep (sleepgate's delay
+            // inhibitor) and every other sleep rule apply as for any sleep.
+            PowerAction::Sleep => logind::suspend()
+                .await
+                .map(|()| json!(true))
+                .map_err(str::to_owned),
             // Switch user: only from the menu bar's own item, only when the
             // item would show (two or more people).
             PowerAction::SwitchUser => {
@@ -4586,6 +4758,58 @@ async fn handle(
                 }
             }
         },
+        // Log out {name}…: the person's name, for the label only.
+        Call::PowerUserName => {
+            if surface != Surface::MenuBar {
+                return Err(power::NOT_FROM_HERE.to_owned());
+            }
+            let name = plain_text(&glib::real_name().to_string_lossy(), 32);
+            // glib answers "Unknown" when the account has no name.
+            let name = (!name.is_empty() && name != "Unknown").then_some(name);
+            Ok(json!({ "name": name }))
+        }
+        // Force quit an app…: only the menu bar's dialog.
+        Call::PowerForceQuitList => {
+            if surface != Surface::MenuBar {
+                return Err(power::NOT_FROM_HERE.to_owned());
+            }
+            let units = systemd::app_units().await.map_err(|e| {
+                eprintln!("pikko-shell: {e}");
+                FORCE_QUIT_FAILED.to_owned()
+            })?;
+            let list = pikko_shell_core::forcequit::running(&units, apps::name_of);
+            Ok(json!({
+                "apps": list
+                    .iter()
+                    .map(|a| json!({ "id": a.id, "name": a.name }))
+                    .collect::<Vec<_>>()
+            }))
+        }
+        Call::PowerForceQuit { id } => {
+            if surface != Surface::MenuBar {
+                return Err(power::NOT_FROM_HERE.to_owned());
+            }
+            // The units are looked up again now: the app may be gone, or a
+            // new one may have the id; only its own units are ever killed.
+            let units = systemd::app_units().await.map_err(|e| {
+                eprintln!("pikko-shell: {e}");
+                FORCE_QUIT_FAILED.to_owned()
+            })?;
+            let targets =
+                pikko_shell_core::forcequit::units_of(&units, &id).map_err(str::to_owned)?;
+            let mut failed = false;
+            for unit in &targets {
+                if let Err(e) = systemd::kill_app_unit(unit).await {
+                    eprintln!("pikko-shell: {e}");
+                    failed = true;
+                }
+            }
+            if failed {
+                Err(FORCE_QUIT_FAILED.to_owned())
+            } else {
+                Ok(json!(true))
+            }
+        }
         Call::PowerSwitchItem => {
             if surface != Surface::MenuBar {
                 return Err(power::NOT_FROM_HERE.to_owned());
@@ -4967,6 +5191,8 @@ fn shell_open(
             host.toggle_apps_grid();
             Ok(json!(true))
         }
+        // Started as apps, in `handle`, which can wait for the launch.
+        ShellTarget::Settings | ShellTarget::AppStore => Err(NOT_YET.to_owned()),
     }
 }
 

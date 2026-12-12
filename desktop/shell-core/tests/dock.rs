@@ -7,8 +7,9 @@ use pikko_ipc::{Response, StatusInfo, Where};
 use pikko_shell_core::agent::{AgentDown, AgentSignal, UNREADABLE_REPLY};
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::dock::{
-    ALREADY_ANSWERED, ALREADY_UNDONE, ChatAnswer, DEFAULT_PINNED, DOCK_HEIGHT, DockAgent,
-    MAX_UNANSWERED, NOT_OFFERED, app_scope_name, card_for, card_text, dock_apps,
+    ALREADY_ANSWERED, ALREADY_UNDONE, ChatAnswer, DEFAULT_PINNED, DOCK_HEIGHT, DOCK_HOT_STRIP,
+    DockAgent, MAX_UNANSWERED, NOT_OFFERED, app_scope_name, canonical_pin, card_for, card_text,
+    dock_apps,
 };
 use pikko_shell_core::shellctl::{self, Shell1, Verb};
 use pikko_shell_core::toplevel::Toplevel;
@@ -65,6 +66,7 @@ fn default_pins_are_the_briefed_list() {
             "firefox_firefox.desktop",
             "firefox.desktop",
             "org.pikkoos.Notes.desktop",
+            "org.pikkoos.Office.desktop",
             "org.pikkoos.Calculator.desktop"
         ]
     );
@@ -882,4 +884,101 @@ fn unanswered_approvals_are_replayed_to_a_new_dock_page() {
         Some(&("pushed", 100 + MAX_UNANSWERED as u128 + 2))
     );
     assert!(!r.contains(&("queued", 4)), "the oldest went first");
+}
+
+#[test]
+fn a_dock_that_hides_reserves_nothing() {
+    use pikko_shell_core::dock::{page_query, reserved_height, resting_input_height};
+    assert_eq!(reserved_height(false), DOCK_HEIGHT);
+    assert_eq!(reserved_height(true), 0);
+    // The hot strip is thin but never so thin it can't be hit.
+    assert!((2..=4).contains(&DOCK_HOT_STRIP));
+    assert_eq!(resting_input_height(false), DOCK_HEIGHT);
+    assert_eq!(resting_input_height(true), DOCK_HOT_STRIP);
+    assert_eq!(page_query("?output=DP-1", false), "?output=DP-1");
+    assert_eq!(page_query("?output=DP-1", true), "?output=DP-1&autohide=1");
+    assert_eq!(page_query("", true), "?autohide=1");
+    assert_eq!(page_query("", false), "");
+}
+
+#[test]
+fn a_pinned_docs_sheets_or_slides_is_the_one_office_pin() {
+    let apps = vec![
+        app("org.pikkoos.Files.desktop", "Files"),
+        app("org.pikkoos.Office.desktop", "Office"),
+        app("org.pikkoos.Docs.desktop", "Docs"),
+        app("org.pikkoos.Sheets.desktop", "Sheets"),
+    ];
+    let launchable: Vec<String> = apps.iter().map(|a| a.id.clone()).collect();
+    // Pins from before Office: the three old apps, in a person's own order.
+    let pinned: Vec<String> = [
+        "org.pikkoos.Docs.desktop",
+        "org.pikkoos.Files.desktop",
+        "org.pikkoos.Sheets.desktop",
+        "org.pikkoos.Slides.desktop",
+        "org.pikkoos.Office.desktop",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let (pins, _) = dock_apps(&pinned, &apps, &launchable, &[]);
+    assert_eq!(
+        ids(&pins),
+        [
+            Some("org.pikkoos.Office.desktop"),
+            Some("org.pikkoos.Files.desktop")
+        ]
+    );
+    assert_eq!(pins[0].name, "Office");
+    assert_eq!(
+        canonical_pin("org.pikkoos.Slides.desktop"),
+        "org.pikkoos.Office.desktop"
+    );
+    assert_eq!(
+        canonical_pin("org.pikkoos.Notes.desktop"),
+        "org.pikkoos.Notes.desktop"
+    );
+}
+
+#[test]
+fn the_default_pins_agree_everywhere_and_name_the_one_office_app() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    // The schema's default is the code's default.
+    let schema =
+        std::fs::read_to_string(root.join("session/data/schemas/org.pikkoos.shell.gschema.xml"))
+            .unwrap();
+    let list = DEFAULT_PINNED
+        .iter()
+        .map(|id| format!("'{id}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert!(
+        schema.contains(&format!("<default>[{list}]</default>")),
+        "the schema's pinned-apps default is not DEFAULT_PINNED"
+    );
+    // The live image's own list is the same, with the installer first.
+    let live = std::fs::read_to_string(root.join("../os/live/dconf/pikko.d/00-live")).unwrap();
+    assert!(
+        live.contains(&format!("pinned-apps=['pikko-install.desktop', {list}]")),
+        "the live pins are not DEFAULT_PINNED after the installer"
+    );
+    // Office is pinned, the three old apps are not, and every Pikko pin is a
+    // desktop entry the apps package ships and the Apps grid can show.
+    assert!(DEFAULT_PINNED.contains(&"org.pikkoos.Office.desktop"));
+    for id in DEFAULT_PINNED {
+        assert!(!pikko_shell_core::dock::OFFICE_ALIASES.contains(&id));
+        if id.starts_with("org.pikkoos.") {
+            let entry = std::fs::read_to_string(root.join("apps/data").join(id))
+                .unwrap_or_else(|_| panic!("{id} is not shipped by pikko-apps"));
+            assert!(
+                !entry.contains("NoDisplay=true"),
+                "{id} is hidden from the grid"
+            );
+        }
+    }
+    // Pinning, in either name, is one pin.
+    assert_eq!(
+        canonical_pin("org.pikkoos.Docs.desktop"),
+        "org.pikkoos.Office.desktop"
+    );
 }

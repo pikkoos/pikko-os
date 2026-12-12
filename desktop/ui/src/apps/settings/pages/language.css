@@ -8,18 +8,25 @@
   max-width: 40rem;
 }
 .lang h2 {
-  font-family: var(--font-heading);
-  font-size: 1.125rem;
+  font-family: var(--font-ui);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   margin: 0 0 0.5rem;
 }
 .lang-note {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   margin: 0.25rem 0.75rem 0.5rem;
 }
 .lang-error {
   color: var(--peach);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .lang-list {
   list-style: none;
@@ -46,7 +53,9 @@
 }
 .lang-what {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .lang select {
   background: rgba(234, 240, 245, 0.1);

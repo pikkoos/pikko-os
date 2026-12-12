@@ -242,6 +242,12 @@ impl Window {
                 w.jump(1);
             } else if mods == cs && k == Key::y {
                 w.copy_last_output();
+            } else if mods == cs && k == Key::k {
+                w.with_pane(|p| p.copy_block_command());
+            } else if mods == cs && k == Key::r {
+                w.with_pane(|p| p.rerun_block());
+            } else if mods == cs && k == Key::q {
+                w.with_pane(|p| p.toggle_mode());
             } else if mods == cs && k == Key::b {
                 if let Some(t) = w.current_tab() {
                     t.toggle_broadcast();
@@ -304,6 +310,11 @@ impl Window {
             "view.split_down" => self.split(gtk4::Orientation::Vertical),
             "view.zoom" => self.set_zoom(self.zoom() * ZOOM_STEP),
             "terminal.copy_last_output" => self.copy_last_output(),
+            "terminal.copy_command" => self.with_pane(|p| p.copy_block_command()),
+            "terminal.rerun" => self.with_pane(|p| p.rerun_block()),
+            "terminal.prev_block" => self.jump(-1),
+            "terminal.next_block" => self.jump(1),
+            "terminal.toggle_ask" => self.with_pane(|p| p.toggle_mode()),
             "terminal.broadcast" => {
                 if let Some(t) = self.current_tab() {
                     t.toggle_broadcast();
@@ -340,6 +351,13 @@ impl Window {
     fn jump(&self, dir: i32) {
         if let Some(p) = self.current_tab().and_then(|t| t.focused_pane()) {
             p.jump(dir);
+        }
+    }
+
+    /// Runs `f` on the focused pane of the current tab.
+    fn with_pane(&self, f: impl Fn(&Rc<crate::pane::Pane>)) {
+        if let Some(p) = self.current_tab().and_then(|t| t.focused_pane()) {
+            f(&p);
         }
     }
 

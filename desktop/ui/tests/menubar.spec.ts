@@ -38,6 +38,26 @@ async function open(page: Page, ...events: Event[]) {
   });
 }
 
+/** The kinds where the bar spells the label out; the rest are a dot alone. */
+const SPELLED: IndicatorKind[] = ["working_device", "using_cloud", "thinking"];
+
+/** The Pikko menu, top to bottom (no Present or Switch user: they come and go). */
+const MENU = [
+  "About this computer",
+  "Settings\u2026",
+  "App store",
+  "Force quit an app\u2026",
+  "Sleep",
+  "Restart\u2026",
+  "Shut down\u2026",
+  // The hint is drawn in the item and left out of its name.
+  "Lock screenSuper L",
+  "Log out\u2026",
+];
+
+/** The menu with one more item right under Force quit. */
+const withAfterForceQuit = (label: string) => MENU.flatMap((m) => (m.startsWith("Force quit") ? [m, label] : [m]));
+
 const mark = (page: Page) => page.getByRole("button", { name: "Pikko menu" });
 const ind = (page: Page) => page.locator('[data-part="indicator"]');
 const dot = (page: Page) => page.locator('[data-part="indicator-dot"]');
@@ -47,7 +67,10 @@ test("indicator labels follow events", async ({ page }) => {
   for (const kind of Object.keys(LABELS) as IndicatorKind[]) {
     await emit(page, indicator(kind));
     await expect(ind(page)).toHaveAttribute("aria-label", LABELS[kind]);
-    await expect(ind(page)).toHaveText(LABELS[kind]);
+    await expect(ind(page)).toHaveText(SPELLED.includes(kind) ? LABELS[kind] : "");
+    await expect(ind(page)).toHaveAttribute("title", LABELS[kind]);
+    await expect(ind(page)).toHaveAttribute("role", "status");
+    await expect(dot(page)).toBeVisible();
     await expect(ind(page)).toHaveAttribute("data-kind", kind);
   }
 });
@@ -76,36 +99,35 @@ test("pikko menu is keyboard reachable", async ({ page }) => {
   const menu = page.getByRole("menu", { name: "Pikko menu" });
   await expect(menu).toBeVisible();
   await expect(mark(page)).toHaveAttribute("aria-expanded", "true");
-  const about = menu.getByRole("menuitem", { name: "About" });
-  const lock = menu.getByRole("menuitem", { name: "Lock" });
+  const items = menu.getByRole("menuitem");
+  const about = menu.getByRole("menuitem", { name: "About this computer" });
   const logOut = menu.getByRole("menuitem", { name: "Log out" });
-  const restart = menu.getByRole("menuitem", { name: "Restart" });
   const shutDown = menu.getByRole("menuitem", { name: "Shut down" });
   await expect(about).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(lock).toBeFocused();
-  await page.keyboard.press("ArrowDown");
+  // Down walks every item in order (separators are skipped) and wraps.
+  for (let i = 1; i < MENU.length; i++) {
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(i)).toBeFocused();
+  }
   await expect(logOut).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(restart).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(shutDown).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(about).toBeFocused();
   await page.keyboard.press("ArrowUp");
-  await expect(shutDown).toBeFocused();
+  await expect(logOut).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("menuitem", { name: "Lock screen" })).toBeFocused();
   await page.keyboard.press("Home");
   await expect(about).toBeFocused();
   await page.keyboard.press("End");
-  await expect(shutDown).toBeFocused();
+  await expect(logOut).toBeFocused();
+  await expect(shutDown).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(mark(page)).toBeFocused();
   await expect(mark(page)).toHaveAttribute("aria-expanded", "false");
-  // Only these in SP1; Settings and Switch user are hidden.
   await page.keyboard.press("ArrowDown");
-  await expect(menu.getByRole("menuitem")).toHaveText(["About", "Lock", "Log out", "Restart", "Shut down"]);
+  await expect(items).toHaveText(MENU);
 });
 
 test("the menu grows the surface while open and gives clicks back after", async ({ page }) => {
@@ -134,7 +156,7 @@ test("about shows the preview card with the version", async ({ page }) => {
   await open(page);
   await clearCalls(page);
   await mark(page).click();
-  await page.getByRole("menuitem", { name: "About" }).click();
+  await page.getByRole("menuitem", { name: "About this computer" }).click();
   const card = page.getByRole("dialog", { name: "About Pikko OS" });
   await expect(card).toBeVisible();
   await expect(card).toContainText("Pikko OS preview on Ubuntu 26.04 LTS");
@@ -145,12 +167,13 @@ test("about shows the preview card with the version", async ({ page }) => {
   await expect(mark(page)).toBeFocused();
 });
 
-test("log out, restart and shut down each ask the host once", async ({ page }) => {
+test("log out, restart, shut down and sleep each ask the host once", async ({ page }) => {
   await open(page);
   for (const [name, action] of [
     ["Log out", "log_out"],
     ["Restart", "restart"],
     ["Shut down", "shut_down"],
+    ["Sleep", "sleep"],
   ] as const) {
     await clearCalls(page);
     await mark(page).click();
@@ -168,7 +191,7 @@ test("lock asks the host to lock", async ({ page }) => {
   await open(page);
   await clearCalls(page);
   await mark(page).click();
-  await page.getByRole("menuitem", { name: "Lock" }).click();
+  await page.getByRole("menuitem", { name: "Lock screen" }).click();
   await expect(page.getByRole("menu")).toBeHidden();
   const made = await calls(page);
   expect(made.filter((c) => c.call === "power_request")).toEqual([
@@ -181,7 +204,7 @@ test("a lock the host refuses is said in words", async ({ page }) => {
     replies: { power_request: { err: "Pikko couldn't lock the screen. Try again." } },
   });
   await mark(page).click();
-  await page.getByRole("menuitem", { name: "Lock" }).click();
+  await page.getByRole("menuitem", { name: "Lock screen" }).click();
   await expect(page.getByRole("alert")).toHaveText("Pikko couldn't lock the screen. Try again.");
 });
 
@@ -202,7 +225,7 @@ test("Super+M puts the keyboard on the Pikko menu, and Esc gives it back", async
   // The arrows open the menu as usual; Esc closes it and gives the
   // keyboard back at once.
   await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("menuitem", { name: "About" })).toBeFocused();
+  await expect(page.getByRole("menuitem", { name: "About this computer" })).toBeFocused();
   await clearCalls(page);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toBeHidden();
@@ -229,7 +252,7 @@ test("Super+M puts the keyboard on the Pikko menu, and Esc gives it back", async
   await emit(page, { event: "keyboard_focus" });
   await clearCalls(page);
   await page.keyboard.press("ArrowDown");
-  await page.getByRole("menuitem", { name: "Lock" }).press("Enter");
+  await page.getByRole("menuitem", { name: "Lock screen" }).press("Enter");
   made = await calls(page);
   expect(made.map((c) => c.call).filter((c) => c === "surface_release_keyboard" || c === "power_request")).toEqual([
     "surface_release_keyboard",
@@ -262,7 +285,7 @@ test("ask to change does not call agent", async ({ page }) => {
   await expect(page.locator('[data-part="front-app"]')).toHaveText("Firefox");
   const before = await calls(page);
   await clearCalls(page);
-  await page.getByRole("button", { name: "Ask to change" }).click();
+  await page.getByRole("button", { name: /^Ask Pikko/ }).click();
   // Only shell_open: the app's name stays in the shell (the dock's
   // placeholder) and is never sent anywhere from here.
   expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "ask_bar" } }]);
@@ -284,6 +307,89 @@ test("status items open their panels", async ({ page }) => {
   ]);
   await expect(page.locator('[data-part="battery"]')).toHaveText("82%");
   await expect(page.locator('[data-part="battery"]')).toHaveAttribute("aria-label", "Battery 82%");
+});
+
+test("Ask is an icon button on the right that opens the ask bar", async ({ page }) => {
+  await open(page);
+  const ask = page.locator('[data-part="ask"]');
+  await expect(page.getByRole("button", { name: "Ask to change" })).toHaveCount(0);
+  await expect(ask).toHaveAttribute("aria-label", "Ask Pikko (Super)");
+  await expect(ask).toHaveAttribute("title", "Ask Pikko (Super)");
+  await expect(ask.locator("svg")).toHaveCount(1);
+  await expect(ask).toHaveText("");
+  // On the right side, not the left.
+  expect(await ask.evaluate((el) => el.closest(".side")?.classList.contains("right"))).toBe(true);
+  await clearCalls(page);
+  await ask.click();
+  expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "ask_bar" } }]);
+});
+
+test("the right side runs in a Mac's order, the clock last", async ({ page }) => {
+  await open(page, {
+    event: "keyboard_layout",
+    data: { names: ["us", "in"], labels: ["English", "Tamil"], current: 0 },
+  }, { event: "menu_bar", data: { ...(BAR as Extract<Event, { event: "menu_bar" }>).data, looking: true } });
+  const order = await page.locator(".side.right").evaluate((side) =>
+    [...side.children].map((el) => el.getAttribute("data-part") ?? (el.classList.contains("clock") ? "clock" : (el.getAttribute("aria-label") ?? ""))),
+  );
+  expect(order).toEqual([
+    "looking",
+    "indicator",
+    "layout",
+    "Wi-Fi: Home",
+    "battery",
+    "ask",
+    "Control centre",
+    "clock",
+  ]);
+  // Left edge to right edge, in that order.
+  const lefts = await page.locator(".side.right > *").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left));
+  expect([...lefts].sort((a, b) => a - b)).toEqual(lefts);
+});
+
+test("battery: percent, a glyph filled to the level, and a bolt while charging", async ({ page }) => {
+  const bat = page.locator('[data-part="battery"]');
+  const fill = bat.locator(".battery-fill");
+  const send = (percent: number, charging: boolean) =>
+    emit(page, { event: "menu_bar", data: { ...(BAR as Extract<Event, { event: "menu_bar" }>).data, battery: { percent, charging } } });
+  await open(page);
+  await expect(bat).toHaveText("82%");
+  await expect(bat).toHaveAttribute("aria-label", "Battery 82%");
+  await expect(bat.locator(".icon-bolt")).toHaveCount(0);
+  const w82 = Number(await fill.getAttribute("width"));
+  expect(w82).toBeCloseTo(13 * 0.82, 2);
+  await send(30, true);
+  await expect(bat).toHaveText("30%");
+  await expect(bat).toHaveAttribute("aria-label", "Battery 30%, charging");
+  await expect(bat.locator(".icon-bolt")).toHaveCount(1);
+  expect(Number(await fill.getAttribute("width"))).toBeCloseTo(13 * 0.3, 2);
+  await send(0, false);
+  await expect(bat.locator(".battery-fill")).toHaveCount(0);
+  await send(100, false);
+  expect(Number(await fill.getAttribute("width"))).toBeCloseTo(13, 2);
+});
+
+test("the clock and battery use the UI font with tabular figures", async ({ page }) => {
+  await open(page);
+  for (const sel of ['[data-part="battery"]', ".clock"]) {
+    const css = await page.locator(sel).evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { family: cs.fontFamily, nums: cs.fontVariantNumeric };
+    });
+    expect(css.family, sel).not.toMatch(/mono/i);
+    expect(css.nums, sel).toContain("tabular-nums");
+  }
+});
+
+test("the button whose menu is open keeps its highlight", async ({ page }) => {
+  await open(page);
+  const bg = () => mark(page).evaluate((el) => getComputedStyle(el).backgroundColor);
+  const before = await bg();
+  await mark(page).click();
+  await page.mouse.move(700, 200);
+  await expect(mark(page)).toHaveAttribute("aria-expanded", "true");
+  expect(await bg()).not.toBe(before);
+  expect(await mark(page).evaluate((el) => getComputedStyle(el).borderRadius)).toBe("6px");
 });
 
 test("outside text stays text", async ({ page }) => {
@@ -416,7 +522,7 @@ test("the focus ring stays inside the 32 px bar", async ({ page }) => {
     expect(ring.top, ring.name).toBeGreaterThanOrEqual(0);
     expect(ring.bottom, ring.name).toBeLessThanOrEqual(32);
   }
-  // Every control in the bar: the mark, Ask to change, Wi-Fi, clock, control centre.
+  // Every control in the bar: the mark, Wi-Fi, Ask, control centre, clock.
   expect(names.length).toBe(5);
 });
 
@@ -448,7 +554,7 @@ test("about keeps the menu open until the reply comes", async ({ page }) => {
   await mark(page).click();
   await expect(page.getByRole("menu")).toBeVisible();
   await clearCalls(page);
-  await page.getByRole("menuitem", { name: "About" }).click();
+  await page.getByRole("menuitem", { name: "About this computer" }).click();
   await expect(page.getByRole("dialog", { name: "About Pikko OS" })).toBeVisible();
   // Straight from the menu to the card: never shrunk back to the bar.
   const made = await calls(page);
@@ -464,7 +570,7 @@ test("an about reply after the menu was dismissed is ignored", async ({ page }) 
     replies: { shell_open: { ok: ABOUT, delayMs: 400 } },
   });
   await mark(page).click();
-  await page.getByRole("menuitem", { name: "About" }).click();
+  await page.getByRole("menuitem", { name: "About this computer" }).click();
   // Still waiting for the host: the menu stays meanwhile.
   await expect(page.getByRole("menu")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -508,26 +614,13 @@ const present = (available: boolean, on: boolean): Event => ({ event: "present",
 test("Present shows only while two screens extend the desktop, and turns into Stop presenting", async ({ page }) => {
   await open(page, present(false, false));
   await mark(page).click();
-  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([
-    "About",
-    "Lock",
-    "Log out",
-    "Restart",
-    "Shut down",
-  ]);
+  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(MENU);
   await page.keyboard.press("Escape");
 
   await emit(page, present(true, false));
   await mark(page).click();
   const menu = page.getByRole("menu", { name: "Pikko menu" });
-  await expect(menu.getByRole("menuitem")).toHaveText([
-    "About",
-    "Present",
-    "Lock",
-    "Log out",
-    "Restart",
-    "Shut down",
-  ]);
+  await expect(menu.getByRole("menuitem")).toHaveText(withAfterForceQuit("Present"));
   await clearCalls(page);
   await menu.getByRole("menuitem", { name: "Present" }).click();
   await expect(page.getByRole("menu")).toBeHidden();
@@ -537,14 +630,7 @@ test("Present shows only while two screens extend the desktop, and turns into St
 
   await emit(page, present(true, true));
   await mark(page).click();
-  await expect(menu.getByRole("menuitem")).toHaveText([
-    "About",
-    "Stop presenting",
-    "Lock",
-    "Log out",
-    "Restart",
-    "Shut down",
-  ]);
+  await expect(menu.getByRole("menuitem")).toHaveText(withAfterForceQuit("Stop presenting"));
   await clearCalls(page);
   await menu.getByRole("menuitem", { name: "Stop presenting" }).click();
   expect((await calls(page)).filter((c) => c.call === "present_set")).toEqual([
@@ -559,4 +645,243 @@ test("a Present the host refuses is said in words", async ({ page }) => {
   await mark(page).click();
   await page.getByRole("menuitem", { name: "Present" }).click();
   await expect(page.getByRole("alert")).toHaveText("Plug in another screen to present on it.");
+});
+
+// ---------------------------------------------------------- the system menu
+
+const menuOf = (page: Page) => page.getByRole("menu", { name: "Pikko menu" });
+
+test("the menu has its sections in order, separators between them", async ({ page }) => {
+  await open(page);
+  await mark(page).click();
+  const menu = menuOf(page);
+  await expect(menu.getByRole("menuitem")).toHaveText(MENU);
+  // Four lines: after About, after App store, after Force quit, after Shut down.
+  await expect(menu.getByRole("separator")).toHaveCount(4);
+  const order = await menu.evaluate((el) =>
+    Array.from(el.children).map((c) => (c.getAttribute("role") === "separator" ? "-" : (c.textContent ?? ""))),
+  );
+  expect(order).toEqual([
+    "About this computer",
+    "-",
+    "Settings…",
+    "App store",
+    "-",
+    "Force quit an app…",
+    "-",
+    "Sleep",
+    "Restart…",
+    "Shut down…",
+    "-",
+    "Lock screenSuper L",
+    "Log out…",
+  ]);
+});
+
+test("only a shortcut that is really bound is shown", async ({ page }) => {
+  await open(page);
+  await mark(page).click();
+  const menu = menuOf(page);
+  // Super+L is labwc's (rc.xml); Settings (Ctrl ,) and Force quit (Ctrl Alt
+  // Esc) have no binding, so they show none.
+  await expect(menu.locator(".menu-key")).toHaveText(["Super L"]);
+  await expect(menu.getByRole("menuitem", { name: "Lock screen" })).toHaveAttribute("aria-keyshortcuts", "Meta+L");
+  await expect(menu.getByRole("menuitem", { name: "Settings" })).not.toHaveAttribute("aria-keyshortcuts", /.+/);
+  await expect(menu.getByRole("menuitem", { name: "Force quit" })).not.toHaveAttribute("aria-keyshortcuts", /.+/);
+});
+
+test("Settings and App store open those apps through shell_open", async ({ page }) => {
+  await open(page);
+  for (const [name, target] of [
+    ["Settings", "settings"],
+    ["App store", "app_store"],
+  ] as const) {
+    await clearCalls(page);
+    await mark(page).click();
+    await page.getByRole("menuitem", { name }).click();
+    await expect(page.getByRole("menu")).toBeHidden();
+    expect((await calls(page)).filter((c) => c.call === "shell_open")).toEqual([
+      { call: "shell_open", args: { target } },
+    ]);
+  }
+});
+
+test("an app the host can't open is said in words", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device")], {
+    replies: { shell_open: { err: "That app isn't installed." } },
+  });
+  await mark(page).click();
+  await page.getByRole("menuitem", { name: "App store" }).click();
+  await expect(page.getByRole("alert")).toHaveText("That app isn't installed.");
+});
+
+test("Log out names the person when the host knows the name", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device")], {
+    replies: { power_user_name: { ok: { name: "Asha <b>K</b>" } } },
+  });
+  await mark(page).click();
+  const logOut = menuOf(page).getByRole("menuitem", { name: "Log out" });
+  await expect(logOut).toHaveText("Log out Asha <b>K</b>…");
+  await expect(logOut.locator("b")).toHaveCount(0);
+  await clearCalls(page);
+  await logOut.click();
+  expect((await calls(page)).filter((c) => c.call === "power_request")).toEqual([
+    { call: "power_request", args: { action: "log_out" } },
+  ]);
+});
+
+test("Log out has no name when the host has none", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device")], {
+    replies: { power_user_name: { ok: { name: null } } },
+  });
+  await mark(page).click();
+  await expect(menuOf(page).getByRole("menuitem", { name: "Log out" })).toHaveText("Log out…");
+});
+
+test("Switch user sits above Log out, and Sleep refused by the host is said in words", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device")], {
+    replies: {
+      power_switch_item: { ok: { label: "Switch user", closes_apps: false } },
+      power_request: { err: "Pikko couldn't go to sleep. Try again." },
+    },
+  });
+  await mark(page).click();
+  const menu = menuOf(page);
+  await expect(menu.getByRole("menuitem").nth(-2)).toHaveText("Switch user");
+  await expect(menu.getByRole("menuitem").last()).toHaveText("Log out…");
+  await menu.getByRole("menuitem", { name: "Sleep" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Pikko couldn't go to sleep. Try again.");
+});
+
+// Force quit an app…
+
+const APPS = {
+  apps: [
+    { id: "org.pikkoos.Notes.desktop", name: "Notes" },
+    { id: "firefox.desktop", name: "Firefox <i>fast</i>" },
+  ],
+};
+
+async function openForceQuit(page: Page, list: unknown = APPS) {
+  await mount(page, "menubar", [BAR, indicator("device")], {
+    replies: { power_force_quit_list: { ok: list } },
+  });
+  await mark(page).click();
+  await menuOf(page).getByRole("menuitem", { name: "Force quit" }).click();
+  return page.getByRole("dialog", { name: "Force quit an app" });
+}
+
+test("Force quit an app lists the open apps, one row each, and sends nothing yet", async ({ page }) => {
+  const dialog = await openForceQuit(page);
+  await expect(dialog).toBeVisible();
+  const rows = dialog.getByRole("list", { name: "Open apps" }).getByRole("button");
+  await expect(rows).toHaveText(["Notes", "FFirefox <i>fast</i>"]);
+  // Names are text, never markup.
+  await expect(dialog.locator("i")).toHaveCount(0);
+  // Pikko's own apps have their drawn icon (as in the dock); any other app
+  // has its first letter.
+  await expect(dialog.locator(".fq-icon.art > svg")).toHaveCount(1);
+  await expect(rows.first().locator(".fq-icon")).toHaveClass(/art/);
+  await expect(rows.nth(1).locator(".fq-icon")).toHaveText("F");
+  // Nothing is picked: Force quit waits.
+  await expect(dialog.getByRole("button", { name: "Force quit", exact: true })).toBeDisabled();
+  expect((await calls(page)).filter((c) => c.call === "power_force_quit")).toEqual([]);
+  // It took over the menu without the surface shrinking in between.
+  await expect(page.getByRole("menu")).toBeHidden();
+  await expect(rows.first()).toBeFocused();
+});
+
+test("Force quit asks once, then sends the one app's id", async ({ page }) => {
+  const dialog = await openForceQuit(page);
+  await dialog.getByRole("button", { name: "Notes" }).click();
+  await expect(dialog.getByRole("button", { name: "Notes" })).toHaveAttribute("aria-pressed", "true");
+  await clearCalls(page);
+  await dialog.getByRole("button", { name: "Force quit", exact: true }).click();
+  // The question, in place; still nothing sent.
+  const ask = page.getByRole("alertdialog", { name: "Force quit" });
+  await expect(ask).toContainText("Force quit Notes?");
+  await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+  expect((await calls(page)).filter((c) => c.call === "power_force_quit")).toEqual([]);
+  await ask.getByRole("button", { name: "Force quit" }).click();
+  await expect(ask).toBeHidden();
+  expect((await calls(page)).filter((c) => c.call === "power_force_quit")).toEqual([
+    { call: "power_force_quit", args: { id: "org.pikkoos.Notes.desktop" } },
+  ]);
+});
+
+test("Cancel on the question goes back to the list and sends nothing", async ({ page }) => {
+  const dialog = await openForceQuit(page);
+  await dialog.getByRole("button", { name: "Firefox" }).click();
+  await dialog.getByRole("button", { name: "Force quit", exact: true }).click();
+  await clearCalls(page);
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog", { name: "Force quit an app" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Firefox" })).toHaveAttribute("aria-pressed", "true");
+  expect((await calls(page)).filter((c) => c.call === "power_force_quit")).toEqual([]);
+});
+
+test("the arrow keys move between the rows, and Esc closes the dialog", async ({ page }) => {
+  const dialog = await openForceQuit(page);
+  const rows = dialog.getByRole("list", { name: "Open apps" }).getByRole("button");
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(rows.nth(1)).toBeFocused();
+  await clearCalls(page);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(mark(page)).toBeFocused();
+  expect((await calls(page)).filter((c) => c.call === "power_force_quit")).toEqual([]);
+});
+
+test("with no app open the dialog says so", async ({ page }) => {
+  const dialog = await openForceQuit(page, { apps: [] });
+  await expect(dialog).toContainText("No apps are open.");
+  await expect(dialog.getByRole("button", { name: "Force quit", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Done" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+});
+
+test("a list or a force quit the host refuses is said in words", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device")], {
+    replies: { power_force_quit_list: { err: "Pikko couldn't force quit that app. Try again." } },
+  });
+  await mark(page).click();
+  await menuOf(page).getByRole("menuitem", { name: "Force quit" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Pikko couldn't force quit that app. Try again.");
+
+  await mount(page, "menubar", [BAR, indicator("device")], {
+    replies: {
+      power_force_quit_list: { ok: APPS },
+      power_force_quit: { err: "That app isn't running any more." },
+    },
+  });
+  await mark(page).click();
+  await menuOf(page).getByRole("menuitem", { name: "Force quit" }).click();
+  const dialog = page.getByRole("dialog", { name: "Force quit an app" });
+  await dialog.getByRole("button", { name: "Notes" }).click();
+  await dialog.getByRole("button", { name: "Force quit", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Force quit" }).click();
+  await expect(page.getByRole("alert")).toHaveText("That app isn't running any more.");
+});
+
+test("the Force quit dialog has room below the bar and takes clicks only on itself", async ({ page }) => {
+  const dialog = await openForceQuit(page);
+  await expect(dialog).toBeVisible();
+  const made = await calls(page);
+  const grow = made.filter((c) => c.call === "surface_request_height").at(-1);
+  expect(grow && grow.call === "surface_request_height" && grow.args.px > 100).toBe(true);
+  const rects = made.filter((c) => c.call === "surface_set_input_rects").at(-1);
+  expect(rects?.call === "surface_set_input_rects" && rects.args.rects.length).toBe(2);
+});
+
+test("the system menu and the Force quit dialog pass the axe checks", async ({ page }) => {
+  const dialog = await openForceQuit(page);
+  await dialog.getByRole("button", { name: "Notes" }).click();
+  const found = await new AxeBuilder({ page }).analyze();
+  expect(found.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
 });

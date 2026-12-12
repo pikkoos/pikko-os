@@ -7,7 +7,8 @@
    surface's own cards, bars and panels are filled.
 
    Reduced motion (`data-reduce-motion`): nothing moves; every transition
-   and animation takes no time (an animation shows its last frame). */
+   takes no time, and so does every animation except a surface's fade in
+   and out (an animation that takes no time shows its last frame). */
 
 [data-hc] {
   --tint-opacity: 1;
@@ -21,7 +22,15 @@
 [data-reduce-motion] *::after {
   transition-duration: 0s !important;
   transition-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+}
+/* Except on a page that plays motion.ts's enter and exit (it sets
+   data-motion): there a surface still fades in and out, over --dur-fast and
+   without travelling (tokens.css zeroes the distances). Everything that
+   loops stays stopped: its own rules say animation: none. */
+[data-reduce-motion]:not([data-motion]) *,
+[data-reduce-motion]:not([data-motion]) *::before,
+[data-reduce-motion]:not([data-motion]) *::after {
   animation-duration: 0s !important;
   animation-delay: 0s !important;
-  animation-iteration-count: 1 !important;
 }

@@ -129,14 +129,41 @@ fn integration(ctx: &Ctx) -> Value {
     else {
         return json!({"records": []});
     };
-    let records: Vec<Value> = p
+    let blocks: Vec<Value> = p
         .marks
-        .records
+        .book
         .borrow()
+        .blocks()
         .iter()
-        .map(|r| json!({"prompt": r.prompt, "exit": r.exit, "millis": r.millis}))
+        .map(|b| {
+            json!({
+                "prompt": b.prompt, "exit": b.exit, "millis": b.millis,
+                "command": b.command, "cwd": b.cwd, "branch": b.branch,
+                "is_command": b.is_command(),
+            })
+        })
         .collect();
-    json!({"records": records, "last_line_truncated": p.marks.last_truncated.get()})
+    // The older field, kept for the tests that read it.
+    let records: Vec<Value> = blocks
+        .iter()
+        .map(|b| json!({"prompt": b["prompt"], "exit": b["exit"], "millis": b["millis"]}))
+        .collect();
+    let (folder, branch, mode) = p.input.info();
+    let fix = p.fix.info().map(|f| {
+        json!({
+            "text": f.text, "command": f.command, "explain_shown": f.explain_shown,
+            "sends": f.sends, "buttons": f.buttons,
+        })
+    });
+    let selected = p.marks.book.borrow().selected_index();
+    json!({
+        "records": records,
+        "blocks": blocks,
+        "selected": selected,
+        "fix": fix,
+        "input": {"folder": folder, "branch": branch, "mode": mode},
+        "last_line_truncated": p.marks.last_truncated.get(),
+    })
 }
 
 fn state(ctx: &Ctx) -> Value {

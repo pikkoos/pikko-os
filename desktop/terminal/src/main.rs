@@ -8,8 +8,11 @@
 #![allow(dead_code)] // helpers kept for the tests and the next terminal features
 mod app;
 mod ask;
+mod blocks_ui;
 mod broadcast;
 mod danger_bar;
+mod fix_card;
+mod input_bar;
 mod integration;
 mod marks_ui;
 mod pane;

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
+use crate::event::MediaAction;
 use crate::surface::Namespace;
 
 /// One request from a surface: `{"id": 1, "body": {"call": "...", "args": {...}}}`.
@@ -131,6 +132,28 @@ pub enum Call {
         item: String,
     },
 
+    /// A button of the now-playing popover (menu bar only). The host acts
+    /// on the player it chose for the bar; the call names no player.
+    BackgroundMedia {
+        action: MediaAction,
+    },
+    /// A tray icon was clicked (menu bar only): the app's own Activate.
+    /// `id` is one from the `Background` event.
+    BackgroundTrayActivate {
+        id: String,
+    },
+    /// A tray icon's menu was asked for (right-click, or its arrow key):
+    /// answered with the rows (`TrayMenuRow`), made plain by the host.
+    BackgroundTrayMenu {
+        id: String,
+    },
+    /// A row of the menu last sent for that tray icon was chosen: the host
+    /// sends the app a "clicked" for it, and only for a row it sent.
+    BackgroundTrayChoose {
+        id: String,
+        row: i32,
+    },
+
     /// Log out, lock, restart, shut down or sleep. The host decides how
     /// (confirmations, apps asked to close); the page only names the action.
     PowerRequest {
@@ -140,6 +163,22 @@ pub enum Call {
     /// user** (or **Log out to switch**) and in which words. The host
     /// answers `null` (fewer than two people) or `{ label, closes_apps }`.
     PowerSwitchItem,
+    /// The Pikko menu asks, each time it opens, for the person's name for
+    /// **Log out {name}…**. The host answers `{ name }`, `name` being plain
+    /// text or `null` when it doesn't know one (the menu then says "Log
+    /// out…"). Only the menu bar asks.
+    PowerUserName,
+    /// **Force quit an app…**: the apps running now, as
+    /// `{ apps: [{ id, name }] }` (`id` is an opaque handle for
+    /// [`Call::PowerForceQuit`]), from the host's own reading of the user
+    /// manager's app units. Only the menu bar asks.
+    PowerForceQuitList,
+    /// "Force quit" on that dialog, after its one confirmation: the host
+    /// stops every unit of the app `id` (one of the list's, else refused),
+    /// and never the shell, the session, agentd or the greeter.
+    PowerForceQuit {
+        id: String,
+    },
     /// "Shut down anyway" (or "Restart anyway", "Log out anyway") on the
     /// shut-down dialog: once per dialog. The host takes it only from the
     /// dialog it opened for the flow under way.
@@ -637,6 +676,10 @@ pub enum ShellTarget {
     WallpaperPicker,
     Overview,
     AppsGrid,
+    /// The Settings app (the Pikko menu's **Settings…**).
+    Settings,
+    /// The App store (the Pikko menu's **App store**).
+    AppStore,
 }
 
 /// What [`Call::PowerRequest`] may ask for.
@@ -684,8 +727,15 @@ impl Call {
             | Call::AgentTiers
             | Call::AgentHistory => Namespace::Agent,
             Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } => Namespace::Shell,
+            Call::BackgroundMedia { .. }
+            | Call::BackgroundTrayActivate { .. }
+            | Call::BackgroundTrayMenu { .. }
+            | Call::BackgroundTrayChoose { .. } => Namespace::Background,
             Call::PowerRequest { .. }
             | Call::PowerSwitchItem
+            | Call::PowerUserName
+            | Call::PowerForceQuitList
+            | Call::PowerForceQuit { .. }
             | Call::PowerConfirm
             | Call::PowerCancel
             | Call::PowerUpdateAnd { .. }

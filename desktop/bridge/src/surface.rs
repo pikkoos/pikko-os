@@ -72,6 +72,9 @@ pub enum Namespace {
     Spaces,
     /// Screenshots and screen recording (the screenshot bar).
     Capture,
+    /// Apps running in the background shown in the menu bar: the player's
+    /// buttons and tray icons' clicks and menus.
+    Background,
     /// Crash notices: "Send a report" (banners and the history panel).
     Crash,
 }
@@ -81,7 +84,10 @@ pub enum Namespace {
 pub fn allowed(s: Surface, ns: Namespace) -> bool {
     use Namespace as N;
     match s {
-        Surface::MenuBar => matches!(ns, N::Surface | N::Shell | N::Power | N::Present),
+        Surface::MenuBar => matches!(
+            ns,
+            N::Surface | N::Shell | N::Power | N::Present | N::Background
+        ),
         // The dock also ends the first-run tour (the host takes only
         // `FirstRunTourDone` from it).
         Surface::Dock => matches!(

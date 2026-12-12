@@ -16,7 +16,11 @@
 }
 .photos button,
 .photos input {
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 .photos button {
@@ -42,7 +46,11 @@
   border-bottom: 1px solid var(--line);
 }
 .ph-title {
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   margin-right: auto;
 }
 .ph-name {
@@ -51,15 +59,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .ph-count {
   color: var(--grey);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .ph-device {
   color: var(--sky);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .ph-by {
   display: flex;
@@ -87,7 +99,7 @@
   padding: 0.375rem 1rem;
   min-height: 2rem;
   color: var(--ink) !important;
-  font-weight: 700 !important;
+  font-weight: var(--fw-bold) !important;
 }
 
 .ph-notice,
@@ -152,11 +164,15 @@
 }
 .ph-n {
   color: var(--grey);
-  font-size: 0.75rem;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
 }
 .ph-hint {
   color: var(--grey);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   margin: 0.25rem 0.5rem;
 }
 
@@ -227,7 +243,7 @@
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  transition: transform 120ms ease-out;
+  transition: transform var(--dur-fast) var(--ease-standard);
 }
 @media (prefers-reduced-motion: reduce) {
   .ph-view {
@@ -239,7 +255,7 @@
   flex: none;
   background: transparent;
   border: 0;
-  font-size: 2rem !important;
+  font-size: 2rem !important; /* type-exception: an arrow glyph on a picture, not text */
 }
 .ph-arrow:hover:not([disabled]) {
   background: var(--key);
@@ -297,5 +313,7 @@
 }
 .ph-field output {
   color: var(--grey);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }

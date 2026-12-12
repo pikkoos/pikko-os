@@ -7,7 +7,10 @@
   align-items: center;
   justify-content: center;
   color: var(--mist);
-  font: 16px/1.4 var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  line-height: 1.4;
+  letter-spacing: var(--ls-headline);
   user-select: none;
   background: linear-gradient(180deg, #16263a 0%, #3a3550 38%, #c9695a 72%, var(--peach) 100%);
 }
@@ -34,12 +37,21 @@
 
 .counter {
   margin: 0;
-  font: 400 0.8125rem/1.25rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: 1.25rem;
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
   color: var(--peach);
 }
 .title {
   margin: 0;
-  font: 600 1.75rem/2.125rem var(--font-heading);
+  font-family: var(--font-heading);
+  font-size: var(--fs-large-title);
+  font-weight: var(--fw-semibold);
+  line-height: 2.125rem;
+  letter-spacing: var(--ls-large-title);
   outline-offset: 4px;
 }
 .content {
@@ -47,17 +59,16 @@
   flex-direction: column;
   gap: 12px;
   min-height: 120px;
-  animation: rise 160ms ease-out;
-}
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
+  animation: var(--anim-lift-in);
 }
 .body {
+  max-width: var(--measure);
   margin: 0;
-  font: 400 1rem/1.5rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-regular);
+  line-height: 1.5rem;
+  letter-spacing: var(--ls-headline);
 }
 
 button {
@@ -87,10 +98,18 @@ button:focus-visible {
   background: rgba(255, 255, 255, 0.05);
 }
 .choice-label {
-  font: 600 1rem/1.5rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: 1.5rem;
+  letter-spacing: var(--ls-headline);
 }
 .choice-note {
-  font: 400 0.8125rem/1.25rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: 1.25rem;
+  letter-spacing: var(--ls-footnote);
   color: var(--grey);
 }
 .choice[aria-checked="true"] {
@@ -125,7 +144,11 @@ button:focus-visible {
   border: 0;
   border-radius: 9px;
   background: transparent;
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .cap[aria-checked="true"] {
   background: var(--mist);
@@ -139,7 +162,11 @@ button:focus-visible {
 .say {
   margin: 0;
   min-height: 1.25rem;
-  font: 400 0.8125rem/1.25rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: 1.25rem;
+  letter-spacing: var(--ls-footnote);
   color: var(--peach);
 }
 
@@ -155,7 +182,11 @@ button:focus-visible {
   text-align: left;
 }
 .switch-label {
-  font: 500 1rem/1.5rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-medium);
+  line-height: 1.5rem;
+  letter-spacing: var(--ls-headline);
 }
 .switch {
   position: relative;
@@ -164,7 +195,7 @@ button:focus-visible {
   height: 26px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.25);
-  transition: background 160ms;
+  transition: background-color var(--dur-fast) var(--ease-standard);
 }
 .switch::after {
   content: "";
@@ -175,7 +206,7 @@ button:focus-visible {
   height: 20px;
   border-radius: 50%;
   background: var(--mist);
-  transition: transform 160ms;
+  transition: transform var(--dur-fast) var(--ease-standard);
 }
 .switch-row[aria-checked="true"] .switch {
   background: var(--coral);
@@ -187,7 +218,11 @@ button:focus-visible {
 .error {
   margin: 0;
   min-height: 1.25rem;
-  font: 500 0.8125rem/1.25rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: 1.25rem;
+  letter-spacing: var(--ls-footnote);
   color: var(--peach);
 }
 
@@ -201,7 +236,11 @@ button:focus-visible {
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(255, 255, 255, 0.06);
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .btn:hover {
   background: rgba(255, 255, 255, 0.14);
@@ -210,7 +249,7 @@ button:focus-visible {
   background: var(--coral);
   border-color: var(--coral);
   color: #1a0e09;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .btn.go:hover {
   background: #ff9c7d;

@@ -10,12 +10,17 @@
   max-width: 40rem;
 }
 .displays h2 {
-  font-family: var(--font-heading);
-  font-size: 1.125rem;
+  font-family: var(--font-ui);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   margin: 0 0 0.5rem;
 }
 .displays h3 {
-  font-size: 1rem;
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   margin: 0 0 0.5rem;
   unicode-bidi: isolate;
   overflow: hidden;
@@ -24,7 +29,9 @@
 }
 .displays-note {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .displays-error {
   color: var(--peach);
@@ -69,7 +76,9 @@
   background: rgba(234, 240, 245, 0.14);
   color: var(--mist);
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   overflow: hidden;
   cursor: grab;
   user-select: none;
@@ -131,7 +140,7 @@
   height: 1.25rem;
   border-radius: 50%;
   background: var(--ink);
-  transition: transform 0.15s;
+  transition: transform var(--dur-fast) var(--ease-standard);
 }
 .displays-switch[aria-checked="true"] {
   background: var(--coral);

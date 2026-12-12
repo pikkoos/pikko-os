@@ -165,10 +165,13 @@ rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the question answered"
 rig_wait 'grep -q "CALL TerminateSession" "$RIG_OUT/mock-logind.calls"' 10 || true
 rig_assert_eq "$(grep -c 'CALL TerminateSession' "$RIG_OUT/mock-logind.calls" || true)" 1 "one TerminateSession"
 rig_assert_eq "$(grep -c 'CALL TerminateSession /org/freedesktop/login1 3$' "$RIG_OUT/mock-logind.calls" || true)" 1 "for this session (3)"
-# Actions not built yet are refused in plain words, not run.
+# Sleep (the menu's Sleep, as the command bar's) is logind's Suspend, once,
+# non-interactive; it powers nothing off.
 reply="$(shell_call_as menu_bar '{"id":5,"body":{"call":"power_request","args":{"action":"sleep"}}}')"
-rig_assert_eq "$(json_get "$reply" 'bool(j["err"])')" True "sleep is not available from the menu bar"
-rig_assert_eq "$(grep -c -E 'PowerOff|Reboot|Suspend' "$RIG_OUT/mock-logind.calls" || true)" 0 "nothing powered off"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "sleep is accepted from the menu bar"
+rig_wait 'grep -q "CALL Suspend" "$RIG_OUT/mock-logind.calls"' 10 || true
+rig_assert_eq "$(grep -c 'CALL Suspend' "$RIG_OUT/mock-logind.calls" || true)" 1 "one Suspend reached logind"
+rig_assert_eq "$(grep -c -E 'PowerOff|Reboot' "$RIG_OUT/mock-logind.calls" || true)" 0 "nothing powered off"
 # The shut-down dialog's answers come only from that dialog.
 reply="$(shell_call_as menu_bar '{"id":6,"body":{"call":"power_confirm"}}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" "That's answered in the shut-down dialog." "the menu bar can't confirm a shut down"

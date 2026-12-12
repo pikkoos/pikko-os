@@ -170,6 +170,7 @@ export function Appearance() {
   const photo = usePref<string>("wallpaper_photo");
   const minutes = usePref<number>("slideshow_minutes");
   const icons = usePref<boolean>("desktop_icons");
+  const dockHides = usePref<boolean>("dock_autohide");
   const lockClock = usePref<string>("lock_clock_style");
 
   const [photos, setPhotos] = useState<string[]>([]);
@@ -410,6 +411,7 @@ export function Appearance() {
       <section aria-labelledby="appearance-desktop-h">
         <h2 id="appearance-desktop-h">Desktop</h2>
         <Switch id="appearance-icons" label="Show icons on the desktop" pref={icons} />
+        <Switch id="appearance-dock-hide" label="Automatically hide and show the dock" pref={dockHides} />
       </section>
 
       {LOCK_OPTIONS ? (
