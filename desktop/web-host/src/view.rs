@@ -244,14 +244,14 @@ pub fn view_settings() -> Settings {
 /// WebKit's compositing policy, by name, for trying it on real hardware
 /// without a rebuild: `PIKKO_WEBKIT_ACCEL=always` composites every page from
 /// its first frame (no switch into accelerated mode when the first
-/// animation starts), `never` is software, `on-demand` is WebKit's default.
+/// animation starts), `never` is software; unset leaves WebKit's default. (WebKitGTK no longer
+/// has the old on-demand policy: the binding offers only these two.)
 /// Unset or anything else changes nothing. A measured choice for the
 /// default is in docs/design/2026-12-12-motion-and-smoothness.md.
 pub fn acceleration_policy(name: Option<&str>) -> Option<HardwareAccelerationPolicy> {
     match name? {
         "always" => Some(HardwareAccelerationPolicy::Always),
         "never" => Some(HardwareAccelerationPolicy::Never),
-        "on-demand" => Some(HardwareAccelerationPolicy::OnDemand),
         _ => None,
     }
 }
@@ -494,10 +494,8 @@ mod tests {
             acceleration_policy(Some("never")),
             Some(HardwareAccelerationPolicy::Never)
         );
-        assert_eq!(
-            acceleration_policy(Some("on-demand")),
-            Some(HardwareAccelerationPolicy::OnDemand)
-        );
+        // The binding has no on-demand policy any more (WebKitGTK dropped it).
+        assert_eq!(acceleration_policy(Some("on-demand")), None);
     }
 
     #[test]
