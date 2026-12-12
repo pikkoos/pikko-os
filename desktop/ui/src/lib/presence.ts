@@ -19,6 +19,32 @@ export interface Entry<T> {
   leaving: boolean;
 }
 
+/** A thing that is shown or not (a menu, a popover): `mounted` stays true
+ * for the exit time after `open` goes false, with `leaving` set, so its exit
+ * animation can play. Under reduced motion it is dropped at once. */
+export function usePresence(open: boolean): { mounted: boolean; leaving: boolean; opens: number } {
+  const [mounted, setMounted] = useState(open);
+  // Counts the times it opened: a key, so one that opens again while its
+  // exit plays is drawn anew (and takes focus again) rather than reused.
+  const opens = useRef(open ? 1 : 0);
+  const was = useRef(open);
+  if (open && !was.current) opens.current++;
+  was.current = open;
+  useLayoutEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    if (reducedMotion()) {
+      setMounted(false);
+      return;
+    }
+    const t = window.setTimeout(() => setMounted(false), millis("--dur-fast") + 20);
+    return () => window.clearTimeout(t);
+  }, [open]);
+  return { mounted: mounted || open, leaving: mounted && !open, opens: opens.current };
+}
+
 /** `list`, plus for the exit time the items that just left it. */
 export function useLeaving<T extends { id: number }>(list: T[]): Entry<T>[] {
   const prev = useRef<T[]>(list);

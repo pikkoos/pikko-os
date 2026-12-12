@@ -346,6 +346,10 @@ kbd {
   transform-origin: 100% 100%;
   animation: var(--anim-pop-in);
 }
+.menu.leaving {
+  animation: var(--anim-pop-out);
+  pointer-events: none;
+}
 .menu-item {
   display: block;
   width: 100%;

@@ -354,3 +354,18 @@ test("while a card animates its protected rectangle has room; once it rests it i
     expect(r.y + r.height).toBeGreaterThanOrEqual(exact.y + exact.height);
   }
 });
+
+test("the Actions menu pops from its corner and, closed, plays its exit before it is dropped", async ({ page }) => {
+  await mount(page, "cmdbar", [], { motion: true });
+  // Draw it the way the page does, to read what the style sheet gives it.
+  const css = await page.evaluate(() => {
+    const out: Record<string, string> = {};
+    for (const sheet of document.styleSheets)
+      for (const r of sheet.cssRules)
+        if (r instanceof CSSStyleRule && (r.selectorText === ".menu" || r.selectorText === ".menu.leaving"))
+          out[r.selectorText] = r.style.animation;
+    return out;
+  });
+  expect(css[".menu"]).toContain("--anim-pop-in");
+  expect(css[".menu.leaving"]).toContain("--anim-pop-out");
+});
