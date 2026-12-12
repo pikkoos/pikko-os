@@ -7,7 +7,7 @@
 //! when the command failed), the folder, branch and status chips on the command's row,
 //! and a tint on the selected block. The layer never takes a click or a key.
 //!
-//! The selected block gets a small action bar (copy the command, copy the output, run it
+//! The selected block gets a row of actions under the terminal (copy the command, copy the output, run it
 //! again, done). A failed block gets the fix card (`fix_card.rs`) under the terminal.
 
 use std::rc::Rc;
@@ -102,7 +102,7 @@ fn draw_chip(
 }
 
 impl Pane {
-    /// Builds the action bar and wires the layer, the gutter click and the scroll watchers.
+    /// Builds the action row and wires the layer, the gutter click and the scroll watchers.
     pub fn wire_blocks(self: &Rc<Self>, integration: bool) {
         let m = &self.marks;
         self.input.root.set_visible(integration);
@@ -144,17 +144,19 @@ impl Pane {
 
         // The action bar.
         let tb = &m.toolbar;
-        tb.set_halign(gtk4::Align::End);
-        tb.set_valign(gtk4::Align::Start);
-        tb.set_margin_end(18);
-        tb.add_css_class("osd");
+        tb.set_margin_start(8);
+        tb.set_margin_end(8);
+        tb.set_margin_top(2);
+        tb.set_margin_bottom(2);
         tb.add_css_class("pikko-block-bar");
         tb.set_visible(false);
         tb.set_widget_name("pikko-block-bar");
         m.toolbar_name.add_css_class("caption");
         m.toolbar_name
             .set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        m.toolbar_name.set_max_width_chars(28);
+        m.toolbar_name.set_xalign(0.0);
+        m.toolbar_name.set_hexpand(true);
+        m.toolbar_name.set_max_width_chars(60);
         m.toolbar_name.set_margin_start(8);
         m.toolbar_name.set_margin_end(4);
         tb.append(&m.toolbar_name);
@@ -249,30 +251,14 @@ impl Pane {
         self.sync_toolbar();
     }
 
-    /// Puts the action bar over the selected block (or hides it).
+    /// Shows the action row for the selected block (or hides it).
     pub fn sync_toolbar(&self) {
         let m = &self.marks;
         let book = m.book.borrow();
-        let (Some(i), Some(adj)) = (book.selected_index(), self.term.vadjustment()) else {
+        let Some(b) = book.selected() else {
             m.toolbar.set_visible(false);
             return;
         };
-        let ch = self.term.char_height() as f64;
-        let b = &book.blocks()[i];
-        let top = adj.value();
-        let upper = adj.upper().round() as i64;
-        let y_start = (b.prompt as f64 + 1.0 - top) * ch;
-        let y_end = (end_line(&book, i, upper) as f64 - top) * ch;
-        let view_h = self.term.height() as f64;
-        if ch <= 0.0 || y_end < 0.0 || y_start > view_h {
-            m.toolbar.set_visible(false);
-            return;
-        }
-        let bar_h = f64::from(m.toolbar.height().max(32));
-        let y = y_start.clamp(0.0, (view_h - bar_h).max(0.0)) as i32;
-        if m.toolbar.margin_top() != y {
-            m.toolbar.set_margin_top(y);
-        }
         let name = accessible_name(b);
         m.toolbar_name.set_text(&if b.command.is_empty() {
             "Command".to_string()

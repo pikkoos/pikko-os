@@ -136,11 +136,10 @@ impl Pane {
         body.append(&marks.spacer);
         body.append(&term);
         // Blocks are drawn over the terminal by a layer that never takes a click or a key,
-        // and the action bar floats over the selected block.
+        // the selected block's actions have a row of their own.
         let overlay = gtk4::Overlay::new();
         overlay.set_child(Some(&body));
         overlay.add_overlay(&marks.layer);
-        overlay.add_overlay(&marks.toolbar);
         overlay.set_hexpand(true);
         overlay.set_vexpand(true);
         root.append(&overlay);
@@ -150,6 +149,8 @@ impl Pane {
         root.append(&card.root);
         let bar = DangerBar::new();
         root.append(&bar.root);
+        // The block actions sit in their own row, so they never cover another block.
+        root.append(&marks.toolbar);
         let input = InputBar::new();
         root.append(&input.root);
         root.append(&marks.footer);

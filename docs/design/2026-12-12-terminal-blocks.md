@@ -46,7 +46,7 @@ VTE draws and owns the text. Two ways to get blocks:
 
 Chosen: 1. Header chips are drawn on the command's row; the folder and branch also stay in the input strip. A real header row is the main thing the board has that this does not.
 
-Block model: `apps-core/src/term/blocks.rs` (pure, tested). `BlockBook` turns the events into blocks: prompt line and column, first output line, exit code, time, command text, folder and branch captured when the command starts. The command text is read off the screen, never sent by the shell, and only the rows the typed length can fill are read, so output that arrived early is not taken for the command. A prompt with no command (empty Enter, Ctrl+C) is not a block. A prompt redrawn on its own line is one block.
+Block model: `apps-core/src/term/blocks.rs` (pure, tested). `BlockBook` turns the events into blocks: prompt line and column, first output line, exit code, time, command text, folder and branch captured when the command starts. The command text is read off the screen, never sent by the shell: from the end of the prompt to the first hard line break (a command that wrapped is one line to VTE), so output that arrived early is not taken for the command. The line where output starts comes from the rows the typed text fills, not from the cursor (a command that prints at once has already moved it). The read waits for a settled screen (20 ms, at most 120 ms) because the shell's report and the pty are separate paths. The output of a block ends on the line above where the command was reported done, which holds the next prompt; text printed with no final newline shares that line and is left out. A prompt with no command (empty Enter, Ctrl+C) is not a block. A prompt redrawn on its own line is one block.
 
 ### Block actions and keys
 
@@ -62,13 +62,13 @@ Free keys were checked against `window.rs`, VTE and the menu: used already were 
 | Let go | "Done" in the action bar | |
 | Command / Ask | Ctrl+Shift+Q | menu, switch |
 
-The action bar floats over the selected block, has accessible names, and every control is a real button. "Run again" types the command at the prompt and then goes through the same Enter check as anything typed (danger bar included). It works only while the shell is waiting at a prompt, only for one plain line, and when the folder differs from where it first ran, it only puts the command at the prompt for the person to run.
+The action row sits under the terminal (it first floated over the selected block, and on the rig the bar covered the next block's row, so it has a row of its own), shows the selected command, has accessible names, and every control is a real button. "Run again" types the command at the prompt and then goes through the same Enter check as anything typed (danger bar included). It works only while the shell is waiting at a prompt, only for one plain line, and when the folder differs from where it first ran, it only puts the command at the prompt for the person to run.
 
-"Select the whole block" on the board means a block becomes the thing the actions apply to; VTE offers no call to select an arbitrary row range, so the selection here is the block's own (tint and action bar), not VTE's text selection.
+"Select the whole block" on the board means a block becomes the thing the actions apply to; VTE offers no call to select an arbitrary row range, so the selection here is the block's own (tint, edge and action row), not VTE's text selection.
 
 ### Accessibility, contrast, motion
 
-- The layer is decoration. The same facts are text elsewhere: the gutter writes the exit code, the chip says "Failed, exit N", and the action bar's accessible name is "Actions for the block: <command>, failed with exit code N". The chips on the command's row are drawn, not text widgets, so a screen reader gets them from the action bar and the input strip, not from the layer.
+- The layer is decoration. The same facts are text elsewhere: the gutter writes the exit code, the chip says "Failed, exit N", and the action bar's accessible name is "Actions for the block: <command>, failed with exit code N". The chips on the command's row are drawn, not text widgets, so a screen reader gets them from the action row and the input strip, not from the layer.
 - In a high-contrast theme (name contains "contrast") the separators are near solid, edges are wider, and chip fills stronger. Failure is never colour alone.
 - Nothing animates; there is nothing for reduced motion to turn off. Keep it that way: any later transition must check `gtk-enable-animations`.
 
