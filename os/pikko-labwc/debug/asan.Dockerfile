@@ -14,12 +14,12 @@ RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.s
  && apt-get build-dep -y wlroots labwc \
  && apt-get install -y --no-install-recommends libasan8 gdb \
  && rm -rf /var/lib/apt/lists/*
-RUN mkdir /build && cd /build \
+RUN apt-get update && mkdir /build && cd /build \
  && apt-get source wlroots \
  && cd wlroots-*/ \
  && meson setup b --prefix=/opt/asan --buildtype=debugoptimized -Db_sanitize=address -Db_lundef=false -Dexamples=false \
  && ninja -C b install
-RUN cd /build \
+RUN apt-get update && cd /build \
  && apt-get source labwc \
  && cd labwc-*/ \
  && PKG_CONFIG_PATH=$(echo /opt/asan/lib/*/pkgconfig) \
