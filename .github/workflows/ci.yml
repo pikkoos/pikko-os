@@ -186,12 +186,12 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    # The rig starts the compositor Pikko ships (pikko-labwc with test hooks,
-    # built below), not Ubuntu's: Ubuntu's wlroots 0.19.2 corrupts the heap and
-    # the compositor crashes at random ("Lost connection to Wayland compositor").
-    # os/pikko-labwc/wlroots-patches/ carries the fix.
+    # The rig starts Ubuntu's labwc built with the wlroots of pikko-labwc (built
+    # below, none of Pikko's labwc patches), not Ubuntu's own: Ubuntu's wlroots
+    # 0.19.2 corrupts the heap and the compositor crashes at random ("Lost
+    # connection to Wayland compositor"). os/pikko-labwc/wlroots-patches/ has the fix.
     env:
-      RIG_LABWC: /src/os/pikko-labwc/out/test/usr/bin/labwc
+      RIG_LABWC: /src/os/pikko-labwc/out/stock/usr/bin/labwc
     steps:
       - uses: actions/checkout@v4
       # The cache folders (runner.temp isn't available in a job's env).
@@ -232,8 +232,8 @@ jobs:
           restore-keys: |
             rig-session-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-
             rig-session-${{ runner.arch }}-
-      - name: Build the rig's compositor (pikko-labwc with test hooks)
-        run: os/pikko-labwc/build-run.sh --test-hooks
+      - name: Build the rig's compositor (Ubuntu's labwc, wlroots with the fix)
+        run: os/pikko-labwc/build-run.sh --stock
       - run: chmod -R a+rwX desktop/ui && mkdir -m 777 test-artifacts
       - run: desktop/docker/ui-run.sh npm ci
       # With the test page: the rig's shell has test hooks.

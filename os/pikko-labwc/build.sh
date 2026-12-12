@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # Rebuilds Ubuntu's labwc source package as pikko-labwc. Runs inside the
 # build image (build-run.sh mounts this folder at /pkg):
-#   build.sh [--test-hooks]
+#   build.sh [--test-hooks | --stock]
 # Writes out/pikko-labwc_<version>_<arch>.deb, and with --test-hooks an
 # extracted tree out/test/usr/bin/labwc built with -Dpikko_test_hooks=true.
 # With no patches the result behaves exactly like Ubuntu's labwc.
+# --stock writes only out/stock/usr/bin/labwc: Ubuntu's labwc with none of
+# Pikko's labwc patches, but the same wlroots build (the rig's compositor for
+# the tests that are about stock labwc behaviour).
 set -euo pipefail
 
 PKG="$(cd "$(dirname "$0")" && pwd)"
 WORK="${PIKKO_LABWC_WORK:-/work}"
 TEST_HOOKS=0
+STOCK=0
 case "${1:-}" in
   --test-hooks) TEST_HOOKS=1 ;;
+  --stock) STOCK=1 ;;
   "") ;;
-  *) echo "usage: build.sh [--test-hooks]" >&2; exit 2 ;;
+  *) echo "usage: build.sh [--test-hooks | --stock]" >&2; exit 2 ;;
 esac
 
 UPSTREAM="$(tr -d '[:space:]' <"$PKG/UPSTREAM")"
@@ -41,9 +46,12 @@ mv "$WLR_SRC" subprojects/wlroots
 while IFS= read -r p; do
   (cd subprojects/wlroots && patch -p1 --no-backup-if-mismatch) <"$PKG/wlroots-patches/$p"
 done < <(grep -v '^[[:space:]]*\(#\|$\)' "$PKG/wlroots-patches/series")
-# Same wlroots features as Ubuntu's package (backends drm, libinput, x11).
+# Same wlroots features as Ubuntu's package (backends drm, libinput, x11), -O2
+# like the package and like the .deb's own build (the test-hooks build is
+# buildtype=release, whose -O3 would make wlroots bigger than what ships).
 WLR_OPTS=(--force-fallback-for=wlroots-0.19 -Dwlroots:default_library=static
-  "-Dwlroots:backends=drm,libinput,x11" -Dwlroots:examples=false -Dwlroots:werror=false)
+  "-Dwlroots:backends=drm,libinput,x11" -Dwlroots:examples=false -Dwlroots:werror=false
+  -Dwlroots:optimization=2 -Dwlroots:b_ndebug=false)
 export PIKKO_MESON_OPTS="${WLR_OPTS[*]}"
 cat >>debian/rules <<'RULES'
 
@@ -57,6 +65,14 @@ override_dh_auto_install:
 	  debian/pikko-labwc/usr/lib/*/libwlroots* debian/pikko-labwc/usr/lib/libwlroots*
 	rmdir --ignore-fail-on-non-empty -p debian/pikko-labwc/usr/lib/* 2>/dev/null || true
 RULES
+
+if [ "$STOCK" -eq 1 ]; then
+  meson setup "$WORK/stock-build" --prefix=/usr --buildtype=release "${WLR_OPTS[@]}"
+  ninja -C "$WORK/stock-build"
+  DESTDIR="$PKG/out/stock" meson install -C "$WORK/stock-build" --no-rebuild --skip-subprojects
+  chmod -R a+rX "$PKG/out"
+  exit 0
+fi
 
 # Patches: each patches/*.patch, in the order patches/series lists them.
 mkdir -p debian/patches
