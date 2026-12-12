@@ -36,6 +36,8 @@ const NOTE_SECONDS: u32 = 6;
 pub const NO_MARKS_NOTE: &str =
     "Prompt marks and the danger check on Enter aren't available for this shell.";
 const FIRST_WORD_MAX: usize = 32;
+/// A typed command is read over at most this many rows.
+const MAX_COMMAND_ROWS: i64 = 40;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase {
@@ -347,10 +349,13 @@ impl Pane {
         self.sync_toolbar();
     }
 
-    /// What was typed at the last prompt, read from the screen: the shell never sends
-    /// command text. Only the rows the typed length can fill are read, so output that
-    /// already arrived is never mistaken for the command.
-    fn typed_command(&self, text_len: u32, cmd_line: i64) -> (String, i64) {
+    /// What was typed at the last prompt, read from the screen (the shell never sends command
+    /// text), and the line the output starts on. The text runs from the prompt's end to the
+    /// first hard line break: a command that wrapped is one line to VTE, and output that
+    /// already arrived sits after that break and is never read as the command. The output line
+    /// comes from the rows the typed text fills, not from the cursor, which the command's own
+    /// output may already have moved.
+    fn typed_command(&self, _text_len: u32, cmd_line: i64) -> (String, i64) {
         let Some((row, col)) = self
             .marks
             .book
@@ -360,10 +365,8 @@ impl Pane {
         else {
             return (String::new(), cmd_line);
         };
-        let cols = self.term.column_count().max(1);
-        let len = i64::from(text_len.clamp(1, 4000));
-        let typed_last = row + (col + len - 1) / cols;
-        let last = typed_last.min(cmd_line - 1).min(row + 40).max(row);
+        let cols = i64::from(self.term.column_count().max(1));
+        let last = (cmd_line - 1).min(row + MAX_COMMAND_ROWS).max(row);
         let (text, _) = self.term.text_range_format(
             vte4::Format::Text,
             row as _,
@@ -372,11 +375,14 @@ impl Pane {
             cols as _,
         );
         let text = text.map(|t| t.to_string()).unwrap_or_default();
-        let one: String = text.split('\n').collect::<Vec<_>>().join("");
-        // The output starts on the row under the typed line. The cursor is not used for this:
-        // the command's own output may already have moved it.
-        let out_line = (typed_last + 1).min(cmd_line).max(row + 1);
-        (pikko_apps_core::term::blocks::clean_command(&one), out_line)
+        let typed = text.split('\n').next().unwrap_or("").trim_end();
+        let n = typed.chars().count() as i64;
+        let rows_used = ((col + n + cols - 1) / cols).max(1);
+        let out_line = (row + rows_used).min(cmd_line).max(row + 1);
+        (
+            pikko_apps_core::term::blocks::clean_command(typed),
+            out_line,
+        )
     }
 
     fn window_focused(&self) -> bool {
