@@ -49,6 +49,10 @@ cat >>debian/rules <<'RULES'
 
 override_dh_auto_configure:
 	dh_auto_configure -- $(PIKKO_MESON_OPTS)
+
+# wlroots is linked in; its headers, library and .pc file are not installed.
+override_dh_auto_install:
+	dh_auto_install -- --skip-subprojects
 RULES
 
 # Patches: each patches/*.patch, in the order patches/series lists them.
@@ -100,6 +104,6 @@ if [ "$TEST_HOOKS" -eq 1 ]; then
   fi
   meson setup "$WORK/hooks-build" "${OPTS[@]}"
   ninja -C "$WORK/hooks-build"
-  DESTDIR="$PKG/out/test" meson install -C "$WORK/hooks-build" --no-rebuild
+  DESTDIR="$PKG/out/test" meson install -C "$WORK/hooks-build" --no-rebuild --skip-subprojects
 fi
 chmod -R a+rX "$PKG/out"
