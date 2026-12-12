@@ -23,9 +23,7 @@ use std::rc::{Rc, Weak};
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use pikko_bridge::{BackgroundView, Call, MediaAction, MediaState, MediaView, TrayView};
-use pikko_shell_core::background::{
-    MAX_ICON_FILE, TrayParsed, desktop_id, media_view, tray_item,
-};
+use pikko_shell_core::background::{MAX_ICON_FILE, TrayParsed, desktop_id, media_view, tray_item};
 use serde_json::{Value, json};
 
 use super::busutil::timeout;
@@ -81,7 +79,9 @@ pub fn start(changed: impl Fn(BackgroundView) + 'static) {
     glib::MainContext::default().spawn_local(async move {
         mpris::run(
             move |found| {
-                let Some(hub) = weak.upgrade() else { return false };
+                let Some(hub) = weak.upgrade() else {
+                    return false;
+                };
                 hub.media_found(found);
                 true
             },
@@ -93,7 +93,9 @@ pub fn start(changed: impl Fn(BackgroundView) + 'static) {
     glib::MainContext::default().spawn_local(async move {
         sni::run(
             move |entries| {
-                let Some(hub) = weak.upgrade() else { return false };
+                let Some(hub) = weak.upgrade() else {
+                    return false;
+                };
                 hub.tray_found(entries);
                 true
             },
@@ -109,7 +111,9 @@ fn hub() -> Option<Rc<Hub>> {
 
 /// What the menu bar shows now (what a page that just became ready is given).
 pub fn view() -> BackgroundView {
-    hub().map(|h| h.state.borrow().view.clone()).unwrap_or_default()
+    hub()
+        .map(|h| h.state.borrow().view.clone())
+        .unwrap_or_default()
 }
 
 /// A picture for `pikko://shell/<key>`: an item's icon, while the view
@@ -144,7 +148,11 @@ impl Hub {
                 let icon = icon_name
                     .and_then(|n| st.theme_picture(&n))
                     .map(|p| keep(&mut pictures, p));
-                media_view(&f.player, &name.unwrap_or_else(|| f.player.identity.clone()), icon)
+                media_view(
+                    &f.player,
+                    &name.unwrap_or_else(|| f.player.identity.clone()),
+                    icon,
+                )
             });
 
             let entries = st.entries.clone();
@@ -192,7 +200,10 @@ impl State {
     }
 
     fn key_of(&self, id: &str) -> Option<String> {
-        self.ids.iter().find(|(_, v)| *v == id).map(|(k, _)| k.clone())
+        self.ids
+            .iter()
+            .find(|(_, v)| *v == id)
+            .map(|(k, _)| k.clone())
     }
 
     /// A theme icon's picture (looked up once per name).
@@ -313,7 +324,9 @@ fn send_tray(hub: &Hub, cmd: sni::Cmd) -> Result<(), String> {
 }
 
 /// The reply to a command, within a deadline.
-async fn answer<T>(rx: async_channel::Receiver<Result<T, String>>) -> Result<Result<T, String>, String> {
+async fn answer<T>(
+    rx: async_channel::Receiver<Result<T, String>>,
+) -> Result<Result<T, String>, String> {
     match timeout(std::time::Duration::from_secs(8), rx.recv()).await {
         Some(Ok(r)) => Ok(r),
         _ => Err(sni::NO_ANSWER.to_owned()),

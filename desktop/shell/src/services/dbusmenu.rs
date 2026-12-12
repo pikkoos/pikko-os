@@ -37,8 +37,7 @@ trait DbusMenu {
         property_names: &[&str],
     ) -> zbus::Result<(u32, (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>))>;
     fn about_to_show(&self, id: i32) -> zbus::Result<bool>;
-    fn event(&self, id: i32, event_id: &str, data: &Value<'_>, timestamp: u32)
-    -> zbus::Result<()>;
+    fn event(&self, id: i32, event_id: &str, data: &Value<'_>, timestamp: u32) -> zbus::Result<()>;
 }
 
 /// A property's value, when it is one of the kinds the rules read.
@@ -141,9 +140,7 @@ pub async fn click(conn: &Connection, bus: &str, path: &str, id: i32) -> zbus::R
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as u32);
-    proxy
-        .event(id, "clicked", &Value::from(0i32), stamp)
-        .await
+    proxy.event(id, "clicked", &Value::from(0i32), stamp).await
 }
 
 async fn proxy(conn: &Connection, bus: &str, path: &str) -> Option<DbusMenuProxy<'static>> {
@@ -160,7 +157,11 @@ async fn proxy(conn: &Connection, bus: &str, path: &str) -> Option<DbusMenuProxy
 mod tests {
     use super::*;
     /// A layout node as the bus sends it: `(ia{sv}av)`.
-    fn node(id: i32, props: &[(&str, Value<'static>)], kids: Vec<Value<'static>>) -> Value<'static> {
+    fn node(
+        id: i32,
+        props: &[(&str, Value<'static>)],
+        kids: Vec<Value<'static>>,
+    ) -> Value<'static> {
         let props: HashMap<String, Value<'static>> = props
             .iter()
             .map(|(k, v)| ((*k).to_owned(), v.clone()))
@@ -178,20 +179,34 @@ mod tests {
             0,
             &[],
             vec![
-                node(1, &[("label", s("_Open")), ("enabled", Value::from(true))], vec![]),
+                node(
+                    1,
+                    &[("label", s("_Open")), ("enabled", Value::from(true))],
+                    vec![],
+                ),
                 node(2, &[("type", s("separator"))], vec![]),
                 node(
                     3,
                     &[("label", s("More")), ("secret", s("dropped"))],
-                    vec![node(4, &[("label", s("Inner")), ("toggle-state", Value::from(1i32))], vec![])],
+                    vec![node(
+                        4,
+                        &[("label", s("Inner")), ("toggle-state", Value::from(1i32))],
+                        vec![],
+                    )],
                 ),
             ],
         );
         let mut budget = MAX_NODES;
         let root = node_from_value(&tree, 0, &mut budget).unwrap();
         assert_eq!(root.children.len(), 3);
-        assert_eq!(root.children[0].props.get("label"), Some(&Prop::Str("_Open".into())));
-        assert_eq!(root.children[0].props.get("enabled"), Some(&Prop::Bool(true)));
+        assert_eq!(
+            root.children[0].props.get("label"),
+            Some(&Prop::Str("_Open".into()))
+        );
+        assert_eq!(
+            root.children[0].props.get("enabled"),
+            Some(&Prop::Bool(true))
+        );
         // Properties that aren't asked for are not kept.
         assert!(!root.children[2].props.contains_key("secret"));
         assert_eq!(root.children[2].children[0].id, 4);

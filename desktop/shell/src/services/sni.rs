@@ -216,14 +216,20 @@ async fn follow(
     };
     if !own {
         // Another program is the watcher: be a host of it.
-        let host = conn.unique_name().map(|n| n.to_string()).unwrap_or_default();
+        let host = conn
+            .unique_name()
+            .map(|n| n.to_string())
+            .unwrap_or_default();
         let registered = async {
             WatcherClientProxy::new(&conn)
                 .await?
                 .register_status_notifier_host(&host)
                 .await
         };
-        if timeout(ANSWER_WITHIN, registered).await.is_none_or(|r| r.is_err()) {
+        if timeout(ANSWER_WITHIN, registered)
+            .await
+            .is_none_or(|r| r.is_err())
+        {
             return Outcome::Ended { started: false };
         }
     }
@@ -260,8 +266,12 @@ async fn follow(
     });
     let pokes = poke_rx.map(|()| Wake::Signal);
     let buttons = cmds.clone().map(Wake::Button);
-    let mut wakes =
-        futures_util::stream::select_all([signals.boxed(), owners.boxed(), pokes.boxed(), buttons.boxed()]);
+    let mut wakes = futures_util::stream::select_all([
+        signals.boxed(),
+        owners.boxed(),
+        pokes.boxed(),
+        buttons.boxed(),
+    ]);
 
     let mut shown: Option<Vec<TrayEntry>> = None;
     // The rows last sent for each item: a click is taken only for these.
@@ -364,7 +374,11 @@ async fn drop_items_of(conn: &Connection, watcher: &Watcher, name: &str) {
 /// doesn't answer is left out.
 async fn read_all(conn: &Connection, watcher: &Watcher, own: bool) -> Vec<TrayEntry> {
     let list: Vec<String> = if own {
-        watcher.items.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        watcher
+            .items
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     } else {
         let read = async {
             WatcherClientProxy::new(conn)
@@ -515,7 +529,12 @@ async fn act(
                     .await
                     .and_then(Result::ok)
                     .ok_or(NO_ANSWER)?;
-                match timeout(ANSWER_WITHIN, dbusmenu::click(conn, &bus, menu.as_str(), row)).await {
+                match timeout(
+                    ANSWER_WITHIN,
+                    dbusmenu::click(conn, &bus, menu.as_str(), row),
+                )
+                .await
+                {
                     Some(Ok(())) => Ok(()),
                     _ => Err(NO_ANSWER),
                 }

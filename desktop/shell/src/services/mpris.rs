@@ -18,10 +18,12 @@ use std::time::Duration;
 use futures_util::future::{Either, join_all};
 use futures_util::{FutureExt, StreamExt};
 use gtk4::glib;
-use pikko_shell_core::background::{MAX_PLAYERS, PlayStatus, PlayerSnapshot, Recency, choose_player};
+use pikko_shell_core::background::{
+    MAX_PLAYERS, PlayStatus, PlayerSnapshot, Recency, choose_player,
+};
+use zbus::OwnedVariant as OwnedValue;
 use zbus::message::Type as MessageType;
 use zbus::proxy::CacheProperties;
-use zbus::OwnedVariant as OwnedValue;
 use zbus::{Connection, MatchRule, MessageStream};
 
 use super::busutil::{ANSWER_WITHIN, Outcome, session_loop, timeout};
@@ -130,8 +132,8 @@ async fn follow(
             }
         }
         // Wait for a change or a button.
-        let wake = futures_util::future::select(Box::pin(changes.next()), Box::pin(cmds.recv()))
-            .await;
+        let wake =
+            futures_util::future::select(Box::pin(changes.next()), Box::pin(cmds.recv())).await;
         match wake {
             Either::Left((None, _)) => return Outcome::Ended { started: true },
             Either::Left((Some(()), _)) => {
@@ -199,9 +201,11 @@ async fn read_all(conn: &Connection, recency: &mut Recency) -> Option<Found> {
     buses.sort();
     buses.truncate(MAX_PLAYERS);
     recency.retain(&buses.iter().map(String::as_str).collect::<Vec<_>>());
-    let reads = join_all(buses.iter().map(|b| async move {
-        timeout(ANSWER_WITHIN, read_one(conn, b)).await.flatten()
-    }))
+    let reads = join_all(
+        buses
+            .iter()
+            .map(|b| async move { timeout(ANSWER_WITHIN, read_one(conn, b)).await.flatten() }),
+    )
     .await;
     let mut found: Vec<Found> = reads.into_iter().flatten().collect();
     for f in &mut found {
@@ -220,7 +224,10 @@ async fn read_one(conn: &Connection, bus: &str) -> Option<Found> {
         .ok()?;
     let status = PlayStatus::parse(&player.playback_status().await.ok()?)?;
     let meta = player.metadata().await.unwrap_or_default();
-    let title = meta.get("xesam:title").and_then(string_of).unwrap_or_default();
+    let title = meta
+        .get("xesam:title")
+        .and_then(string_of)
+        .unwrap_or_default();
     let artists = meta.get("xesam:artist").map(strings_of).unwrap_or_default();
     let root = RootProxy::builder(conn)
         .destination(bus.to_owned())
