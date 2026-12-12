@@ -59,13 +59,7 @@
   flex-direction: column;
   gap: 12px;
   min-height: 120px;
-  animation: rise 160ms ease-out;
-}
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
+  animation: var(--anim-lift-in);
 }
 .body {
   max-width: var(--measure);
@@ -201,7 +195,7 @@ button:focus-visible {
   height: 26px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.25);
-  transition: background 160ms;
+  transition: background-color var(--dur-fast) var(--ease-standard);
 }
 .switch::after {
   content: "";
@@ -212,7 +206,7 @@ button:focus-visible {
   height: 20px;
   border-radius: 50%;
   background: var(--mist);
-  transition: transform 160ms;
+  transition: transform var(--dur-fast) var(--ease-standard);
 }
 .switch-row[aria-checked="true"] .switch {
   background: var(--coral);

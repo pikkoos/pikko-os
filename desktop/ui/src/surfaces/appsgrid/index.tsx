@@ -16,6 +16,7 @@
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
+import { startMotion } from "../../lib/motion";
 import "./appsgrid.css";
 import { call, on } from "../../lib/bridge";
 import type { AppGridItem } from "../../gen/AppGridItem";
@@ -301,5 +302,7 @@ function AppsGrid() {
   );
 }
 
+// Opens and closes with the host: see lib/motion.ts.
+startMotion();
 const root = document.getElementById("root");
 if (root) render(<AppsGrid />, root);

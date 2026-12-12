@@ -43,6 +43,13 @@ body {
   background: var(--ink);
   border-color: var(--mist);
 }
+/* Centred by a `transform`, so it moves with `scale` and `translate`. */
+[data-motion="enter"] .panel {
+  animation: var(--anim-panel-in);
+}
+[data-motion="exit"] .panel {
+  animation: var(--anim-panel-out);
+}
 
 .panel-title {
   margin: 0;

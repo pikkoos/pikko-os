@@ -54,12 +54,14 @@ body {
   background: rgba(255, 255, 255, 0.18);
   overflow: hidden;
 }
+/* The fill is as wide as the bar and slides in from the left (the bar clips
+   it): a `translate` is a compositor move, a width would lay out each frame. */
 .osd-fill {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0;
   border-radius: 3px;
   background: var(--mist);
-  transition: width 120ms ease-out;
+  transition: translate var(--dur-fast) var(--ease-standard);
 }
 [data-reduce-motion] .osd-fill {
   transition: none;
