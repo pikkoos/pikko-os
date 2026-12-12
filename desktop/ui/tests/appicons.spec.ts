@@ -6,7 +6,7 @@ import type { AppGridItem } from "../src/gen/AppGridItem";
 import type { Event } from "../src/gen/Event";
 import { emit, mount } from "./harness";
 
-const BUILTIN = ["Files", "Docs", "Sheets", "Slides", "Notes", "Photos", "Music", "Viewer", "Calculator", "Terminal", "Settings"];
+const BUILTIN = ["Files", "Office", "Notes", "Photos", "Music", "Viewer", "Calculator", "Terminal", "Settings"];
 const STORE = { id: "org.pikkoos.AppStore.desktop", name: "App store" };
 
 function dockApp(desktop_id: string, name: string, windows: number[] = []) {
@@ -18,7 +18,9 @@ const DOCK: Event = {
   data: {
     pinned: [
       dockApp("org.pikkoos.Files.desktop", "Files", [2]),
-      dockApp("org.pikkoos.Docs.desktop", "Docs"),
+      dockApp("org.pikkoos.Office.desktop", "Office"),
+      // An old pin of Docs still draws Office's icon, not the old document.
+      dockApp("org.pikkoos.Sheets.desktop", "Sheets"),
       dockApp("org.pikkoos.Photos.desktop", "Photos"),
       dockApp("org.pikkoos.Music.desktop", "Music"),
       dockApp("org.pikkoos.Terminal.desktop", "Terminal"),
@@ -81,11 +83,11 @@ async function coloursIntact(page: Page) {
 test("dock: built-in apps show their drawn icons, others their letter", async ({ page }) => {
   await mount(page, "dock", [DOCK]);
   const apps = page.locator("ul.apps .app");
-  await expect(apps).toHaveCount(8);
-  await expect(page.locator("ul.apps .tile.art > svg")).toHaveCount(6);
+  await expect(apps).toHaveCount(9);
+  await expect(page.locator("ul.apps .tile.art > svg")).toHaveCount(7);
   // GNOME's Files and Firefox are not Pikko's: letter tiles.
-  await expect(apps.nth(6).locator(".tile")).toHaveText("F");
   await expect(apps.nth(7).locator(".tile")).toHaveText("F");
+  await expect(apps.nth(8).locator(".tile")).toHaveText("F");
   // The art is decoration: the button keeps its name.
   await expect(apps.first()).toHaveAccessibleName("Files, open");
   expect(await duplicateIds(page)).toBe(0);
@@ -96,8 +98,8 @@ test("dock: built-in apps show their drawn icons, others their letter", async ({
 
 test("Apps grid: every built-in app has its drawn icon", async ({ page }) => {
   await mount(page, "appsgrid", [GRID]);
-  await expect(page.locator(".grid .cell")).toHaveCount(12);
-  await expect(page.locator(".grid .icon.art > svg")).toHaveCount(12);
+  await expect(page.locator(".grid .cell")).toHaveCount(10);
+  await expect(page.locator(".grid .icon.art > svg")).toHaveCount(10);
   expect(await duplicateIds(page)).toBe(0);
   expect(await refsStayInside(page)).toBe(true);
   expect(await coloursIntact(page)).toBe(true);
@@ -114,7 +116,7 @@ test("command bar: app results and windows of built-in apps show the icon", asyn
       groups: [
         {
           kind: "apps",
-          items: ["Settings", "Sheets", "Slides", "Something Else"].map((title) => ({
+          items: ["Settings", "Office", "Docs", "Something Else"].map((title) => ({
             token: `t-${title}`,
             title,
             detail: "App",
@@ -127,7 +129,9 @@ test("command bar: app results and windows of built-in apps show the icon", asyn
     },
   });
   await expect(page.getByRole("option")).toHaveCount(4);
-  await expect(page.getByRole("option").locator(".tile.art > svg")).toHaveCount(3);
+  await expect(page.getByRole("option").locator(".tile.art > svg")).toHaveCount(2);
+  // The old names are no longer built-in apps: no old drawing, just a letter.
+  await expect(page.getByRole("option").nth(2).locator(".tile")).toHaveText("D");
   await expect(page.getByRole("option").nth(3).locator(".tile")).toHaveText("S");
   expect(await duplicateIds(page)).toBe(0);
   await expect(page.getByRole("listbox")).toHaveScreenshot("appicons-cmdbar.png");

@@ -29,23 +29,27 @@ const BUILTIN_NAMES: Readonly<Record<string, string>> = {
   "App store": "org.pikkoos.AppStore",
   Calculator: "org.pikkoos.Calculator",
   Camera: "org.pikkoos.Camera",
-  Docs: "org.pikkoos.Docs",
   Files: "org.pikkoos.Files",
   Music: "org.pikkoos.Music",
   Notes: "org.pikkoos.Notes",
+  Office: "org.pikkoos.Office",
   Photos: "org.pikkoos.Photos",
   Settings: "org.pikkoos.Settings",
-  Sheets: "org.pikkoos.Sheets",
-  Slides: "org.pikkoos.Slides",
   Terminal: "org.pikkoos.Terminal",
   Viewer: "org.pikkoos.Viewer",
 };
+
+/** Docs, Sheets and Slides are the one Office app now; their old desktop ids
+ * (still installed as hidden aliases, and in older pins) draw Office's icon,
+ * so the three old drawings are nowhere to be seen. */
+const OFFICE_ALIASES = new Set(["org.pikkoos.Docs", "org.pikkoos.Sheets", "org.pikkoos.Slides"]);
 
 /** Which drawn icon an app has: by desktop id (`org.pikkoos.Files.desktop`,
  * or an app id `org.pikkoos.Files`), else by a built-in app's name; null
  * when it has none. */
 export function appIconKey(desktopId: string | null | undefined, name?: string): string | null {
   const stem = desktopId?.replace(/\.desktop$/, "");
+  if (stem && OFFICE_ALIASES.has(stem)) return "org.pikkoos.Office";
   if (stem && Object.hasOwn(APP_ICONS, stem)) return stem;
   if (name !== undefined) {
     if (Object.hasOwn(BUILTIN_NAMES, name)) return BUILTIN_NAMES[name]!;

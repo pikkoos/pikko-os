@@ -3,7 +3,7 @@ Type=Application
 Name=Slides
 Comment=Make a presentation
 Exec=pikko-app slides %U
-Icon=org.pikkoos.Slides
+Icon=org.pikkoos.Office
 Terminal=false
 # Kept so shortcuts, pinned dock items, xdg-open and MIME defaults that name
 # this app still work: it runs Office (docs/design/2026-12-12-office-app.md),

@@ -3,7 +3,7 @@ Type=Application
 Name=Sheets
 Comment=Work with numbers in a spreadsheet
 Exec=pikko-app sheets %U
-Icon=org.pikkoos.Sheets
+Icon=org.pikkoos.Office
 Terminal=false
 # Kept so shortcuts, pinned dock items, xdg-open and MIME defaults that name
 # this app still work: it runs Office (docs/design/2026-12-12-office-app.md),
