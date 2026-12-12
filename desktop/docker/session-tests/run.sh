@@ -42,8 +42,13 @@ for name in "${names[@]}"; do
     failed=1
     continue
   fi
-  out="$(bash "$file" 2>&1)"
+  # A test that hangs fails after this many seconds (its whole process group is
+  # signalled, so the rig it started goes too) instead of holding the job.
+  out="$(timeout -k 15 "${SESSION_TEST_TIMEOUT:-1200}" bash "$file" 2>&1)"
   rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    out="$out"$'\n'"timed out after ${SESSION_TEST_TIMEOUT:-1200}s"
+  fi
   skip="$(grep -m 1 '^SKIP:' <<<"$out" || true)"
   if [ "$rc" -ne 0 ]; then
     echo "FAIL $name"

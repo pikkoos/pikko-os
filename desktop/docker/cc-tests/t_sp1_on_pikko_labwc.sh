@@ -23,9 +23,11 @@ cd "$(dirname "$0")/../../.."
 OUT="$(mktemp -d /tmp/cc-sp1.XXXXXX)"
 trap 'rm -rf "$OUT"' EXIT
 
-rc=0
-RIG_OUT="$OUT" bash desktop/docker/session-tests/run.sh >"$OUT/suite.out" 2>&1 || rc=$?
-cat "$OUT/suite.out"
+# Streamed as it goes (and kept in suite.out): a run that is cut off still shows how far it got.
+set +o pipefail
+RIG_OUT="$OUT" bash desktop/docker/session-tests/run.sh 2>&1 | tee "$OUT/suite.out"
+rc="${PIPESTATUS[0]}"
+set -o pipefail
 rig_assert_eq "$rc" 0 "SP1's session tests exit 0 on pikko-labwc"
 rig_assert_eq "$(grep -c '^ALL SESSION TESTS PASSED$' "$OUT/suite.out")" 1 "SP1's runner says ALL SESSION TESTS PASSED"
 rig_assert_eq "$(grep -c '^PASS memory$' "$OUT/suite.out")" 1 "t_memory ran and passed (not skipped)"
