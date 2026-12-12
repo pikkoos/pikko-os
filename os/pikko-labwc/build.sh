@@ -27,6 +27,30 @@ apt-get source "labwc=$UPSTREAM"
 SRC="$(find . -maxdepth 1 -type d -name 'labwc-*' | head -n 1)"
 cd "$SRC"
 
+# wlroots: Ubuntu's own source (the version WLROOTS pins), with the fixes in
+# wlroots-patches/ (series order), built into labwc as a static meson subproject.
+# labwc then no longer links the system libwlroots (which stays as Ubuntu has
+# it, for every other package). meson takes the directory in place of its
+# wlroots.wrap download. See wlroots-patches/*.patch for why.
+WLROOTS="$(tr -d '[:space:]' <"$PKG/WLROOTS")"
+(cd .. && apt-get source "wlroots=$WLROOTS")
+WLR_SRC="$(find .. -maxdepth 1 -type d -name 'wlroots-*' | head -n 1)"
+[ -n "$WLR_SRC" ] || { echo "build.sh: no wlroots source for $WLROOTS" >&2; exit 1; }
+rm -rf subprojects/wlroots "$WLR_SRC/debian"
+mv "$WLR_SRC" subprojects/wlroots
+while IFS= read -r p; do
+  (cd subprojects/wlroots && patch -p1 --no-backup-if-mismatch) <"$PKG/wlroots-patches/$p"
+done < <(grep -v '^[[:space:]]*\(#\|$\)' "$PKG/wlroots-patches/series")
+# Same wlroots features as Ubuntu's package (backends drm, libinput, x11).
+WLR_OPTS=(--force-fallback-for=wlroots-0.19 -Dwlroots:default_library=static
+  -Dwlroots:backends=drm,libinput,x11 -Dwlroots:examples=false -Dwlroots:werror=false)
+export PIKKO_MESON_OPTS="${WLR_OPTS[*]}"
+cat >>debian/rules <<'RULES'
+
+override_dh_auto_configure:
+	dh_auto_configure -- $(PIKKO_MESON_OPTS)
+RULES
+
 # Patches: each patches/*.patch, in the order patches/series lists them.
 mkdir -p debian/patches
 shopt -s nullglob
@@ -68,7 +92,7 @@ if [ "$TEST_HOOKS" -eq 1 ]; then
   rc=0
   QUILT_PATCHES=debian/patches quilt push -a -q || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ] || exit "$rc"
-  OPTS=(--prefix=/usr --buildtype=release)
+  OPTS=(--prefix=/usr --buildtype=release "${WLR_OPTS[@]}")
   if grep -q pikko_test_hooks meson_options.txt; then
     OPTS+=(-Dpikko_test_hooks=true)
   else
