@@ -207,10 +207,11 @@ test("with motion on, a working dot may pulse; with it reduced it is still", asy
 
 // --------------------------------------------- nothing that lays out moves
 
-/** Properties an animation or transition may name: compositor ones, and a
- * colour change on a small control (paint only). */
+/** Properties an animation or transition may name: compositor ones, a
+ * colour change on a small control (paint only), and `visibility`, which is
+ * discrete (it flips when its delay ends, after a fade). */
 const MAY_ANIMATE = new Set([
-  "opacity", "transform", "scale", "translate", "rotate",
+  "visibility", "opacity", "transform", "scale", "translate", "rotate",
   "background-color", "color", "border-color", "outline-color",
   // Keyframe bookkeeping that getKeyframes() lists next to the properties.
   "offset", "computedOffset", "easing", "composite", "none",

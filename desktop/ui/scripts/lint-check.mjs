@@ -69,7 +69,7 @@ for (const file of cssFiles("src")) {
 // `transition` shorthands and their -duration, -timing-function and -delay
 // longhands are all read.
 for (const file of cssFiles("src")) {
-  if (file === "src/lib/tokens.css" || LEGACY.includes(file)) continue;
+  if (file === "src/lib/tokens.css") continue;
   for (const problem of motionProblems(file, readFileSync(file, "utf8"))) {
     console.error(problem);
     failed = true;

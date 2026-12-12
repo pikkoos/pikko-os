@@ -40,7 +40,7 @@
 // approval is a card: it is never hidden or dismissed by this), the mic is
 // on, or a press or drag is in progress. Hidden, it is `inert` and
 // `aria-hidden` (no focus, no screen reader), and Super reveals it. It moves
-// by transform and opacity only.
+// by `translate` and opacity only, over --dur-base in and --dur-fast out.
 //
 // A Super tap (or the menu bar's "Ask to change") has the host give the
 // dock the keyboard outright (`ask_bar_focus`). Until it is given back
@@ -70,9 +70,11 @@ const DOCK_HEIGHT = 96;
 /** The strip along the bottom edge that takes the pointer while the dock is
  * hidden (pikko_shell_core::dock::DOCK_HOT_STRIP). */
 const HOT_STRIP = 3;
-/** The pointer rests this long on the strip before the dock comes up. */
+/** The pointer rests this long on the strip before the dock comes up.
+ * motion-exception: hover intent (a timer for the pointer, not an animation). */
 const REVEAL_MS = 150;
-/** The pointer has been off the dock this long before it goes. */
+/** The pointer has been off the dock this long before it goes.
+ * motion-exception: hover intent (a timer for the pointer, not an animation). */
 const HIDE_MS = 500;
 /** The most room asked for while holding the keyboard (the host limits
  * it to the screen, below the menu bar). */

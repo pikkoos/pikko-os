@@ -3,6 +3,7 @@
    Never built. */
 .ok-tokens {
   transition: opacity var(--dur-fast) var(--ease-standard);
+  transition: visibility 0s var(--ease-exit) var(--dur-fast);
   animation: var(--anim-pop-in);
   animation-duration: var(--dur-base);
   transition: none;

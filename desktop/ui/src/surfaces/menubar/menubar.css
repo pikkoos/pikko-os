@@ -160,12 +160,12 @@
 /* Pulsing sky: working on this device. */
 .indicator-dot.working_device {
   background-color: var(--sky);
-  animation: pulse 1.2s ease-in-out infinite;
+  animation: pulse var(--dur-loop) var(--ease-loop) infinite;
 }
 /* Pulsing coral: the cloud is in use (the host holds it 3 s after). */
 .indicator-dot.using_cloud {
   background-color: var(--coral);
-  animation: pulse 1.2s ease-in-out infinite;
+  animation: pulse var(--dur-loop) var(--ease-loop) infinite;
 }
 /* Grey: thinking, before agentd names the route. */
 .indicator-dot.thinking {
@@ -206,7 +206,7 @@
 }
 /* Joining a network: the icon breathes until it is in use. */
 .wifi.connecting .icon {
-  animation: pulse 1.4s ease-in-out infinite;
+  animation: pulse var(--dur-loop) var(--ease-loop) infinite;
 }
 [data-reduce-motion] .wifi.connecting .icon {
   animation: none;
@@ -297,6 +297,9 @@
   font-weight: var(--fw-medium);
   line-height: var(--lh-footnote);
   letter-spacing: var(--ls-footnote);
+}
+.menu,
+.about {
   /* Grows from the corner under the button that opened it. The popup's
      wrapper (what the page measures for the host) does not move: only this
      child scales, so the input region is the final one from the first frame. */
@@ -306,6 +309,13 @@
 .popup.end .menu,
 .popup.end .about {
   transform-origin: 100% 0;
+}
+/* The exit: the wrapper stays (and keeps its size, so the window does not
+   shrink under it) while the child shrinks back to its corner. */
+.menu.leaving,
+.about.leaving {
+  animation: var(--anim-pop-out);
+  pointer-events: none;
 }
 .menu {
   width: 220px;

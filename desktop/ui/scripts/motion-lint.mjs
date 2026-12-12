@@ -3,7 +3,9 @@
 const MOTION_TIME = /(^|[^\w.-])(\d*\.?\d+)(ms|s)\b/;
 const MOTION_EASE = /\b(ease|ease-in|ease-out|ease-in-out|linear|step-start|step-end)\b|cubic-bezier\(|steps\(|linear\(/;
 const KEYFRAME_OK = new Set(["opacity", "transform", "scale", "translate", "rotate", "animation-timing-function"]);
-const TRANSITION_OK = new Set(["opacity", "transform", "scale", "translate", "rotate", "background-color", "color", "border-color", "outline-color", "none"]);
+// `visibility` is discrete: it only flips when its delay ends, so a hidden thing
+// stays out of focus and sight once its fade is done. It costs no layout.
+const TRANSITION_OK = new Set(["visibility", "opacity", "transform", "scale", "translate", "rotate", "background-color", "color", "border-color", "outline-color", "none"]);
 export const motionProblems = (file, text) => {
   const lines = text.split("\n");
   const out = [];

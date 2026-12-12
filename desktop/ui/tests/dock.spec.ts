@@ -799,7 +799,7 @@ test("autohide: resting on the bottom edge brings it up after a short wait, a pa
   expect(dock.y).toBeLessThan(840);
 });
 
-test("autohide: it slides up and fades in over 200 ms, and goes over 140 ms, by transform and opacity", async ({ page }) => {
+test("autohide: it slides up and fades in over 200 ms, and goes over 120 ms, by translate and opacity", async ({ page }) => {
   await openHiding(page);
   const style = () =>
     nav(page).evaluate((el) => {
@@ -808,14 +808,14 @@ test("autohide: it slides up and fades in over 200 ms, and goes over 140 ms, by 
     });
   await reveal(page);
   const up = await style();
-  expect(up.props).toBe("transform, opacity, visibility");
+  expect(up.props).toBe("translate, opacity, visibility");
   expect(up.ms).toBe("0.2s, 0.2s, 0s");
-  expect(up.ease).toContain("cubic-bezier(0, 0, 0.2, 1)");
+  expect(up.ease).toContain("cubic-bezier(0.05, 0.7, 0.1, 1)");
   await page.mouse.move(300, 300);
   await expect(nav(page)).toHaveAttribute("data-shown", "false");
   const down = await style();
-  expect(down.ms).toBe("0.14s, 0.14s, 0s");
-  expect(down.ease).toContain("cubic-bezier(0.4, 0, 1, 1)");
+  expect(down.ms).toBe("0.12s, 0.12s, 0s");
+  expect(down.ease).toContain("cubic-bezier(0.3, 0, 0.8, 0.15)");
 });
 
 test("autohide: it goes 500 ms after the pointer leaves, and coming back cancels that", async ({ page }) => {
@@ -966,18 +966,20 @@ test("autohide: reduced motion is a plain fade of 120 ms, no slide", async ({ pa
   const style = () =>
     nav(page).evaluate((el) => {
       const s = getComputedStyle(el);
-      return { props: s.transitionProperty, ms: s.transitionDuration, ty: new DOMMatrix(s.transform).m42 };
+      return { props: s.transitionProperty, ms: s.transitionDuration, ty: new DOMMatrix(s.transform).m42, slide: s.translate };
     });
   // Out of sight it is clear, not moved away.
   const hidden = await style();
   expect(hidden.props).toBe("opacity, visibility");
   expect(hidden.ms).toBe("0.12s, 0s");
   expect(hidden.ty).toBe(0);
+  expect(hidden.slide).toBe("none");
   await reveal(page);
   const shown = await style();
   expect(shown.props).toBe("opacity, visibility");
   expect(shown.ms).toBe("0.12s, 0s");
   expect(shown.ty).toBe(0);
+  expect(shown.slide).toBe("none");
   await expect(nav(page)).toHaveCSS("opacity", "1");
 });
 

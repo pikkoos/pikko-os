@@ -226,7 +226,7 @@ Slider drag, 3000 moves each followed by a layout read: `width`/`left` 90 ms, `t
 
 ## Left
 
-- The menu bar's menu and About popup have an enter but no exit; the popup's state and focus handling live in the menu bar PRs (#19, #20, #24), so the exit belongs with them (use `usePresence` from `lib/presence.ts`).
+- The menu bar's menu and About popup now have an exit (`usePresence`, integration branch). The app menus, the keyboard layout picker, Force quit and the notice still have none.
 - Dialogs and toasts have no exit: the host closes their window. The panel exit wait could be used for them too.
 - Settings is a single scrolling page of sections today, so there is no page switch to animate; the switches' knobs are done.
 - The dock's Ask bar is untouched, to stay out of #21.

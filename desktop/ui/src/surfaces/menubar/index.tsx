@@ -44,6 +44,7 @@ import type { MenuItem } from "../../gen/MenuItem";
 import { AppMenuList } from "./AppMenuList";
 import { ForceQuit, type QuitApp } from "./ForceQuit";
 import { BackgroundItems } from "./BackgroundItems";
+import { usePresence } from "../../lib/presence";
 
 type BarState = Extract<Event, { event: "menu_bar" }>["data"];
 type Popup =
@@ -115,6 +116,14 @@ function MenuBar() {
   const [bar, setBar] = useState<BarState>(EMPTY);
   const [indicator, setIndicator] = useState<IndicatorView>(INDICATOR_OFF);
   const [popup, setPopup] = useState<Popup | null>(null);
+  // The Pikko menu and the About card leave with an exit: they stay drawn
+  // (as `leaving`) for its length after `popup` goes null.
+  const exits = popup?.kind === "menu" || popup?.kind === "about";
+  const presence = usePresence(exits);
+  const kept = useRef<Popup | null>(null);
+  if (exits) kept.current = popup;
+  const leavingPopup = popup === null && presence.leaving ? kept.current : null;
+  const shown = popup ?? leavingPopup;
   const [appMenus, setAppMenus] = useState<AppMenus>(NO_MENUS);
   const groupRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [glassVersion, setGlassVersion] = useState(0);
@@ -204,12 +213,16 @@ function MenuBar() {
       grown.current = true;
       void call({ call: "surface_request_height", args: { px: Math.ceil(r.bottom) + 16 } }).catch(() => undefined);
       void call({ call: "surface_set_input_rects", args: { rects: [barRect, popupRect] } }).catch(() => undefined);
+    } else if (leavingPopup && el) {
+      // Leaving: the clicks go back to the bar now, the room stays until the
+      // exit has played.
+      void call({ call: "surface_set_input_rects", args: { rects: [barRect] } }).catch(() => undefined);
     } else if (grown.current) {
       grown.current = false;
       void call({ call: "surface_set_input_rects", args: { rects: [barRect] } }).catch(() => undefined);
       void call({ call: "surface_request_height", args: { px: BAR_HEIGHT } }).catch(() => undefined);
     }
-  }, [popup, engaged, viewHeight]);
+  }, [popup, engaged, viewHeight, leavingPopup !== null]);
 
   // A click anywhere else on the bar, Escape, or the surface losing focus
   // closes it. Set up as soon as it is drawn, so no key slips past.
@@ -642,17 +655,18 @@ function MenuBar() {
           </MenuButton>
         </div>
       </header>
-      {popup && (
+      {shown && (
         <div
-          class={popup.kind === "notice" || popup.kind === "layouts" ? "popup end" : "popup"}
+          key={presence.opens}
+          class={shown.kind === "notice" || shown.kind === "layouts" ? "popup end" : "popup"}
           ref={popupRef}
-          style={popup.kind === "appmenu" ? { left: `${popup.left}px` } : undefined}
+          style={shown.kind === "appmenu" ? { left: `${shown.left}px` } : undefined}
         >
-          {popup.kind === "notice" ? (
+          {shown.kind === "notice" ? (
             <p class="notice" role="alert">
-              {popup.text}
+              {shown.text}
             </p>
-          ) : popup.kind === "layouts" ? (
+          ) : shown.kind === "layouts" ? (
             <Menu
               id={LAYOUT_MENU_ID}
               label="Keyboard layout"
@@ -667,23 +681,24 @@ function MenuBar() {
                 onSelect: () => void pickLayout(i),
               }))}
             />
-          ) : popup.kind === "appmenu" ? (
-            appMenus.groups[popup.index] ? (
+          ) : shown.kind === "appmenu" ? (
+            appMenus.groups[shown.index] ? (
               <AppMenuList
-                key={popup.index}
-                id={`app-menu-${popup.index}`}
-                group={appMenus.groups[popup.index] as MenuGroup}
-                start={popup.start}
+                key={shown.index}
+                id={`app-menu-${shown.index}`}
+                group={appMenus.groups[shown.index] as MenuGroup}
+                start={shown.start}
                 onChoose={(item) => void chooseItem(item)}
-                onSide={(by) => sideGroup(popup.index, by)}
+                onSide={(by) => sideGroup(shown.index, by)}
                 onClose={closeAppMenu}
               />
             ) : null
-          ) : popup.kind === "menu" ? (
+          ) : shown.kind === "menu" ? (
             <Menu
               id={MENU_ID}
               label="Pikko menu"
-              start={popup.start}
+              start={shown.start}
+              leaving={leavingPopup !== null}
               onClose={closeMenu}
               items={[
                 { label: "About this computer", onSelect: () => void about() },
@@ -710,10 +725,10 @@ function MenuBar() {
                 },
               ]}
             />
-          ) : popup.kind === "forcequit" ? (
-            <ForceQuit apps={popup.apps} onQuit={(id) => void forceQuitApp(id)} onClose={close} />
+          ) : shown.kind === "forcequit" ? (
+            <ForceQuit apps={shown.apps} onQuit={(id) => void forceQuitApp(id)} onClose={close} />
           ) : (
-            <AboutCard name={popup.name} version={popup.version} onClose={close} />
+            <AboutCard name={shown.name} version={shown.version} leaving={leavingPopup !== null} onClose={close} />
           )}
         </div>
       )}
@@ -732,7 +747,7 @@ function quitApps(v: unknown): QuitApp[] {
   });
 }
 
-function AboutCard({ name, version, onClose }: { name: string; version: string; onClose(): void }) {
+function AboutCard({ name, version, leaving, onClose }: { name: string; version: string; leaving: boolean; onClose(): void }) {
   const done = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => done.current?.focus(), []);
   const onKeyDown = (e: KeyboardEvent) => {
@@ -742,7 +757,7 @@ function AboutCard({ name, version, onClose }: { name: string; version: string; 
     }
   };
   return (
-    <div class="about" role="dialog" aria-label="About Pikko OS" onKeyDown={onKeyDown}>
+    <div class={leaving ? "about leaving" : "about"} inert={leaving} role="dialog" aria-label="About Pikko OS" onKeyDown={onKeyDown}>
       <PikkoMark size={40} />
       <p class="about-name">{name}</p>
       <p class="about-version">{`Version ${version}`}</p>
