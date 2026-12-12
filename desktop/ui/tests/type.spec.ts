@@ -104,7 +104,7 @@ test("calculator: sizes, weights, fonts", async ({ page }) => {
 });
 
 test("settings: sizes, weights, fonts", async ({ page }) => {
-  await mountApp(page, "settings", { replies: SETTINGS });
+  await mountApp(page, "settings", { page: "wifi", replies: SETTINGS });
   await expect(page.getByRole("list", { name: "Wi-Fi networks" })).toBeVisible();
   expect(await audit(page)).toEqual([]);
 });
@@ -146,7 +146,7 @@ test("headings are Sora SemiBold, not the ExtraBold that Ubuntu's plain \"Sora\"
 });
 
 test("golden settings-wifi", async ({ page }) => {
-  await mountApp(page, "settings", { replies: SETTINGS });
+  await mountApp(page, "settings", { page: "wifi", replies: SETTINGS });
   await expect(page.getByRole("list", { name: "Wi-Fi networks" })).toBeVisible();
   await expect(page).toHaveScreenshot("settings-wifi.png");
 });
