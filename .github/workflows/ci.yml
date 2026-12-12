@@ -431,6 +431,10 @@ jobs:
           sudo find "$c"/*-target -maxdepth 3 \( -name 'pikko*' -o -name 'libpikko*' -o -name 'agentd*' \) -prune -exec rm -rf {} + 2>/dev/null || true
           sudo chmod -R a+rX "$c"
           du -sh "$c"/* || true
+      # The rig's folders are made inside the container by another user, mode
+      # 0700: the artifact upload cannot read them (EACCES) until they are opened.
+      - if: always()
+        run: sudo chmod -R a+rX test-artifacts || true
       - if: always()
         uses: actions/upload-artifact@v4
         with:
