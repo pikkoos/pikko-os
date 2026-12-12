@@ -31,7 +31,11 @@
   height: 16px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.2);
-  font: 600 0.625rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
   text-transform: uppercase;
 }
 /* Needs attention: a small coral dot at the corner. */
@@ -64,7 +68,11 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
   color: var(--mist);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   white-space: normal;
 }
 .bg-notice {
@@ -83,7 +91,11 @@
   align-items: center;
   gap: 8px;
   color: var(--grey);
-  font: 500 0.75rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
 }
 .bg-app,
 .bg-track,
@@ -96,7 +108,11 @@
 }
 .bg-track {
   margin: 4px 0 0;
-  font: 600 0.9375rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .bg-artist {
   margin: 0;
@@ -162,7 +178,10 @@
 .bg-heading {
   padding: 8px 12px 2px;
   color: var(--grey);
-  font: 600 0.6875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-caption);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }

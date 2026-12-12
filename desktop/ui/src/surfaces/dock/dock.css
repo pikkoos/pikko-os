@@ -16,7 +16,11 @@
 
 body {
   color: var(--mist);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 
 .sr-only {
@@ -144,7 +148,11 @@ body {
   outline: none;
   background: transparent;
   color: var(--mist);
-  font: 400 1rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   caret-color: var(--coral);
 }
 .ask input::placeholder {
@@ -224,7 +232,11 @@ body {
   align-items: center;
   justify-content: center;
   color: var(--ink);
-  font: 600 0.9375rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .tile.sky {
   background: var(--sky);
@@ -285,7 +297,11 @@ body {
   border-radius: 999px;
   background: var(--card-tint);
   border: 1px solid var(--line);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 
 .chips {
@@ -301,7 +317,11 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: var(--card-tint);
   color: var(--mist);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .chip:hover {
   border-color: var(--coral);
@@ -352,7 +372,11 @@ body {
   border-radius: 6px;
   background: rgba(255, 226, 190, 0.16);
   color: var(--peach);
-  font: 600 0.75rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
 }
 .asker::before {
   content: "";
@@ -366,7 +390,12 @@ body {
   align-self: flex-start;
   padding: 3px 10px;
   border-radius: 6px;
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 .where.device {
   background: rgba(159, 211, 255, 0.14);
@@ -380,7 +409,11 @@ body {
 .card-heading {
   margin: 0;
   flex: none;
-  font: 600 1.1875rem/1.3 var(--font-heading);
+  font-family: var(--font-heading);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+  letter-spacing: var(--ls-title);
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
@@ -393,14 +426,18 @@ body {
   align-items: center;
 }
 .card[data-kind="working"] .card-heading {
-  font: 500 0.9375rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 
 .card-body,
 .card-note {
   margin: 0;
   color: var(--soft);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
   line-height: 1.5;
 }
 .card-note {
@@ -428,7 +465,7 @@ body {
   padding: 0;
   list-style: none;
   overflow-y: auto;
-  font-size: 0.9375rem;
+  font-size: var(--fs-body);
   font-variant-numeric: tabular-nums;
   border-radius: 6px;
 }
@@ -459,7 +496,12 @@ body {
   flex: none;
   margin: -6px 0 0;
   color: var(--soft);
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 .not-run {
   flex: none;
@@ -473,12 +515,17 @@ body {
 .not-run .label {
   margin: 0 0 2px;
   color: var(--soft);
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 .not-run li {
   padding: 6px 0;
   color: var(--soft);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
 }
 
 .card-actions {
@@ -496,7 +543,11 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.04);
   color: var(--mist);
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .btn:hover {
   background: rgba(255, 255, 255, 0.1);
@@ -505,7 +556,7 @@ body {
   background: var(--coral);
   border-color: var(--coral);
   color: #1a0e09;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .btn.go:hover {
   background: #ff9c7d;
@@ -529,7 +580,12 @@ body {
   background: var(--card-tint);
   border: 1px solid var(--line);
   color: var(--soft);
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Working: a dot pulsing in the colour of where it runs. */
@@ -584,7 +640,11 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: var(--card-tint);
   color: var(--mist);
-  font: 500 1rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   cursor: pointer;
 }
 .tour-x:hover {

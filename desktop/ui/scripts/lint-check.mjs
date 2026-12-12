@@ -36,16 +36,14 @@ if (problems !== 0) {
 // the scale's tokens, or carries "type-exception: why" on its line or the line
 // above. No `font:` shorthand either (it resets Inter's features and optical
 // sizing); `font: inherit` is fine.
-// LEGACY lists stylesheets not yet moved to the scale (menu bar and dock,
-// edited on other branches). Delete each when it adopts the tokens.
-const LEGACY = ["src/surfaces/menubar/menubar.css", "src/surfaces/dock/dock.css"];
+// Every stylesheet except tokens.css is held to the scale.
 const cssFiles = (dir) =>
   readdirSync(dir).flatMap((n) => {
     const p = join(dir, n);
     return statSync(p).isDirectory() ? cssFiles(p) : p.endsWith(".css") ? [p] : [];
   });
 for (const file of cssFiles("src")) {
-  if (file === "src/lib/tokens.css" || LEGACY.includes(file)) continue;
+  if (file === "src/lib/tokens.css") continue;
   const lines = readFileSync(file, "utf8").split("\n");
   lines.forEach((line, i) => {
     const decl = /^\s*(font-size|font)\s*:\s*([^;]*);?/.exec(line);

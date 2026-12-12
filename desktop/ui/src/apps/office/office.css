@@ -24,8 +24,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
 }
 .brand-dot {
   width: 14px;
@@ -54,8 +54,8 @@
   background: transparent;
   color: #fff;
   font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 500;
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
   cursor: pointer;
 }
 .tab.closable {
@@ -71,7 +71,7 @@
 }
 .tab[aria-selected="true"] {
   background: rgba(255, 255, 255, 0.22);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .tab:hover {
   background: rgba(255, 255, 255, 0.12);
@@ -184,8 +184,8 @@
 .office-home h1 {
   margin: 0;
   font-family: var(--font-heading);
-  font-weight: 600;
-  font-size: 1.625rem;
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-large-title);
   letter-spacing: -0.01em;
 }
 .office-home h1:focus {
@@ -200,8 +200,8 @@
 }
 .h2 {
   margin: 0 0 8px;
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
   color: #22303d;
 }
 .pill {
@@ -215,8 +215,8 @@
   background: #fff;
   color: var(--ink);
   font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
   cursor: pointer;
 }
 .home-notice {
@@ -225,7 +225,7 @@
   border-radius: 12px;
   background: #e7f1fb;
   color: #12324d;
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
 }
 .home-notice[data-bad="true"] {
   background: #fdeee8;
@@ -271,11 +271,11 @@
   gap: 3px;
 }
 .card-name {
-  font-size: 0.9375rem;
-  font-weight: 600;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
 }
 .card-hint {
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
   color: #4a5764;
 }
 .ask {
@@ -303,7 +303,7 @@
   background: transparent;
   color: #fff;
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: var(--fs-body);
   outline: none;
 }
 .ask input::placeholder {
@@ -322,8 +322,8 @@
   background: var(--coral);
   color: var(--ink);
   font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
   cursor: pointer;
 }
 .make:disabled {
@@ -348,7 +348,7 @@
   background: #fff;
   color: #22303d;
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
   cursor: pointer;
 }
 .chip[aria-checked="true"] {
@@ -405,8 +405,8 @@
 .recent-name {
   flex: 1;
   min-width: 0;
-  font-size: 0.875rem;
-  font-weight: 500;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -414,18 +414,18 @@
 .recent-kind {
   flex: none;
   width: 130px;
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
   color: #4a5764;
 }
 .recent-when {
   flex: none;
   width: 190px;
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
   color: #4a5764;
 }
 .recent-empty {
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
   color: #4a5764;
 }
 .recent-empty[hidden] {
@@ -461,13 +461,13 @@
 }
 .office-ask h2 {
   margin: 0 0 6px;
-  font-family: var(--font-heading);
-  font-size: 1.0625rem;
-  font-weight: 600;
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
 }
 .office-ask p {
   margin: 0 0 16px;
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
   color: #3a4753;
 }
 .office-ask-buttons {
@@ -483,8 +483,8 @@
   background: #fff;
   color: var(--ink);
   font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
   cursor: pointer;
 }
 .office-ask-buttons .primary {
