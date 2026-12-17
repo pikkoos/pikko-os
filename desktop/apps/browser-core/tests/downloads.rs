@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use pikko_browser_core::downloads::{DownloadStatus, Downloads, may_open, safe_name};
+use pikko_browser_core::downloads::{DownloadStatus, Downloads, is_pdf, may_open, pdf_name, safe_name};
 
 #[test]
 fn download_name_is_free_and_part_until_done() {
@@ -129,4 +129,71 @@ fn download_view_has_no_path() {
     );
     assert!(!json.contains('/'), "a path leaked: {json}");
     assert!(!json.contains(".part"), "the working name leaked: {json}");
+}
+
+#[test]
+fn download_names_drop_format_characters_and_trailing_dots() {
+    // Right-to-left override: "invoice‮fdp.sh" would show as "invoicehs.pdf".
+    assert_eq!(safe_name("invoice\u{202E}fdp.sh"), "invoicefdp.sh");
+    assert!(!may_open("invoice\u{202E}fdp.sh"));
+    for c in [
+        '\u{00AD}', '\u{061C}', '\u{200B}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{2066}',
+        '\u{2069}', '\u{2060}', '\u{FEFF}', '\u{E0041}',
+    ] {
+        assert_eq!(safe_name(&format!("a{c}b.txt")), "ab.txt", "U+{:04X}", c as u32);
+    }
+    // Trailing dots and spaces go, so the type is the one shown.
+    assert_eq!(safe_name("evil.sh."), "evil.sh");
+    assert_eq!(safe_name("evil.sh . . "), "evil.sh");
+    assert!(!may_open("evil.sh."));
+    assert!(!may_open("evil."));
+    assert!(!may_open("noext"));
+}
+
+#[test]
+fn only_known_kinds_of_file_open() {
+    for name in ["x.html", "x.htm", "x.iso", "x.torrent", "x.ics", "x.m3u", "x.svg", "x.xyz"] {
+        assert!(!may_open(name), "{name}");
+    }
+    for name in ["x.pdf", "x.PNG", "x.mp4", "x.odt", "x.docx", "x.zip", "x.txt"] {
+        assert!(may_open(name), "{name}");
+    }
+}
+
+#[test]
+fn a_pdf_is_named_and_checked_as_one() {
+    assert_eq!(pdf_name("x.html"), "x.pdf");
+    assert_eq!(pdf_name("report.PDF"), "report.PDF");
+    assert_eq!(pdf_name("notes"), "notes.pdf");
+    assert_eq!(pdf_name(""), "download.pdf");
+    assert_eq!(pdf_name("a\u{202E}fdp.sh"), "afdp.pdf");
+
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("a.pdf");
+    let fake = dir.path().join("b.pdf");
+    fs::write(&real, b"%PDF-1.7\n...").unwrap();
+    fs::write(&fake, b"<html><script>").unwrap();
+    assert!(is_pdf(&real));
+    assert!(!is_pdf(&fake));
+    assert!(!is_pdf(&dir.path().join("missing.pdf")));
+}
+
+#[test]
+fn no_free_name_refuses_in_plain_words() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("f.txt"), b"").unwrap();
+    for n in 1..=9999 {
+        fs::write(dir.path().join(format!("f ({n}).txt")), b"").unwrap();
+    }
+    let mut d = Downloads::new();
+    let part = d.start("f.txt", dir.path());
+    assert_eq!(d.id_of(&part), None, "nothing runs");
+    assert!(!dir.path().join("f (9999).txt.part").exists());
+    assert_eq!(fs::read(dir.path().join("f (9999).txt")).unwrap(), b"", "nothing written over");
+    let v = d.list().pop().unwrap();
+    assert_eq!(v.status, DownloadStatus::Failed);
+    assert_eq!(
+        v.note.as_deref(),
+        Some("Downloads already has too many files named f.txt.")
+    );
 }

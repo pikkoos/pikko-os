@@ -97,9 +97,9 @@ test("downloads show names only, and open on a click", async ({ page }) => {
       browser_ready: state({
         popover: "downloads",
         downloads: [
-          { id: 1, name: "report (1).pdf", state: "done", received: 2_400_000, total: 2_400_000 },
-          { id: 2, name: "photos.zip", state: "running", received: 500, total: 1000 },
-          { id: 3, name: "broken.iso", state: "failed", received: 10, total: null },
+          { id: 1, name: "report (1).pdf", state: "done", received: 2_400_000, total: 2_400_000, note: null },
+          { id: 2, name: "photos.zip", state: "running", received: 500, total: 1000, note: null },
+          { id: 3, name: "broken.iso", state: "failed", received: 10, total: null, note: null },
         ],
       }),
     },
@@ -182,7 +182,7 @@ test("the find bar sends the text and shows the count", async ({ page }) => {
 
 test("a site's question is answered once, or remembered", async ({ page }) => {
   await mountApp(page, "browser", {
-    replies: { browser_ready: state({ ask: { text: "maps.example.com wants to know your location." } }) },
+    replies: { browser_ready: state({ ask: { text: "maps.example.com wants to know your location.", can_remember: true } }) },
   });
   const bar = page.getByRole("alertdialog", { name: "Site permission" });
   await expect(bar).toContainText("maps.example.com wants to know your location.");
@@ -213,4 +213,30 @@ test("the star and the menu button in the chrome", async ({ page }) => {
   await show(page, { bookmarked: true, popover: "menu" });
   await expect(page.getByRole("button", { name: "Remove bookmark" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "true");
+});
+
+test("a question that can't be remembered has no Remember box", async ({ page }) => {
+  // A download nobody clicked, or any question in a private window.
+  await mountApp(page, "browser", {
+    replies: { browser_ready: state({ ask: { text: "This site wants to download drive.txt.", can_remember: false } }) },
+  });
+  const bar = page.getByRole("alertdialog", { name: "Site permission" });
+  await expect(bar).toContainText("This site wants to download drive.txt.");
+  await expect(bar.getByRole("checkbox")).toHaveCount(0);
+  await bar.getByRole("button", { name: "Allow", exact: true }).click();
+  expect((await callsNamed(page, "browser_permission")).map((c) => (c as { args: unknown }).args)).toEqual([
+    { allow: true, remember: false },
+  ]);
+});
+
+test("a download that couldn't be kept says why", async ({ page }) => {
+  await mountApp(page, "browser/popover", {
+    replies: {
+      browser_ready: state({
+        popover: "downloads",
+        downloads: [{ id: 5, name: "x.pdf", state: "done", received: 40, total: 40, note: "Not opened: this isn't a PDF file." }],
+      }),
+    },
+  });
+  await expect(page.getByText("Not opened: this isn't a PDF file.")).toBeVisible();
 });

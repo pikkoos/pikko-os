@@ -12,8 +12,16 @@
 #   reader_never_loads_in_the_chrome_context
 #   reader_page_runs_no_script         scripts are off for the article, on again after it
 #   find_highlights_and_counts
-#   location_asks_then_remembers       asked per exact origin; remembered only when ticked
+#   location_asks_then_remembers       asked per exact origin; remembered only when ticked; a mock
+#                                      position reaches a remembered site
 #   menu_over_the_page_is_not_in_the_page
+#   pdf_named_html_is_not_opened       only a real PDF, named .pdf, goes to the PDF app
+#   drive_by_download_asks_first       a download no click led to waits for "This site wants to download …"
+#   query_says_prompt                  navigator.permissions.query answers "prompt" before any answer
+#   permission_follows_the_committed_page
+#                                      a page leaving for a remembered site can't ask in its name
+#   frame_without_allow_is_refused     a cross-origin frame without allow= gets nothing
+#   private_window_remembers_nothing   no "Remember", and nothing written to the profile
 # shellcheck source-path=SCRIPTDIR
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
@@ -71,6 +79,35 @@ WHERE = """<!doctype html><html><head><meta charset="utf-8"><title>waiting</titl
 navigator.permissions.query({name: "geolocation"}).then((s) => { document.documentElement.dataset.perm = s.state; });
 navigator.geolocation.getCurrentPosition(() => { document.title = "located"; }, (e) => { document.title = "error " + e.code; });
 </script></body></html>"""
+QUERY = """<!doctype html><html><head><meta charset="utf-8"><title>query</title></head><body><script>
+navigator.permissions.query({name: "geolocation"}).then((s) => { document.documentElement.dataset.perm = s.state; });
+</script></body></html>"""
+def go_to(path):
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>leaving</title></head><body>
+<script>location.href = "{path}";</script></body></html>"""
+def evil(port):
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>evil</title></head><body><script>
+location.href = "http://127.0.0.1:{port}/slow";
+setTimeout(() => navigator.geolocation.getCurrentPosition(
+  () => {{ document.title = "stolen"; }}, (e) => {{ document.title = "error " + e.code; }}), 300);
+</script></body></html>"""
+def frame_top(port):
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>frame waiting</title></head><body>
+<iframe src="http://localhost:{port}/frame-inner"></iframe><script>
+addEventListener("message", (e) => {{ document.title = "frame " + e.data; }});
+</script></body></html>"""
+FRAME_INNER = """<!doctype html><html><head><meta charset="utf-8"></head><body><script>
+const r = {};
+const done = () => { if (Object.keys(r).length === 3) parent.postMessage(`geo=${r.geo};cam=${r.cam};note=${r.note}`, "*"); };
+navigator.geolocation.getCurrentPosition(() => { r.geo = "ok"; done(); }, (e) => { r.geo = e.code; done(); });
+if (navigator.mediaDevices) {
+  navigator.mediaDevices.getUserMedia({video: true}).then(() => { r.cam = "ok"; done(); }, (e) => { r.cam = e.name; done(); });
+} else { r.cam = "none"; done(); }
+if (window.Notification) {
+  Promise.resolve(Notification.requestPermission()).then((p) => { r.note = p; done(); }, (e) => { r.note = e.name; done(); });
+} else { r.note = "none"; done(); }
+</script></body></html>"""
+NOT_PDF = "<html><body>This is not a PDF.</body></html>"
 PDF = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
        b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n")
 
@@ -91,6 +128,7 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = self.path.split("?")[0]
+        port = self.server.server_address[1]
         if p == "/article":
             self.send(ARTICLE, "text/html; charset=utf-8")
         elif p == "/plain":
@@ -99,8 +137,31 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send(WHERE, "text/html; charset=utf-8")
         elif p == "/file":
             self.send("hello notes\n", "text/plain", [("Content-Disposition", 'attachment; filename="notes.txt"')])
-        elif p == "/doc.pdf":
+        elif p == "/doc.pdf" or p == "/doc2.pdf":
             self.send(PDF, "application/pdf")
+        elif p == "/fake.pdf":
+            self.send(NOT_PDF, "application/pdf", [("Content-Disposition", 'inline; filename="x.html"')])
+        elif p == "/named-html":
+            self.send(PDF, "application/pdf", [("Content-Disposition", 'inline; filename="y.html"')])
+        elif p == "/query":
+            self.send(QUERY, "text/html; charset=utf-8")
+        elif p in ("/auto", "/auto2", "/autopdf"):
+            target = {"/auto": "/drive", "/auto2": "/drive2", "/autopdf": "/doc2.pdf"}[p]
+            self.send(go_to(target), "text/html; charset=utf-8")
+        elif p == "/drive":
+            self.send("drive-by\n", "text/plain", [("Content-Disposition", 'attachment; filename="drive.txt"')])
+        elif p == "/drive2":
+            self.send("drive-by\n", "text/plain", [("Content-Disposition", 'attachment; filename="drive2.txt"')])
+        elif p == "/evil":
+            self.send(evil(port), "text/html; charset=utf-8")
+        elif p == "/slow":
+            import time
+            time.sleep(5)
+            self.send("<!doctype html><title>slow page</title><p>Arrived.</p>", "text/html; charset=utf-8")
+        elif p == "/frame-top":
+            self.send(frame_top(port), "text/html; charset=utf-8")
+        elif p == "/frame-inner":
+            self.send(FRAME_INNER, "text/html; charset=utf-8")
         else:
             self.send_response(404)
             self.send_header("Content-Length", "0")
@@ -172,9 +233,19 @@ go() {
 }
 menu() { call "{\"call\":\"browser_menu\",\"args\":{\"item\":\"$1\"}}"; }
 
+# The rig has no location service: a test-hooks position stands in (Chennai).
+export PIKKO_BROWSER_TEST_POSITION="13.08,80.27"
+start_browser() { # HOME [ARG…]
+  local home="$1"
+  shift
+  rig_spawn env HOME="$home" XDG_DATA_HOME="$home/.local/share" XDG_CONFIG_HOME="$home/.config" \
+    XDG_CACHE_HOME="$home/.cache" "$BIN" "$@" >>"$T/browser.log" 2>&1
+  BROWSER_PID="$RIG_LAST_PID"
+}
+viewer_calls() { [ -f "$T/viewer-args" ] && wc -l <"$T/viewer-args" | tr -d ' ' || echo 0; }
+
 rig_up
-rig_spawn env HOME="$H" XDG_DATA_HOME="$H/.local/share" XDG_CONFIG_HOME="$H/.config" \
-  XDG_CACHE_HOME="$H/.cache" "$BIN" >"$T/browser.log" 2>&1
+start_browser "$H"
 rig_wait 'rig_bus_has session org.pikkoos.Browser && [ -n "$(bt State)" ]' 60 || fail "the browser did not start"
 rig_wait '[ "$(st "s[\"tabs\"][0][\"url\"]")" = about:blank ]' 30 || fail "no first page"
 
@@ -237,6 +308,43 @@ rig_assert_eq "$(head -c 8 "$H/Downloads/doc.pdf")" "%PDF-1.4" "the PDF's bytes"
 rig_assert_eq "$(st '[d["name"] for d in s["tools"]["downloads"] if d["state"] == "done"]')" "['notes (1).txt', 'doc.pdf']" "both in the list"
 echo "PASS pdf_opens_in_viewer"
 
+# ----- pdf_named_html_is_not_opened -------------------------------------------
+# A server says application/pdf but names the file x.html and sends HTML: it
+# is kept as x.pdf and never opened.
+call "{\"call\":\"browser_navigate\",\"args\":{\"input\":\"$SITE/fake.pdf\"}}"
+rig_wait '[ "$(st "[d[\"state\"] for d in s[\"tools\"][\"downloads\"] if d[\"name\"] == \"x.pdf\"]")" = "['"'"'done'"'"']" ]' 30 ||
+  fail "fake PDF: $(st 's["tools"]["downloads"]')"
+rig_assert_eq "$(st '[d["note"] for d in s["tools"]["downloads"] if d["name"] == "x.pdf"][0]')" "Not opened: this isn't a PDF file." "says why"
+[ ! -e "$H/Downloads/x.html" ] || fail "the server's name was used"
+sleep 1
+rig_assert_eq "$(viewer_calls)" 1 "the fake PDF was not opened"
+# A real PDF named y.html is kept as y.pdf and goes to the PDF app.
+call "{\"call\":\"browser_navigate\",\"args\":{\"input\":\"$SITE/named-html\"}}"
+rig_wait '[ "$(viewer_calls)" = 2 ]' 30 || fail "the real PDF was not opened: $(st 's["tools"]["downloads"]')"
+rig_assert_eq "$(tail -n 1 "$T/viewer-args")" "$H/Downloads/y.pdf" "opened as y.pdf"
+echo "PASS pdf_named_html_is_not_opened"
+
+# ----- drive_by_download_asks_first -------------------------------------------
+# The person opens /auto; the page itself moves on to a download nobody clicked.
+call "{\"call\":\"browser_navigate\",\"args\":{\"input\":\"$SITE/auto\"}}"
+rig_wait '[ "$(st "(s[\"tools\"][\"ask\"] or {}).get(\"text\")")" = "This site wants to download drive.txt." ]' 20 ||
+  fail "no download question: $(st 's["tools"]["ask"]')"
+rig_assert_eq "$(st 's["tools"]["ask"]["can_remember"]')" False "a download question has no Remember"
+[ ! -e "$H/Downloads/drive.txt" ] && [ -z "$(find "$H/Downloads" -name 'drive*')" ] || fail "downloaded before the answer"
+call '{"call":"browser_permission","args":{"allow":true,"remember":false}}'
+rig_wait '[ "$(cat "$H/Downloads/drive.txt" 2>/dev/null)" = drive-by ]' 30 || fail "the allowed download did not arrive"
+call "{\"call\":\"browser_navigate\",\"args\":{\"input\":\"$SITE/auto2\"}}"
+rig_wait '[ "$(st "(s[\"tools\"][\"ask\"] or {}).get(\"text\")")" = "This site wants to download drive2.txt." ]' 20 || fail "no second question"
+call '{"call":"browser_permission","args":{"allow":false,"remember":false}}'
+# A PDF no click led to is not opened, nor kept, when refused.
+call "{\"call\":\"browser_navigate\",\"args\":{\"input\":\"$SITE/autopdf\"}}"
+rig_wait '[ "$(st "(s[\"tools\"][\"ask\"] or {}).get(\"text\")")" = "This site wants to download doc2.pdf." ]' 20 || fail "no PDF question"
+call '{"call":"browser_permission","args":{"allow":false,"remember":false}}'
+sleep 2
+[ -z "$(find "$H/Downloads" -name 'drive2*' -o -name 'doc2*')" ] || fail "a refused download arrived: $(ls "$H/Downloads")"
+rig_assert_eq "$(viewer_calls)" 2 "a PDF nobody clicked was not opened"
+echo "PASS drive_by_download_asks_first"
+
 # ----- reader_runs_in_its_own_world -------------------------------------------
 go "$SITE/article"
 rig_assert_eq "$(ev '' 'document.documentElement.dataset.page')" '"ran"' "the page's own script ran"
@@ -268,6 +376,13 @@ rig_assert_eq "$(views '[x["scripts"] for x in v if x["role"] == "page"][0]')" T
 rig_assert_eq "$(ev '' 'document.documentElement.dataset.page')" '"ran"' "scripts run again after reader view"
 echo "PASS reader_never_loads_in_the_chrome_context"
 
+# ----- query_says_prompt ------------------------------------------------------
+go "$SITE/query"
+rig_wait '[ "$(ev "" "document.documentElement.dataset.perm ?? null")" != null ]' 10 || fail "the query never answered"
+grep 'permission query' "$T/browser.log" | tail -n 3 >&2 || echo "t_browser_tools: the browser's query handler never ran" >&2
+rig_assert_eq "$(ev '' 'document.documentElement.dataset.perm')" '"prompt"' "a site never answered is told prompt"
+echo "PASS query_says_prompt"
+
 # ----- location_asks_then_remembers -------------------------------------------
 go "$SITE/where"
 rig_wait '[ "$(st "(s[\"tools\"][\"ask\"] or {}).get(\"text\")")" = "http://127.0.0.1:$PORT wants to know your location." ]' 20 ||
@@ -276,6 +391,7 @@ echo "t_browser_tools: navigator.permissions.query says $(ev '' 'document.docume
 rig_assert_eq "$(st 's["tabs"][0]["title"]')" waiting "nothing was answered before the person"
 call '{"call":"browser_permission","args":{"allow":true,"remember":true}}'
 rig_wait '[ "$(st "s[\"tools\"][\"ask\"]")" = None ]' 10 || fail "the bar stayed"
+rig_wait '[ "$(st "s[\"tabs\"][0][\"title\"]")" = located ]' 10 || fail "the allowed site got no position: $(st 's["tabs"][0]["title"]')"
 rig_assert_eq "$(python3 -I -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("select origin, kind, allow from permissions").fetchall())' "$SITES")" \
   "[('http://127.0.0.1:$PORT', 'location', 1)]" "remembered for the exact origin"
 # The next visit is not asked, and the site sees the answer.
@@ -283,7 +399,7 @@ go "$SITE/where"
 sleep 2
 echo "t_browser_tools: navigator.permissions.query says $(ev '' 'document.documentElement.dataset.perm ?? null') on the next visit"
 rig_assert_eq "$(st 's["tools"]["ask"]')" None "a remembered site is not asked again"
-[ "$(st 's["tabs"][0]["title"]')" != "error 1" ] || fail "the remembered answer was refused"
+rig_wait '[ "$(st "s[\"tabs\"][0][\"title\"]")" = located ]' 10 || fail "the remembered answer did not reach the site: $(st 's["tabs"][0]["title"]')"
 # The same server under another name is another site: asked again. Not
 # remembered: nothing is kept.
 go "http://localhost:$PORT/where"
@@ -293,5 +409,50 @@ call '{"call":"browser_permission","args":{"allow":false,"remember":false}}'
 rig_wait '[ "$(st "s[\"tabs\"][0][\"title\"]")" = "error 1" ]' 10 || fail "the refusal did not reach the site"
 rig_assert_eq "$(python3 -I -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("select count(*) from permissions").fetchone()[0])' "$SITES")" 1 "an answer not ticked is not kept"
 echo "PASS location_asks_then_remembers"
+
+# ----- permission_follows_the_committed_page ----------------------------------
+# A page on localhost leaves for 127.0.0.1 (location remembered as allowed),
+# whose answer takes five seconds, and asks for the location meanwhile, from
+# its own document. It is refused, and nobody is asked in 127.0.0.1's name.
+call "{\"call\":\"browser_navigate\",\"args\":{\"input\":\"http://localhost:$PORT/evil\"}}"
+rig_wait '[ "$(st "s[\"tabs\"][0][\"title\"]")" = "error 1" ]' 5 || fail "the leaving page was not refused: $(st 's["tabs"][0]["title"]')"
+rig_assert_eq "$(st 's["tools"]["ask"]')" None "nothing was asked in another site's name"
+rig_wait '[ "$(st "s[\"tabs\"][0][\"title\"]")" = "slow page" ]' 20 || fail "the slow page never came"
+echo "PASS permission_follows_the_committed_page"
+
+# ----- frame_without_allow_is_refused -----------------------------------------
+# 127.0.0.1 may know the location (remembered); a frame from localhost inside
+# it, given no allow=, gets neither the location, the camera nor notifications.
+go "$SITE/frame-top"
+rig_wait '[ "$(st "s[\"tabs\"][0][\"title\"]")" != "frame waiting" ]' 20 || fail "the frame never answered"
+title="$(st 's["tabs"][0]["title"]')"
+echo "t_browser_tools: the frame got: $title"
+case "$title" in
+  "frame geo=1;cam=NotAllowedError;note=denied" | "frame geo=1;cam=none;note=denied" | "frame geo=1;cam=NotAllowedError;note=default" | "frame geo=1;cam=none;note=default") ;;
+  *) fail "a frame without allow= got something: $title" ;;
+esac
+rig_assert_eq "$(st 's["tools"]["ask"]')" None "nothing was asked for the frame"
+echo "PASS frame_without_allow_is_refused"
+
+# ----- private_window_remembers_nothing ---------------------------------------
+kill "$BROWSER_PID"
+rig_wait '! rig_bus_has session org.pikkoos.Browser' 20 || fail "the browser did not stop"
+P="$T/private-home"
+mkdir -p "$P/.local/share" "$P/.config" "$P/.cache"
+start_browser "$P" --private-window
+rig_wait 'rig_bus_has session org.pikkoos.Browser && [ -n "$(bt State)" ]' 60 || fail "the private browser did not start"
+go "$SITE/where"
+rig_wait '[ "$(st "(s[\"tools\"][\"ask\"] or {}).get(\"text\")")" = "http://127.0.0.1:$PORT wants to know your location." ]' 20 ||
+  fail "no question in the private window: $(st 's["tools"]["ask"]')"
+rig_assert_eq "$(st 's["tools"]["ask"]["can_remember"]')" False "no Remember in a private window"
+# Even a call that asks to remember keeps nothing.
+call '{"call":"browser_permission","args":{"allow":true,"remember":true}}'
+rig_wait '[ "$(st "s[\"tabs\"][0][\"title\"]")" = located ]' 10 || fail "the private answer did not reach the site"
+menu zoom_in
+rig_wait '[ "$(st "s[\"tools\"][\"zoom\"]")" = 1.1 ]' 10 || fail "no zoom in the private window"
+go "$SITE/where"
+rig_wait '[ "$(st "(s[\"tools\"][\"ask\"] or {}).get(\"text\") is not None")" = True ]' 20 || fail "the private window remembered the answer"
+[ -z "$(find "$P" -name 'sites.sqlite*')" ] || fail "the private window wrote $(find "$P" -name 'sites.sqlite*')"
+echo "PASS private_window_remembers_nothing"
 
 echo "ALL BROWSER TOOLS TESTS PASSED"
