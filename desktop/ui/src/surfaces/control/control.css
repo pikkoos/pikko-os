@@ -9,7 +9,7 @@
 :root {
   --panel-tint: rgba(24, 28, 36, var(--tint-opacity));
   --line: rgba(255, 255, 255, 0.13);
-  --soft: var(--quiet-on-dark);
+  --soft: var(--quiet-on-glass);
   --box: rgba(255, 255, 255, 0.06);
   --asks: var(--needs-you-on-dark);
 }

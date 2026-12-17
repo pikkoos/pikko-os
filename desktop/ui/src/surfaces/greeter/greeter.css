@@ -1,4 +1,4 @@
-/* The greeter: the wallpaper behind, the clock, round tiles for the people,
+/* The greeter: plain dark ground, the clock, round tiles for the people,
    the host's password field under the picked one, and a quiet corner for
    status, accessibility and power. Nothing moves when words come and go: every
    line has its room. */
@@ -139,7 +139,7 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--brand-on-dark);
+  background: var(--working-on-dark);
   border: 3px solid var(--ground);
 }
 .name {

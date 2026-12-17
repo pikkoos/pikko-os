@@ -27,6 +27,8 @@
   --hairline-dark: #262C37;
   --on-dark: #F2F4F8;
   --quiet-on-dark: #9AA3B2;
+  --quiet-on-glass: #C8CED9; /* quiet text where a window or the wallpaper shows through */
+  --field-line: #6B7485; /* edges of fields and buttons on dark, 3:1 (the installer, the Terminal) */
 
   --working: #178A6C;
   --working-on-dark: #7BDCC0;

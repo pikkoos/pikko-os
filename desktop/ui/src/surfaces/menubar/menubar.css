@@ -33,7 +33,8 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--ground) 62%, transparent);
+  /* Strong enough for the marks (microphone, cloud) over a bright picture. */
+  background: color-mix(in srgb, var(--ground) 88%, transparent);
 }
 [data-hc] .bar .glass::after {
   background: var(--ground);
@@ -165,12 +166,12 @@
 }
 /* Grey: thinking, before agentd names the route. */
 .indicator-dot.thinking {
-  background-color: var(--quiet-on-dark);
+  background-color: var(--quiet-on-glass);
 }
 /* Hollow: the assistant is off. */
 .indicator-dot.off {
   background-color: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--quiet-on-dark);
+  box-shadow: inset 0 0 0 1.5px var(--quiet-on-glass);
 }
 @keyframes pulse {
   50% {
@@ -198,7 +199,7 @@
   opacity: 0.6;
 }
 .wifi.off {
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 /* Joining a network: the icon breathes until it is in use. */
 .wifi.connecting .icon {
@@ -362,7 +363,7 @@
 }
 .menu-key {
   flex: none;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
   font-family: var(--font-ui);
   font-size: var(--fs-caption);
   font-weight: var(--fw-medium);
@@ -405,7 +406,7 @@
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
   font-variant-numeric: tabular-nums;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 .about-done {
   margin-top: 8px;
@@ -475,7 +476,7 @@
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 .privacy-apps {
   margin: 0;
@@ -541,7 +542,7 @@
   font-weight: var(--fw-regular);
   line-height: var(--lh-footnote);
   letter-spacing: var(--ls-footnote);
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 .fq-list {
   margin: 0;

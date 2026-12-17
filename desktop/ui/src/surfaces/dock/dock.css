@@ -11,7 +11,7 @@
   --pill-bottom: 16px;
   --card-tint: rgba(24, 28, 36, var(--tint-opacity));
   --line: rgba(255, 255, 255, 0.12);
-  --soft: var(--quiet-on-dark);
+  --soft: var(--quiet-on-glass);
 }
 
 body {
@@ -158,7 +158,7 @@ body {
   caret-color: var(--brand-on-dark);
 }
 .ask input::placeholder {
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
   opacity: 1;
 }
 /* The ring is on the whole field, not the bare text box. */
@@ -595,7 +595,7 @@ body {
 .pulse {
   flex: none;
   display: flex;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 .pulse.device {
   color: var(--working-on-dark);

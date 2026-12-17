@@ -51,7 +51,7 @@ body {
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
   font-variant-numeric: tabular-nums;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -74,7 +74,7 @@ body {
 .note {
   max-width: var(--measure);
   margin: -6px 0 0;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 
 .actions {
@@ -129,7 +129,7 @@ body {
   border-radius: 10px;
   padding: 10px 8px;
   background: transparent;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
   font-family: var(--font-ui);
   font-size: var(--fs-footnote);
   font-weight: var(--fw-medium);
@@ -251,5 +251,5 @@ body {
 .lines li.more {
   background: transparent;
   padding: 0 12px;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }

@@ -100,7 +100,7 @@ body {
   line-height: var(--lh-caption);
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 
 /* In the panel the cards sit on its tint: a lighter box, no second tint. */
@@ -118,7 +118,7 @@ body {
   font-size: var(--fs-footnote);
   line-height: var(--lh-footnote);
   letter-spacing: var(--ls-footnote);
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 
 .notice {

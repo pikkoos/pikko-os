@@ -72,7 +72,7 @@ h2 {
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
   text-transform: uppercase;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 
 .privacy,
@@ -81,7 +81,7 @@ h2 {
   padding: 8px 12px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 .privacy {
   background: color-mix(in srgb, var(--brand-on-dark) 12%, transparent);
@@ -179,7 +179,7 @@ h2 {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
   font-family: var(--font-ui);
   font-size: var(--fs-caption);
   font-weight: var(--fw-medium);
@@ -265,11 +265,11 @@ h2 {
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
   font-variant-numeric: tabular-nums;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 .empty {
   margin: 0;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 
 .strip {
@@ -294,7 +294,7 @@ h2 {
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
   font-variant-numeric: tabular-nums;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 .what {
   display: block;
@@ -321,7 +321,7 @@ button.what:hover {
 .notice {
   min-height: 1.2em;
   margin: 0;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 
 .veil {

@@ -90,7 +90,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
   font-family: var(--font-ui);
   font-size: var(--fs-caption);
   font-weight: var(--fw-medium);
@@ -116,7 +116,7 @@
 }
 .bg-artist {
   margin: 0;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 .bg-controls {
   display: flex;
@@ -177,7 +177,7 @@
 }
 .bg-heading {
   padding: 8px 12px 2px;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
   font-family: var(--font-ui);
   font-size: var(--fs-caption);
   font-weight: var(--fw-semibold);

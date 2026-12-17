@@ -6,7 +6,7 @@
 
 :root {
   --line: rgba(255, 255, 255, 0.13);
-  --soft: var(--quiet-on-dark);
+  --soft: var(--quiet-on-glass);
   --box: rgba(255, 255, 255, 0.06);
 }
 
@@ -84,7 +84,7 @@ body {
   caret-color: var(--brand-on-dark);
 }
 #q::placeholder {
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 #q:focus-visible {
   outline: none;
@@ -116,7 +116,7 @@ body {
   color: var(--on-dark);
 }
 .mode:disabled {
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 
 /* Results on the left, the selected one's details on the right. */

@@ -2,7 +2,8 @@
 // Playwright: served from a local static server whose every response carries
 // `Content-Security-Policy: default-src 'self'; connect-src 'none'` (the
 // shell's own policy with 'self' for pikko:), with src/lib/mock-bridge.ts in
-// place of the host and the sunrise wallpaper drawn behind at 1440x900.
+// place of the host and the sunrise wallpaper drawn behind at 1440x900 (or a
+// plain colour, `ground`, for a surface whose window has no picture).
 import { createServer, type Server } from "node:http";
 import { readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
@@ -70,7 +71,7 @@ function serve(): Promise<string> {
 let mockScript: string | undefined;
 
 /** mock-bridge.ts, bundled for the page, plus the wallpaper behind it. */
-function initScript(): string {
+function initScript(ground?: string): string {
   mockScript ??= esbuild.buildSync({
     entryPoints: [join(UI, "src/lib/mock-bridge.ts")],
     bundle: true,
@@ -80,7 +81,9 @@ function initScript(): string {
   }).outputFiles[0]!.text;
   // The wallpaper is an <img> from 'self', styled through the CSSOM (which
   // the CSP allows), under everything the surface draws.
-  const wallpaper = `
+  const wallpaper = ground
+    ? `document.addEventListener("DOMContentLoaded", () => { document.documentElement.style.background = ${JSON.stringify(ground)}; });`
+    : `
     document.addEventListener("DOMContentLoaded", () => {
       const img = document.createElement("img");
       img.src = "/__harness/wallpaper.jpg";
@@ -110,6 +113,8 @@ export interface MountOptions {
   replies?: Record<string, MockReply>;
   /** Query string for the page, e.g. "?output=HEADLESS-1". */
   query?: string;
+  /** A plain colour behind the page in place of the wallpaper. */
+  ground?: string;
   /** Let the page's own motion run (tests/motion.spec.ts). By default every
    * animation and transition is made instant, so a test never measures or
    * screenshots a surface half way through its enter. */
@@ -123,7 +128,7 @@ export interface MountOptions {
 export async function mount(page: Page, surface: string, events: Event[] = [], opts: MountOptions = {}) {
   const base = await serve();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.addInitScript({ content: initScript() });
+  await page.addInitScript({ content: initScript(opts.ground) });
   if (!opts.motion) await page.addInitScript({ content: NO_MOTION });
   // Answers a page asks for as it starts (the home reads its thread first).
   if (opts.replies) {

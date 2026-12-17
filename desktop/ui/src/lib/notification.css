@@ -35,7 +35,7 @@
   line-height: var(--lh-caption);
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 .note:not(.with-app) > .note-open,
 .note:not(.with-app) > .note-text {
@@ -96,7 +96,7 @@
   font-weight: var(--fw-regular);
   line-height: 1.45;
   letter-spacing: var(--ls-footnote);
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
   white-space: pre-line;
   overflow-wrap: anywhere;
 }

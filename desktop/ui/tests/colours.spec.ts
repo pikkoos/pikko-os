@@ -22,6 +22,8 @@ const VALUES = {
   "hairline-dark": "#262C37",
   "on-dark": "#F2F4F8",
   "quiet-on-dark": "#9AA3B2",
+  "quiet-on-glass": "#C8CED9",
+  "field-line": "#6B7485",
   working: "#178A6C",
   "working-on-dark": "#7BDCC0",
   "needs-you": "#E5484D",
@@ -66,14 +68,34 @@ test("every text pair is readable", () => {
   for (const dot of ["working", "needs-you"] as const) expect(ratio(v(dot), v("page")), dot).toBeGreaterThanOrEqual(3);
 });
 
-test("the dock's words are readable over the brightest wallpaper", () => {
-  const css = readFileSync(join(SRC, "surfaces/dock/dock.css"), "utf8");
-  const tint = Number(/\.dock \.glass::after \{[^}]*var\(--ground\) (\d+)%/.exec(css)![1]) / 100;
-  const ground = value(TOKENS, "ground")!;
-  const under = `#${[1, 3, 5]
-    .map((i) => Math.round(Number.parseInt(ground.slice(i, i + 2), 16) * tint + 255 * (1 - tint)).toString(16).padStart(2, "0"))
+/** `top` at `alpha` over `under`, as the page draws it. */
+const over = (top: string, alpha: number, under: string) =>
+  `#${[1, 3, 5]
+    .map((i) => Math.round(Number.parseInt(top.slice(i, i + 2), 16) * alpha + Number.parseInt(under.slice(i, i + 2), 16) * (1 - alpha)))
+    .map((v) => v.toString(16).padStart(2, "0"))
     .join("")}`;
-  for (const fg of ["on-dark", "quiet-on-dark"] as const) expect(ratio(value(TOKENS, fg)!, under), fg).toBeGreaterThanOrEqual(4.5);
+const ON_GLASS = ["on-dark", "quiet-on-glass", "brand-on-dark", "working-on-dark", "needs-you-on-dark"] as const;
+
+for (const bar of ["dock", "menubar"]) {
+  test(`${bar}: words and marks are readable over the brightest wallpaper`, () => {
+    const css = readFileSync(join(SRC, `surfaces/${bar}/${bar}.css`), "utf8");
+    const tint = Number(/\.glass::after \{[^}]*var\(--ground\) (\d+)%/.exec(css)![1]) / 100;
+    const glass = over(VALUES.ground, tint, "#FFFFFF");
+    for (const fg of ON_GLASS) expect(ratio(VALUES[fg], glass), fg).toBeGreaterThanOrEqual(4.5);
+  });
+}
+
+test("panels you can see through: words are readable over a white window, on a lit row too", () => {
+  const tint = Number(/--tint-opacity:\s*([\d.]+)/.exec(TOKENS)![1]);
+  const row = over("#FFFFFF", 0.12, over(VALUES["surface-dark"], tint, "#FFFFFF"));
+  for (const fg of ["on-dark", "quiet-on-glass"] as const) expect(ratio(VALUES[fg], row), fg).toBeGreaterThanOrEqual(4.5);
+  // --quiet-on-dark is only for solid ground.
+  const seeThrough = readdirSync(join(SRC, "surfaces"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".css"));
+  const wrong = seeThrough.filter((f) => {
+    const css = readFileSync(join(SRC, "surfaces", f), "utf8");
+    return css.includes("--tint-opacity") && css.includes("var(--quiet-on-dark)");
+  });
+  expect(wrong).toEqual([]);
 });
 
 test("high contrast: quiet text reaches 7:1, on white and on every dark surface", () => {

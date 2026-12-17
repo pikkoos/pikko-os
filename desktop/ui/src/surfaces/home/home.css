@@ -998,6 +998,11 @@ kbd {
   font-size: var(--fs-body);
 }
 
+[data-hc] .card.review .problem,
+[data-hc] .card.review .k:not(.rn) {
+  color: var(--ink);
+}
+
 /* One change, under a bar that says which. */
 
 .card.review.panel {

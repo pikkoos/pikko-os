@@ -54,7 +54,7 @@ Plutos OS is a free desktop operating system for everyone, built on Ubuntu. Its 
 <table>
   <tr>
     <td width="50%"><img src="docs/images/review.png" alt="A review card listing five changes to files, each with Open and Undo"></td>
-    <td width="50%"><img src="docs/images/signin.png" alt="The Plutos sign-in screen with a large clock over a hill of blue flowers"></td>
+    <td width="50%"><img src="docs/images/signin.png" alt="The Plutos sign-in screen: a large clock, a person’s name and the password field"></td>
   </tr>
   <tr>
     <td><b>Review</b>: check what a background job did, and undo one change or all of them. Part of agent mode, which is off by default while it is tested.</td>

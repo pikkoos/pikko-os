@@ -74,7 +74,7 @@ body {
   font-weight: var(--fw-regular);
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 
 .ccb {

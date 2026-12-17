@@ -321,7 +321,7 @@ rig_wait 'shell_names | grep -qx "button:Wi-Fi: not connected"' 10 ||
 # Fresh glass. The bar's glass is an opaque, blurred cut of its screen's
 # wallpaper under a fixed tint, so its colour follows the picture it was
 # cut from. Expected: the slice's middle pixel (the shell's own GlassSlice)
-# under rgba(14, 17, 22, 0.62) (the bar's dark tint).
+# under rgba(14, 17, 22, 0.88) (the bar's dark tint).
 glass_expect() {
   python3 - "$SHELL_BUS_NAME" <<'PY'
 import io
@@ -334,7 +334,7 @@ obj = dbus.SessionBus().get_object(sys.argv[1], "/org/pikkoos/ShellTest1")
 png = bytes(dbus.Interface(obj, "org.pikkoos.ShellTest1").GlassSlice("glass/HEADLESS-1/menubar.png"))
 im = Image.open(io.BytesIO(png)).convert("RGB")
 px = im.getpixel((im.width // 2, im.height // 2))
-a = 0.62
+a = 0.88
 print("#%02X%02X%02X" % tuple(round(c * (1 - a) + t * a) for c, t in zip(px, (14, 17, 22))))
 PY
 }

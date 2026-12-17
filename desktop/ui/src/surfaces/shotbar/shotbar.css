@@ -61,7 +61,7 @@ body {
   flex-basis: 100%;
   margin: 0;
   text-align: center;
-  color: var(--quiet-on-dark);
+  color: var(--quiet-on-glass);
 }
 .note:empty {
   display: none;

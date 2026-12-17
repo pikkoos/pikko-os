@@ -79,7 +79,7 @@ test("thinking is grey, the cloud is red, this device is green", async ({ page }
   await open(page);
   const bg = () => dot(page).evaluate((el) => getComputedStyle(el).backgroundColor);
   await emit(page, indicator("thinking"));
-  expect(await bg()).toBe(tokenRgb("quiet-on-dark"));
+  expect(await bg()).toBe(tokenRgb("quiet-on-glass"));
   await emit(page, indicator("using_cloud"));
   expect(await bg()).toBe(tokenRgb("needs-you-on-dark"));
   await emit(page, indicator("working_device"));
