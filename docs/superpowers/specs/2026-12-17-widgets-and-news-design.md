@@ -1,13 +1,13 @@
 # Widgets and News: design
 
-Status: drawn on the founder's canvas on 17 December 2026, waiting for his approval. This is step 3 of the [clean blue look](2026-12-17-blue-brand-design.md). Nothing is built, and it starts after steps 1 and 2.
+Status: approved by the founder on 17 December 2026. This is step 3 of the [clean blue look](2026-12-17-blue-brand-design.md). Nothing is built, and it starts after steps 1 and 2. Part 3a has its [build plan](../plans/2026-12-17-widgets-3a.md).
 Drawing: [widgets on the home screen](2026-12-17-blue-brand/widgets.png). The other screens are on the canvas page "Apps and wallpaper".
 
 ## Why
 
 The founder asked for news articles, and for widgets people can set up themselves. The floating home has room beside the conversation, and a glance at news, weather or a note shouldn't need a question to the assistant.
 
-**Decided by the founder:** news and configurable widgets, on the floating home, after steps 1 and 2. Everything else here is my proposal.
+**Decided by the founder:** news and configurable widgets, on the floating home, after steps 1 and 2. He then approved this design, with the three choices at the end.
 
 ## Goals
 
@@ -68,7 +68,7 @@ Plutos doesn't copy the rest of a page from the website. Sites set their own ter
 ## Weather
 
 - There is no weather in Plutos today. The first-run switch only saves a choice, so the line "Rain from 3 PM" in the home drawings waits for this part.
-- **Proposed source: MET Norway.** It is free, also for paid products. It requires the app to name itself, and answers to be kept for 3 hours (30 minutes in the Nordic countries).
+- **Source: MET Norway.** It is free, also for paid products. It requires the app to name itself, and answers to be kept for 3 hours (30 minutes in the Nordic countries).
 - MET Norway asks an app with a lot of traffic to send it all through one relay, which goal 3 rules out. Ask them before release. Its data licence and the credit it wants must also be read first.
 - Not proposed: Open-Meteo. Its free service is for non-commercial use, and 10,000 requests a day would be shared by everyone.
 - The place is typed, and found in a list kept on the computer. "Use my location" follows the existing switch and is off until chosen. The position is rounded to about 1 km before it is sent.
@@ -101,11 +101,11 @@ Plutos doesn't copy the rest of a page from the website. Sites set their own ter
 - Contrast as in the clean look, on all four wallpapers and on a person's own photo.
 - The home opens as fast with eight widgets as with none, within 50 ms.
 
-## For the founder to decide
+## Decided with the approval
 
-1. **Which news sites are offered at the start.** Proposed: none is turned on. The app suggests a short list for the person's country, with each site's terms read first.
-2. **Whether a new person starts with widgets.** Proposed: no. The wallpaper and the conversation come first, and "Widgets" is in the side panel.
-3. **The weather source.** Proposed: MET Norway, after asking them about traffic.
+1. **News sites at the start:** none is turned on. The app suggests a short list for the person's country, with each site's terms read first.
+2. **A new person starts without widgets.** The wallpaper and the conversation come first, and "Widgets" is in the side panel.
+3. **The weather source is MET Norway,** after asking them about traffic.
 
 ## Left to the builder
 

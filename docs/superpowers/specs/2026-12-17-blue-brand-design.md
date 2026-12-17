@@ -142,3 +142,25 @@ Step 1 is built on one branch and merged in one go, so `main` is never half blue
 ## Left to the builder
 
 In-between shades (hover, tints, Settings' tiles), exact spacing, and the curves of the mark within the geometry in the plan.
+
+## Proposed on 17 December, waiting for the founder's pick
+
+None of this is in the step 1 plan yet. All of it is drawn on the canvas.
+
+**Default wallpaper.** He asked for one that people remember, as they remember the Windows XP hill. Three places, not patterns:
+
+| | What | |
+|---|---|---|
+| **Heart Hill** | One hill of blue flowers and one white tree whose crown is a heart | Recommended. The same place at dawn, by day, in the monsoon and at night, so it fits the four names and the "by time of day" setting we already have |
+| Heartrise | Pluto, with its heart, behind a dark hill at dusk | Needs three more moods |
+| Heart Lake | A heart-shaped lake in a forest | The busiest behind windows, and green |
+
+- [The four moods](2026-12-17-blue-brand/heart-hill.jpg), and [on the home screen](2026-12-17-blue-brand/heart-hill-home.jpg).
+- The pictures were made with Canva's image generator from our own description, not from the XP photo. The day sky was then deepened. Canva's pages say the maker owns the output and may sell it, and that in many countries it is unclear who owns a picture made by AI. Read the current terms in full before release, and decide whether the Apache licence covers the pictures or they get their own line in `NOTICE`.
+- White text has at least 5.6:1 on the day sky where the greeting is, 6.2:1 in the monsoon, and dark text has 10.6:1 at dawn. Stars are brighter than the night sky's average, so the night greeting needs its own check.
+- The conversation moves from 532 px to 400 px from the left on a 1,440 px screen, so it doesn't cover the tree.
+- They are pictures of 3,840 by 2,168 and about 2 MB each, not SVGs. The wallpaper code, the sign-in screen and the installer must accept that.
+
+**Loading logo.** He said the circling dot isn't good. [Three ways](2026-12-17-blue-brand/loading-logo.png): the p writes itself in one stroke around its heart, the heart beats, and the stroke lets go (2.2 s, recommended); the p fills up; or only the heart beats. If he picks the first, it replaces "the moon appears only while the assistant works", and the 1.5 second build uses the same stroke.
+
+**Landing page.** [One day on one hill](2026-12-17-blue-brand/landing.jpg): the page goes from day, through rain and night, to the next morning. Each part shows one thing Plutos does. It uses only claims from the README, marks background jobs as in testing and the phone app as not in the stores, and leaves out apps that aren't built. It needs Heart Hill. Nothing on the live site changes without his yes.
