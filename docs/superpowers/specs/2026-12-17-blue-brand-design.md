@@ -1,112 +1,126 @@
-# Blue brand and a redrawn logo: design
+# Clean blue look and a simpler logo: design
 
-Status: waiting for the founder's approval. No product code has changed.
-Drawings: [screens.png](2026-12-17-blue-brand/screens.png), [logo.png](2026-12-17-blue-brand/logo.png).
+Status: the founder approved the look on 17 December 2026. No product code has changed.
+Drawings: [home](2026-12-17-blue-brand/home.png), [logo](2026-12-17-blue-brand/logo.png), [Mac](2026-12-17-blue-brand/mac.png), [phone](2026-12-17-blue-brand/phone.png), [wallpapers and start-up](2026-12-17-blue-brand/wallpapers.png), [colours](2026-12-17-blue-brand/colours.png).
 
 ## Why
 
-The founder asked for blue, or something else, in place of the brown (rust) look, and for a better logo.
+The founder asked for blue in place of the brown (rust) look, then for something "clean and sleek and minimalistic".
 
 **Decided by the founder, 17 December 2026**
 
-- Colour A, Blue. Not picked: blue on cream, violet, teal.
-- Logo 1, the Heart p redrawn. Not picked: orbit p, heart planet, talking p.
+- Blue. Not picked: blue on cream, violet, teal.
+- The Heart p, redrawn. Not picked: orbit p, heart planet, talking p.
+- The Clean drawings, over a busier blue version with cards, tags and a dark side panel.
 
-The rest is my call, and the bigger calls are marked so.
+**Told to the founder with the drawings:** this is bigger than a colour change, it replaces the Mac drawings approved earlier that day, the phone loses its bottom tabs, and it is built in two steps. The rest is my call.
 
 ## Goals
 
-1. No brown is left in anything Plutos draws: screens, icons, wallpapers, start-up, installer, phone app, website.
-2. Blue never confuses the labels people rely on. "On this device", "cloud" and "Needs your OK" each stay easy to tell apart.
-3. Text has at least 4.5:1 contrast, and 7:1 with high contrast on, as the tests already require.
-4. Documents, sheets and slides people already have look the same as before.
+1. No brown is left in anything Plutos draws, except inside documents (below).
+2. One blue button at a time. Everything else is quiet text.
+3. "On this device", "in the cloud" and "Needs your OK" are always said in words. Colour only helps.
+4. Text has at least 4.5:1 contrast, and 7:1 with high contrast on.
+5. Nothing people can do today goes missing.
+
+**It has failed if** a release is half blue and half brown, if someone's old slides change colour, or if clean means people can't find something.
 
 ## Not included
 
-- A theme picker, or letting people choose the brand colour.
-- New layouts, new fonts, or a light and dark switch.
-- The app accent colours in Settings. They are the person's own choice, and "Brown" stays in that list.
-- Renaming Pikko to Plutos in code. That has its own plan.
+- A theme picker, a light and dark switch, or new fonts.
+- The accent colours in Settings. "Brown" stays there as the person's own choice.
+- Renaming Pikko to Plutos in code.
 
-**It has failed if** some screens are blue and others still brown in one release, or if someone's old slides change colour.
+## Two steps
+
+| Step | What |
+|---|---|
+| **1** | Colours everywhere on the desktop, the logo, the home screen, wallpapers, start-up and installer. The website is prepared with it. Plutos for Mac is built to the Clean drawings |
+| **2** | The phone app, and the clean layout for Files, Office, Settings, the bars and the other apps. Each gets its own short design |
+
+Most apps and system panels are dark today. In step 1 they stay dark and take the new dark colours, so nothing is brown. In step 2 they get the clean layout.
 
 ## Colours
 
-| Role | Today | New | Used for |
-|---|---|---|---|
-| Brand | `#8E3B22` | `#1F4FC4` | Main buttons and the logo on light |
-| Brand on dark | `#C98E62` | `#8FB0FF` | Main buttons and highlights on dark |
-| Brand deep | `#6B2A17` | `#14317D` | Wallpapers, second shade |
-| Text on dark | `#F4E6D2` | `#EAF0FC` | Text on dark surfaces |
-| Dark surface | `#2E2B33` | `#1C2436` | The jobs rail, bars, menus |
-| Raised dark surface | `#3A3640` | `#2A3449` | Cards on dark |
-| Deepest ground | `#16141A` | `#131A2A` | Lock screen, start-up, text on light blue |
-| Page | `#FBF5EC` | `#F4F7FD` | The conversation |
-| Lines on the page | `#E9DECF` | `#D9E2F3` | Card edges |
-| Assistant, on this device | `#8CCBEA` | `#7BDCC0` | The moon, running jobs, "on this Mac" |
-| The same, as text on light | `#245A73` | `#14655A` | "on this device" |
-| Cloud, needs your OK | `#C98E62` | `#FFA8A0` | Labels on dark |
-| The same, on light | `#8E3B22` | `#C02F3C` | The "Needs your OK" tag |
+| Role | Today | New |
+|---|---|---|
+| Page | `#FBF5EC` | `#FFFFFF` |
+| Text | `#16141A` | `#12151C` |
+| Quiet text | `#6E6775` | `#666D7C` |
+| Soft fill (your message, the chosen row) | `#F4E6D2` | `#F5F6F8` |
+| Hairline | `#E9DECF` | `#E8EAEF` |
+| Brand | `#8E3B22` | `#1F4FC4` |
+| Brand on dark | `#C98E62` | `#8FB0FF` |
+| Ground (start-up, lock, phone) | `#16141A` | `#0E1116` |
+| Dark surface | `#2E2B33` | `#181C24` |
+| Hairline on dark | | `#262C37` |
+| Text on dark | `#F4E6D2` | `#F2F4F8` |
+| Quiet text on dark | `#A8A2AF` | `#9AA3B2` |
+| Working, or on this device: dot on light | `#245A73` | `#178A6C` |
+| The same, on dark | `#8CCBEA` | `#7BDCC0` |
+| Needs your OK, or cloud: dot on light | `#8E3B22` | `#E5484D` |
+| The same, on dark | `#C98E62` | `#FF8E88` |
 
-Three changes in meaning come with this:
-
-- **The assistant becomes mint.** It is light blue today, which would be lost beside blue buttons.
-- **"Cloud" and "Needs your OK" get their own coral.** Today they share the main button's colour.
-- **The keyboard focus ring becomes blue,** `#8FB0FF` on dark and `#1F4FC4` on light. Today it shares the assistant's colour.
+- On light, mint and coral are dots beside words. On dark they may also colour a short label.
+- The keyboard focus ring is the brand colour: `#1F4FC4` on light, `#8FB0FF` on dark.
+- The mint dot on light is deeper than in the drawings, whose `#25B48F` is only 2.6:1 on white.
+- With high contrast on, quiet text on light becomes `#4A5060` (8:1).
 
 ## Logo
 
-- One shape for the p, with a flat shoulder and no notch where the stem meets the bowl.
-- The heart stands upright and is about 40% larger. The moon is larger and sits close to the bowl.
-- In the full logo the symbol is the "p" of "plutos", so the letter is no longer there twice.
-- The moon is mint on dark and on blue, and a deeper mint, `#25B48F`, on white.
-- The drawings are drafts. I will finish the curves, the spacing to the "l", and a version for 16 to 24 px.
-- The 1.5 second build and the circling moon stay, with the same timing, redrawn for the new shape. The word then builds five letters after the p.
-- Nobody has checked the mark against registered trademarks. That is worth doing before it goes on the website.
+- A p with a flat shoulder and an upright heart, in one colour. At 32 px and below the heart is larger.
+- In the full logo the symbol is the "p" of "plutos". The letters are Unbounded Medium, used only here.
+- **The moon appears only while the assistant works,** circling as it does now. At rest there is no moon.
+- The 1.5 second build stays: the stem, the bowl, the heart, then five letters. It has no moon (my call).
+- Nobody has checked the mark against registered trademarks. Do that before it goes on the website.
+
+## Home screen
+
+As drawn: a white page, a hairline between the jobs and the conversation, no cards, headings in Inter.
+
+- Under the greeting, one line says what is happening: "Two jobs are running. One needs your OK."
+- A job is a dot, a name and one line. A running job also keeps a thin progress line. The button for a new job says "New job".
+- A question has a coral dot, the words "Needs your OK, on this device", one blue button and quiet ones. Once answered it has no dot and no buttons.
+
+**Kept though the drawing leaves them out (my call):** "Open a file or app", "Clear conversation", which assistant is in use, the microphone button, the plus button, "Terminal" on a file, the day's brief, and the offline, install and no-assistant notices. They are drawn as quiet text or plain icons.
+
+## Plutos for Mac
+
+Its approved behaviour and rules stay as they are. Only the look changes: a white bar, no letter tiles, fewer words. Its pages aren't built yet, so they start this way. The words the Mac design requires, such as where an answer comes from before anything is sent, all stay.
+
+## Phone app, in step 2
+
+One thing per screen, with the main button at the bottom. Without the tabs, a question opens by itself, and the computer's screen is reached from the computer's name at the top. The phone app lives in `plutos-mobile`. It should turn blue before it first reaches the app stores.
+
+## Documents
+
+Slides, sheets and text documents look exactly as they do today, in both directions:
+
+- A slide theme is saved by name, so recolouring "Pikko" would change old slides. An older Plutos also couldn't open a deck that uses a new theme.
+- Charts don't save their colours, so old and new ones can't be told apart.
+
+A blue theme for new documents is a step 2 design of its own.
 
 ## Approaches considered
 
 | | What | Trade-off |
 |---|---|---|
-| **A, picked (my call)** | Rename the colour tokens by what they do (`--brand`, `--assistant`, `--cloud`), change the values, and move fixed colours onto them where possible | More lines change once. Cloud, assistant and focus can be told apart, and the next colour change is small |
-| B | Keep the names and change only the values | Fastest, but `--rust` would be blue, and today's shared uses would stay mixed up |
+| **A, picked (my call)** | Name the colour tokens by what they do, sort each use, and move fixed colours onto them where possible | More lines change once. Roles that share a colour today can differ |
+| B | Keep the names and change only the values | Fast, but `--rust` would be blue, and "cloud" and "main button" would stay one colour |
 | C | A full theme system | Nobody asked for it, and every screen would need testing in each theme |
-
-## What changes
-
-About 83 files on `main` name one of the old colours, and more use them as `rgba(...)`.
-
-1. **The source of truth:** `brand/` (README, SVG and PNG files), `desktop/ui/src/lib/tokens.css`, `Logo.tsx` and `logo.css`.
-2. **Screens and apps:** stylesheets with fixed colours, the conversation home, and the app icons.
-3. **Parts drawn without our web pages:** prompts, safe mode, the share picker, lock and sign-in, the terminal's colours, the browser theme and extension, and window frames.
-4. **Wallpapers:** Sunrise, Dawn, Monsoon and Night are redrawn in blue. Their names stay, so saved settings keep working.
-5. **Start-up and installer:** GRUB, Plymouth and Calamares, including their pictures.
-6. **The phone app:** colours, logo and app icons, in its own repository, `plutos-mobile`. If pull request #86 is still open then, nothing is changed in the old `mobile/` folder.
-7. **The website:** `assets/site.css`, the icons and the screenshots.
-8. **Plutos for Mac:** its pages aren't built yet, so they start from the new tokens. Its approved layouts stay; only the colours in the drawings are out of date.
-
-**People's documents.** Slides save a theme by name, so changing the "Pikko" theme would recolour old slides. It keeps its colours, and new presentations start with a new blue theme. Charts need the same care: charts already in a sheet keep their colours.
 
 ## Testing
 
-- A check that fails if an old brand colour, as hex or `rgb`, is used outside a short list of exceptions (the old slide theme, old charts, Settings' "Brown").
-- The existing accessibility and high-contrast tests, plus contrast checks for the pairs in the table.
-- The existing tests that look for exact colours (lock, theme, start-up and others) move to the new values.
-- The logo tests, updated for the new shape, including Reduce Motion.
-- An old presentation and an old chart are opened and compared before and after.
-- Before and after pictures of the main screens go to the founder before release.
+- A check in CI fails on an old brand colour, as hex or `rgb`, outside a short list of exceptions.
+- Contrast is checked for the pairs above, and the accessibility tests run in plain and high contrast.
+- Tests that look for exact colours move to the new values, and reference pictures are remade and looked at one by one.
+- A saved deck and a sheet with a chart look the same before and after.
+- The founder sees before and after pictures before any release.
 
-## Order of work
+## Releasing
 
-1. `brand/`, the tokens and the logo, with the check for old colours listing what is left.
-2. Screens, apps, icons and wallpapers.
-3. The parts drawn without web pages, then start-up and installer. The list of leftovers is now empty.
-4. The phone app and the website, prepared and held.
-
-Steps 1 to 3 are built on one branch and merged together, so `main` is never half blue. Office files are also being changed on `pap-stage3` and `office-templates`, so whichever lands second takes the other's changes.
-
-The desktop release, the phone app and the website should change at about the same time. Each of those goes out only with the founder's yes.
+Step 1 is built on one branch and merged in one go, so `main` is never half blue. The desktop release, the browser add-on (which Mozilla signs) and the website each go out only with the founder's yes, at about the same time.
 
 ## Left to the builder
 
-Exact token names, the in-between shades (hover, tints, tiles), the wallpaper drawings, and how old charts are recognised.
+In-between shades (hover, tints, Settings' tiles), exact spacing, and the curves of the mark within the geometry in the plan.
