@@ -19,10 +19,10 @@ cd "$(dirname "$0")/../../.."
 trap 'rig_down; kill ${APP1:-} ${APP2:-} 2>/dev/null || true' EXIT
 
 D="$PWD/desktop/session/data"
-INK='#16141A'
+INK='#0E1116'
 
 # Static: the shipped files say what the brief says.
-grep -q '^window.active.title.bg.color: #16141A$' "$D/themes/Pikko/labwc/themerc" ||
+grep -q '^window.active.title.bg.color: #0E1116$' "$D/themes/Pikko/labwc/themerc" ||
   rig_assert_eq "missing" "ink title bar" "themerc"
 grep -q '<name>Pikko</name>' "$D/labwc/rc.xml" || rig_assert_eq "missing" "theme Pikko" "rc.xml"
 grep -q '<cornerRadius>12</cornerRadius>' "$D/labwc/rc.xml" || rig_assert_eq "missing" "12" "cornerRadius"
