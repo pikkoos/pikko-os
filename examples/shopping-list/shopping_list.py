@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Shopping list: the example app of docs/developers/README.md.
+"""Shopping list: the example app of docs/developers/tutorial.md.
 
 A small GTK 4 app that a person and an assistant can both use. The comments
-marked 1 to 5 are the five things the guide explains.
+marked 1 to 5 are the five things the documentation explains.
 
     sudo apt install python3-gi gir1.2-gtk-4.0
     python3 shopping_list.py
