@@ -9,6 +9,7 @@
 //! - `Views()`: every web view the window holds: its role, address, whose
 //!   context it is in, whether it shows, where, and whether its page's own
 //!   scripts may run.
+//! - `PIKKO_BROWSER_TEST_POSITION=lat,lon` stands in for a location service.
 //! - `ReaderParse()`: runs only reader view's first half (Readability in its
 //!   world), and answers the article's title.
 
@@ -109,6 +110,32 @@ pub fn register(
             ),
         })
         .build()
+}
+
+/// `PIKKO_BROWSER_TEST_POSITION=lat,lon`: the rig has no location service,
+/// so the pages' geolocation manager reports this place when a page the
+/// person allowed asks.
+pub fn mock_position(b: &Rc<Browser>) {
+    let Some((lat, lon)) = std::env::var("PIKKO_BROWSER_TEST_POSITION")
+        .ok()
+        .and_then(|v| {
+            let (a, o) = v.split_once(',')?;
+            Some((a.trim().parse::<f64>().ok()?, o.trim().parse::<f64>().ok()?))
+        })
+    else {
+        return;
+    };
+    let Some(manager) = b.pages.context().geolocation_manager() else {
+        return;
+    };
+    manager.connect_start(move |m| {
+        let m = m.clone();
+        glib::idle_add_local_once(move || {
+            let mut p = webkit6::GeolocationPosition::new(lat, lon, 10.0);
+            m.update_position(&mut p);
+        });
+        true
+    });
 }
 
 fn views(b: &Rc<Browser>) -> serde_json::Value {

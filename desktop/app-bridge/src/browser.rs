@@ -77,12 +77,16 @@ pub struct FindView {
     pub found: bool,
 }
 
-/// A site asks for the camera, the microphone, the location or notifications.
+/// A site asks for the camera, the microphone, the location or
+/// notifications, or to download a file nobody clicked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../ui/src/gen/apps/")]
 pub struct PermissionAsk {
     /// The whole question, e.g. "maps.example.com wants to know your location."
     pub text: String,
+    /// "Remember for this site" is offered (never in a private window, nor
+    /// for a download).
+    pub can_remember: bool,
 }
 
 /// The small chrome view over the page.
@@ -117,6 +121,8 @@ pub struct DownloadItem {
     pub received: u64,
     #[ts(type = "number | null")]
     pub total: Option<u64>,
+    /// Plain words on why it stopped or wasn't opened.
+    pub note: Option<String>,
 }
 
 /// One bookmark.

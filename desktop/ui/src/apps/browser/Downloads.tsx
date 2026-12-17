@@ -45,6 +45,7 @@ export function Downloads({ items }: { items: DownloadItem[] }) {
                   {d.name}
                 </span>
                 <span class="bt-sub">{status(d)}</span>
+                {d.note ? <span class="bt-sub">{d.note}</span> : null}
               </div>
               <div class="bt-row-keys">
                 {d.state === "done" ? (

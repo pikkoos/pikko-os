@@ -79,6 +79,8 @@ async fn call(b: &Rc<Browser>, body: AppCall) -> Result<Value, String> {
                 return Err("Type a whole web address, starting with https://.".into());
             }
             popover::close(b);
+            // The person typed it: a download from it is theirs.
+            b.downloads.approve(input);
             b.page().load_uri(input);
             Ok(Value::Null)
         }
@@ -168,6 +170,7 @@ fn bookmark(b: &Rc<Browser>, op: BookmarkOp) -> Result<Value, String> {
                 return Err("That bookmark is gone.".into());
             };
             popover::close(b);
+            b.downloads.approve(&m.url);
             b.page().load_uri(&m.url);
         }
     }

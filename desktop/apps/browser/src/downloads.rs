@@ -2,22 +2,30 @@
 //! `~/Downloads`, through `pikko_browser_core::downloads` (a free name,
 //! written as `<name>.part` until finished).
 //!
-//! A download never runs anything by itself. The one file the browser opens
-//! on its own is a PDF the person navigated to (a main-frame response of
-//! `application/pdf`): it is downloaded, then handed to the app set for PDF
-//! files through GIO (Plutos's Viewer, `pikko-app viewer <file>`). Every
-//! other file is opened only when the person clicks it in the list, and a
-//! file that runs or installs something opens its folder instead.
+//! A download never runs anything by itself:
+//! - A download the person didn't lead to (no click on the page in the last
+//!   5 seconds, and not the address they opened) waits for "This site wants
+//!   to download …".
+//! - The one file the browser opens on its own is a PDF the person opened (a
+//!   main-frame response of `application/pdf`). It is kept under a name
+//!   ending in `.pdf`, and handed to the app set for `application/pdf`
+//!   (Plutos's Viewer, `pikko-app viewer <file>`) only if it starts with
+//!   `%PDF-`. The server's name and type never choose the app.
+//! - Every other file opens only when the person clicks it in the list, and
+//!   only the kinds on `may_open`'s list; anything else opens its folder.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use pikko_app_bridge::{DownloadItem, DownloadOp, DownloadState};
-use pikko_browser_core::downloads::{DownloadId, DownloadStatus, Downloads, may_open};
+use pikko_browser_core::downloads::{
+    DownloadId, DownloadStatus, Downloads, is_pdf, may_open, pdf_name, safe_name,
+};
 use serde_json::Value;
 use webkit6::prelude::*;
 use webkit6::{Download, PolicyDecisionType, ResponsePolicyDecision};
@@ -25,13 +33,19 @@ use webkit6::{Download, PolicyDecisionType, ResponsePolicyDecision};
 use crate::window::Browser;
 
 const PDF: &str = "application/pdf";
+/// A click on the page this recently leads to a download.
+const CLICK_WINDOW: Duration = Duration::from_secs(5);
 
 pub struct DownloadList {
     list: RefCell<Downloads>,
     /// The ones still running, to cancel.
     live: RefCell<HashMap<u32, Download>>,
-    /// Addresses of PDFs the person navigated to: opened when done.
+    /// Addresses of PDF responses in the tab: opened when done (if led to).
     pdfs: RefCell<HashSet<String>>,
+    /// Addresses the person opened themselves (typed, a bookmark, "Allow").
+    approved: RefCell<HashSet<String>>,
+    /// The person's last click on the page.
+    last_click: Cell<Option<Instant>>,
 }
 
 impl Default for DownloadList {
@@ -46,7 +60,29 @@ impl DownloadList {
             list: RefCell::new(Downloads::new()),
             live: RefCell::new(HashMap::new()),
             pdfs: RefCell::new(HashSet::new()),
+            approved: RefCell::new(HashSet::new()),
+            last_click: Cell::new(None),
         }
+    }
+
+    /// The person opened `uri` themselves: a download from it needs no question.
+    pub fn approve(&self, uri: &str) {
+        self.approved.borrow_mut().insert(uri.to_owned());
+    }
+
+    /// The person clicked on the page.
+    pub fn clicked(&self) {
+        self.last_click.set(Some(Instant::now()));
+    }
+
+    fn led_to(&self, uris: &[&str]) -> bool {
+        let mut approved = self.approved.borrow_mut();
+        let by_address = uris.iter().any(|u| approved.remove(*u));
+        by_address
+            || self
+                .last_click
+                .get()
+                .is_some_and(|t| t.elapsed() <= CLICK_WINDOW)
     }
 
     /// The list as the chrome shows it: names only.
@@ -65,6 +101,7 @@ impl DownloadList {
                 },
                 received: v.received,
                 total: v.total,
+                note: v.note,
             })
             .collect()
     }
@@ -122,27 +159,37 @@ pub fn attach(b: &Rc<Browser>) {
                     d.cancel();
                     return true;
                 };
-                begin(&b, d, suggested);
+                let request = d.request().and_then(|r| r.uri()).map(|u| u.to_string());
+                let response = d.response().and_then(|r| r.uri()).map(|u| u.to_string());
+                let uris: Vec<&str> = [&request, &response].into_iter().flatten().map(String::as_str).collect();
+                let pdf = {
+                    let mut pdfs = b.downloads.pdfs.borrow_mut();
+                    uris.iter().fold(false, |found, u| pdfs.remove(*u) || found)
+                };
+                let name = if pdf { pdf_name(suggested) } else { safe_name(suggested) };
+                if !b.downloads.led_to(&uris) {
+                    // Nobody clicked: ask first. "Allow" downloads it again
+                    // from its address (a PDF is then kept, not opened).
+                    d.cancel();
+                    if let Some(uri) = request.or(response) {
+                        crate::permissions::ask_download(&b, uri, name);
+                    }
+                    return true;
+                }
+                begin(&b, d, &name, pdf);
                 true
             });
         });
 }
 
 /// The download has a name: give it a free one in the folder and follow it.
-fn begin(b: &Rc<Browser>, d: &Download, suggested: &str) {
-    let part = b.downloads.list.borrow_mut().start(suggested, &folder());
+fn begin(b: &Rc<Browser>, d: &Download, name: &str, open_when_done: bool) {
+    let part = b.downloads.list.borrow_mut().start(name, &folder());
     let Some(id) = b.downloads.list.borrow().id_of(&part) else {
+        // No free name: the list says so in plain words.
         d.cancel();
+        b.emit_state();
         return;
-    };
-    let uri = d.response().and_then(|r| r.uri()).map(|u| u.to_string());
-    let request = d.request().and_then(|r| r.uri()).map(|u| u.to_string());
-    let open_when_done = {
-        let mut pdfs = b.downloads.pdfs.borrow_mut();
-        [uri, request]
-            .into_iter()
-            .flatten()
-            .any(|u| pdfs.remove(&u))
     };
     // The .part file exists (it holds the name), so WebKit may write over it.
     d.set_allow_overwrite(true);
@@ -183,7 +230,17 @@ fn begin(b: &Rc<Browser>, d: &Download, suggested: &str) {
         let done = b.downloads.list.borrow_mut().finish(id);
         b.emit_state();
         match done {
-            Ok(path) if open_when_done => open_in_its_app(&path),
+            Ok(path) if open_when_done => {
+                if is_pdf(&path) {
+                    open_pdf(&path);
+                } else {
+                    b.downloads
+                        .list
+                        .borrow_mut()
+                        .set_note(id, "Not opened: this isn't a PDF file.");
+                    b.emit_state();
+                }
+            }
             Ok(_) => {}
             Err(e) => glib::g_warning!("pikko-browser", "download not kept: {e}"),
         }
@@ -191,8 +248,29 @@ fn begin(b: &Rc<Browser>, d: &Download, suggested: &str) {
     b.emit_state();
 }
 
-/// Hands a file to the app the person set for its type (for a PDF, Plutos's
-/// Viewer). Never for a file that runs or installs something.
+/// "Allow" on "This site wants to download …": the browser downloads it
+/// again from its address, as the person's own.
+pub fn download_approved(b: &Rc<Browser>, uri: &str) {
+    b.downloads.approve(uri);
+    if b.pages.session().download_uri(uri).is_none() {
+        glib::g_warning!("pikko-browser", "the download could not start again");
+    }
+}
+
+/// A PDF goes to the app set for `application/pdf` (Plutos's Viewer), never
+/// to the app a server's file name would pick.
+fn open_pdf(path: &Path) {
+    let Some(app) = gio::AppInfo::default_for_type(PDF, false) else {
+        glib::g_warning!("pikko-browser", "no app opens PDF files");
+        return;
+    };
+    if let Err(e) = app.launch(&[gio::File::for_path(path)], gio::AppLaunchContext::NONE) {
+        glib::g_warning!("pikko-browser", "could not open the PDF: {e}");
+    }
+}
+
+/// Hands a file to the app the person set for its type, on their click.
+/// Only the kinds on `may_open`'s list; anything else opens its folder.
 fn open_in_its_app(path: &Path) {
     let name = path
         .file_name()

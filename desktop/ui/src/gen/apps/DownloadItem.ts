@@ -4,4 +4,8 @@ import type { DownloadState } from "./DownloadState";
 /**
  * One download: its file name, never its path.
  */
-export type DownloadItem = { id: number, name: string, state: DownloadState, received: number, total: number | null, };
+export type DownloadItem = { id: number, name: string, state: DownloadState, received: number, total: number | null, 
+/**
+ * Plain words on why it stopped or wasn't opened.
+ */
+note: string | null, };

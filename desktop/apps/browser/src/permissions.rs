@@ -2,9 +2,24 @@
 //! notifications. A site's request is answered from what the person
 //! remembered for that exact site; otherwise the chrome's permission bar
 //! asks ("<site> wants to know your location.", "Allow", "Don't allow",
-//! "Remember for this site"). The site is the tab's own address, never a
-//! word from the page. Any other request (pointer lock, clipboard, media
-//! keys, device lists, storage access, XR) is refused.
+//! "Remember for this site"). Any other request (pointer lock, clipboard,
+//! media keys, device lists, storage access, XR) is refused.
+//!
+//! - The site is the page the tab has committed, recorded when it commits
+//!   and cleared when a navigation starts, never the address the tab is
+//!   going to and never a word from the page. While no page is committed,
+//!   every request is refused: a page that leaves for a site the person
+//!   allowed can't ask in that site's name before it arrives.
+//! - WebKitGTK's request doesn't say which frame asked, so a request from an
+//!   embedded frame is shown and decided under the page's own address. A
+//!   cross-origin frame reaches us only when the page let it (`allow=`),
+//!   as WebKit applies the Permissions Policy first. `navigator.permissions
+//!   .query` is answered by the same page's address, so the two agree.
+//! - The same question from the same site waits once; at most 8 wait.
+//! - The bar also asks "This site wants to download …" for a download
+//!   nobody clicked (`downloads.rs`); that one can't be remembered.
+//! - A private window has no store: nothing is remembered, and the bar
+//!   offers no "Remember for this site".
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -22,13 +37,22 @@ use webkit6::{
     PermissionState, PermissionStateQuery, UserMediaPermissionRequest,
 };
 
+use crate::downloads;
 use crate::window::Browser;
 
-/// A request waiting for the person's answer.
-struct Waiting {
-    request: PermissionRequest,
-    origin: Origin,
-    asked: Vec<Permission>,
+/// At most this many questions wait; any more are refused.
+const MAX_WAITING: usize = 8;
+
+/// A question waiting for the person's answer.
+enum Waiting {
+    /// One site's request (several, when it asked the same again).
+    Site {
+        requests: Vec<PermissionRequest>,
+        origin: Origin,
+        asked: Vec<Permission>,
+    },
+    /// A download nobody clicked.
+    Download { uri: String, name: String },
 }
 
 pub struct SitePermissions {
@@ -37,10 +61,14 @@ pub struct SitePermissions {
 }
 
 impl SitePermissions {
-    pub fn open(sites: &Path) -> SitePermissions {
-        let store = Permissions::open(sites)
-            .inspect_err(|e| glib::g_warning!("pikko-browser", "site permissions: {e}"))
-            .ok();
+    /// The store in `<profile>/sites.sqlite`; `None` for a private window,
+    /// which remembers nothing.
+    pub fn open(sites: Option<&Path>) -> SitePermissions {
+        let store = sites.and_then(|path| {
+            Permissions::open(path)
+                .inspect_err(|e| glib::g_warning!("pikko-browser", "site permissions: {e}"))
+                .ok()
+        });
         SitePermissions {
             store,
             waiting: RefCell::new(VecDeque::new()),
@@ -49,8 +77,15 @@ impl SitePermissions {
 
     /// The question the permission bar shows now.
     pub fn ask(&self) -> Option<PermissionAsk> {
-        self.waiting.borrow().front().map(|w| PermissionAsk {
-            text: question(&w.origin, &w.asked),
+        self.waiting.borrow().front().map(|w| match w {
+            Waiting::Site { origin, asked, .. } => PermissionAsk {
+                text: question(origin, asked),
+                can_remember: self.store.is_some(),
+            },
+            Waiting::Download { name, .. } => PermissionAsk {
+                text: format!("This site wants to download {name}."),
+                can_remember: false,
+            },
         })
     }
 
@@ -108,12 +143,13 @@ fn permission_named(name: &str) -> Option<Permission> {
 
 pub fn attach(b: &Rc<Browser>) {
     let weak = Rc::downgrade(b);
-    b.page().connect_permission_request(move |view, request| {
+    b.page().connect_permission_request(move |_, request| {
         let Some(b) = weak.upgrade() else {
             request.deny();
             return true;
         };
-        let origin = view.uri().and_then(|u| Origin::from_url(&u));
+        // The committed page, never the address the tab is going to.
+        let origin = b.committed_origin();
         let (Some(origin), Some(asked)) = (origin, asked_for(request)) else {
             request.deny();
             return true;
@@ -122,44 +158,73 @@ pub fn attach(b: &Rc<Browser>) {
             Some(true) => request.allow(),
             Some(false) => request.deny(),
             None => {
-                b.permissions.waiting.borrow_mut().push_back(Waiting {
-                    request: request.clone(),
-                    origin,
-                    asked,
+                let mut waiting = b.permissions.waiting.borrow_mut();
+                let same = waiting.iter().position(|w| {
+                    matches!(w, Waiting::Site { origin: o, asked: a, .. } if *o == origin && *a == asked)
                 });
+                if let Some(at) = same {
+                    if let Some(Waiting::Site { requests, .. }) = waiting.get_mut(at) {
+                        requests.push(request.clone());
+                    }
+                } else if waiting.len() >= MAX_WAITING {
+                    request.deny();
+                    return true;
+                } else {
+                    waiting.push_back(Waiting::Site {
+                        requests: vec![request.clone()],
+                        origin,
+                        asked,
+                    });
+                }
+                drop(waiting);
                 b.emit_state();
             }
         }
         true
     });
 
-    // `navigator.permissions.query()`: what was remembered, else "prompt".
+    // `navigator.permissions.query()`: what was remembered for the
+    // committed page, else "prompt".
     let weak = Rc::downgrade(b);
     b.page()
         .connect_query_permission_state(move |_, query: &PermissionStateQuery| {
-            let (Some(b), Some(p)) = (
-                weak.upgrade(),
-                query.name().and_then(|n| permission_named(&n)),
-            ) else {
+            let name = query.name().map(|n| n.to_string()).unwrap_or_default();
+            let (Some(b), Some(p)) = (weak.upgrade(), permission_named(&name)) else {
                 return false;
             };
-            let origin = query.security_origin().and_then(|s| {
-                let scheme = s.protocol()?;
-                let host = s.host()?;
-                let url = match s.port() {
-                    0 => format!("{scheme}://{host}/"),
-                    port => format!("{scheme}://{host}:{port}/"),
-                };
-                Origin::from_url(&url)
-            });
-            let state = match origin.and_then(|o| b.permissions.remembered(&o, &[p])) {
-                Some(true) => PermissionState::Granted,
-                Some(false) => PermissionState::Denied,
-                None => PermissionState::Prompt,
+            let origin = b.committed_origin();
+            let state = match &origin {
+                None => PermissionState::Denied,
+                Some(o) => match b.permissions.remembered(o, &[p]) {
+                    Some(true) => PermissionState::Granted,
+                    Some(false) => PermissionState::Denied,
+                    None => PermissionState::Prompt,
+                },
             };
+            if cfg!(feature = "test-hooks") {
+                eprintln!(
+                    "pikko-browser: permission query {name} for {} -> {state:?}",
+                    origin.map(|o| o.to_string()).unwrap_or_default()
+                );
+            }
             query.finish(state);
             true
         });
+}
+
+/// A download nobody clicked waits for the person's answer.
+pub fn ask_download(b: &Rc<Browser>, uri: String, name: String) {
+    {
+        let mut waiting = b.permissions.waiting.borrow_mut();
+        let same = waiting
+            .iter()
+            .any(|w| matches!(w, Waiting::Download { uri: u, .. } if *u == uri));
+        if same || waiting.len() >= MAX_WAITING {
+            return;
+        }
+        waiting.push_back(Waiting::Download { uri, name });
+    }
+    b.emit_state();
 }
 
 /// The person answered the question the bar shows.
@@ -167,25 +232,53 @@ pub fn answer(b: &Rc<Browser>, allow: bool, remember: bool) {
     let Some(w) = b.permissions.waiting.borrow_mut().pop_front() else {
         return;
     };
-    if allow {
-        w.request.allow();
-    } else {
-        w.request.deny();
-    }
-    if remember && let Some(store) = &b.permissions.store {
-        for p in &w.asked {
-            if let Err(e) = store.set(&w.origin, *p, allow) {
-                glib::g_warning!("pikko-browser", "permission not kept: {e}");
+    match w {
+        Waiting::Site {
+            requests,
+            origin,
+            asked,
+        } => {
+            for r in &requests {
+                if allow {
+                    r.allow();
+                } else {
+                    r.deny();
+                }
+            }
+            // A private window has no store, whatever the call says.
+            if remember && let Some(store) = &b.permissions.store {
+                for p in &asked {
+                    if let Err(e) = store.set(&origin, *p, allow) {
+                        glib::g_warning!("pikko-browser", "permission not kept: {e}");
+                    }
+                }
+            }
+        }
+        Waiting::Download { uri, .. } => {
+            if allow {
+                downloads::download_approved(b, &uri);
             }
         }
     }
     b.emit_state();
 }
 
-/// The tab moved on: every question still waiting is refused.
+/// The tab moved on: every site question still waiting is refused (a
+/// download question stays until it is answered).
 pub fn page_left(b: &Rc<Browser>) {
-    let gone: Vec<Waiting> = b.permissions.waiting.borrow_mut().drain(..).collect();
+    let gone: Vec<Waiting> = {
+        let mut waiting = b.permissions.waiting.borrow_mut();
+        let (sites, rest): (Vec<Waiting>, Vec<Waiting>) = waiting
+            .drain(..)
+            .partition(|w| matches!(w, Waiting::Site { .. }));
+        waiting.extend(rest);
+        sites
+    };
     for w in gone {
-        w.request.deny();
+        if let Waiting::Site { requests, .. } = w {
+            for r in requests {
+                r.deny();
+            }
+        }
     }
 }

@@ -52,6 +52,10 @@ pub struct Browser {
     pub popover_kind: Cell<Option<Popover>>,
     /// The last `browser_state` sent (test hooks read it).
     pub last_state: RefCell<String>,
+    /// The site of the page the tab has committed; `None` from the moment a
+    /// navigation starts until the next page commits. Site permissions are
+    /// decided by this, never by the address the tab is going to.
+    committed: RefCell<Option<Origin>>,
 }
 
 pub fn build() -> gtk4::Application {
@@ -70,7 +74,10 @@ pub fn build() -> gtk4::Application {
         };
         let dynamic: Dynamic = Rc::new(|_| None);
         scheme::register_with_csp(views.context(), assets::ASSETS, dynamic, scheme::CSP);
-        let b = Browser::new(app, views);
+        // `--private-window` (Task 45e's flag): this stub has one window, so
+        // the whole browser is private then.
+        let private = std::env::args().skip(1).any(|a| a == "--private-window");
+        let b = Browser::new(app, views, private);
         #[cfg(feature = "test-hooks")]
         if let Some(conn) = app.dbus_connection()
             && let Err(e) = crate::test_hooks::register(&b, &conn)
@@ -85,9 +92,13 @@ pub fn build() -> gtk4::Application {
             // Only a full web address is opened from the command line (45c
             // brings the address bar's rules).
             let args = line.arguments();
-            if let Some(url) = args.get(1).and_then(|a| a.to_str())
-                && Origin::from_url(url).is_some()
+            if let Some(url) = args
+                .iter()
+                .skip(1)
+                .filter_map(|a| a.to_str())
+                .find(|a| Origin::from_url(a).is_some())
             {
+                b.downloads.approve(url);
                 b.page().load_uri(url);
             }
             b.window.present();
@@ -98,7 +109,7 @@ pub fn build() -> gtk4::Application {
 }
 
 impl Browser {
-    fn new(app: &gtk4::Application, views: ShellViews) -> Rc<Browser> {
+    fn new(app: &gtk4::Application, views: ShellViews, private: bool) -> Rc<Browser> {
         let window = gtk4::ApplicationWindow::builder()
             .application(app)
             .title("Plutos Browser")
@@ -106,7 +117,13 @@ impl Browser {
             .default_height(800)
             .build();
         let profile = Profile::default_dirs();
-        let pages = PageViews::new(&profile);
+        // A private window's pages have a throwaway session, and it opens no
+        // store in the profile (Task 45e's `PageViews::private`).
+        let pages = if private {
+            PageViews::private()
+        } else {
+            PageViews::new(&profile)
+        };
         let page = pages.create();
         page.set_vexpand(true);
         page.set_hexpand(true);
@@ -124,13 +141,19 @@ impl Browser {
         column.append(&overlay);
         window.set_child(Some(&column));
 
-        let sites = profile.data.join("sites.sqlite");
-        let zoom = ZoomStore::open(&sites)
-            .inspect_err(|e| glib::g_warning!("pikko-browser", "zoom: {e}"))
-            .ok();
-        let bookmarks = Bookmarks::open(&profile.data.join("bookmarks.sqlite"))
-            .inspect_err(|e| glib::g_warning!("pikko-browser", "bookmarks: {e}"))
-            .ok();
+        let sites = (!pages.is_private()).then(|| profile.data.join("sites.sqlite"));
+        let zoom = sites.as_deref().and_then(|s| {
+            ZoomStore::open(s)
+                .inspect_err(|e| glib::g_warning!("pikko-browser", "zoom: {e}"))
+                .ok()
+        });
+        let bookmarks = (!pages.is_private())
+            .then(|| profile.data.join("bookmarks.sqlite"))
+            .and_then(|p| {
+                Bookmarks::open(&p)
+                    .inspect_err(|e| glib::g_warning!("pikko-browser", "bookmarks: {e}"))
+                    .ok()
+            });
 
         let b = Rc::new(Browser {
             window,
@@ -142,11 +165,12 @@ impl Browser {
             bookmarks,
             downloads: downloads::DownloadList::new(),
             find: find::Find::default(),
-            permissions: permissions::SitePermissions::open(&sites),
+            permissions: permissions::SitePermissions::open(sites.as_deref()),
             reader: reader::Reader::default(),
             popover: popover::PopoverView::default(),
             popover_kind: Cell::new(None),
             last_state: RefCell::new(String::new()),
+            committed: RefCell::new(None),
             pages,
             profile,
         });
@@ -157,6 +181,8 @@ impl Browser {
         downloads::attach(&b);
         find::attach(&b);
         permissions::attach(&b);
+        #[cfg(feature = "test-hooks")]
+        crate::test_hooks::mock_position(&b);
         b.page.load_uri("about:blank");
         b.window.present();
         b
@@ -165,6 +191,12 @@ impl Browser {
     /// The front tab's view.
     pub fn page(&self) -> &WebView {
         &self.page
+    }
+
+    /// The site of the page the tab has committed (`None` while it is
+    /// between pages).
+    pub fn committed_origin(&self) -> Option<Origin> {
+        self.committed.borrow().clone()
     }
 
     /// The front tab's site, from the view's own address (never the page's word).
@@ -179,11 +211,14 @@ impl Browser {
             reader::load_changed(&b, event);
             match event {
                 LoadEvent::Started => {
-                    // The page that asked is going: its questions go too.
+                    // The page that asked is going: its questions go too,
+                    // and nothing is decided until the next page commits.
+                    *b.committed.borrow_mut() = None;
                     permissions::page_left(&b);
                     find::close(&b);
                 }
                 LoadEvent::Committed => {
+                    *b.committed.borrow_mut() = b.page_origin();
                     let level = match (&b.zoom, b.page_origin()) {
                         (Some(z), Some(o)) => z.get(&o),
                         _ => 1.0,
@@ -202,6 +237,18 @@ impl Browser {
                 }
             });
         }
+        // The person's clicks on the page: a download within 5 seconds of
+        // one is theirs (`downloads.rs`). Watched, never taken.
+        let click = gtk4::GestureClick::new();
+        click.set_button(0);
+        click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        click.connect_pressed(move |_, _, _, _| {
+            if let Some(b) = weak.upgrade() {
+                b.downloads.clicked();
+            }
+        });
+        self.page.add_controller(click);
         // A page's own menus and dialogs stay WebKit's; a page never opens a
         // window (45c turns a link with a target into a tab).
         self.page.connect_create(|_, _| None);

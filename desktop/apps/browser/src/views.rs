@@ -32,6 +32,7 @@ impl Profile {
 pub struct PageViews {
     context: WebContext,
     session: NetworkSession,
+    private: bool,
 }
 
 impl PageViews {
@@ -42,7 +43,30 @@ impl PageViews {
         let cache = profile.cache.join("web");
         let session = NetworkSession::new(data.to_str(), cache.to_str());
         session.set_tls_errors_policy(TLSErrorsPolicy::Fail);
-        PageViews { context, session }
+        PageViews {
+            context,
+            session,
+            private: false,
+        }
+    }
+
+    /// A private window's: a context and a throwaway session of its own, so
+    /// nothing reaches the disk (the name Task 45e uses).
+    pub fn private() -> PageViews {
+        let context = WebContext::new();
+        context.set_automation_allowed(false);
+        let session = NetworkSession::new_ephemeral();
+        session.set_tls_errors_policy(TLSErrorsPolicy::Fail);
+        PageViews {
+            context,
+            session,
+            private: true,
+        }
+    }
+
+    /// Whether these are a private window's pages (nothing is stored).
+    pub fn is_private(&self) -> bool {
+        self.private
     }
 
     /// A new page view, with settings of its own.
@@ -75,6 +99,9 @@ pub fn web_settings() -> Settings {
     s.set_javascript_can_open_windows_automatically(false);
     s.set_enable_site_specific_quirks(true);
     s.set_enable_webgl(true);
+    // Calls and the camera, asked per site (permissions.rs).
+    s.set_enable_media_stream(true);
+    s.set_enable_webrtc(true);
     if let Some(policy) = pikko_web_host::view::acceleration_policy(
         std::env::var("PIKKO_WEBKIT_ACCEL").ok().as_deref(),
     ) {
