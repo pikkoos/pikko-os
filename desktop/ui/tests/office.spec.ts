@@ -125,7 +125,7 @@ test("a new document, spreadsheet and presentation each open a tab with their ow
   expect(new Set([tabOf("docs_new"), tabOf("sheets_new"), tabOf("slides_new")]).size).toBe(3);
   // A tab's calls are its editor's, and its tree for the agent (pap_*).
   expect(numbers.every((n, i) => n === undefined || calls[i]!.call.match(/^(docs|sheets|slides|pap)_/))).toBe(true);
-  // The colours: documents haze, sheets green, slides light rust.
+  // The colours: documents blue, sheets grey, slides light red.
   const colour = (kind: string) => page.locator(`.tab[data-kind="${kind}"] .mark`).evaluate((e) => getComputedStyle(e).backgroundColor);
   expect(await colour("doc")).toBe("rgb(143, 176, 255)");
   expect(await colour("sheet")).toBe("rgb(154, 163, 178)");
