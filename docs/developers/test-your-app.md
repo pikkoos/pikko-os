@@ -58,7 +58,7 @@ Run it on a computer with the Plutos desktop, with your app open. The command ne
 
 Plutos reads the same accessibility tree as a screen reader. So the usual tools find most problems on any Linux desktop:
 
-- [Accerciser](https://wiki.gnome.org/Apps/Accerciser) shows the tree of GTK and Qt apps.
+- Accerciser (`sudo apt install accerciser`) shows the tree of GTK and Qt apps.
 - GTK's own inspector has an accessibility page. Start your app with `GTK_DEBUG=interactive`.
 - For web pages and Electron, the accessibility panel of the browser's developer tools shows names and roles.
 - Orca, the screen reader, says your names out loud. Turn your screen off and try to use your app.
