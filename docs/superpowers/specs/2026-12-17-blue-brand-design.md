@@ -39,7 +39,7 @@ The founder asked for blue in place of the brown (rust) look, then for something
 |---|---|
 | **1** | Colours everywhere on the desktop, the logo, the home screen, wallpapers, start-up and installer. The website is prepared with it. Plutos for Mac is built to the Clean drawings |
 | **2** | The phone app, and the clean layout for Files, Office, Settings, the bars and the other apps. Each gets its own short design. The full launchpad, with a preview of each app, belongs here |
-| **3** | Widgets on the home screen, and the News app. They need their own design first (below) |
+| **3** | Widgets on the home screen, and the News app. Their design is [its own document](2026-12-17-widgets-and-news-design.md) |
 
 Most apps and system panels are dark today. In step 1 they stay dark and take the new dark colours, so nothing is brown. In step 2 they get the clean layout.
 
@@ -85,6 +85,7 @@ As drawn: the wallpaper fills the screen. The side panel, the conversation and t
 - A person's own photo or slideshow can be any colour. Behind the greeting it gets a soft shade, so the text keeps 4.5:1 (my call).
 - The wallpaper drifts slowly. It is still when Reduce motion is on, on battery saver, and while a window covers it (my call).
 - The side panel starts with eight apps and "All apps", then the jobs. "All apps" opens today's apps grid until step 2.
+- The drawing's "Rain from 3 PM" is left out in step 1: Plutos has no weather source until step 3.
 - Under the greeting, one line says what is happening: "Two jobs are running. One needs your OK."
 - A job is a dot, a name and one line. A running job also keeps a thin progress line. The button for a new job says "New job".
 - A question has a coral dot, the words "Needs your OK, on this device", one blue button and quiet ones. Once answered it has no dot and no buttons.
@@ -99,7 +100,7 @@ Drawn on the founder's canvas. Nothing here is in the step 1 plan.
 - News is a new app. Stories come straight from the sites a person turns on, with no Plutos service in between. Topics, sites and reading stay on the computer.
 - A summary is made only when someone presses "Sum it up". If their assistant is in the cloud, the article goes there, and the screen must say so first.
 
-Open before it is designed: which sites are offered at the start, whether sites allow their stories to be shown this way, how topics are sorted, and whether widgets are on for a new person.
+The full design is in [Widgets and News](2026-12-17-widgets-and-news-design.md).
 
 ## Plutos for Mac
 
