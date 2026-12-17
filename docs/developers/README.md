@@ -40,7 +40,7 @@ You get the window as a list of named parts, in JSON. You should find your field
 
 If a part is missing or has no name, the assistant has to guess from a picture, and so does a blind person's screen reader.
 
-**3. Break it, to see why it matters.** Delete the line that begins `add.update_property`, start the app again and repeat step 2. The button with the plus sign no longer says "Add". Put the line back.
+**3. Break it, to see why it matters.** Delete the line that begins `add.update_property`, start the app again and repeat step 2. The button with the plus sign has no name any more. Put the line back.
 
 **4. Ask for something.** This step needs an assistant connected in Settings that can use the screen. Open it and type:
 

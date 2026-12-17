@@ -31,7 +31,7 @@ class Window(Gtk.ApplicationWindow):
         self.item.connect("activate", self.add)
 
         # 2. A button with only a picture gets a name of its own.
-        add = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add to the list")
+        add = Gtk.Button(icon_name="list-add-symbolic")
         add.update_property([Gtk.AccessibleProperty.LABEL], ["Add"])
         add.connect("clicked", self.add)
 

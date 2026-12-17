@@ -55,4 +55,21 @@ rig_assert_eq "$(count '.role == "CheckBox" and .name == "Milk"')" 1 "a new row 
 rig_assert_eq "$(count '.name == "1 on the list, 0 ticked"')" 1 "the status says what changed"
 echo "--- the window, as the assistant reads it"
 nodes | jq -c '{role, name, value, key, actions} | with_entries(select(.value != null))'
+
+# Step 3 of the guide: without its one line, the picture-only button has no name.
+pkill -f "[s]hopping_list.py" || true
+sleep 1
+grep -v "add.update_property" examples/shopping-list/shopping_list.py >"$TMP/no_name.py"
+rig_spawn python3 "$TMP/no_name.py" >"$TMP/app.out" 2>&1
+found=0
+for _ in $(seq 20); do
+  sleep 1
+  dump
+  if [ "$(count '.role == "TextInput" and .name == "Item"')" = 1 ] && [ "$(count '.name == "Milk"')" = 0 ]; then found=1; break; fi
+done
+rig_assert_eq "$found" 1 "the copy without the line is open"
+rig_assert_eq "$(count '.role == "Button" and .name == "Add"')" 0 "without the line, no button is called Add"
+echo "--- the buttons without the line"
+nodes | jq -c 'select(.role == "Button") | {role, name}'
+rig_assert_eq "$(count ".role == \"Button\" and ((.name // \"\") == \"\")" | awk '{print ($1 >= 1)}')" 1 "the plus button has no name"
 echo "dev guide OK"
