@@ -139,6 +139,10 @@ export async function mount(page: Page, surface: string, events: Event[] = [], o
     Object.assign(window.__mockBridge!.replies, replies);
   }, opts.replies ?? {});
   await page.waitForFunction(() => window.__mockBridge!.calls.some((c) => c.call === "surface_ready"));
+  // The wallpaper is a large photo: a picture taken before it is drawn is never twice the same.
+  if (!opts.ground && !opts.motion) {
+    await page.evaluate(() => document.querySelector<HTMLImageElement>('img[src="/__harness/wallpaper.jpg"]')?.decode());
+  }
   await emit(page, ...events);
 }
 

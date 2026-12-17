@@ -32,17 +32,25 @@ async function animation(page: Page, selector: string) {
   });
 }
 
-/** The same for something that is leaving, read in the first frame that has it: an exit is too short
- * to find it first and read it after. Call this before the thing is closed, and await it after. */
-function leavingOf(page: Page, selector: string) {
-  return page
-    .waitForFunction((sel) => {
+/** The same for something that is leaving, noted the moment the page marks it: an exit is too short
+ * to find it first and read it after, and a busy computer can draw it in one frame or none. Await
+ * this before the thing is closed, and call what it gives back after. */
+async function watchLeaving(page: Page, selector: string) {
+  await page.evaluate((sel) => {
+    const w = window as unknown as { __leaving?: object };
+    delete w.__leaving;
+    new MutationObserver((_, seen) => {
       const el = document.querySelector(sel);
-      if (!el) return null;
+      if (!el) return;
+      seen.disconnect();
       const s = getComputedStyle(el);
-      return { name: s.animationName, duration: s.animationDuration, easing: s.animationTimingFunction, inert: el.hasAttribute("inert") };
-    }, selector)
-    .then(async (h) => (await h.jsonValue())!);
+      w.__leaving = { name: s.animationName, duration: s.animationDuration, easing: s.animationTimingFunction, inert: el.hasAttribute("inert") };
+    }).observe(document.documentElement, { subtree: true, childList: true, attributes: true });
+  }, selector);
+  return async () => {
+    const h = await page.waitForFunction(() => (window as unknown as { __leaving?: object }).__leaving);
+    return (await h.jsonValue()) as { name: string; duration: string; easing: string; inert: boolean };
+  };
 }
 
 const exitsOnTokens = (a: { name: string; duration: string; easing: string }, name: string) => {
@@ -67,9 +75,9 @@ test("an app's menu pops out when it closes, takes no clicks meanwhile, and is t
   await page.getByRole("button", { name: "File" }).click();
   const menu = page.getByRole("menu", { name: "File" });
   await expect(menu).toBeVisible();
-  const leaving = leavingOf(page, ".menu.app-menu.leaving");
+  const leaving = await watchLeaving(page, ".menu.app-menu.leaving");
   await page.keyboard.press("Escape");
-  const seen = await leaving;
+  const seen = await leaving();
   exitsOnTokens(seen, "m-pop-out");
   expect(seen.inert).toBe(true);
   await expect(page.getByRole("menu", { name: "File" })).toHaveCount(0);
@@ -80,9 +88,9 @@ test("the keyboard layout picker pops out when it closes, and is then removed", 
   await mount(page, "menubar", [LAYOUTS], { motion: true });
   await page.locator('[data-part="layout"]').click();
   await expect(page.getByRole("menu", { name: "Keyboard layout" })).toBeVisible();
-  const leaving = leavingOf(page, ".menu.leaving");
+  const leaving = await watchLeaving(page, ".menu.leaving");
   await page.keyboard.press("Escape");
-  exitsOnTokens(await leaving, "m-pop-out");
+  exitsOnTokens(await leaving(), "m-pop-out");
   await expect(page.locator(".menu")).toHaveCount(0);
 });
 

@@ -22,7 +22,7 @@ Say what you need in plain words. Plutos OS shows you what it will do, asks befo
 [Roadmap](#roadmap) ·
 [Contributing](#contributing)
 
-<img src="docs/images/home.png" alt="The Plutos home screen: a morning brief, a spreadsheet that was asked for, a card asking before it deletes 14 old installers, and a list of running jobs on the left" width="900">
+<img src="docs/images/home.jpg" alt="The Plutos home screen: a morning brief, a spreadsheet that was asked for, a card asking before it deletes 14 old installers, and a list of running jobs on the left" width="900">
 
 </div>
 
@@ -53,7 +53,7 @@ Plutos OS is a free desktop operating system for everyone, built on Ubuntu. Its 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/review.png" alt="A review card listing five changes to files, each with Open and Undo"></td>
+    <td width="50%"><img src="docs/images/review.jpg" alt="A review card listing five changes to files, each with Open and Undo"></td>
     <td width="50%"><img src="docs/images/signin.png" alt="The Plutos sign-in screen: a large clock, a person’s name and the password field"></td>
   </tr>
   <tr>
