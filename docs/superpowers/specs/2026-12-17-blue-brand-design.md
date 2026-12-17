@@ -1,7 +1,7 @@
 # Clean blue look and a simpler logo: design
 
 Status: the founder approved the look on 17 December 2026. No product code has changed.
-Drawings: [home](2026-12-17-blue-brand/home.png), [logo](2026-12-17-blue-brand/logo.png), [Mac](2026-12-17-blue-brand/mac.png), [phone](2026-12-17-blue-brand/phone.png), [wallpapers and start-up](2026-12-17-blue-brand/wallpapers.png), [colours](2026-12-17-blue-brand/colours.png).
+Drawings: [home](2026-12-17-blue-brand/home.png), [logo](2026-12-17-blue-brand/logo.png), [Mac](2026-12-17-blue-brand/mac.png), [phone](2026-12-17-blue-brand/phone.png), [wallpapers and start-up](2026-12-17-blue-brand/wallpapers.png), [colours](2026-12-17-blue-brand/colours.png), [launchpad](2026-12-17-blue-brand/launchpad.png), [widgets](2026-12-17-blue-brand/widgets.png). The home drawing replaces the all-white one.
 
 ## Why
 
@@ -12,8 +12,10 @@ The founder asked for blue in place of the brown (rust) look, then for something
 - Blue. Not picked: blue on cream, violet, teal.
 - The Heart p, redrawn. Not picked: orbit p, heart planet, talking p.
 - The Clean drawings, over a busier blue version with cards, tags and a dark side panel.
+- Later the same day, the **floating home**: the wallpaper is the page, with white panels on it. Not picked: a band of wallpaper behind the greeting, and wallpaper in the side panel only. It replaces the all-white home.
+- People can open apps from the side panel, preview every app, read news, and set up their own widgets. These are drawn, but the founder has not reviewed the drawings.
 
-**Told to the founder with the drawings:** this is bigger than a colour change, it replaces the Mac drawings approved earlier that day, the phone loses its bottom tabs, and it is built in two steps. The rest is my call.
+**Told to the founder with the drawings:** this is bigger than a colour change, it replaces the Mac drawings approved earlier that day, the phone loses its bottom tabs, and it is built in steps. The rest is my call.
 
 ## Goals
 
@@ -31,12 +33,13 @@ The founder asked for blue in place of the brown (rust) look, then for something
 - The accent colours in Settings. "Brown" stays there as the person's own choice.
 - Renaming Pikko to Plutos in code.
 
-## Two steps
+## Three steps
 
 | Step | What |
 |---|---|
 | **1** | Colours everywhere on the desktop, the logo, the home screen, wallpapers, start-up and installer. The website is prepared with it. Plutos for Mac is built to the Clean drawings |
-| **2** | The phone app, and the clean layout for Files, Office, Settings, the bars and the other apps. Each gets its own short design |
+| **2** | The phone app, and the clean layout for Files, Office, Settings, the bars and the other apps. Each gets its own short design. The full launchpad, with a preview of each app, belongs here |
+| **3** | Widgets on the home screen, and the News app. They need their own design first (below) |
 
 Most apps and system panels are dark today. In step 1 they stay dark and take the new dark colours, so nothing is brown. In step 2 they get the clean layout.
 
@@ -76,13 +79,27 @@ Most apps and system panels are dark today. In step 1 they stay dark and take th
 
 ## Home screen
 
-As drawn: a white page, a hairline between the jobs and the conversation, no cards, headings in Inter.
+As drawn: the wallpaper fills the screen. The side panel, the conversation and the message box are white panels floating on it, with 18 px corners, a soft shadow and 16 px to the screen edge. Inside a panel there are hairlines, not more cards. Headings are in Inter.
 
+- The greeting and the line under it sit on the wallpaper: dark text on Dawn, white on the other three.
+- A person's own photo or slideshow can be any colour. Behind the greeting it gets a soft shade, so the text keeps 4.5:1 (my call).
+- The wallpaper drifts slowly. It is still when Reduce motion is on, on battery saver, and while a window covers it (my call).
+- The side panel starts with eight apps and "All apps", then the jobs. "All apps" opens today's apps grid until step 2.
 - Under the greeting, one line says what is happening: "Two jobs are running. One needs your OK."
 - A job is a dot, a name and one line. A running job also keeps a thin progress line. The button for a new job says "New job".
 - A question has a coral dot, the words "Needs your OK, on this device", one blue button and quiet ones. Once answered it has no dot and no buttons.
 
 **Kept though the drawing leaves them out (my call):** "Open a file or app", "Clear conversation", which assistant is in use, the microphone button, the plus button, "Terminal" on a file, the day's brief, and the offline, install and no-assistant notices. They are drawn as quiet text or plain icons.
+
+## Widgets and news, in step 3
+
+Drawn on the founder's canvas. Nothing here is in the step 1 plan.
+
+- Widgets sit to the right of the conversation: News, Weather, Clock, Jobs, Notes, Photos, Music and This computer. People add, move, resize and remove them, and each has its own settings. They can also ask for one in words.
+- News is a new app. Stories come straight from the sites a person turns on, with no Plutos service in between. Topics, sites and reading stay on the computer.
+- A summary is made only when someone presses "Sum it up". If their assistant is in the cloud, the article goes there, and the screen must say so first.
+
+Open before it is designed: which sites are offered at the start, whether sites allow their stories to be shown this way, how topics are sorted, and whether widgets are on for a new person.
 
 ## Plutos for Mac
 
