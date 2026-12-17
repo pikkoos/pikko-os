@@ -441,6 +441,7 @@ test("the thread is saved after a change, within its envelope", async ({ page })
 });
 
 test("as a side panel only the conversation shows", async ({ page }) => {
+  await page.setViewportSize({ width: 380, height: 900 }); // PANEL_WIDTH in shell/src/surfaces/home.rs
   await mount(page, "home", [ASSISTANT, { event: "home_jobs", data: { jobs: JOBS } }, { event: "home_layout", data: { panel: true } }], {
     replies: seeded(),
   });

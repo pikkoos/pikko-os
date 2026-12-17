@@ -66,6 +66,16 @@ test("every text pair is readable", () => {
   for (const dot of ["working", "needs-you"] as const) expect(ratio(v(dot), v("page")), dot).toBeGreaterThanOrEqual(3);
 });
 
+test("the dock's words are readable over the brightest wallpaper", () => {
+  const css = readFileSync(join(SRC, "surfaces/dock/dock.css"), "utf8");
+  const tint = Number(/\.dock \.glass::after \{[^}]*var\(--ground\) (\d+)%/.exec(css)![1]) / 100;
+  const ground = value(TOKENS, "ground")!;
+  const under = `#${[1, 3, 5]
+    .map((i) => Math.round(Number.parseInt(ground.slice(i, i + 2), 16) * tint + 255 * (1 - tint)).toString(16).padStart(2, "0"))
+    .join("")}`;
+  for (const fg of ["on-dark", "quiet-on-dark"] as const) expect(ratio(value(TOKENS, fg)!, under), fg).toBeGreaterThanOrEqual(4.5);
+});
+
 test("high contrast: quiet text reaches 7:1, on white and on every dark surface", () => {
   const quiet = value(HC, "quiet");
   expect(quiet).toBeDefined();

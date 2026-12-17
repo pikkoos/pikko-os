@@ -229,3 +229,13 @@
 .settings [hidden] {
   display: none;
 }
+
+/* Every choice box in Settings: light text, so the box and its list are dark.
+   Without this the engine draws a white box under it. */
+.settings select {
+  color-scheme: dark;
+}
+.settings select option {
+  background: var(--ground);
+  color: var(--on-dark);
+}

@@ -92,11 +92,22 @@ test("the remove question fades and shrinks out, takes no clicks, and is then re
   await page.locator('[data-remove="made-habits"]').click();
   const ask = page.getByRole("alertdialog");
   await expect(ask).toBeVisible();
+  // The exit is short, so everything is read in one go, in the first frame that has it.
+  const leaving = page.waitForFunction(() => {
+    const veil = document.querySelector(".veil.leaving");
+    const card = veil?.querySelector(".ask");
+    if (!veil || !card) return null;
+    const of = (el: Element) => {
+      const s = getComputedStyle(el);
+      return { name: s.animationName, duration: s.animationDuration, easing: s.animationTimingFunction };
+    };
+    return { veil: of(veil), card: of(card), clicks: getComputedStyle(veil).pointerEvents };
+  });
   await ask.getByRole("button", { name: "Not now" }).click();
-  await expect(page.locator(".veil.leaving")).toHaveCount(1);
-  exitsOnTokens(await animation(page, ".veil.leaving"), "m-fade-out");
-  exitsOnTokens(await animation(page, ".veil.leaving .ask"), "m-pop-out");
-  expect(await page.locator(".veil.leaving").evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
+  const seen = (await (await leaving).jsonValue())!;
+  exitsOnTokens(seen.veil, "m-fade-out");
+  exitsOnTokens(seen.card, "m-pop-out");
+  expect(seen.clicks).toBe("none");
   await expect(page.locator(".veil")).toHaveCount(0);
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
 });

@@ -347,11 +347,17 @@
   color: var(--brand-on-dark);
 }
 .convert select {
+  /* Without this the engine draws a white box under the light text. */
+  color-scheme: dark;
   font-family: var(--font-ui);
   font-size: var(--fs-body);
   font-weight: var(--fw-regular);
   line-height: var(--lh-body);
   letter-spacing: var(--ls-body);
+}
+.convert select option {
+  background: var(--ground);
+  color: var(--on-dark);
 }
 .swap {
   align-self: center;

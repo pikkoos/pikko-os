@@ -104,7 +104,8 @@ body {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: color-mix(in srgb, var(--ground) 62%, transparent);
+  /* Strong enough for the quiet text over a white cloud or flower. */
+  background: color-mix(in srgb, var(--ground) 88%, transparent);
 }
 [data-hc] .dock .glass::after {
   background: var(--ground);
