@@ -73,8 +73,8 @@ Most apps and system panels are dark today. In step 1 they stay dark and take th
 
 - A p with a flat shoulder and an upright heart, in one colour. At 32 px and below the heart is larger.
 - In the full logo the symbol is the "p" of "plutos". The letters are Unbounded Medium, used only here.
-- **The moon appears only while the assistant works,** circling as it does now. At rest there is no moon.
-- The 1.5 second build stays: the stem, the bowl, the heart, then five letters. It has no moon (my call).
+- **There is no moon.** While the assistant works, the p writes itself in one stroke around its heart, the heart beats, and the stroke lets go, every 2.2 seconds.
+- The build takes 1.5 seconds and uses the same stroke, then one heartbeat, then the five letters.
 - Nobody has checked the mark against registered trademarks. Do that before it goes on the website.
 
 ## Home screen
@@ -143,15 +143,15 @@ Step 1 is built on one branch and merged in one go, so `main` is never half blue
 
 In-between shades (hover, tints, Settings' tiles), exact spacing, and the curves of the mark within the geometry in the plan.
 
-## Proposed on 17 December, waiting for the founder's pick
+## Wallpaper, loading logo and landing page
 
-None of this is in the step 1 plan yet. All of it is drawn on the canvas.
+The founder picked Heart Hill, loading logo A and the landing page direction on 17 December 2026. All of it is drawn on the canvas.
 
 **Default wallpaper.** He asked for one that people remember, as they remember the Windows XP hill. Three places, not patterns:
 
 | | What | |
 |---|---|---|
-| **Heart Hill** | One hill of blue flowers and one white tree whose crown is a heart | Recommended. The same place at dawn, by day, in the monsoon and at night, so it fits the four names and the "by time of day" setting we already have |
+| **Heart Hill** | One hill of blue flowers and one white tree whose crown is a heart | **Picked.** The same place at dawn, by day, in the monsoon and at night, so it fits the four names and the "by time of day" setting we already have |
 | Heartrise | Pluto, with its heart, behind a dark hill at dusk | Needs three more moods |
 | Heart Lake | A heart-shaped lake in a forest | The busiest behind windows, and green |
 
@@ -161,6 +161,14 @@ None of this is in the step 1 plan yet. All of it is drawn on the canvas.
 - The conversation moves from 532 px to 400 px from the left on a 1,440 px screen, so it doesn't cover the tree.
 - They are pictures of 3,840 by 2,168 and about 2 MB each, not SVGs. The wallpaper code, the sign-in screen and the installer must accept that.
 
-**Loading logo.** He said the circling dot isn't good. [Three ways](2026-12-17-blue-brand/loading-logo.png): the p writes itself in one stroke around its heart, the heart beats, and the stroke lets go (2.2 s, recommended); the p fills up; or only the heart beats. If he picks the first, it replaces "the moon appears only while the assistant works", and the 1.5 second build uses the same stroke.
+**Loading logo.** He said the circling dot isn't good. [Three ways](2026-12-17-blue-brand/loading-logo.png): the p writes itself in one stroke around its heart, the heart beats, and the stroke lets go (2.2 s, **picked**); the p fills up; or only the heart beats. The moon is gone everywhere, and the 1.5 second build uses the same stroke.
 
-**Landing page.** [One day on one hill](2026-12-17-blue-brand/landing.jpg): the page goes from day, through rain and night, to the next morning. Each part shows one thing Plutos does. It uses only claims from the README, marks background jobs as in testing and the phone app as not in the stores, and leaves out apps that aren't built. It needs Heart Hill. Nothing on the live site changes without his yes.
+**Landing page.** He then asked for a better page that explains the Plutos Agent Protocol (PAP) so everyone understands the product. [The second version](2026-12-17-blue-brand/landing.jpg) is waiting for his review.
+
+- It starts from a question people know from helping someone over the phone: "What do you see on your screen?" Two screens show it. On one, an assistant clicks a photo and misses because the window moved. On the other, the app says its buttons' names and the assistant presses the right one.
+- Only then does it name PAP, with four steps people can press. "Show the real lines" is there for those who want the detail.
+- "It knows which buttons are serious" is part of the PAP story: read, change, send, delete, spend.
+- The 0.9 and 5.5 seconds, and the 125 and 1,500 pieces of text, are always called design targets that haven't been measured.
+- It says PAP is switched off while it is tested, that background jobs are in testing, and that the phone app isn't in the stores.
+- Nobody has tested it with visitors. Before it goes live, show it to five everyday people and three app makers. After five seconds, four of the five should say it's a computer you can ask. After the two screens, four of five should say the app tells the assistant, so it doesn't guess. At the end, all five should say it asks before it sends.
+- Nothing on the live site changes without his yes.

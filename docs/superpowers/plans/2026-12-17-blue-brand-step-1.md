@@ -136,7 +136,7 @@ expect(statusLine(3, 2)).toBe("Five jobs are running. Two need your OK.");
   - on a person's own photo there is a shade behind the greeting. With a white photo and a black photo, the text has at least 4.5:1
   - with Reduce motion on, the wallpaper does not move
 - [ ] **Step 2:** `UI "tests/home.spec.ts tests/review.spec.ts tests/rtl.spec.ts"`. Expected: fails.
-- [ ] **Step 3:** Implement to `home.png`: the page is see-through; side panel 248 px wide, 16 px from the edges, 24 px padding; conversation 640 px wide; each panel white with an 18 px radius and the shadow `0 24px 60px rgba(9, 20, 55, 0.32)`; greeting at `--fs-large-title`, weight 600, on the wallpaper; hairlines between items inside a panel; the drift is 18 px over 36 s in the wallpaper window, and stops with Reduce motion, on battery saver and while a window covers it; your message on `--soft-fill` with an 18 px radius; main button 44 px tall with a 10 px radius; message box 56 px tall and fully round. Keep every class the tests and PAP use, `data-pikko-protected`, `data-pap-*`, the live regions and the side-panel mode.
+- [ ] **Step 3:** Implement to `home.png`: the page is see-through; side panel 248 px wide, 16 px from the edges, 24 px padding; conversation 640 px wide, 400 px from the left on a 1,440 px screen, so the tree stays clear; each panel white with an 18 px radius and the shadow `0 24px 60px rgba(9, 20, 55, 0.32)`; greeting at `--fs-large-title`, weight 600, on the wallpaper; hairlines between items inside a panel; the drift is 18 px over 36 s in the wallpaper window, and stops with Reduce motion, on battery saver and while a window covers it; your message on `--soft-fill` with an 18 px radius; main button 44 px tall with a 10 px radius; message box 56 px tall and fully round. Keep every class the tests and PAP use, `data-pikko-protected`, `data-pap-*`, the live regions and the side-panel mode.
 - [ ] **Step 4:** Rerun: pass. Remake the `home-*` pictures and compare each with the drawing. Commit.
 
 ### Task 5: The logo
@@ -152,12 +152,12 @@ Geometry, in a 100 by 100 box:
 | Stem (`.st`) | `M26 10H38V88A10 10 0 0 1 18 88V18A8 8 0 0 1 26 10Z` |
 | Bowl (`.bw`) | `M30 10H54A34 34 0 1 1 38 74H30Z` |
 | Heart (`.ht`), cut out | today's `HEART` path, `translate(55 46.5) scale(1.5)`; `scale(1.8)` when `size <= 32` |
-| Moon (`.mn`), only with `thinking` | centre 92, 10, radius 8; turns about 54, 44; `--working-on-dark`, or `--working` on light |
+| Stroke, only with `thinking` and `play` | the stem and bowl as one line, 20 wide, round ends, drawn with `stroke-dashoffset`; at rest the filled shapes show |
 | Full logo | the mark, then "lutos" in Unbounded 500: size 1.2 × the box, baseline at 78, starting at x 97, tracking −0.035em |
 
-- [ ] **Step 1: Failing tests** in `logo.spec.ts`: at rest there is no `.mn`; with `thinking` there is one, and it turns; the letters are `["l","u","t","o","s"]`; the full logo's accessible name is still "Plutos"; with reduced motion and `thinking`, the moon shows and is still.
+- [ ] **Step 1: Failing tests** in `logo.spec.ts`: there is never a `.mn`; with `thinking` the stroke writes itself in 2.2 s (`--dur-logo-write`), forever; the letters are `["l","u","t","o","s"]`; the full logo's accessible name is still "Plutos"; with reduced motion the finished logo shows, and the words beside it say that Plutos is working.
 - [ ] **Step 2:** `UI tests/logo.spec.ts`. Expected: fails.
-- [ ] **Step 3:** Implement. Keep the build's timings and leave the moon out of it. Make the same change in `render-frames.mjs`, with `#F2F4F8` in place of ice. Redraw the SVGs: blue on light, `#F2F4F8` on dark, ink, white, and a white mark on a blue app icon. `brand/README.md` gets the new colours, rules and name ("Clean"). Run `brand/render-png.sh`.
+- [ ] **Step 3:** Implement. The build uses the same stroke and lasts 1.5 s. Make the same change in `render-frames.mjs`, with `#F2F4F8` in place of ice. Redraw the SVGs: blue on light, `#F2F4F8` on dark, ink, white, and a white mark on a blue app icon. `brand/README.md` gets the new colours, rules and name ("Clean"). Run `brand/render-png.sh`.
 - [ ] **Step 4:** Rerun: pass. Look at the mark at 16, 24, 32 and 512 px. Commit.
 
 ### Task 6: Wallpapers, app icons and window frames
@@ -165,14 +165,7 @@ Geometry, in a 100 by 100 box:
 **Files:** Modify `desktop/session/data/wallpapers/*.svg`, `desktop/session/data/themes/Pikko/labwc/themerc`, `desktop/ui/src/lib/appicons/*.svg` (then run `scripts/gen-appicons.mjs`), `desktop/apps/store/src/icons.rs`, `desktop/apps/madeapp/data/pikko-made-app.svg`, `desktop/apps/webapps`. Test `t_theme.sh`, `t_wallpaper.sh`, `appicons.spec.ts`, `wallpaper.spec.ts`, `webapps.rs`.
 
 - [ ] **Step 1:** Change the tests' expected colours (`t_theme.sh` ink is `#0E1116`; `webapps.rs:254` expects `#8fb0ff` and `#0e1116`). Run. Expected: fails.
-- [ ] **Step 2:** Each wallpaper is 1440 by 900: a flat ground, a circle at 1060, 900 with radius 560, and the heart at `translate(1110 850) rotate(-10) scale(24)`.
-
-| | Ground | Planet | Heart |
-|---|---|---|---|
-| Sunrise | `#1F4FC4` | `#3D6BDB` | `#5F88EA` |
-| Dawn | `#DCE6FB` | `#F3F7FF` | `#FFFFFF` |
-| Monsoon | `#5A6A8A` | `#6B7B9B` | `#7D8DAD` |
-| Night | `#0B1020` | `#141D3A` | `#1F2C58` |
+- [ ] **Step 2:** The four wallpapers become Heart Hill: `dawn`, `sunrise` (the day), `monsoon` and `night` as `.jpg`, 3,840 by 2,160, sRGB, under 2.5 MB each. Names and order stay, so a person's choice survives. Everything that says `.svg` changes with them: `shell/src/native/wallpaper.rs` (decode outside the main thread, and use less than 60 MB for one screen), `shell/Cargo.toml`, `greeter/src/main.rs:129`, `firstrun.css`, the thumbnails (a 480 px copy, not the full picture), `package-test.sh`, `t_wallpaper.sh` and the page tests. The tree stays visible when a screen is wider or narrower: crop around 78% across and 45% down. `NOTICE` says how the pictures were made. **BLOCKED ON FOUNDER for release only:** Canva's current terms read in full.
 
 - [ ] **Step 3:** App icons keep their shapes: rust fills become `#1F4FC4`, light rust `#8FB0FF`, ice `#F2F4F8`, haze `#7BDCC0`, dark `#181C24`.
 - [ ] **Step 4:** Check that the menu bar's text is readable on all four wallpapers (`menubar-background.spec.ts`; Dawn is now very light). Run the tests: pass. Commit.
@@ -210,9 +203,9 @@ Geometry, in a 100 by 100 box:
 
 **Files:** in `plutos-operating-system.github.io`: `assets/site.css`, `assets/brand/*`, `assets/shots/*`, `index.html`.
 
-- [ ] **Step 1:** On a branch, put in the new colours, logo, icons and desktop screenshots. The three phone screenshots stay until step 2 changes the phone app.
+- [ ] **Step 1:** On a branch, build the new landing page from the canvas (`Landing` and `LandingPhone`), with the new colours, logo and pictures. The founder approves the drawing first. The install steps and the roadmap from today's page move to their own pages, and old links still work. The four steps and the two screens work without a mouse, and stand still with Reduce motion on.
 - [ ] **Step 2:** Check at 390 px and 1440 px wide, and that contrast is at least 4.5:1. Open a draft pull request.
-- [ ] **Step 3: BLOCKED ON FOUNDER:** the trademark check, and the yes to publish with the release.
+- [ ] **Step 3: BLOCKED ON FOUNDER:** the visitor test in the spec, the trademark check, and the yes to publish with the release.
 
 ## Order
 
