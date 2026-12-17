@@ -1,5 +1,5 @@
-/* The App store, in a 1000 x 680 window. Ink behind, mist text, coral for the
-   one thing to do, sky for the source. Unbounded for headings, Inter for the
+/* The App store, in a 1000 x 680 window. Dark ground behind, light text, blue for the
+   one thing to do, green for the source. Inter for headings, Inter for the
    interface. All type is in rem so the text scale applies. */
 
 .store {
@@ -23,7 +23,7 @@
   color: var(--on-dark);
 }
 .store h3 {
-  font-family: var(--font-ui); /* 14px: below Unbounded's floor */
+  font-family: var(--font-ui); /* 14px: below the display cut's floor */
 }
 .store h1 {
   font-size: var(--fs-title);
@@ -88,7 +88,7 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
-/* Buttons: plain, or `go` (coral, the one thing to do). */
+/* Buttons: plain, or `go` (blue, the one thing to do). */
 .store .btn,
 .store .back,
 .store .searchbar button,

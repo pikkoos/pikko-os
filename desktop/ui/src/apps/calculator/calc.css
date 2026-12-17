@@ -1,6 +1,6 @@
-/* The Calculator, in a 380 x 600 window (board: AppCalculator). Ink behind,
-   mist text, coral for "=" and the operators, sky for the scientific keys.
-   Unbounded for the numbers, Inter for the interface, IBM Plex Mono for labels.
+/* The Calculator, in a 380 x 600 window (board: AppCalculator). Dark ground behind,
+   light text, blue for "=" and the operators, green for the scientific keys.
+   Inter Display for the numbers, Inter for the interface, IBM Plex Mono for labels.
    All type is in rem so the text scale applies. */
 
 .calc {

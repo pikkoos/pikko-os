@@ -32,6 +32,7 @@ function audit(page: Page, scale = 1): Promise<Offender[]> {
         const own = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
         const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
         if (!own && !field) continue;
+        if (el.closest(".logo-word")) continue; // drawn to the mark's size
         const cs = getComputedStyle(el);
         const px = parseFloat(cs.fontSize) / scale;
         const first = cs.fontFamily.split(",")[0]!.replace(/["']/g, "").trim();

@@ -1,5 +1,5 @@
-/* The Viewer's PDF page, in a 960 x 640 window. Ink behind, white pages on
-   it (a page is paper, so it keeps its own colours), coral for the one
+/* The Viewer's PDF page, in a 960 x 640 window. Dark ground behind, white pages on
+   it (a page is paper, so it keeps its own colours), blue for the one
    thing to do. All type is in rem so the text scale applies. */
 
 .pdfv {

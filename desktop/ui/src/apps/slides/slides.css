@@ -1,5 +1,5 @@
-/* Slides, in a 960 x 640 window. Ink around white slides; coral for the one
-   thing to do, sky for "on this device". All interface type is in rem so the
+/* Slides, in a 960 x 640 window. Dark ground around white slides; blue for the one
+   thing to do, green for "on this device". All interface type is in rem so the
    text scale applies; a slide's own type scales with the slide (cqw). */
 
 .slides {

@@ -1,5 +1,5 @@
-/* Camera: a short strip of controls under the native preview. Ink behind, coral for the one
-   thing to do, sky for "on this device". Type is in rem so the text scale applies. */
+/* Camera: a short strip of controls under the native preview. Dark ground behind, blue for the one
+   thing to do, green for "on this device". Type is in rem so the text scale applies. */
 .camera {
   flex: 1;
   min-height: 0;

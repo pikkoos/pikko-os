@@ -1,5 +1,5 @@
 /* The menu bar (boards: Main, Screens): dark glass over this screen's
-   blurred wallpaper slice, 32 px, Inter 13 px; the app name in Unbounded, the
+   blurred wallpaper slice, 32 px, Inter 13 px; the app name in Inter Display, the
    clock and battery in Inter with tabular figures. Popups below it are a solid ink tint
    (they float over windows, where there is no blur). */
 
@@ -149,7 +149,7 @@
   background-color: var(--working-on-dark);
   opacity: 0.7;
 }
-/* Half sky, half coral: this device, and the cloud when needed. */
+/* Half green, half red: this device, and the cloud when needed. */
 .indicator-dot.device_and_cloud {
   background-image: linear-gradient(90deg, var(--working-on-dark) 50%, var(--needs-you-on-dark) 50%);
 }
@@ -158,7 +158,7 @@
   background-color: var(--working-on-dark);
   animation: pulse var(--dur-loop) var(--ease-loop) infinite;
 }
-/* Pulsing coral: the cloud is in use (the host holds it 3 s after). */
+/* Pulsing red: the cloud is in use (the host holds it 3 s after). */
 .indicator-dot.using_cloud {
   background-color: var(--needs-you-on-dark);
   animation: pulse var(--dur-loop) var(--ease-loop) infinite;
@@ -426,8 +426,8 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
-/* Privacy dots: the camera is haze (10.3:1 on the bar), the microphone light
- * rust (6.6:1), and they differ in shape as well as colour (a circle and a
+/* Privacy dots: the camera is green, the microphone
+ * light red (both over 7:1 on the bar), and they differ in shape as well as colour (a circle and a
  * rounded square), so neither needs colour alone. Never hidden by reduced
  * motion: they do not move. */
 .mb.privacy {

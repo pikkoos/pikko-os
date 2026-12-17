@@ -2,7 +2,7 @@
    The dock is a glass pill over this screen's blurred wallpaper strip,
    16 px above the bottom; it and its 8 px gap make the 96 px the surface
    reserves. Cards, chips and notices float above it, over windows, so they
-   are a solid ink tint (no blur there). Type: Inter for the interface, Unbounded
+   are a solid ink tint (no blur there). Type: Inter for the interface, Inter Display
    for card headings, IBM Plex Mono for the where-tag and labels. */
 
 :root {
@@ -590,7 +590,7 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Working: the logo with its moon orbiting, in the colour of where it runs. */
+/* Working: the logo writing itself, in the colour of where it runs. */
 .pulse {
   flex: none;
   display: flex;

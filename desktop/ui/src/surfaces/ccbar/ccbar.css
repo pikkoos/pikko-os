@@ -1,7 +1,7 @@
 /* The computer-control bar: one 40 px pill, centred in its surface (which
    sits at the top centre of every screen, under the menu bar, over
    everything). The prototype's glass: a thin light edge over a solid ink
-   tint at about 88% (no blur over windows). The coral dot says "live". */
+   tint at about 88% (no blur over windows). The red dot says "live". */
 
 body {
   color: var(--on-dark);
@@ -38,7 +38,7 @@ body {
   border-color: var(--on-dark);
 }
 
-/* Working: the logo, its moon orbiting; still when it waits or is paused. */
+/* Working: the logo, writing itself; still when it waits or is paused. */
 .pulse {
   flex: none;
   display: flex;

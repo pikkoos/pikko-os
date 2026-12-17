@@ -17,10 +17,10 @@ export type { MockApp, MockBook, MockFs, MockItem, MockNote } from "../src/lib/m
 const UI = resolve(import.meta.dirname, "..");
 const DIST = join(UI, "dist");
 const WALLPAPERS = resolve(UI, "../session/data/wallpapers");
-const WALLPAPER = join(WALLPAPERS, "sunrise.svg");
+const WALLPAPER = join(WALLPAPERS, "sunrise.jpg");
 // The host serves the bundled wallpapers to the picker as
-// pikko://shell/wallpaper/thumbs/<name>.svg; so does the harness.
-const THUMB = /^\/wallpaper\/thumbs\/(sunrise|dawn|night|monsoon)\.svg$/;
+// pikko://shell/wallpaper/thumbs/<name>.jpg; so does the harness.
+const THUMB = /^\/wallpaper\/thumbs\/(sunrise|dawn|night|monsoon)\.jpg$/;
 export const CSP = "default-src 'self'; connect-src 'none'";
 
 const TYPES: Record<string, string> = {
@@ -29,6 +29,7 @@ const TYPES: Record<string, string> = {
   ".css": "text/css",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
 };
 
 let server: Promise<string> | undefined;
@@ -40,10 +41,10 @@ function serve(): Promise<string> {
       const path = decodeURIComponent((req.url ?? "/").split("?")[0] ?? "/");
       let file: string | undefined;
       const thumb = THUMB.exec(path);
-      if (path === "/__harness/wallpaper.svg") {
+      if (path === "/__harness/wallpaper.jpg") {
         file = WALLPAPER;
       } else if (thumb) {
-        file = join(WALLPAPERS, `${thumb[1]}.svg`);
+        file = join(WALLPAPERS, "thumbs", `${thumb[1]}.jpg`);
       } else {
         const p = normalize(join(DIST, path));
         if (p.startsWith(DIST + "/")) {
@@ -82,12 +83,12 @@ function initScript(): string {
   const wallpaper = `
     document.addEventListener("DOMContentLoaded", () => {
       const img = document.createElement("img");
-      img.src = "/__harness/wallpaper.svg";
+      img.src = "/__harness/wallpaper.jpg";
       img.alt = "";
       img.setAttribute("aria-hidden", "true");
       Object.assign(img.style, {
         position: "fixed", inset: "0", width: "100vw", height: "100vh",
-        objectFit: "cover", zIndex: "-1", pointerEvents: "none",
+        objectFit: "cover", objectPosition: "78% 45%", zIndex: "-1", pointerEvents: "none",
       });
       document.body.prepend(img);
     });`;

@@ -38,7 +38,7 @@
   letter-spacing: var(--ls-caption);
   text-transform: uppercase;
 }
-/* Needs attention: a small coral dot at the corner. */
+/* Needs attention: a small red dot at the corner. */
 .bg-dot {
   position: absolute;
   top: 4px;

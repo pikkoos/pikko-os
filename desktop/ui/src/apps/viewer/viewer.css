@@ -1,5 +1,5 @@
-/* The Viewer, in a 960 x 640 window (board: AppViewer). Ink behind, mist text,
-   coral for the one thing to do. The text is IBM Plex Mono, wrapped, and its
+/* The Viewer, in a 960 x 640 window (board: AppViewer). Dark ground behind, light text,
+   blue for the one thing to do. The text is IBM Plex Mono, wrapped, and its
    size is the base size times --zoom. All type is in rem so the text scale
    applies. */
 

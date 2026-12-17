@@ -1,5 +1,5 @@
 /* The dialog surface: one card, centred. A solid ink tint over windows (no
-   blur), Unbounded for the question, IBM Plex Mono for the monitor's name. */
+   blur), Inter Display for the question, IBM Plex Mono for the monitor's name. */
 
 body {
   color: var(--on-dark);

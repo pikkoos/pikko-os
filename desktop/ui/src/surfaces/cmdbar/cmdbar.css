@@ -1,7 +1,7 @@
 /* The command bar (board: Launcher). The surface covers its screen's free
    area; the bar sits centred near the top, 760 px wide, over windows, so it
    is a solid ink tint (no blur). Everything else is a transparent click
-   catcher. Inter for the interface, Unbounded for the detail pane's title, IBM
+   catcher. Inter for the interface, Inter Display for the detail pane's title, IBM
    Plex Mono for group labels, keys and answers. */
 
 :root {

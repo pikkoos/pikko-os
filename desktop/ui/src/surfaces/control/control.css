@@ -3,7 +3,7 @@
    panel fits in it without scrolling); the panel sits at the top right,
    360 px wide, over windows, so it is
    a solid ink tint (no blur). Everything else is a transparent click
-   catcher. Type: Inter for the interface, Unbounded for nothing here (no
+   catcher. Type: Inter for the interface, Inter Display for nothing here (no
    headings above 14 px), IBM Plex Mono for numbers. */
 
 :root {

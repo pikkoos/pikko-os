@@ -1,5 +1,5 @@
-/* Photos, in a 960 x 640 window. Ink behind everything, so the photos carry
-   the colour; coral for the one thing to do, sky for "on this device". All
+/* Photos, in a 960 x 640 window. Dark ground behind everything, so the photos carry
+   the colour; blue for the one thing to do, green for "on this device". All
    interface type is in rem so the text scale applies. */
 
 .photos {
