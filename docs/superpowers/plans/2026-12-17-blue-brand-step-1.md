@@ -27,9 +27,10 @@ Short forms: `UI <spec>` = `tools/remote-test.sh --label blue -- "chmod -R a+rwX
 
 1. Large text (scale 2) and a 60-character job name on the home screen: the text wraps, and nothing is cut off or overlaps. (Task 4)
 2. An answered or expired question must not look as if it still waits: no coral dot, no blue button. (Task 4)
-3. High contrast on the white home: quiet text must reach 7:1, not only the dark surfaces. (Task 2)
+3. High contrast on the home panels: quiet text must reach 7:1, not only the dark surfaces. (Task 2)
 4. Arabic and Hebrew: dots, the hairline and the send button mirror. (Task 4)
 5. A deck and a chart saved by 0.4.1 look the same after the update. (Task 3)
+6. The greeting on a person's own photo, very light or very busy: the text can still be read. (Task 4)
 
 ## Files
 
@@ -38,7 +39,7 @@ Short forms: `UI <spec>` = `tools/remote-test.sh --label blue -- "chmod -R a+rwX
 | `tools/old-colours.mjs`, `tools/old-colours.allow` (new) | Find old colours; the exceptions, each with a reason |
 | `desktop/ui/src/lib/tokens.css`, `hc.css` | The roles and their values |
 | `desktop/ui/src/lib/components/Logo.tsx`, `logo.css`, `brand/` | The mark |
-| `desktop/ui/src/surfaces/home/*` | The clean home |
+| `desktop/ui/src/surfaces/home/*` | The floating home |
 | Other stylesheets in `desktop/ui/src` | Use roles, with no fixed brand colours |
 | `desktop/shell`, `greeter`, `lock`, `terminal`, `apps/store`, `browser`, `session/data`, `os/` | The same values, by hand |
 
@@ -104,9 +105,11 @@ assert.equal(findOld("#1F4FC4 rgba(1, 142, 98, 1)").length, 0);
 - [ ] **Step 2:** The file kinds in Office's list are part of the app, not a document: doc `#8FB0FF`, sheet `#9AA3B2`, slides `#FF8E88`. Change the assertions first and see them fail, then change `model.ts`. `docs.css:220` becomes `var(--brand)` if it styles the app, and goes on the allow list if it styles the page.
 - [ ] **Step 3:** `UI "tests/documents-colours.spec.ts tests/office.spec.ts"`. Expected: pass. Commit.
 
-### Task 4: The clean home
+### Task 4: The floating home
 
 **Files:** Modify `desktop/ui/src/surfaces/home/{index.tsx,home.css,review.tsx,model.ts}`, `desktop/ui/src/lib/components/Button.tsx` (only if it lacks a quiet style). Test `home.spec.ts`, `review.spec.ts`, `rtl.spec.ts`.
+
+**Find out first:** the wallpaper is its own background-layer window (`desktop/shell/src/native/wallpaper.rs`) and the home page is an opaque web page above it. Web pages already get a see-through background (`desktop/web-host/src/view.rs:330`). Check that this covers the home page, and that its window lets the wallpaper show. If so, the page draws no wallpaper. If it can't, stop and tell the founder before choosing another way. The shell must also tell the page which wallpaper is showing, so this task adds the host and bridge files that carry it.
 
 **Interfaces:** Produces `statusLine(running: number, waiting: number): string` in `model.ts`.
 
@@ -127,9 +130,13 @@ expect(statusLine(3, 2)).toBe("Five jobs are running. Two need your OK.");
   - a question shows "Needs your OK, on this device" (or "in the cloud") and one filled button
   - after "Not now" and after expiring, the card has no `.dot` and no buttons
   - at text scale 2 with a 60-character job name, `scrollWidth <= clientWidth` for the side panel and the page
-  - with `dir="rtl"`, the side panel is on the right and its hairline is on its left edge
+  - with `dir="rtl"`, the side panel is on the right, 16 px from that edge
+  - the side panel lists Files, Office, Notes, Photos, Music, Browser, Calculator, Settings and "All apps", each opens its app, and "All apps" opens the apps grid
+  - the greeting is `#12151C` on Dawn and `#FFFFFF` on Sunrise, Monsoon and Night
+  - on a person's own photo there is a shade behind the greeting. With a white photo and a black photo, the text has at least 4.5:1
+  - with Reduce motion on, the wallpaper does not move
 - [ ] **Step 2:** `UI "tests/home.spec.ts tests/review.spec.ts tests/rtl.spec.ts"`. Expected: fails.
-- [ ] **Step 3:** Implement to `home.png`: side panel 264 px with 32 px padding and an `inset-inline-end` hairline; conversation 640 px wide; greeting at `--fs-large-title`, weight 600; hairlines between items, no card borders or fills; your message on `--soft-fill` with an 18 px radius; main button 44 px tall with a 10 px radius; message box 56 px tall and fully round. Keep every class the tests and PAP use, `data-pikko-protected`, `data-pap-*`, the live regions and the side-panel mode.
+- [ ] **Step 3:** Implement to `home.png`: the page is see-through; side panel 248 px wide, 16 px from the edges, 24 px padding; conversation 640 px wide; each panel white with an 18 px radius and the shadow `0 24px 60px rgba(9, 20, 55, 0.32)`; greeting at `--fs-large-title`, weight 600, on the wallpaper; hairlines between items inside a panel; the drift is 18 px over 36 s in the wallpaper window, and stops with Reduce motion, on battery saver and while a window covers it; your message on `--soft-fill` with an 18 px radius; main button 44 px tall with a 10 px radius; message box 56 px tall and fully round. Keep every class the tests and PAP use, `data-pikko-protected`, `data-pap-*`, the live regions and the side-panel mode.
 - [ ] **Step 4:** Rerun: pass. Remake the `home-*` pictures and compare each with the drawing. Commit.
 
 ### Task 5: The logo
