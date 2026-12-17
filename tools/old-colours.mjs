@@ -45,7 +45,8 @@ function main() {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const allow = parseAllow(readFileSync(join(root, "tools/old-colours.allow"), "utf8"));
   const skip = (f) => /^(docs|mobile)\//.test(f) || allow.some((a) => (a.endsWith("/") ? f.startsWith(a) : f === a));
-  const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter((f) => f && !skip(f));
+  // In a test container the checkout belongs to another user, and git refuses it unless told to trust it.
+  const files = execFileSync("git", ["-c", `safe.directory=${root}`, "ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter((f) => f && !skip(f));
   const list = process.argv.includes("--list");
   let total = 0;
   for (const f of files) {
