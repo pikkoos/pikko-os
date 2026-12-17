@@ -32,6 +32,19 @@ async function animation(page: Page, selector: string) {
   });
 }
 
+/** The same for something that is leaving, read in the first frame that has it: an exit is too short
+ * to find it first and read it after. Call this before the thing is closed, and await it after. */
+function leavingOf(page: Page, selector: string) {
+  return page
+    .waitForFunction((sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const s = getComputedStyle(el);
+      return { name: s.animationName, duration: s.animationDuration, easing: s.animationTimingFunction, inert: el.hasAttribute("inert") };
+    }, selector)
+    .then(async (h) => (await h.jsonValue())!);
+}
+
 const exitsOnTokens = (a: { name: string; duration: string; easing: string }, name: string) => {
   expect(a.name).toBe(name);
   expect(a.duration).toBe(FAST);
@@ -54,11 +67,11 @@ test("an app's menu pops out when it closes, takes no clicks meanwhile, and is t
   await page.getByRole("button", { name: "File" }).click();
   const menu = page.getByRole("menu", { name: "File" });
   await expect(menu).toBeVisible();
+  const leaving = leavingOf(page, ".menu.app-menu.leaving");
   await page.keyboard.press("Escape");
-  const leaving = page.locator(".menu.app-menu.leaving");
-  await expect(leaving).toHaveCount(1);
-  exitsOnTokens(await animation(page, ".menu.app-menu.leaving"), "m-pop-out");
-  expect(await leaving.evaluate((el) => el.hasAttribute("inert"))).toBe(true);
+  const seen = await leaving;
+  exitsOnTokens(seen, "m-pop-out");
+  expect(seen.inert).toBe(true);
   await expect(page.getByRole("menu", { name: "File" })).toHaveCount(0);
   await expect(page.locator(".menu")).toHaveCount(0);
 });
@@ -67,9 +80,9 @@ test("the keyboard layout picker pops out when it closes, and is then removed", 
   await mount(page, "menubar", [LAYOUTS], { motion: true });
   await page.locator('[data-part="layout"]').click();
   await expect(page.getByRole("menu", { name: "Keyboard layout" })).toBeVisible();
+  const leaving = leavingOf(page, ".menu.leaving");
   await page.keyboard.press("Escape");
-  await expect(page.locator(".menu.leaving")).toHaveCount(1);
-  exitsOnTokens(await animation(page, ".menu.leaving"), "m-pop-out");
+  exitsOnTokens(await leaving, "m-pop-out");
   await expect(page.locator(".menu")).toHaveCount(0);
 });
 

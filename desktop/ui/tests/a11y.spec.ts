@@ -430,14 +430,15 @@ function moving(page: Page) {
   });
 }
 
-/** The font size of every visible piece of text, in page order. */
+/** The font size of every visible piece of text, in page order. The logo is a drawing, so its letters keep their size. */
 function textSizes(page: Page) {
   return page.evaluate(() =>
     Array.from(document.body.querySelectorAll("*"))
       .filter(
         (el) =>
           Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== "") &&
-          el.getBoundingClientRect().width > 0,
+          el.getBoundingClientRect().width > 0 &&
+          !el.closest(".logo-word"),
       )
       .map((el) => ({
         what: `${el.tagName.toLowerCase()} "${el.textContent!.trim().slice(0, 30)}"`,
