@@ -4,7 +4,7 @@ You'll run a small GTK 4 app, see it as the assistant does, break it, mend it, a
 
 **You need** a computer running the Plutos desktop, and a little Python. The last step also needs an assistant connected in Settings that can use the screen.
 
-The whole app is one file, [`examples/shopping-list/shopping_list.py`](../../examples/shopping-list/shopping_list.py). We run it and read it on every change to Plutos, so what you see here is what it does.
+The whole app is one file, [`examples/shopping-list/shopping_list.py`](../../examples/shopping-list/shopping_list.py). Plutos's own tests run it and read it, so what you see here is what it does.
 
 ## 1. Get it and run it
 

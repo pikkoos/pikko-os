@@ -19,15 +19,12 @@ This page explains the idea. [Messages](protocol-messages.md) has the details, a
 
 ## How it fits together
 
-```text
- your app ── tree and changes ──▶ compositor ──▶ input helper ──▶ agentd ──▶ the model
-          ◀─ actions ───────────              ◀─              ◀─
-```
+What your app shows travels through four parts to the model. An action travels back the same way.
 
-- **Your app** describes each window as a tree, and answers when an action is called.
-- **The compositor**, the program that draws the desktop, knows which process each window belongs to. So an app can only speak for its own windows.
-- **The input helper** receives the tree and drops what the assistant may not see.
-- **agentd** holds the rules and asks the person.
+1. **Your app** describes each window as a tree, and answers when an action is called.
+2. **The compositor**, the program that draws the desktop, knows which process each window belongs to. So an app can only speak for its own windows.
+3. **The input helper** receives the tree and drops what the assistant may not see.
+4. **agentd** holds the rules, asks the person, and talks to the model.
 
 Your app learns that someone is reading it. It never learns who, or what for.
 
