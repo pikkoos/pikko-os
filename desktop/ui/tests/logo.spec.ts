@@ -67,7 +67,7 @@ test("with reduced motion the logo shows its finished frame and nothing plays", 
 });
 
 test("thinking: the p writes itself and the heart beats, forever; reduced motion shows it whole and still", async ({ page }) => {
-  const bar: Event = { event: "cc_bar", data: CC_WORKING };
+  const bar: Event = { event: "cc_bar", data: { kind: "working", text: "Plutos is using your computer", step: "Opening Files" } };
   await mount(page, "ccbar", [A11Y(false), bar], { motion: true });
   const logo = page.locator(".logo.think");
   await expect(logo).toBeVisible();

@@ -362,7 +362,7 @@
 }
 .menu-key {
   flex: none;
-  color: var(--mist-dim, rgba(255, 255, 255, 0.6));
+  color: var(--quiet-on-dark);
   font-family: var(--font-ui);
   font-size: var(--fs-caption);
   font-weight: var(--fw-medium);

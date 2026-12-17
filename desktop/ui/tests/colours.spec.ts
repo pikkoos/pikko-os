@@ -66,10 +66,13 @@ test("every text pair is readable", () => {
   for (const dot of ["working", "needs-you"] as const) expect(ratio(v(dot), v("page")), dot).toBeGreaterThanOrEqual(3);
 });
 
-test("high contrast: quiet text on white reaches 7:1", () => {
+test("high contrast: quiet text reaches 7:1, on white and on every dark surface", () => {
   const quiet = value(HC, "quiet");
   expect(quiet).toBeDefined();
   expect(ratio(quiet!, "#FFFFFF")).toBeGreaterThanOrEqual(7);
+  const onDark = value(HC, "quiet-on-dark");
+  expect(onDark).toBeDefined();
+  for (const bg of ["ground", "surface-dark", "hairline-dark"] as const) expect(ratio(onDark!, VALUES[bg]), bg).toBeGreaterThanOrEqual(7);
 });
 
 test("no stylesheet or component uses a name from the old look", () => {

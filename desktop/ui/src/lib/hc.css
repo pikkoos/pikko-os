@@ -4,9 +4,9 @@
    High contrast (`data-hc`): what carries text is solid, with a bright
    edge, never a tint over the wallpaper, and every piece of text is at
    least 7:1 against it. The page itself stays transparent: only the
-   surface's own cards, bars and panels are filled. On --ground the dark
-   roles measure 7:1 or more already; on white, --quiet is 5:1, so it
-   deepens here. tests/colours.spec.ts checks both.
+   surface's own cards, bars and panels are filled. Quiet text is
+   5:1 to 7:1 in the plain look, so it deepens on white and brightens on
+   dark here. tests/colours.spec.ts checks both.
 
    Reduced motion (`data-reduce-motion`): nothing moves; every transition
    takes no time, and so does every animation except a surface's fade in
@@ -14,6 +14,7 @@
 
 [data-hc] {
   --quiet: #4A5060;
+  --quiet-on-dark: #C8CED9;
   --hairline: var(--ink);
   --tint-opacity: 1;
   --soft: var(--on-dark);
