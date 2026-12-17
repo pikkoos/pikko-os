@@ -11,7 +11,6 @@
 use std::path::PathBuf;
 
 use gtk4::gdk_pixbuf::Pixbuf;
-use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use pikko_shell_core::wallpaper::cover_offset;
 use pikko_syscore::wallpaper::{MAX_PHOTO_PIXELS, is_photo_name, list_photos};

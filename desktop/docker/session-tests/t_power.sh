@@ -107,8 +107,9 @@ print("\n".join(walk(json.load(sys.stdin), False)))'
 calls_of() { grep -c "CALL $1 " "$CALLS" || true; }
 windows() { shell_json 'len(s["toplevels"])'; }
 notes() { shell_json 's["notifications"]'; }
-# The dialog's going-ahead button on screen (.btn.go, #8FB0FF; a focus ring has
-# the same colour but is 2 px thin, so only points with colour around them count): "x y left top".
+# The dialog's going-ahead button on screen (.btn.go: #8FB0FF, a little lighter
+# under the pointer, where a click before can have left it; a focus ring has the
+# same colour but is 2 px thin, so only points with colour around them count): "x y left top".
 go_button() {
   rig_shot go
   python3 - "$RIG_OUT/go.png" <<'PY'
@@ -117,10 +118,11 @@ from PIL import Image
 
 im = Image.open(sys.argv[1]).convert("RGB")
 w, h = im.size
-GO = (0x8F, 0xB0, 0xFF)
+GO, HOVER = (0x8F, 0xB0, 0xFF), (0x9C, 0xB9, 0xFF)  # HOVER: 88% of GO, the rest white
 px = im.load()
+fits = lambda p: any(max(abs(a - b) for a, b in zip(px[p], c)) <= 1 for c in (GO, HOVER))
 pts = [(x, y) for x in range(4, w - 4, 2) for y in range(4, h - 4, 2)
-       if all(px[p] == GO for p in ((x, y), (x - 4, y), (x + 4, y), (x, y - 4), (x, y + 4)))]
+       if all(fits(p) for p in ((x, y), (x - 4, y), (x + 4, y), (x, y - 4), (x, y + 4)))]
 if len(pts) < 50:
     sys.exit(1)
 xs, ys = [p[0] for p in pts], [p[1] for p in pts]
