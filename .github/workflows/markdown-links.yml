@@ -1,0 +1,38 @@
+name: Markdown links
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  markdown-links:
+    name: Check local Markdown links
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - run: >-
+          python -m pip install --only-binary=:all: --no-deps --require-hashes -r .github/requirements-docs.txt
+      - run: python3 tools/check-links.py
+      - name: Check that only tracked targets count
+        run: |
+          fixture=$(mktemp -d)
+          git init -q "$fixture"
+          mkdir -p "$fixture/tools" "$fixture/docs"
+          cp tools/check-links.py "$fixture/tools/"
+          echo '[docs](docs/) [guide](docs/guide.md#start)' > "$fixture/README.md"
+          echo '# Start' > "$fixture/docs/guide.md"
+          touch "$fixture/docs/index.txt"
+          git -C "$fixture" add README.md docs/index.txt
+          status=0
+          python3 "$fixture/tools/check-links.py" > "$RUNNER_TEMP/untracked.log" || status=$?
+          test "$status" = 1
+          grep -F 'docs/guide.md' "$RUNNER_TEMP/untracked.log"
+          git -C "$fixture" add docs/guide.md
+          python3 "$fixture/tools/check-links.py"
